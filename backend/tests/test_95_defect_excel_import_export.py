@@ -90,12 +90,31 @@ def _build_xlsx(
     return buf.getvalue()
 
 
-def _upload_preview(api, username: str, project_id: int, content: bytes, filename: str = "defects.xlsx"):
-    """调用导入预览接口。"""
+def _upload_preview(
+    api,
+    username: str,
+    project_id: int,
+    content: bytes,
+    filename: str = "defects.xlsx",
+    *,
+    sheet_name: str | None = None,
+    column_mapping: dict[str, str | None] | str | None = None,
+    ignore_existing_bug_id: bool = False,
+):
+    """调用导入预览接口，支持传入工作表、列映射与忽略已有缺陷 ID 参数。"""
+    form_data: dict[str, str] = {"project_id": str(project_id)}
+    if sheet_name is not None:
+        form_data["sheet_name"] = sheet_name
+    if column_mapping is not None:
+        form_data["column_mapping"] = (
+            column_mapping if isinstance(column_mapping, str) else json.dumps(column_mapping, ensure_ascii=False)
+        )
+    if ignore_existing_bug_id:
+        form_data["ignore_existing_bug_id"] = "true"
     return api.post(
         "/bugs/import-preview",
         username=username,
-        data={"project_id": str(project_id)},
+        data=form_data,
         files={"file": (filename, content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
     )
 
@@ -595,3 +614,134 @@ def test_export_sql_count_does_not_grow_with_row_count(api, admin):
     assert count_80 == 80
     # 两者均在一个 500 条分批窗口内，SQL 次数必须完全一致，绝不随缺陷数线性增长。
     assert sql_10 == sql_80, f"导出存在 N+1 风险：10 条={sql_10} 次 SQL（{ms_10:.1f}ms），80 条={sql_80} 次 SQL（{ms_80:.1f}ms）"
+
+
+def test_import_flexible_headers_manual_mapping_sheet_selection_and_ignore_bug_id(api, admin, db):
+    """覆盖非标准表头别名识别、自动选表/切表、人工列映射校验与忽略已有缺陷 ID 快捷复制新建。"""
+    project_id = _create_project(api, admin)
+
+    # 1. 多工作表 + 非标准工作表名 + 非标准中英文别名表头（含括号注释与星号）。
+    wb_alias = Workbook()
+    guide_ws = wb_alias.active
+    guide_ws.title = GUIDE_SHEET_NAME
+    guide_ws.append(["说明项", "内容"])
+    guide_ws.append(["模板", "外部导出"])
+
+    data_ws = wb_alias.create_sheet("Bug清单")
+    data_ws.append(["缺陷标题（必填）*", "端类型", "严重程度(1-4)", "优先级别", "操作步骤", "测试环境", "HTTP方法", "接口地址"])
+    data_ws.append(["结算页金额异常", "接口", "严重", "高", "1. 下单\n2. 查看金额", "staging", "POST", "/api/v1/checkout"])
+
+    other_ws = wb_alias.create_sheet("其他表")
+    other_ws.append(["随便一列", "第二列"])
+    other_ws.append(["val1", "val2"])
+
+    alias_buf = BytesIO()
+    wb_alias.save(alias_buf)
+    wb_alias.close()
+
+    alias_preview = _upload_preview(api, admin, project_id, alias_buf.getvalue(), "external.xlsx")
+    assert alias_preview.status_code == 200, alias_preview.text
+    alias_data = alias_preview.json()
+    assert alias_data["errors"] == []
+    assert alias_data["preview_token"]
+    assert alias_data["sheet_name"] == "Bug清单"
+    assert alias_data["available_sheets"] == [GUIDE_SHEET_NAME, "Bug清单", "其他表"]
+    assert alias_data["items"][0]["title"] == "结算页金额异常"
+    assert alias_data["items"][0]["category"] == "接口"
+    assert alias_data["items"][0]["severity"] == 4
+    assert alias_data["items"][0]["priority"] == 3
+    assert alias_data["items"][0]["api_method"] == "POST"
+    assert alias_data["items"][0]["api_url"] == "/api/v1/checkout"
+    assert any(m["source_header"] == "缺陷标题（必填）*" and m["target_field"] == "title" and m["match_type"] == "alias" for m in alias_data["column_mappings"])
+    assert alias_data["column_mappings"][0]["sample_values"] == ["结算页金额异常"]
+
+    alias_confirm = api.post(
+        "/bugs/import-confirm",
+        username=admin,
+        json={"project_id": project_id, "preview_token": alias_data["preview_token"]},
+    )
+    assert alias_confirm.status_code == 201, alias_confirm.text
+    assert alias_confirm.json()["created_count"] == 1
+
+    # 2. 切换工作表到「其他表」：自动识别不到标题，但完整返回列映射与样例值，供用户手动映射。
+    switch_resp = _upload_preview(api, admin, project_id, alias_buf.getvalue(), "external.xlsx", sheet_name="其他表")
+    assert switch_resp.status_code == 200
+    switch_data = switch_resp.json()
+    assert switch_data["sheet_name"] == "其他表"
+    assert switch_data["preview_token"] is None
+    assert any(e["column"] == "标题" for e in switch_data["errors"])
+    assert len(switch_data["column_mappings"]) == 2
+    assert switch_data["column_mappings"][0]["sample_values"] == ["val1"]
+
+    # 3. 完全自定义表头 + 手动列映射校验获取 + 重复原始表头通过忽略解决。
+    custom_xlsx = _build_xlsx(
+        [["自定义表头导入单", "前端", "点击后无反应", "多余列内容"]],
+        headers=["问题一句话", "业务线端", "现象记录", "问题一句话"],
+        sheet_name="Sheet1",
+    )
+    custom_auto = _upload_preview(api, admin, project_id, custom_xlsx, "custom.xlsx")
+    assert custom_auto.status_code == 200
+    assert custom_auto.json()["preview_token"] is None
+    assert len(custom_auto.json()["column_mappings"]) == 4
+
+    custom_mapped = _upload_preview(
+        api,
+        admin,
+        project_id,
+        custom_xlsx,
+        "custom.xlsx",
+        column_mapping={"0": "title", "1": "category", "2": "description", "3": None},
+    )
+    assert custom_mapped.status_code == 200, custom_mapped.text
+    mapped_data = custom_mapped.json()
+    assert mapped_data["errors"] == []
+    assert mapped_data["preview_token"]
+    assert mapped_data["items"][0]["title"] == "自定义表头导入单"
+    assert mapped_data["items"][0]["category"] == "前端"
+    assert mapped_data["items"][0]["description"] == "点击后无反应"
+    assert all(m["match_type"] == "manual" for m in mapped_data["column_mappings"])
+
+    # 非法手动列映射字段被拒绝。
+    bad_map_resp = _upload_preview(
+        api, admin, project_id, custom_xlsx, "custom.xlsx", column_mapping={"0": "__status__"}
+    )
+    assert bad_map_resp.status_code == 200
+    assert bad_map_resp.json()["preview_token"] is None
+    assert any(e["column"] == "列映射" for e in bad_map_resp.json()["errors"])
+
+    # 4. 平台导出带「缺陷 ID」文件迁移到另一项目：默认阻断并标记 has_existing_bug_id_errors；
+    #    勾选 ignore_existing_bug_id 或手动忽略 ID 列后均可一键通过并新建。
+    target_project_id = _create_project(api, admin, unique("defect-cloud"))
+    exp_resp = api.post("/bugs/export", username=admin, json={"project_id": project_id, "mode": "filtered"})
+    assert exp_resp.status_code == 200, exp_resp.text
+
+    blocked_preview = _upload_preview(api, admin, target_project_id, exp_resp.content, "exported.xlsx")
+    assert blocked_preview.status_code == 200
+    blocked_data = blocked_preview.json()
+    assert blocked_data["preview_token"] is None
+    assert blocked_data["has_existing_bug_id_errors"] is True
+
+    ignored_preview = _upload_preview(
+        api, admin, target_project_id, exp_resp.content, "exported.xlsx", ignore_existing_bug_id=True
+    )
+    assert ignored_preview.status_code == 200, ignored_preview.text
+    ignored_data = ignored_preview.json()
+    assert ignored_data["errors"] == []
+    assert ignored_data["has_existing_bug_id_errors"] is False
+    assert ignored_data["preview_token"]
+
+    ignored_confirm = api.post(
+        "/bugs/import-confirm",
+        username=admin,
+        json={"project_id": target_project_id, "preview_token": ignored_data["preview_token"]},
+    )
+    assert ignored_confirm.status_code == 201, ignored_confirm.text
+    assert ignored_confirm.json()["created_count"] == 1
+
+    # 同样支持在列映射中将「缺陷 ID」列（第 0 列）设为忽略后导入。
+    map_ignore_id = _upload_preview(
+        api, admin, target_project_id, exp_resp.content, "exported.xlsx", column_mapping={"0": None}
+    )
+    assert map_ignore_id.status_code == 200
+    assert map_ignore_id.json()["errors"] == []
+    assert map_ignore_id.json()["preview_token"]

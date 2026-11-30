@@ -21,11 +21,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
-from typing import Any
+from typing import Any, Literal
 from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException, status
@@ -51,6 +52,7 @@ from app.features.defects.schemas import (
     SEVERITY_LABELS,
     BugBatchItem,
     DefectExportRequest,
+    DefectImportColumnMapping,
     DefectImportConfirmRequest,
     DefectImportConfirmResponse,
     DefectImportCreatedItem,
@@ -151,7 +153,7 @@ HEADER_TO_FIELD: dict[str, str] = {
     f"更新时间（{EXPORT_TIMEZONE_LABEL}）": "__updated_at__",
 }
 
-# 只读系统列集合：不参与写入，其中 __bug_id__ 有值时阻止作为新单导入。
+# 只读系统列集合：不参与写入，其中 __bug_id__ 有值时默认阻止作为新单导入。
 READONLY_SYSTEM_FIELDS: frozenset[str] = frozenset({
     "__bug_id__",
     "__status__",
@@ -159,6 +161,191 @@ READONLY_SYSTEM_FIELDS: frozenset[str] = frozenset({
     "__created_at__",
     "__updated_at__",
 })
+
+# 允许通过手动列映射写入的目标业务字段集合（不含只读系统列）。
+IMPORTABLE_FIELD_KEYS: frozenset[str] = frozenset(field for _, field, _, _ in IMPORT_COLUMNS)
+
+# 内部字段键到标准中文列名的展示映射。
+FIELD_LABELS: dict[str, str] = {
+    **{field: header for header, field, _, _ in IMPORT_COLUMNS},
+    "__bug_id__": "缺陷 ID",
+    "__status__": "当前状态",
+    "__reporter__": "报告人",
+    "__created_at__": "创建时间",
+    "__updated_at__": "更新时间",
+}
+
+# 表头清洗正则：去除中英文括号补充说明、星号必填标记及常见分隔符。
+_HEADER_BRACKET_RE = re.compile(r"[（(][^（）()]*[）)]")
+_HEADER_SEP_RE = re.compile(r"[\s_\-/:：·*＊]+")
+
+
+def _normalize_header(raw: str) -> str:
+    """将表头文本归一化为可容错匹配的键（忽略括号注释、星号、空格与大小写）。"""
+    cleaned = _HEADER_BRACKET_RE.sub("", raw or "")
+    normalized = _HEADER_SEP_RE.sub("", cleaned).lower()
+    if normalized:
+        return normalized
+    # 若表头整体都在括号内，则保留括号内容仅去空白与分隔符。
+    return _HEADER_SEP_RE.sub("", raw or "").lower()
+
+
+# 常见非标准中英文表头别名分组（不包含通用「备注」等易误判列名）。
+_HEADER_ALIAS_GROUPS: dict[str, tuple[str, ...]] = {
+    "title": (
+        "标题", "缺陷标题", "bug标题", "问题标题", "缺陷名称", "问题名称",
+        "bug名称", "名称", "摘要", "主题", "问题概述", "summary", "title", "bugtitle",
+    ),
+    "category": (
+        "前后端划分", "划分", "所属端", "端类型", "端", "缺陷分类", "问题分类",
+        "分类", "缺陷类型", "类型", "归属端", "category", "side",
+    ),
+    "description": (
+        "描述", "缺陷描述", "问题描述", "bug描述", "详细描述", "问题详情",
+        "缺陷详情", "详情", "description", "desc",
+    ),
+    "steps_to_reproduce": (
+        "复现步骤", "重现步骤", "操作步骤", "测试步骤", "步骤", "复现路径",
+        "steps", "stepstoreproduce", "reprosteps",
+    ),
+    "expected_result": (
+        "预期结果", "期望结果", "预期表现", "预期", "expected", "expectedresult",
+    ),
+    "actual_result": (
+        "实际结果", "实际表现", "实际现象", "现状", "actual", "actualresult",
+    ),
+    "severity": (
+        "严重度", "严重程度", "严重级别", "缺陷级别", "缺陷等级", "级别", "等级", "severity",
+    ),
+    "priority": ("优先级", "优先级别", "优先等级", "priority"),
+    "environment": ("发现环境", "环境", "测试环境", "运行环境", "所属环境", "environment", "env"),
+    "affected_version": ("影响版本", "版本", "版本号", "发现版本", "软件版本", "affectedversion", "version"),
+    "api_method": ("请求方法", "http方法", "接口方法", "请求方式", "方法", "apimethod", "httpmethod", "method"),
+    "api_url": ("请求地址", "接口地址", "请求路径", "接口路径", "接口url", "url", "path", "apiurl", "endpoint"),
+    "api_request_headers": ("请求头", "请求头部", "headers", "header", "apirequestheaders"),
+    "api_request_body": ("请求体", "请求参数", "入参", "请求报文", "body", "payload", "apirequestbody"),
+    "api_response": ("实际响应结果", "响应结果", "返回结果", "接口响应", "响应体", "返回报文", "response", "apiresponse"),
+    "__bug_id__": ("缺陷id", "bugid", "问题id", "缺陷编号", "bug编号", "编号", "id"),
+    "__status__": ("当前状态", "状态", "缺陷状态", "问题状态", "bug状态", "status"),
+    "__reporter__": ("报告人", "创建人", "提交人", "提单人", "发现人", "reporter", "creator"),
+    "__created_at__": ("创建时间", "提交时间", "提单时间", "createdat", "createtime"),
+    "__updated_at__": ("更新时间", "修改时间", "最后更新时间", "updatedat", "updatetime"),
+}
+
+# 归一化表头到内部字段的查找表，用于非标准表头的自动识别。
+NORMALIZED_HEADER_TO_FIELD: dict[str, str] = {
+    **{_normalize_header(header): field for header, field in HEADER_TO_FIELD.items()},
+    **{
+        _normalize_header(alias): field
+        for field, aliases in _HEADER_ALIAS_GROUPS.items()
+        for alias in aliases
+    },
+}
+
+
+def _match_header_field(raw_header: str) -> tuple[str | None, Literal["exact", "alias", "unmapped"]]:
+    """按精确表头优先、归一化别名兜底的顺序识别单列表头对应的系统字段。"""
+    exact = HEADER_TO_FIELD.get(raw_header)
+    if exact is not None:
+        return exact, "exact"
+    alias = NORMALIZED_HEADER_TO_FIELD.get(_normalize_header(raw_header))
+    if alias is not None:
+        return alias, "alias"
+    return None, "unmapped"
+
+
+def _parse_manual_mapping(column_mapping_json: str | None) -> tuple[dict[int, str | None], str | None]:
+    """解析前端提交的手动列映射 JSON（key 为 0 起始列下标，value 为字段键或空表示忽略）。"""
+    if not column_mapping_json or not column_mapping_json.strip():
+        return {}, None
+    try:
+        parsed = json.loads(column_mapping_json)
+    except json.JSONDecodeError:
+        return {}, "列映射配置 JSON 格式无效，请重新调整后再预览"
+    if not isinstance(parsed, dict):
+        return {}, "列映射配置必须是对象格式"
+    result: dict[int, str | None] = {}
+    for raw_key, raw_target in parsed.items():
+        try:
+            col_idx = int(str(raw_key))
+        except ValueError:
+            return {}, f"列映射索引「{raw_key}」无效，必须为非负整数"
+        if col_idx < 0 or col_idx >= MAX_SHEET_COLUMNS:
+            return {}, f"列映射索引 {col_idx} 超出允许范围"
+        if raw_target is None or (isinstance(raw_target, str) and not raw_target.strip()):
+            result[col_idx] = None
+            continue
+        if not isinstance(raw_target, str) or raw_target not in IMPORTABLE_FIELD_KEYS:
+            return {}, f"列映射目标字段「{raw_target}」不支持导入"
+        result[col_idx] = raw_target
+    return result, None
+
+
+def _select_sheet(
+    workbook,
+    requested_sheet_name: str | None,
+) -> tuple[str | None, str | None, str | None]:
+    """选择待解析的工作表：优先指定表，其次「缺陷明细」，否则自动识别最像缺陷明细的表。"""
+    available = list(workbook.sheetnames)
+    if not available:
+        return None, None, "工作簿不包含任何工作表"
+
+    requested = (requested_sheet_name or "").strip()
+    if requested:
+        if requested not in available:
+            return None, None, f"工作簿中不存在工作表「{requested}」，请重新选择"
+        return requested, None, None
+
+    if DETAIL_SHEET_NAME in available:
+        return DETAIL_SHEET_NAME, None, None
+
+    # 自动降级：跳过模板说明页，按首行表头命中字段数挑选最可能的数据工作表。
+    candidates = [name for name in available if name != GUIDE_SHEET_NAME] or available
+    best_name = candidates[0]
+    best_score = (-1, -1, -1, -1)
+    for name in candidates:
+        ws = workbook[name]
+        first_row = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), ())
+        matched_importable: set[str] = set()
+        matched_total: set[str] = set()
+        non_empty = 0
+        for val in first_row[:MAX_SHEET_COLUMNS]:
+            text = _cell_to_text(val, preserve_multiline=False)
+            if not text:
+                continue
+            non_empty += 1
+            field, _ = _match_header_field(text)
+            if field:
+                matched_total.add(field)
+                if field in IMPORTABLE_FIELD_KEYS:
+                    matched_importable.add(field)
+        score = (1 if "title" in matched_importable else 0, len(matched_importable), len(matched_total), non_empty)
+        if score > best_score:
+            best_score = score
+            best_name = name
+
+    warning = f"工作簿未包含「{DETAIL_SHEET_NAME}」工作表，已自动读取「{best_name}」，可按需切换工作表或核对列映射"
+    return best_name, warning, None
+
+
+def _collect_column_samples(sheet, col_indices: list[int], *, max_samples: int = 2) -> dict[int, list[str]]:
+    """采样前若干行非空单元格值，辅助用户在表头校验出错时核对每列实际内容。"""
+    samples: dict[int, list[str]] = {idx: [] for idx in col_indices}
+    if not col_indices:
+        return samples
+    for row_cells in sheet.iter_rows(min_row=2, max_row=25, values_only=False):
+        if all(len(vals) >= max_samples for vals in samples.values()):
+            break
+        for idx in col_indices:
+            if len(samples[idx]) >= max_samples or idx >= len(row_cells):
+                continue
+            cell = row_cells[idx]
+            if cell is None or cell.data_type == "f":
+                continue
+            text = _cell_to_text(cell.value, preserve_multiline=False)
+            if text:
+                samples[idx].append(text[:60] + ("…" if len(text) > 60 else ""))
+    return samples
 
 # 导出默认列（排除请求头、请求体、实际响应结果；开启接口详情后再追加）。
 EXPORT_BASE_COLUMNS: tuple[tuple[str, str, int], ...] = (
@@ -445,8 +632,11 @@ class DefectExcelIOService:
         file_name: str,
         content: bytes,
         actor: User,
+        sheet_name: str | None = None,
+        column_mapping_json: str | None = None,
+        ignore_existing_bug_id: bool = False,
     ) -> DefectImportPreviewResponse:
-        """解析并校验上传工作簿；无任何错误时落库预览快照并签发 preview_token。"""
+        """解析并校验上传工作簿；支持非标准表头自动识别与人工列映射，无错误时签发 preview_token。"""
         # 权限判定：预览前先验证目标项目可见且可写。
         project = get_project_or_404(db, project_id, actor)
         check_writable(db, project, actor)
@@ -457,8 +647,13 @@ class DefectExcelIOService:
         warnings: list[str] = []
         unknown_columns: list[str] = []
         ignored_system_columns: list[str] = []
+        column_mappings: list[DefectImportColumnMapping] = []
         preview_items: list[DefectImportPreviewItem] = []
         normalized_payload: list[dict[str, Any]] = []
+        available_sheets: list[str] = []
+        selected_sheet: str | None = None
+        has_existing_bug_id_errors = False
+        ignored_existing_bug_id_rows = 0
 
         if not clean_name.lower().endswith(".xlsx"):
             errors.append(DefectImportRowError(
@@ -466,103 +661,195 @@ class DefectExcelIOService:
             ))
             return self._empty_preview(project.id, clean_name, file_hash, errors)
 
+        manual_mapping, mapping_err = _parse_manual_mapping(column_mapping_json)
+        if mapping_err:
+            errors.append(DefectImportRowError(row=1, column="列映射", message=mapping_err))
+            return self._empty_preview(project.id, clean_name, file_hash, errors)
+
         workbook = None
         try:
             workbook = _open_safe_xlsx(content)
-            if DETAIL_SHEET_NAME not in workbook.sheetnames:
+            available_sheets = list(workbook.sheetnames)
+            selected_sheet, sheet_warning, sheet_err = _select_sheet(workbook, sheet_name)
+            if sheet_err or not selected_sheet:
                 errors.append(DefectImportRowError(
                     row=0,
                     column="工作表",
-                    message=f"工作簿缺少「{DETAIL_SHEET_NAME}」工作表，请使用标准模板",
+                    message=sheet_err or f"工作簿缺少可用工作表",
                 ))
-                return self._empty_preview(project.id, clean_name, file_hash, errors)
+                return self._empty_preview(
+                    project.id, clean_name, file_hash, errors, available_sheets=available_sheets,
+                )
+            if sheet_warning:
+                warnings.append(sheet_warning)
 
-            sheet = workbook[DETAIL_SHEET_NAME]
+            sheet = workbook[selected_sheet]
             max_col = sheet.max_column or 0
             max_row = sheet.max_row or 0
             if max_col > MAX_SHEET_COLUMNS:
                 errors.append(DefectImportRowError(
                     row=0, column="工作表范围", message=f"工作表列数（{max_col}）超过上限 {MAX_SHEET_COLUMNS}",
                 ))
-                return self._empty_preview(project.id, clean_name, file_hash, errors)
+                return self._empty_preview(
+                    project.id,
+                    clean_name,
+                    file_hash,
+                    errors,
+                    sheet_name=selected_sheet,
+                    available_sheets=available_sheets,
+                    warnings=warnings,
+                )
             if max_row > MAX_SCAN_ROWS:
                 errors.append(DefectImportRowError(
                     row=0,
                     column="工作表范围",
                     message=f"工作表行数（{max_row}）超过最大扫描范围 {MAX_SCAN_ROWS}，请清理多余空行后重试",
                 ))
-                return self._empty_preview(project.id, clean_name, file_hash, errors)
+                return self._empty_preview(
+                    project.id,
+                    clean_name,
+                    file_hash,
+                    errors,
+                    sheet_name=selected_sheet,
+                    available_sheets=available_sheets,
+                    warnings=warnings,
+                )
 
-            # 解析首行表头：按中文列名映射，拒绝公式表头、缺失必需表头和重复映射。
+            # 解析首行表头：优先应用人工列映射，其次精确/别名智能匹配，拒绝公式表头和重复映射。
             header_rows = list(sheet.iter_rows(min_row=1, max_row=1, values_only=False))
             if not header_rows:
                 errors.append(DefectImportRowError(row=1, column="表头", message="首行表头为空"))
-                return self._empty_preview(project.id, clean_name, file_hash, errors)
+                return self._empty_preview(
+                    project.id,
+                    clean_name,
+                    file_hash,
+                    errors,
+                    sheet_name=selected_sheet,
+                    available_sheets=available_sheets,
+                    warnings=warnings,
+                )
 
             header_cells = header_rows[0]
             col_map: dict[int, tuple[str, str]] = {}  # 0-based col_idx -> (field_key, raw_header)
             seen_fields: dict[str, str] = {}
             seen_raw_headers: set[str] = set()
             header_names_by_idx: dict[int, str] = {}
+            alias_matches: list[tuple[str, str]] = []
 
             for idx, cell in enumerate(header_cells):
                 col_label = f"第 {idx + 1} 列"
+                col_letter = get_column_letter(idx + 1)
                 if cell.data_type == "f":
                     errors.append(DefectImportRowError(
                         row=1, column=col_label, message="表头不允许使用公式单元格，请转换为纯文本",
                     ))
                     continue
                 raw_header = _cell_to_text(cell.value, preserve_multiline=False)
-                if not raw_header:
+                has_manual = idx in manual_mapping
+                if not raw_header and not has_manual:
                     continue
-                header_names_by_idx[idx] = raw_header
-                if raw_header in seen_raw_headers:
-                    errors.append(DefectImportRowError(
-                        row=1, column=raw_header, message=f"表头「{raw_header}」重复出现，请去重后再上传",
-                    ))
-                    continue
-                seen_raw_headers.add(raw_header)
+                display_header = raw_header or f"未命名列（{col_letter}）"
+                header_names_by_idx[idx] = display_header
 
-                field_key = HEADER_TO_FIELD.get(raw_header)
+                if has_manual:
+                    field_key = manual_mapping[idx]
+                    match_type: Literal["exact", "alias", "manual", "unmapped"] = "manual"
+                else:
+                    if raw_header and raw_header in seen_raw_headers:
+                        errors.append(DefectImportRowError(
+                            row=1,
+                            column=raw_header,
+                            message=f"表头「{raw_header}」重复出现，请去重或在列映射中将多余列设为忽略",
+                        ))
+                        column_mappings.append(DefectImportColumnMapping(
+                            column_index=idx,
+                            column_letter=col_letter,
+                            source_header=display_header,
+                            target_field=None,
+                            target_label=None,
+                            match_type="unmapped",
+                        ))
+                        continue
+                    if raw_header:
+                        seen_raw_headers.add(raw_header)
+                    field_key, match_type = _match_header_field(raw_header)
+
+                column_mappings.append(DefectImportColumnMapping(
+                    column_index=idx,
+                    column_letter=col_letter,
+                    source_header=display_header,
+                    target_field=field_key,
+                    target_label=FIELD_LABELS.get(field_key) if field_key else None,
+                    match_type=match_type,
+                ))
+
                 if field_key is None:
-                    unknown_columns.append(raw_header)
+                    if not has_manual:
+                        unknown_columns.append(display_header)
                     continue
                 if field_key in seen_fields:
+                    target_name = FIELD_LABELS.get(field_key, field_key)
                     errors.append(DefectImportRowError(
                         row=1,
-                        column=raw_header,
-                        message=f"表头「{raw_header}」与「{seen_fields[field_key]}」重复映射到同一字段，请保留其一",
+                        column=display_header,
+                        message=(
+                            f"表头「{display_header}」与「{seen_fields[field_key]}」重复映射到同一字段"
+                            f"（{target_name}），请保留其一或将多余列设为忽略"
+                        ),
                     ))
                     continue
-                seen_fields[field_key] = raw_header
-                col_map[idx] = (field_key, raw_header)
+                seen_fields[field_key] = display_header
+                col_map[idx] = (field_key, display_header)
+                if match_type == "alias":
+                    alias_matches.append((display_header, field_key))
                 if field_key in READONLY_SYSTEM_FIELDS:
-                    ignored_system_columns.append(raw_header)
+                    ignored_system_columns.append(display_header)
 
             if "title" not in seen_fields:
                 errors.append(DefectImportRowError(
-                    row=1, column="标题", message="缺少必需表头「标题」，请使用标准模板",
+                    row=1,
+                    column="标题",
+                    message="未识别到必需字段「标题」，请在下方列映射中指定对应列后重新校验",
                 ))
+            if alias_matches:
+                warnings.append(
+                    "已智能识别非标准表头："
+                    + "、".join(f"「{raw}」→「{FIELD_LABELS[field]}」" for raw, field in alias_matches)
+                    + "（可在下方字段映射中核对或调整）"
+                )
             if unknown_columns:
-                warnings.append("存在未识别的列，导入时将忽略：" + "、".join(unknown_columns))
+                warnings.append("存在未识别的列，导入时将忽略（如需导入请在下方手动指定映射）：" + "、".join(unknown_columns))
             if ignored_system_columns:
+                id_tip = (
+                    "已选择忽略原有「缺陷 ID」列值，所有记录均将作为新缺陷创建"
+                    if ignore_existing_bug_id
+                    else "请确保「缺陷 ID」列为空（或勾选按新单忽略原有 ID），所有记录均将作为新缺陷创建"
+                )
                 warnings.append(
                     "检测到导出只读系统列（"
                     + "、".join(ignored_system_columns)
-                    + "），系统字段不参与写入；请确保「缺陷 ID」列为空，所有记录均将作为新缺陷创建"
+                    + f"），系统字段不参与写入；{id_tip}"
                 )
             if errors:
+                # 表头校验失败时也采样列示例值，方便用户对照真实内容手动指定列映射。
+                samples = _collect_column_samples(sheet, [m.column_index for m in column_mappings])
+                for mapping in column_mappings:
+                    mapping.sample_values = samples.get(mapping.column_index, [])
                 return self._empty_preview(
                     project.id,
                     clean_name,
                     file_hash,
                     errors,
+                    sheet_name=selected_sheet,
+                    available_sheets=available_sheets,
+                    column_mappings=column_mappings,
                     unknown_columns=unknown_columns,
                     ignored_system_columns=ignored_system_columns,
                     warnings=warnings,
                 )
 
-            # 逐行解析数据，跳过完全空白行并保留原始 Excel 行号。
+            # 逐行解析数据，跳过完全空白行并保留原始 Excel 行号，同时采样前两条列示例值。
+            samples_by_idx: dict[int, list[str]] = {m.column_index: [] for m in column_mappings}
             non_empty_count = 0
             for excel_row, row_cells in enumerate(sheet.iter_rows(min_row=2, values_only=False), start=2):
                 is_blank = True
@@ -580,8 +867,18 @@ class DefectExcelIOService:
                 if non_empty_count > MAX_IMPORT_ROWS:
                     continue
 
+                for col_idx, sample_list in samples_by_idx.items():
+                    if len(sample_list) >= 2 or col_idx >= len(row_cells):
+                        continue
+                    sample_cell = row_cells[col_idx]
+                    if sample_cell is None or sample_cell.data_type == "f":
+                        continue
+                    sample_text = _cell_to_text(sample_cell.value, preserve_multiline=False)
+                    if sample_text:
+                        sample_list.append(sample_text[:60] + ("…" if len(sample_text) > 60 else ""))
+
                 row_errors_before = len(errors)
-                # 先检测当前行任意单元格是否包含公式（包括未知列，杜绝隐藏公式绕过）。
+                # 先检测当前行任意单元格是否包含公式（包括未知列与忽略列，杜绝隐藏公式绕过）。
                 for idx, cell in enumerate(row_cells):
                     if cell.data_type == "f":
                         col_name = header_names_by_idx.get(idx) or f"第 {idx + 1} 列"
@@ -596,14 +893,18 @@ class DefectExcelIOService:
                     cell = row_cells[idx] if idx < len(row_cells) else None
                     row_values[field_key] = None if (cell is None or cell.data_type == "f") else cell.value
 
-                # 含已有缺陷 ID 的行阻止作为新单导入，防止把导出文件误当成更新文件。
+                # 含已有缺陷 ID 的行默认阻止作为新单导入；用户显式勾选忽略时按新单复制创建。
                 bug_id_text = _cell_to_text(row_values.get("__bug_id__"), preserve_multiline=False)
                 if bug_id_text:
-                    errors.append(DefectImportRowError(
-                        row=excel_row,
-                        column="缺陷 ID",
-                        message="含已有缺陷 ID，不能作为新单导入；如需复制为新单请清空「缺陷 ID」列",
-                    ))
+                    if ignore_existing_bug_id:
+                        ignored_existing_bug_id_rows += 1
+                    else:
+                        has_existing_bug_id_errors = True
+                        errors.append(DefectImportRowError(
+                            row=excel_row,
+                            column="缺陷 ID",
+                            message="含已有缺陷 ID，不能作为新单导入；如需复制为新单请清空「缺陷 ID」列或勾选忽略已有 ID",
+                        ))
 
                 title = _cell_to_text(row_values.get("title"), preserve_multiline=False)
                 if not title:
@@ -713,21 +1014,36 @@ class DefectExcelIOService:
                 if row_valid:
                     normalized_payload.append(item.model_dump(exclude={"action", "valid"}))
 
+            for mapping in column_mappings:
+                mapping.sample_values = samples_by_idx.get(mapping.column_index, [])
+
+            if ignored_existing_bug_id_rows > 0:
+                warnings.append(
+                    f"已按新单模式忽略 {ignored_existing_bug_id_rows} 行原有的「缺陷 ID」，确认后将全部新建为独立缺陷"
+                )
+
             if non_empty_count == 0:
                 errors.append(DefectImportRowError(
                     row=0,
-                    column=DETAIL_SHEET_NAME,
-                    message=f"「{DETAIL_SHEET_NAME}」工作表中没有可导入的缺陷行",
+                    column=selected_sheet,
+                    message=f"「{selected_sheet}」工作表中没有可导入的缺陷行",
                 ))
             elif non_empty_count > MAX_IMPORT_ROWS:
                 errors.append(DefectImportRowError(
                     row=0,
-                    column=DETAIL_SHEET_NAME,
+                    column=selected_sheet,
                     message=f"每次最多导入 {MAX_IMPORT_ROWS} 条缺陷，当前文件共 {non_empty_count} 条，请拆分后重新上传",
                 ))
         except (OSError, ValueError, KeyError, TypeError, BadZipFile, InvalidFileException) as exc:
             errors.append(DefectImportRowError(row=0, column="工作簿", message=f"无法解析 Excel：{exc}"))
-            return self._empty_preview(project.id, clean_name, file_hash, errors)
+            return self._empty_preview(
+                project.id,
+                clean_name,
+                file_hash,
+                errors,
+                sheet_name=selected_sheet,
+                available_sheets=available_sheets,
+            )
         finally:
             if workbook is not None:
                 workbook.close()
@@ -774,10 +1090,14 @@ class DefectExcelIOService:
             file_name=clean_name,
             file_hash=file_hash,
             content_digest=content_digest,
+            sheet_name=selected_sheet,
+            available_sheets=available_sheets,
             preview_token=preview_token,
             expires_at=expires_at,
             total_rows=len(preview_items),
             valid_rows=sum(1 for item in preview_items if item.valid),
+            column_mappings=column_mappings,
+            has_existing_bug_id_errors=has_existing_bug_id_errors,
             unknown_columns=unknown_columns,
             ignored_system_columns=ignored_system_columns,
             warnings=warnings,
@@ -1153,21 +1473,28 @@ class DefectExcelIOService:
         file_hash: str,
         errors: list[DefectImportRowError],
         *,
+        sheet_name: str | None = None,
+        available_sheets: list[str] | None = None,
+        column_mappings: list[DefectImportColumnMapping] | None = None,
         unknown_columns: list[str] | None = None,
         ignored_system_columns: list[str] | None = None,
         warnings: list[str] | None = None,
     ) -> DefectImportPreviewResponse:
-        """构造含阻断错误的预览响应（不签发 preview_token）。"""
+        """构造含阻断错误的预览响应（不签发 preview_token，但保留工作表与列映射供调整）。"""
         return DefectImportPreviewResponse(
             project_id=project_id,
             template_version=TEMPLATE_VERSION,
             file_name=file_name,
             file_hash=file_hash,
             content_digest="",
+            sheet_name=sheet_name,
+            available_sheets=available_sheets or [],
             preview_token=None,
             expires_at=None,
             total_rows=0,
             valid_rows=0,
+            column_mappings=column_mappings or [],
+            has_existing_bug_id_errors=False,
             unknown_columns=unknown_columns or [],
             ignored_system_columns=ignored_system_columns or [],
             warnings=warnings or [],

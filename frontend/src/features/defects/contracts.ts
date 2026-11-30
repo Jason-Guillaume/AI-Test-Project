@@ -439,6 +439,24 @@ export interface DefectImportPreviewItem extends BugApiFields {
   valid: boolean; // 当前行是否通过校验
 }
 
+/** 单列表头的自动识别或手动映射详情，供预览校验与手工调整。 */
+export interface DefectImportColumnMapping {
+  column_index: number; // 0 起始列索引
+  column_letter: string; // Excel 列字母（如 A、B）
+  source_header: string; // 原始表头文本
+  target_field: string | null; // 映射的系统字段键；null 表示忽略不导入
+  target_label: string | null; // 映射的系统字段中文名
+  match_type: 'exact' | 'alias' | 'manual' | 'unmapped'; // 匹配方式
+  sample_values: string[]; // 该列前若干条非空示例值
+}
+
+/** 上传预览时的可选工作表、列映射与已有 ID 忽略参数。 */
+export interface DefectImportPreviewOptions {
+  sheet_name?: string; // 指定解析的工作表名称
+  column_mapping?: Record<string, string | null>; // 手动列映射（列索引 -> 字段键或 null 忽略）
+  ignore_existing_bug_id?: boolean; // 是否忽略原有缺陷 ID 列值，按新单复制导入
+}
+
 /** 缺陷 Excel 导入预览响应。 */
 export interface DefectImportPreviewResponse {
   project_id: number; // 目标项目 ID
@@ -446,10 +464,14 @@ export interface DefectImportPreviewResponse {
   file_name: string; // 上传文件名
   file_hash: string; // 原始文件 SHA-256
   content_digest: string; // 标准化数据摘要
+  sheet_name: string | null; // 本次实际解析的工作表名称
+  available_sheets: string[]; // 工作簿中全部工作表名称
   preview_token: string | null; // 有效预览标识，存在错误时为空
   expires_at: string | null; // 预览有效期
   total_rows: number; // 有效非空数据行数
   valid_rows: number; // 通过校验的行数
+  column_mappings: DefectImportColumnMapping[]; // 表头列映射与样例数据
+  has_existing_bug_id_errors: boolean; // 是否存在因含已有缺陷 ID 导致的阻断错误
   unknown_columns: string[]; // 未识别列
   ignored_system_columns: string[]; // 忽略的只读导出系统列
   warnings: string[]; // 非阻断提示信息

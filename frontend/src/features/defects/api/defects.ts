@@ -9,7 +9,7 @@ import type { Paginated } from '@/shared/api/contracts';
 import type {
   BugBatchCreate, BugBatchCreateResponse, BugCreate, BugUpdate,
   DefectExportFileResult, DefectExportRequest, DefectImportConfirmRequest,
-  DefectImportConfirmResponse, DefectImportPreviewResponse,
+  DefectImportConfirmResponse, DefectImportPreviewOptions, DefectImportPreviewResponse,
   DefectShareDetail, DefectShareOptions, DefectSharePreview, DefectSharePushResult,
   DefectShareSummary, DefectShareBatchResult, DefectSourceType, DefectSourceLink,
   DefectSourceContext, BugActionRequest, BugActionResponse, BugActivity,
@@ -168,11 +168,20 @@ export const bugsApi = {
     );
     return { blob: response.data, filename };
   },
-  /** 上传并预览缺陷 Excel，返回逐行错误、重复提示与有效预览标识。 */
-  previewImport: (projectId: number, file: File) => {
+  /** 上传并预览缺陷 Excel，支持指定工作表、自定义列映射与忽略已有缺陷 ID。 */
+  previewImport: (projectId: number, file: File, options?: DefectImportPreviewOptions) => {
     const form = new FormData();
     form.append('project_id', String(projectId));
     form.append('file', file);
+    if (options?.sheet_name) {
+      form.append('sheet_name', options.sheet_name);
+    }
+    if (options?.column_mapping && Object.keys(options.column_mapping).length > 0) {
+      form.append('column_mapping', JSON.stringify(options.column_mapping));
+    }
+    if (options?.ignore_existing_bug_id) {
+      form.append('ignore_existing_bug_id', 'true');
+    }
     return api.post<DefectImportPreviewResponse>('/bugs/import-preview', form);
   },
   /** 按预览标识确认导入，整批单事务写入并返回批次编号与各行缺陷 ID。 */
