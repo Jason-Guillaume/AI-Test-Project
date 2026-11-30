@@ -29,6 +29,7 @@ from app.mcp.client import MCPClientError, MCPStreamableHTTPClient, extract_tool
 # 逻辑操作对应的默认工具候选名（首期面向 Jenkins MCP Server 插件，后续可通过 tool_mapping 扩展）
 DEFAULT_TOOL_CANDIDATES: dict[str, tuple[str, ...]] = {
     "list_jobs": ("getJobs", "listJobs", "list_jobs"),
+    "get_job": ("getJob", "getJobInfo", "get_job"),
     "trigger_build": ("triggerBuild", "buildJob", "trigger_build"),
     "get_queue_item": ("getQueueItem", "get_queue_item"),
     "get_build": ("getBuild", "getBuildInfo", "get_build"),
@@ -45,6 +46,139 @@ REQUIRED_OPERATIONS: tuple[tuple[str, str], ...] = (
 
 _QUEUE_URL_RE = re.compile(r"/queue/item/(\d+)")
 _BUILD_URL_RE = re.compile(r"/(\d+)/?$")
+_HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
+
+
+def _clean_sha(value: Any) -> str | None:
+    """校验并归一化 Git 提交 SHA（支持 7~64 位十六进制串）。"""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if _HEX_SHA_RE.fullmatch(text):
+        return text.lower()
+    return None
+
+
+def _extract_job_parameters(payload: Any) -> tuple[list[str], bool | None]:
+    """从 Jenkins Job 定义提取参数名列表；若响应未携带参数定义字段则返回 parameterized=None。"""
+    if not isinstance(payload, dict):
+        return [], None
+    has_meta = False
+    names: list[str] = []
+    seen: set[str] = set()
+
+    def _collect(entries: Any) -> None:
+        if not isinstance(entries, list):
+            return
+        for entry in entries:
+            if isinstance(entry, str) and entry.strip():
+                key = entry.strip()
+                if key not in seen:
+                    seen.add(key)
+                    names.append(key)
+            elif isinstance(entry, dict):
+                key = str(entry.get("name") or entry.get("key") or "").strip()
+                if key and key not in seen:
+                    seen.add(key)
+                    names.append(key)
+
+    for direct_key in ("parameterDefinitions", "parameters", "buildParameters"):
+        if direct_key in payload:
+            has_meta = True
+            _collect(payload.get(direct_key))
+
+    for prop_key in ("property", "properties"):
+        props = payload.get(prop_key)
+        if isinstance(props, list):
+            has_meta = True
+            for prop in props:
+                if isinstance(prop, dict) and "parameterDefinitions" in prop:
+                    _collect(prop.get("parameterDefinitions"))
+
+    if not has_meta:
+        return [], None
+    return names, len(names) > 0
+
+
+def _extract_actual_commit_sha(payload: Any, build_number: str | None = None) -> str | None:
+    """从 Jenkins getBuild 响应中提取本次构建实际检出的 Git 提交 SHA。"""
+    if not isinstance(payload, dict):
+        return None
+    # 1. 优先读取显式提交字段（兼容自定义 MCP 适配器或扁平化 Jenkins MCP 返回）
+    for key in (
+        "actualCommitSha", "actual_commit_sha", "gitCommit", "git_commit",
+        "commitSha", "commit_sha", "scmRevision", "revision", "sha1",
+    ):
+        found = _clean_sha(payload.get(key))
+        if found:
+            return found
+
+    scm = payload.get("scm")
+    if isinstance(scm, dict):
+        for key in ("commit", "commitSha", "sha", "sha1", "revision"):
+            found = _clean_sha(scm.get(key))
+            if found:
+                return found
+        last_rev = scm.get("lastBuiltRevision")
+        if isinstance(last_rev, dict):
+            found = _clean_sha(last_rev.get("SHA1") or last_rev.get("sha1"))
+            if found:
+                return found
+
+    # 2. 解析 Jenkins 标准 actions 中的 BuildData（hudson.plugins.git.util.BuildData）
+    actions = payload.get("actions")
+    if isinstance(actions, list):
+        for action in actions:
+            if not isinstance(action, dict):
+                continue
+            last_rev = action.get("lastBuiltRevision")
+            if isinstance(last_rev, dict):
+                found = _clean_sha(last_rev.get("SHA1") or last_rev.get("sha1"))
+                if found:
+                    return found
+            by_branch = action.get("buildsByBranchName")
+            if isinstance(by_branch, dict):
+                # 若提供构建号，优先匹配 buildNumber 一致的分支记录
+                for entry in by_branch.values():
+                    if not isinstance(entry, dict):
+                        continue
+                    if build_number and str(entry.get("buildNumber") or "") == str(build_number):
+                        rev = entry.get("revision")
+                        if isinstance(rev, dict):
+                            found = _clean_sha(rev.get("SHA1") or rev.get("sha1"))
+                            if found:
+                                return found
+                if len(by_branch) == 1:
+                    only = next(iter(by_branch.values()))
+                    if isinstance(only, dict) and isinstance(only.get("revision"), dict):
+                        found = _clean_sha(only["revision"].get("SHA1") or only["revision"].get("sha1"))
+                        if found:
+                            return found
+    return None
+
+
+def _extract_build_parameters(payload: Any) -> dict[str, str]:
+    """从 Jenkins getBuild 响应提取本次构建实际接收的参数（ParametersAction）。"""
+    if not isinstance(payload, dict):
+        return {}
+    result: dict[str, str] = {}
+    raw_params = payload.get("parameters")
+    if isinstance(raw_params, dict):
+        for k, v in raw_params.items():
+            if v is not None:
+                result[str(k)] = str(v)
+    actions = payload.get("actions")
+    if isinstance(actions, list):
+        for action in actions:
+            if not isinstance(action, dict):
+                continue
+            params = action.get("parameters")
+            if isinstance(params, list):
+                for item in params:
+                    if isinstance(item, dict) and item.get("name"):
+                        val = item.get("value")
+                        result[str(item["name"])] = "" if val is None else str(val)
+    return result
 
 
 def _extract_queue_id(payload: Any) -> str | None:
@@ -167,9 +301,12 @@ def evaluate_mcp_capabilities(
 
     executable_ready = len(missing_required) == 0
     capabilities = {
+        "can_connect": True,
+        "can_trigger_build": executable_ready,
         "resolved_tools": resolved,
         "missing_required_tools": missing_required,
         "optional_capabilities": {
+            "inspect_job": "get_job" in resolved,
             "console_log": "get_build_log" in resolved,
             "stop_build": "stop_build" in resolved,
         },
@@ -340,9 +477,9 @@ class McpPipelineProvider:
             )
 
         if executable_ready:
-            message = f"MCP 连接成功，已发现 {len(tools)} 个工具，满足流水线执行要求"
+            message = f"可以连接（已发现 {len(tools)} 个工具），且具备触发与跟踪构建能力"
         else:
-            message = f"MCP 连接成功（发现 {len(tools)} 个工具），但缺少必需工具：{'、'.join(missing_required)}"
+            message = f"可以连接（已发现 {len(tools)} 个工具），但缺少触发/跟踪构建能力或权限：{'、'.join(missing_required)}"
         return ProviderConnectionResult(
             ok=True,
             executable_ready=executable_ready,
@@ -373,14 +510,42 @@ class McpPipelineProvider:
             if not full_name or full_name in seen:
                 continue
             seen.add(full_name)
+            params_list, parameterized = _extract_job_parameters(item)
             jobs.append(RemoteJob(
                 full_name=full_name,
                 name=str(item.get("name") or full_name.split("/")[-1]).strip(),
                 url=str(item.get("url") or "").strip()[:1000],
                 description=str(item.get("description") or "").strip()[:500],
                 buildable=bool(item.get("buildable", True)),
+                parameters=tuple(params_list),
+                parameterized=parameterized,
             ))
         return jobs
+
+    def inspect_job_parameters(self, resource_id: str) -> list[str] | None:
+        """只读探测远端 Jenkins Job 声明的构建参数列表；无法探测时返回 None。"""
+        get_job_tool = self._resolved_tool("get_job", required=False)
+        if get_job_tool:
+            job_key = self._param_key("get_job", get_job_tool, "job", ("jobFullName", "jobName", "job", "name"))
+            try:
+                payload = self._call(get_job_tool, {job_key: resource_id})
+                params_list, parameterized = _extract_job_parameters(payload)
+                if parameterized is not None:
+                    return params_list
+            except ProviderError:
+                # 若 getJob 不可用或权限受限，回退尝试从 list_jobs 元数据判断。
+                pass
+        list_tool = self._resolved_tool("list_jobs", required=False)
+        if list_tool:
+            try:
+                for job in self.list_jobs():
+                    if job.full_name == resource_id or job.name == resource_id:
+                        if job.parameterized is not None:
+                            return list(job.parameters)
+                        return None
+            except ProviderError:
+                return None
+        return None
 
     @staticmethod
     def _extract_job_list(payload: Any) -> list[dict[str, Any]]:
@@ -525,6 +690,8 @@ class McpPipelineProvider:
             else:
                 finished_at = datetime.now()
 
+        actual_commit_sha = _extract_actual_commit_sha(build_payload, str(resolved_build))
+        build_parameters = _extract_build_parameters(build_payload)
         return ProviderExecution(
             provider_type=self.provider_type,
             external_run_id=f"build:{resolved_build}",
@@ -536,6 +703,8 @@ class McpPipelineProvider:
             started_at=started_at,
             finished_at=finished_at,
             duration_ms=duration_ms,
+            actual_commit_sha=actual_commit_sha,
+            build_parameters=build_parameters,
             raw=build_payload,
         )
 
@@ -596,15 +765,37 @@ class McpPipelineProvider:
 
     @staticmethod
     def _build_parameters(params: dict[str, Any]) -> dict[str, str]:
-        """汇总传给参数化构建的非空字符串参数。"""
+        """汇总传给参数化构建的非空字符串参数，按项目的检出参数映射传递仓库/分支/提交/运行标识。"""
         result: dict[str, str] = {}
         variables = params.get("variables")
         if isinstance(variables, dict):
             for key, val in variables.items():
                 if val is not None and str(val) != "":
                     result[str(key)] = str(val)
+
+        checkout_cfg = params.get("checkout_param_config")
+        cfg = checkout_cfg if isinstance(checkout_cfg, dict) else {}
+        branch_param = str(cfg.get("branch_param") if cfg.get("branch_param") is not None else "BRANCH").strip()
+        commit_param = str(cfg.get("commit_param") if cfg.get("commit_param") is not None else "GIT_COMMIT").strip()
+        repo_url_param = str(cfg.get("repo_url_param") if cfg.get("repo_url_param") is not None else "REPO_URL").strip()
+        run_id_param = str(cfg.get("run_id_param") if cfg.get("run_id_param") is not None else "PLATFORM_EXECUTION_ID").strip()
+        pass_commit = cfg.get("pass_commit_sha", True) is not False
+        pass_repo_url = cfg.get("pass_repo_url", True) is not False
+
+        branch_val = params.get("branch")
+        if branch_param and isinstance(branch_val, str) and branch_val.strip():
+            result[branch_param] = branch_val.strip()
+        commit_val = params.get("expected_commit_sha")
+        if pass_commit and commit_param and isinstance(commit_val, str) and commit_val.strip():
+            result[commit_param] = commit_val.strip()
+        repo_url_val = params.get("repository_url")
+        if pass_repo_url and repo_url_param and isinstance(repo_url_val, str) and repo_url_val.strip():
+            result[repo_url_param] = repo_url_val.strip()
+        run_token_val = params.get("platform_run_token")
+        if run_id_param and isinstance(run_token_val, str) and run_token_val.strip():
+            result[run_id_param] = run_token_val.strip()
+
         for key, param_name in (
-            ("branch", "BRANCH"),
             ("environment_name", "ENVIRONMENT"),
             ("pytest_args", "PYTEST_ARGS"),
             ("test_tags", "TEST_TAGS"),

@@ -59,7 +59,7 @@ export function McpPane() {
   const visibleServers = serverRows.filter((server) => `${server.name} ${server.endpoint} ${server.connection_status} ${server.auth_type}`.toLocaleLowerCase().includes(normalizedSearch));
   const onSubmit = (body: { name: string; endpoint: string; auth_type: 'none' | 'bearer'; auth_token?: string; is_enabled: boolean }) => editing ? updateMutation.mutate({ id: editing.id, body }) : createMutation.mutate(body);
   return <>
-    <Alert type="warning" showIcon message="MCP 调用限定为管理员审批的只读工具" description="配置 Agent 时可关联已审批工具，任务 Planner 可能在制定方案时调用只读工具并写入任务审计回执。写入、高风险或未标注 readOnlyHint 的工具不会自动执行；Bearer 凭据加密保存且接口不回传明文。" style={{ marginBottom: 12 }} />
+    <Alert type="warning" showIcon message="Agent MCP 工具仅负责工具发现、只读审批与 Agent 授权" description="配置 Agent 时可关联已审批的只读工具；写入、高风险或未标注 readOnlyHint 的工具不会自动执行。项目成员手动触发 Jenkins 等自动化测试构建走项目执行权限，请前往「项目设置 → 项目集成 → 流水线平台」配置一次即可，无需在此重复登记。" style={{ marginBottom: 12 }} />
     <div className="resource-list-toolbar">
       <Input.Search allowClear value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="搜索服务名称、地址或连接状态" aria-label="搜索 MCP 服务" />
       <Typography.Text type="secondary">显示 {visibleServers.length} / {serverRows.length} 个服务</Typography.Text>

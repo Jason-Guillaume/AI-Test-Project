@@ -10,6 +10,6 @@ import { ToolsPane } from './AgentGovernance/ToolsPane';
 export function AdminAgentGovernancePage(){
  const location=useLocation();
  const section=location.pathname.startsWith('/admin/mcp')?'mcp':location.pathname.startsWith('/admin/skills')?'skills':location.pathname.startsWith('/admin/tools')?'tools':'agents';
- const pages={agents:{title:'Agent 管理',pane:<AgentPane/>},mcp:{title:'MCP 管理',pane:<McpPane/>},skills:{title:'Skill 管理',pane:<SkillPane/>},tools:{title:'工具管理',pane:<ToolsPane/>}};
+ const pages={agents:{title:'Agent 管理',pane:<AgentPane/>},mcp:{title:'Agent MCP 工具',pane:<McpPane/>},skills:{title:'Skill 管理',pane:<SkillPane/>},tools:{title:'工具管理',pane:<ToolsPane/>}};
  return <PageContainer><PageHeader title={pages[section].title}/>{pages[section].pane}</PageContainer>;
 }

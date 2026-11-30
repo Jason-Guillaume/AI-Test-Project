@@ -1,18 +1,20 @@
 // 缺陷 Excel 导入弹窗。
 // 复用测试用例 Excel 导入的上传预览交互模式：
 // 1. 展示目标项目、1–100 条单次上限和空白模板下载；
-// 2. 上传无宏 .xlsx 后预览待创建明细、未知列提示、文件内重复提示、历史同内容批次提示与逐行错误；
+// 2. 上传无宏 .xlsx 后自动识别工作表与非标准表头，展示列映射校验、样例数据、未知列提示、
+//    文件内重复提示、历史同内容批次提示与逐行错误，并支持手工调整列映射与按新单忽略已有缺陷 ID；
 // 3. 存在错误时整批留在预览，禁止确认；全部通过后单事务确认并返回批次编号与各行缺陷 ID。
 //
 // 未接入：不支持按缺陷 ID 更新存量缺陷，不支持 .xls / .xlsm / CSV 导入。
 import { useEffect, useRef, useState } from 'react';
 import {
-  Alert, App, Button, Checkbox, Descriptions, Modal, Space, Table, Tag, Typography, Upload,
+  Alert, App, Button, Checkbox, Collapse, Descriptions, Modal, Select, Space, Table, Tag, Typography, Upload,
 } from 'antd';
 import type { UploadFile } from 'antd';
 import { DownloadOutlined, InboxOutlined } from '@ant-design/icons';
 import { bugsApi, parseBlobApiError, triggerBlobDownload } from '@/features/defects/api/defects';
 import type {
+  DefectImportColumnMapping,
   DefectImportConfirmResponse,
   DefectImportPreviewItem,
   DefectImportPreviewResponse,
@@ -22,6 +24,35 @@ import { CATEGORY_COLOR, PRIORITY_COLOR, PRIORITY_LABELS, SEVERITY_COLOR } from 
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const SEVERITY_TEXT: Record<number, string> = { 1: '低', 2: '中', 3: '高', 4: '严重' };
+const IGNORE_FIELD_VALUE = '__ignore__';
+
+// 可导入的目标业务字段下拉选项，与后端 IMPORT_COLUMNS 保持一致。
+const IMPORT_FIELD_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: IGNORE_FIELD_VALUE, label: '忽略此列（不导入）' },
+  { value: 'title', label: '标题（必填）' },
+  { value: 'category', label: '前后端划分' },
+  { value: 'description', label: '描述' },
+  { value: 'steps_to_reproduce', label: '复现步骤' },
+  { value: 'expected_result', label: '预期结果' },
+  { value: 'actual_result', label: '实际结果' },
+  { value: 'severity', label: '严重度' },
+  { value: 'priority', label: '优先级' },
+  { value: 'environment', label: '发现环境' },
+  { value: 'affected_version', label: '影响版本' },
+  { value: 'api_method', label: '请求方法（仅接口）' },
+  { value: 'api_url', label: '请求地址（仅接口）' },
+  { value: 'api_request_headers', label: '请求头（仅接口）' },
+  { value: 'api_request_body', label: '请求体（仅接口）' },
+  { value: 'api_response', label: '实际响应结果（仅接口）' },
+];
+
+// 表头匹配方式标签展示配置。
+const MATCH_TYPE_META: Record<DefectImportColumnMapping['match_type'], { color: string; label: string }> = {
+  exact: { color: 'green', label: '精确匹配' },
+  alias: { color: 'blue', label: '智能匹配' },
+  manual: { color: 'purple', label: '手动指定' },
+  unmapped: { color: 'default', label: '未识别' },
+};
 
 export interface DefectExcelImportModalProps {
   open: boolean;
@@ -54,15 +85,25 @@ export function DefectExcelImportModal({
   const [previewing, setPreviewing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState<DefectImportPreviewResponse | null>(null);
+  const [selectedSheet, setSelectedSheet] = useState<string | undefined>(undefined);
+  const [manualMapping, setManualMapping] = useState<Record<string, string | null>>({});
+  const [mappingDirty, setMappingDirty] = useState(false);
+  const [mappingExpanded, setMappingExpanded] = useState(false);
+  const [ignoreExistingBugId, setIgnoreExistingBugId] = useState(false);
   const [confirmDuplicate, setConfirmDuplicate] = useState(false);
   const [receipt, setReceipt] = useState<DefectImportConfirmResponse | null>(null);
   const lastRejected = useRef<{ reason: string; at: number } | null>(null);
 
-  /** 清空已选文件、预览快照与确认回执。 */
+  /** 清空已选文件、工作表/列映射状态、预览快照与确认回执。 */
   const clearSelection = () => {
     setFile(null);
     setFileList([]);
     setPreview(null);
+    setSelectedSheet(undefined);
+    setManualMapping({});
+    setMappingDirty(false);
+    setMappingExpanded(false);
+    setIgnoreExistingBugId(false);
     setConfirmDuplicate(false);
     setReceipt(null);
   };
@@ -84,6 +125,11 @@ export function DefectExcelImportModal({
     setFile(null);
     setFileList([]);
     setPreview(null);
+    setSelectedSheet(undefined);
+    setManualMapping({});
+    setMappingDirty(false);
+    setMappingExpanded(false);
+    setIgnoreExistingBugId(false);
     setConfirmDuplicate(false);
     setReceipt(null);
     lastRejected.current = null;
@@ -104,17 +150,35 @@ export function DefectExcelImportModal({
     }
   };
 
-  /** 上传文件并请求服务端预览校验。 */
-  const handlePreview = async () => {
+  /** 上传文件并按当前工作表、列映射及已有 ID 策略请求服务端预览校验。 */
+  const runPreview = async (overrides?: {
+    sheetName?: string;
+    mapping?: Record<string, string | null>;
+    ignoreBugId?: boolean;
+  }) => {
     if (!file) return;
+    const nextSheet = overrides && 'sheetName' in overrides ? overrides.sheetName : selectedSheet;
+    const nextMapping = overrides && 'mapping' in overrides ? (overrides.mapping ?? {}) : manualMapping;
+    const nextIgnoreBugId = overrides && 'ignoreBugId' in overrides ? Boolean(overrides.ignoreBugId) : ignoreExistingBugId;
+
     setPreviewing(true);
     setReceipt(null);
     setConfirmDuplicate(false);
     try {
-      const result = await bugsApi.previewImport(projectId, file);
+      const result = await bugsApi.previewImport(projectId, file, {
+        sheet_name: nextSheet,
+        column_mapping: nextMapping,
+        ignore_existing_bug_id: nextIgnoreBugId,
+      });
       setPreview(result);
+      setSelectedSheet(result.sheet_name ?? undefined);
+      setMappingDirty(false);
+      // 存在表头级错误、智能别名匹配或未识别列时自动展开映射核对面板。
+      const needsAttention = result.errors.some((err) => err.row <= 1)
+        || result.column_mappings.some((col) => col.match_type !== 'exact');
+      setMappingExpanded(needsAttention);
       if (result.errors.length > 0) {
-        message.warning(`发现 ${result.errors.length} 项错误，请修正后重新上传`);
+        message.warning(`发现 ${result.errors.length} 项错误，可调整列映射或修正文件后重新校验`);
       } else {
         message.success(`校验通过，共 ${result.valid_rows} 条待新建缺陷`);
       }
@@ -123,6 +187,45 @@ export function DefectExcelImportModal({
     } finally {
       setPreviewing(false);
     }
+  };
+
+  /** 首次上传预览：重置手工覆盖，按工作簿自动识别表头。 */
+  const handlePreview = () => {
+    setSelectedSheet(undefined);
+    setManualMapping({});
+    setIgnoreExistingBugId(false);
+    void runPreview({ sheetName: undefined, mapping: {}, ignoreBugId: false });
+  };
+
+  /** 切换工作表后清空旧列映射并立即重新预览。 */
+  const handleSheetChange = (nextSheet: string) => {
+    setSelectedSheet(nextSheet);
+    setManualMapping({});
+    setMappingDirty(false);
+    void runPreview({ sheetName: nextSheet, mapping: {} });
+  };
+
+  /** 修改单列映射目标并标记待重新校验，防止确认过期的预览快照。 */
+  const handleColumnMappingChange = (columnIndex: number, nextValue: string) => {
+    const key = String(columnIndex);
+    setManualMapping((prev) => ({
+      ...prev,
+      [key]: nextValue === IGNORE_FIELD_VALUE ? null : nextValue,
+    }));
+    setMappingDirty(true);
+  };
+
+  /** 恢复为系统自动识别表头并立即重新校验。 */
+  const handleResetMapping = () => {
+    setManualMapping({});
+    setMappingDirty(false);
+    void runPreview({ mapping: {} });
+  };
+
+  /** 切换是否忽略已有缺陷 ID 并立即重新预览。 */
+  const handleToggleIgnoreBugId = (checked: boolean) => {
+    setIgnoreExistingBugId(checked);
+    void runPreview({ ignoreBugId: checked });
   };
 
   /** 确认整批导入：仅在预览无误且存在有效 preview_token 时允许调用。 */
@@ -156,9 +259,13 @@ export function DefectExcelImportModal({
     && preview.preview_token
     && preview.errors.length === 0
     && preview.valid_rows > 0
+    && !mappingDirty
     && (!needsDuplicateAck || confirmDuplicate)
     && !receipt,
   );
+  const mappedImportableCount = preview
+    ? preview.column_mappings.filter((col) => Boolean(col.target_field && !col.target_field.startsWith('__'))).length
+    : 0;
 
   return (
     <Modal
@@ -190,7 +297,7 @@ export function DefectExcelImportModal({
           </Descriptions.Item>
           <Descriptions.Item label="单次上限">每次 1–100 条（仅新建，初始状态为「待确认」）</Descriptions.Item>
           <Descriptions.Item label="文件要求" span={2}>
-            无宏 Excel 工作簿（.xlsx），最大 5 MiB；按「缺陷明细」表首行中文表头匹配，允许调换列顺序，禁止公式单元格。
+            无宏 Excel 工作簿（.xlsx），最大 5 MiB；不强制要求表头与模板完全一致，支持自动识别常见别名并在下方手动调整列映射，禁止公式单元格。
           </Descriptions.Item>
         </Descriptions>
 
@@ -220,6 +327,11 @@ export function DefectExcelImportModal({
             setFile(next);
             setFileList([{ uid: next.uid, name: next.name, status: 'done' }]);
             setPreview(null);
+            setSelectedSheet(undefined);
+            setManualMapping({});
+            setMappingDirty(false);
+            setMappingExpanded(false);
+            setIgnoreExistingBugId(false);
             setConfirmDuplicate(false);
             setReceipt(null);
             lastRejected.current = null;
@@ -281,10 +393,166 @@ export function DefectExcelImportModal({
               showIcon
               message={
                 preview.errors.length > 0
-                  ? `预览发现 ${preview.errors.length} 项错误（共 ${preview.total_rows} 行，通过 ${preview.valid_rows} 行），请修正文件后重新上传`
+                  ? `预览发现 ${preview.errors.length} 项错误（共 ${preview.total_rows} 行，通过 ${preview.valid_rows} 行），请调整列映射或修正文件后重新校验`
                   : `校验通过：共 ${preview.valid_rows} 条待新建缺陷（所有记录均标记为「新建」，进入待确认队列）`
               }
             />
+
+            {preview.available_sheets.length > 1 && (
+              <Space wrap>
+                <Typography.Text strong>解析工作表：</Typography.Text>
+                <Select
+                  size="small"
+                  style={{ minWidth: 200 }}
+                  value={selectedSheet ?? preview.sheet_name ?? undefined}
+                  disabled={previewing || confirming}
+                  options={preview.available_sheets.map((name) => ({ value: name, label: name }))}
+                  onChange={handleSheetChange}
+                />
+                <Typography.Text type="secondary">切换工作表将重新识别表头与校验数据</Typography.Text>
+              </Space>
+            )}
+
+            {(preview.has_existing_bug_id_errors || ignoreExistingBugId) && (
+              <Alert
+                type="warning"
+                showIcon
+                message="检测到文件中包含已有「缺陷 ID」（如从其他环境导出的表格）"
+                description={
+                  <Space direction="vertical" size="small">
+                    <Typography.Text>
+                      为防止误把导出文件当成批量更新，默认拦截含已有缺陷 ID 的行；如需把这些记录作为新缺陷复制到当前项目，可直接勾选下方选项，无需手动修改 Excel。
+                    </Typography.Text>
+                    <Checkbox
+                      checked={ignoreExistingBugId}
+                      disabled={previewing || confirming}
+                      onChange={(event) => handleToggleIgnoreBugId(event.target.checked)}
+                    >
+                      忽略原有「缺陷 ID」，全部按新缺陷复制导入
+                    </Checkbox>
+                  </Space>
+                }
+              />
+            )}
+
+            {preview.column_mappings.length > 0 && (
+              <Collapse
+                size="small"
+                activeKey={mappingExpanded ? ['column-mapping'] : []}
+                onChange={(keys) => setMappingExpanded(Array.isArray(keys) ? keys.includes('column-mapping') : keys === 'column-mapping')}
+                items={[
+                  {
+                    key: 'column-mapping',
+                    label: (
+                      <Space wrap size="small">
+                        <Typography.Text strong>表头字段映射校验</Typography.Text>
+                        <Tag color={mappedImportableCount > 0 ? 'blue' : 'orange'}>
+                          已映射 {mappedImportableCount} / {preview.column_mappings.length} 列
+                        </Tag>
+                        {mappingDirty && <Tag color="gold">有未应用修改</Tag>}
+                      </Space>
+                    ),
+                    children: (
+                      <Space direction="vertical" size="small" style={{ width: '100%' }}>
+                        <Space wrap style={{ width: '100%', justifyContent: 'space-between' }}>
+                          <Typography.Text type="secondary">
+                            表头无需与模板完全一致；核对样例数据后，可将任意列手动指定到目标字段或设为忽略。
+                          </Typography.Text>
+                          <Space wrap>
+                            {Object.keys(manualMapping).length > 0 && (
+                              <Button
+                                size="small"
+                                disabled={previewing || confirming}
+                                onClick={handleResetMapping}
+                              >
+                                恢复自动识别
+                              </Button>
+                            )}
+                            <Button
+                              size="small"
+                              type={mappingDirty ? 'primary' : 'default'}
+                              loading={previewing}
+                              disabled={confirming}
+                              onClick={() => void runPreview()}
+                            >
+                              应用列映射并重新校验
+                            </Button>
+                          </Space>
+                        </Space>
+                        <Table<DefectImportColumnMapping>
+                          size="small"
+                          rowKey={(col) => col.column_index}
+                          pagination={false}
+                          scroll={{ x: 760, y: 240 }}
+                          dataSource={preview.column_mappings}
+                          columns={[
+                            { title: '列', dataIndex: 'column_letter', width: 56 },
+                            { title: 'Excel 原始表头', dataIndex: 'source_header', width: 168, ellipsis: true },
+                            {
+                              title: '识别方式',
+                              dataIndex: 'match_type',
+                              width: 96,
+                              render: (matchType: DefectImportColumnMapping['match_type']) => {
+                                const meta = MATCH_TYPE_META[matchType];
+                                return <Tag color={meta.color}>{meta.label}</Tag>;
+                              },
+                            },
+                            {
+                              title: '样例数据',
+                              dataIndex: 'sample_values',
+                              ellipsis: true,
+                              render: (vals: string[]) => (vals.length > 0 ? vals.join(' | ') : <Typography.Text type="secondary">-</Typography.Text>),
+                            },
+                            {
+                              title: '映射到系统字段',
+                              key: 'target_field',
+                              width: 220,
+                              render: (_, col) => {
+                                const key = String(col.column_index);
+                                const hasOverride = Object.prototype.hasOwnProperty.call(manualMapping, key);
+                                const currentValue = hasOverride
+                                  ? (manualMapping[key] ?? IGNORE_FIELD_VALUE)
+                                  : (col.target_field ?? IGNORE_FIELD_VALUE);
+                                // 只读系统列在未被手工改写前展示其只读含义，但下拉仍允许改选为忽略或业务字段。
+                                const isSystemField = !hasOverride && Boolean(col.target_field?.startsWith('__'));
+                                const options = isSystemField && col.target_field
+                                  ? [
+                                      {
+                                        value: col.target_field,
+                                        label: `系统列：${col.target_label ?? col.target_field}（不写入）`,
+                                        disabled: true,
+                                      },
+                                      ...IMPORT_FIELD_OPTIONS,
+                                    ]
+                                  : IMPORT_FIELD_OPTIONS;
+                                return (
+                                  <Select
+                                    size="small"
+                                    style={{ width: '100%' }}
+                                    value={currentValue}
+                                    disabled={previewing || confirming}
+                                    options={options}
+                                    onChange={(val) => handleColumnMappingChange(col.column_index, val)}
+                                  />
+                                );
+                              },
+                            },
+                          ]}
+                        />
+                      </Space>
+                    ),
+                  },
+                ]}
+              />
+            )}
+
+            {mappingDirty && (
+              <Alert
+                type="warning"
+                showIcon
+                message="列映射已调整，请先点击「应用列映射并重新校验」生成最新预览后再确认导入"
+              />
+            )}
 
             {preview.warnings.map((warn, idx) => (
               <Alert key={`warn-${idx}`} type="info" showIcon message={warn} />

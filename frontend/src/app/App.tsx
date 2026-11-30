@@ -8,6 +8,7 @@ import {
   Navigate,
   Route,
   Routes,
+  useLocation,
   useNavigate,
 } from 'react-router-dom';
 import { Spin } from 'antd';
@@ -88,17 +89,12 @@ const PublicDefectSharePage = lazyNamedPage(() => import('@/pages/public/DefectS
 const ConsoleApiCatalogPage = lazyNamedPage(() => import('@/pages/console/ApiCatalog'), 'ConsoleApiCatalogPage');
 const ConsoleBusinessManagementPage = lazyNamedPage(() => import('@/pages/console/BusinessManagement'), 'ConsoleBusinessManagementPage');
 const ConsoleTestAssetPage = lazyNamedPage(() => import('@/pages/console/TestManagement/TestAsset'), 'ConsoleTestAssetPage');
-const ConsoleTestCasesPage = lazyNamedPage(() => import('@/pages/console/TestManagement/TestCases'), 'ConsoleTestCasesPage');
-const ConsoleTestSuitesPage = lazyNamedPage(() => import('@/pages/console/TestManagement/TestSuites'), 'ConsoleTestSuitesPage');
 const ConsoleTestPlansPage = lazyNamedPage(() => import('@/pages/console/TestManagement/TestPlans'), 'ConsoleTestPlansPage');
-const ConsoleExecutionCenterPage = lazyNamedPage(() => import('@/pages/console/TestManagement/ExecutionCenter'), 'ConsoleExecutionCenterPage');
-const ConsoleExecutionHistoryPage = lazyNamedPage(() => import('@/pages/console/TestManagement/ExecutionHistory'), 'ConsoleExecutionHistoryPage');
+const ConsoleExecutionRecordsPage = lazyNamedPage(() => import('@/pages/console/TestManagement/ExecutionRecords'), 'ConsoleExecutionRecordsPage');
 const ConsoleAgentPage = lazyNamedPage(() => import('@/pages/console/Agent/AgentPage'), 'AgentPage');
 const ConsoleAutomationProjectsPage = lazyNamedPage(() => import('@/pages/console/AutomationCenter/Projects'), 'ConsoleAutomationProjectsPage');
-const ConsoleAutomationRunsPage = lazyNamedPage(() => import('@/pages/console/AutomationCenter/Runs'), 'ConsoleAutomationRunsPage');
-const ConsoleAutomationHistoryPage = lazyNamedPage(() => import('@/pages/console/AutomationCenter/History'), 'ConsoleAutomationHistoryPage');
 const ConsoleAutomationReportPage = lazyNamedPage(() => import('@/pages/console/AutomationCenter/Report'), 'ConsoleAutomationReportPage');
-const ConsoleAutomationIntegrationPage = lazyNamedPage(() => import('@/pages/console/AutomationCenter/Integration'), 'ConsoleAutomationIntegrationPage');
+const ConsoleProjectIntegrationsPage = lazyNamedPage(() => import('@/pages/console/ProjectIntegrations'), 'ConsoleProjectIntegrationsPage');
 const ConsoleReportListPage = lazyNamedPage(() => import('@/pages/console/Reports/ReportList'), 'ConsoleReportListPage');
 const ConsoleReportDetailPage = lazyNamedPage(() => import('@/pages/console/Reports/ReportDetail'), 'ConsoleReportDetailPage');
 const ConsoleNotificationChannelsPage = lazyNamedPage(() => import('@/pages/console/NotificationChannels'), 'ConsoleNotificationChannelsPage');
@@ -116,6 +112,23 @@ const ConsoleTaskInboxPage = lazyNamedPage(() => import('@/pages/console/Tasks/T
 const ConsoleTaskTemplatesPage = lazyNamedPage(() => import('@/pages/console/Tasks/TaskTemplatesPage'), 'ConsoleTaskTemplatesPage');
 const AsrAudioPage = lazyNamedPage(() => import('@/pages/console/ASREvaluation/AudioPage'), 'AudioPage');
 const FunAsrTuningPage = lazyNamedPage(() => import('@/pages/console/ASREvaluation/FunAsrTuningPage'), 'FunAsrTuningPage');
+
+/** 将旧入口带来的项目、资源标识和筛选参数一并交给新页面。 */
+function LegacyConsoleEntry({ path, tab, automationRun }: { path: string; tab?: string; automationRun?: boolean }) {
+  const location = useLocation();
+  const search = new URLSearchParams(location.search);
+  if (tab) search.set('tab', tab);
+  if (path === 'test-design' && search.has('caseId')) search.set('tab', 'cases');
+  if (automationRun) {
+    if (search.has('runId') || search.has('executionId')) {
+      search.set('tab', 'automation');
+      path = 'execution-records';
+    } else {
+      search.set('run', '1');
+    }
+  }
+  return <Navigate to={{ pathname: `/console/${path}`, search: search.toString(), hash: location.hash }} replace />;
+}
 
 /**
  * 认证外壳：把整棵路由树包在 AuthProvider 里，并注入统一的令牌失效回调。
@@ -250,19 +263,23 @@ function AppRoutes() {
           <Route path="defects" element={<ConsoleDefectsPage />} />
           <Route path="api-catalog" element={<ConsoleApiCatalogPage />} />
           <Route path="business-management" element={<ConsoleBusinessManagementPage />} />
-          <Route path="test-asset" element={<ConsoleTestAssetPage />} />
-          <Route path="test-cases" element={<ConsoleTestCasesPage />} />
-          <Route path="test-suites" element={<ConsoleTestSuitesPage />} />
+          <Route path="test-design" element={<ConsoleTestAssetPage />} />
+          <Route path="test-asset" element={<LegacyConsoleEntry path="test-design" tab="design" />} />
+          <Route path="test-cases" element={<LegacyConsoleEntry path="test-design" tab="cases" />} />
+          <Route path="test-suites" element={<LegacyConsoleEntry path="test-design" tab="suites" />} />
           <Route path="test-plans" element={<ConsoleTestPlansPage />} />
-          <Route path="execution-center" element={<ConsoleExecutionCenterPage />} />
-          <Route path="execution-history" element={<ConsoleExecutionHistoryPage />} />
+          <Route path="execution-center" element={<LegacyConsoleEntry path="test-plans" />} />
+          <Route path="execution-records" element={<ConsoleExecutionRecordsPage />} />
+          <Route path="execution-history" element={<LegacyConsoleEntry path="execution-records" tab="platform" />} />
           <Route path="test-reports" element={<ConsoleReportListPage />} />
           <Route path="test-reports/:reportId" element={<ConsoleReportDetailPage />} />
           <Route path="automation-projects" element={<ConsoleAutomationProjectsPage />} />
-          <Route path="automation-runs" element={<ConsoleAutomationRunsPage />} />
-          <Route path="automation-history" element={<ConsoleAutomationHistoryPage />} />
+          <Route path="automation-runs" element={<LegacyConsoleEntry path="automation-projects" automationRun />} />
+          <Route path="automation-history" element={<LegacyConsoleEntry path="execution-records" tab="automation" />} />
           <Route path="automation-reports/:reportId" element={<ConsoleAutomationReportPage />} />
-          <Route path="automation-integration" element={<ConsoleAutomationIntegrationPage />} />
+          {/* 旧「流水线 MCP 接入」地址重定向至「项目设置 → 项目集成 → 流水线平台」，保留书签兼容。 */}
+          <Route path="automation-integration" element={<LegacyConsoleEntry path="project-integrations" tab="pipelines" />} />
+          <Route path="project-integrations" element={<ConsoleProjectIntegrationsPage />} />
           <Route path="notification-channels" element={<ConsoleNotificationChannelsPage />} />
           <Route path="test-data" element={<ConsoleTestDataPage />} />
           <Route path="mock-management" element={<ConsoleMockManagementPage />} />

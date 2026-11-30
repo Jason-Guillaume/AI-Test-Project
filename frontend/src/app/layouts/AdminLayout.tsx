@@ -44,7 +44,7 @@ const MENU_ITEMS = [
   { key: '/admin/environments', icon: <CloudOutlined />, label: '环境配置' }, // 环境配置
   { key: '/admin/agents', icon: <RobotOutlined />, label: 'Agent' },
   { key: '/admin/agent-runtime', icon: <BarChartOutlined />, label: 'Agent 运行质量' },
-  { key: '/admin/mcp', icon: <ApiOutlined />, label: 'MCP' },
+  { key: '/admin/mcp', icon: <ApiOutlined />, label: 'Agent MCP 工具' },
   { key: '/admin/skills', icon: <BulbOutlined />, label: 'Skill' },
   { key: '/admin/tools', icon: <ToolOutlined />, label: '工具' },
 ];

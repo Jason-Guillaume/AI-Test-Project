@@ -14,22 +14,31 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 ProviderType = Literal["MCP"]
+CodeRepositoryProvider = Literal["CODEUP"]
 McpAuthType = Literal["none", "bearer", "basic"]
 McpServerProfile = Literal["jenkins", "custom"]
-BindingStatus = Literal["BOUND", "REBIND_REQUIRED"]
+BindingStatus = Literal["BOUND", "REBIND_REQUIRED", "LOCAL_ONLY"]
 NotifyCondition = Literal["ALWAYS", "ONLY_FAILED", "NEVER"]
 ExecutionStatus = Literal["PENDING", "RUNNING", "SUCCESS", "FAILED", "CANCELLED", "TIMEOUT", "UNVERIFIED"]
+CommitMatchStatus = Literal["MATCHED", "MISMATCH", "UNREPORTED", "UNKNOWN"]
+
+_PARAM_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+
+
+def _validate_http_url(value: str, label: str) -> str:
+    """校验 HTTP/HTTPS 地址格式，禁止内嵌凭据、查询参数或片段。"""
+    normalized = value.strip()
+    parsed = urlsplit(normalized)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError(f"{label}必须是有效的 HTTP 或 HTTPS URL")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError(f"{label}不能包含账号密码、查询参数或 URL 片段")
+    return normalized
 
 
 def _validate_mcp_endpoint(value: str) -> str:
     """校验 MCP Streamable HTTP 地址格式，禁止在 URL 中内嵌凭据、查询参数或片段。"""
-    normalized = value.strip()
-    parsed = urlsplit(normalized)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError("MCP 地址必须是有效的 HTTP 或 HTTPS URL")
-    if parsed.username or parsed.password or parsed.query or parsed.fragment:
-        raise ValueError("MCP 地址不能包含账号密码、查询参数或 URL 片段")
-    return normalized
+    return _validate_http_url(value, "MCP 地址")
 
 
 def _validate_resource_path(value: str | None) -> str:
@@ -168,13 +177,15 @@ class ConnectionTestResponse(BaseModel):
 
 
 class RemoteJobItem(BaseModel):
-    """远端流水线 / Jenkins Job 列表项。"""
+    """远端流水线 / Jenkins Job 列表项（可选携带参数化构建声明）。"""
 
     full_name: str
     name: str
     url: str = ""
     description: str = ""
     buildable: bool = True
+    parameters: list[str] = Field(default_factory=list)
+    parameterized: bool | None = None
 
 
 class RemoteJobListResponse(BaseModel):
@@ -183,31 +194,184 @@ class RemoteJobListResponse(BaseModel):
     items: list[RemoteJobItem]
 
 
-class AutomationProjectCreate(BaseModel):
-    """创建自动化项目并绑定一个 MCP 连接与远端任务。"""
+class CheckoutParamConfig(BaseModel):
+    """所选仓库、分支与提交传递给 Jenkins Job 的参数映射约定。"""
 
-    integration_config_id: int
+    branch_param: str = Field("BRANCH", max_length=64)
+    commit_param: str = Field("GIT_COMMIT", max_length=64)
+    repo_url_param: str = Field("REPO_URL", max_length=64)
+    run_id_param: str = Field("PLATFORM_EXECUTION_ID", max_length=64)
+    pass_commit_sha: bool = True
+    pass_repo_url: bool = True
+
+    @field_validator("branch_param", "commit_param", "repo_url_param", "run_id_param", mode="before")
+    @classmethod
+    def normalize_param_key(cls, value: Any) -> str:
+        """校验参数名为合法环境变量/Jenkins 参数键，允许留空表示不传递。"""
+        if value is None:
+            return ""
+        text = str(value).strip()
+        if not text:
+            return ""
+        if not _PARAM_KEY_RE.fullmatch(text):
+            raise ValueError(f"构建参数名不合法：{text}")
+        return text
+
+
+class CodeRepositoryCreate(BaseModel):
+    """创建项目级代码仓库绑定（本期接入阿里云云效 Codeup 只读查询）。"""
+
+    provider: CodeRepositoryProvider = "CODEUP"
+    name: str = Field(min_length=1, max_length=120)
+    api_base_url: str = Field("https://openapi-rdc.aliyuncs.com", min_length=1, max_length=300)
+    organization_id: str = Field(min_length=1, max_length=100)
+    repository_id: str = Field(min_length=1, max_length=255)
+    repository_url: str = Field("", max_length=500)
+    default_branch: str = Field("", max_length=200)
+    access_token: str = Field(min_length=1, max_length=4000)
+    enabled: bool = True
+
+    @field_validator("name", "api_base_url", "organization_id", "repository_id", "repository_url", "default_branch", mode="before")
+    @classmethod
+    def strip_repo_text(cls, value: Any) -> Any:
+        """清理字符串首尾空白。"""
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("api_base_url")
+    @classmethod
+    def api_base_valid(cls, value: str) -> str:
+        """校验 Codeup OpenAPI 基础地址。"""
+        return _validate_http_url(value, "Codeup OpenAPI 地址")
+
+
+class CodeRepositoryUpdate(BaseModel):
+    """更新代码仓库配置；access_token 留空表示沿用原加密凭据。"""
+
+    name: str | None = Field(None, min_length=1, max_length=120)
+    api_base_url: str | None = Field(None, min_length=1, max_length=300)
+    organization_id: str | None = Field(None, min_length=1, max_length=100)
+    repository_id: str | None = Field(None, min_length=1, max_length=255)
+    repository_url: str | None = Field(None, max_length=500)
+    default_branch: str | None = Field(None, max_length=200)
+    access_token: str | None = Field(None, max_length=4000)
+    enabled: bool | None = None
+
+    @field_validator("name", "api_base_url", "organization_id", "repository_id", "repository_url", "default_branch", mode="before")
+    @classmethod
+    def strip_optional_repo_text(cls, value: Any) -> Any:
+        """清理可选文本字段的首尾空白。"""
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("api_base_url")
+    @classmethod
+    def api_base_valid(cls, value: str | None) -> str | None:
+        """校验更新后的 Codeup OpenAPI 地址。"""
+        if value is None:
+            return None
+        return _validate_http_url(value, "Codeup OpenAPI 地址")
+
+
+class CodeRepositoryResponse(BaseModel):
+    """项目代码仓库响应（绝不返回明文访问令牌）。"""
+
+    id: int
+    project_id: int
+    name: str
+    provider: str = "CODEUP"
+    api_base_url: str
+    organization_id: str
+    repository_id: str
+    repository_url: str
+    default_branch: str
+    remote_default_branch: str | None = None
+    token_configured: bool = False
+    connection_status: str = "unknown"
+    last_checked_at: datetime | None = None
+    last_error: str | None = None
+    enabled: bool = True
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
+class CodeRepositoryListResponse(BaseModel):
+    """代码仓库分页列表。"""
+
+    items: list[CodeRepositoryResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class CodeRepositoryTestResponse(BaseModel):
+    """代码仓库只读连通性测试结果。"""
+
+    ok: bool
+    message: str
+    repository_url: str = ""
+    remote_default_branch: str | None = None
+    resolved_default_branch: str = ""
+    needs_default_branch_selection: bool = False
+    branch_sample_count: int = 0
+
+
+class CodeBranchItem(BaseModel):
+    """远端代码库真实分支项。"""
+
+    name: str
+    commit_sha: str
+    commit_short_sha: str
+    commit_title: str = ""
+    committed_at: str | None = None
+    default_branch: bool = False
+    protected: bool = False
+
+
+class CodeBranchListResponse(BaseModel):
+    """远端代码库分支分页响应。"""
+
+    items: list[CodeBranchItem]
+    page: int
+    per_page: int
+    next_page: int | None = None
+    total: int | None = None
+    total_pages: int | None = None
+    default_branch: str = ""
+
+
+class AutomationProjectCreate(BaseModel):
+    """创建自动化项目，可选绑定代码仓库和流水线。"""
+
+    integration_config_id: int | None = None
+    code_repository_id: int | None = None
     name: str = Field(min_length=1, max_length=120)
     description: str = Field("", max_length=500)
     repository_url: str = Field("", max_length=500)
     repository_id: str = Field("", max_length=64)
-    pipeline_id: str = Field(min_length=1, max_length=255)
+    pipeline_id: str | None = Field(None, max_length=255)
     pipeline_name: str = Field("", max_length=120)
-    default_branch: str = Field("master", max_length=200)
+    default_branch: str = Field("", max_length=200)
     default_environment: str = Field("", max_length=100)
     pytest_args: str = Field("", max_length=500)
     test_tags: str = Field("", max_length=300)
     test_scope: str = Field("", max_length=500)
     pipeline_params: dict[str, str] = Field(default_factory=dict)
+    checkout_param_config: CheckoutParamConfig | None = None
     timeout_seconds: int = Field(3600, ge=60, le=10800)
     notification_channel_id: int | None = None
     notify_condition: NotifyCondition = "ALWAYS"
 
     @field_validator("pipeline_id")
     @classmethod
-    def pipeline_id_safe(cls, value: str) -> str:
+    def pipeline_id_safe(cls, value: str | None) -> str | None:
         """校验远端 Job 全路径。"""
-        return _validate_resource_path(value)
+        return _validate_resource_path(value) if value else None
+
+    @model_validator(mode="after")
+    def validate_pipeline_binding(self) -> "AutomationProjectCreate":
+        """远端任务和连接成对保存，本地项目可省略两者。"""
+        if (self.integration_config_id is None) != (self.pipeline_id is None):
+            raise ValueError("流水线连接和远端任务必须同时指定")
+        return self
 
 
 class AutomationProjectUpdate(BaseModel):
@@ -215,6 +379,8 @@ class AutomationProjectUpdate(BaseModel):
 
     name: str | None = Field(None, min_length=1, max_length=120)
     description: str | None = Field(None, max_length=500)
+    code_repository_id: int | None = None
+    clear_code_repository: bool = False
     repository_url: str | None = Field(None, max_length=500)
     repository_id: str | None = Field(None, max_length=64)
     pipeline_id: str | None = Field(None, max_length=255)
@@ -225,6 +391,7 @@ class AutomationProjectUpdate(BaseModel):
     test_tags: str | None = Field(None, max_length=300)
     test_scope: str | None = Field(None, max_length=500)
     pipeline_params: dict[str, str] | None = None
+    checkout_param_config: CheckoutParamConfig | None = None
     timeout_seconds: int | None = Field(None, ge=60, le=10800)
     notification_channel_id: int | None = None
     clear_notification_channel: bool = False
@@ -240,12 +407,15 @@ class AutomationProjectUpdate(BaseModel):
 
 
 class AutomationProjectResponse(BaseModel):
-    """自动化项目及绑定状态、最近执行摘要。"""
+    """自动化项目及绑定状态、代码仓库与最近执行摘要。"""
 
     id: int
     project_id: int
-    integration_config_id: int
+    integration_config_id: int | None
     integration_config_name: str = ""
+    code_repository_id: int | None = None
+    code_repository_name: str = ""
+    code_repository_provider: str | None = None
     provider_type: str = "MCP"
     binding_status: BindingStatus = "BOUND"
     legacy_provider_type: str | None = None
@@ -261,6 +431,7 @@ class AutomationProjectResponse(BaseModel):
     test_tags: str
     test_scope: str
     pipeline_params: dict[str, str]
+    checkout_param_config: CheckoutParamConfig = Field(default_factory=CheckoutParamConfig)
     timeout_seconds: int
     notification_channel_id: int | None
     notify_condition: str
@@ -308,8 +479,34 @@ class ExecutionTrigger(BaseModel):
         return value
 
 
+class LocalExecutionTrigger(BaseModel):
+    """从本机配置中选定脚本、环境及预览时的 HEAD。"""
+
+    model_config = {"extra": "forbid"}
+    profile: str = Field(min_length=1, max_length=120)
+    script: str = Field(min_length=1, max_length=500)
+    commit_sha: str = Field(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+    branch: str = Field(max_length=200)
+    environment_name: str = Field("", max_length=100)
+    idempotency_key: str = Field(pattern=r"^[A-Za-z0-9_.:-]{8,120}$")
+
+
+class LocalExecutionSnapshot(BaseModel):
+    """持久化运行前的工作区证据和进程退出信息。"""
+
+    profile: str
+    script: str
+    script_sha256: str
+    worktree_dirty: bool
+    worktree_status: list[str]
+    worktree_status_sha256: str
+    worktree_status_truncated: bool
+    exit_code: int | None = None
+    log_truncated: bool = False
+
+
 class ExecutionResponse(BaseModel):
-    """执行记录。同时保留平台执行 ID、队列 ID、构建号及历史平台信息。"""
+    """执行记录。同时保留平台执行 ID、队列 ID、构建号、代码版本追溯及历史平台信息。"""
 
     id: int
     project_id: int
@@ -317,6 +514,9 @@ class ExecutionResponse(BaseModel):
     automation_project_name: str
     integration_config_id: int | None = None
     integration_config_name: str = ""
+    code_repository_id: int | None = None
+    repository_name: str = ""
+    repository_url: str = ""
     pipeline_id: str
     pipeline_run_id: str | None
     external_queue_id: str | None = None
@@ -334,6 +534,10 @@ class ExecutionResponse(BaseModel):
     test_tags: str
     test_scope: str
     git_commit: str
+    expected_commit_sha: str = ""
+    actual_commit_sha: str = ""
+    commit_match_status: CommitMatchStatus = "UNKNOWN"
+    checkout_warning: str = ""
     external_status: str
     stop_requested: bool = False
     stop_reason: Literal["CANCELLED", "TIMEOUT"] | None = None
@@ -344,6 +548,7 @@ class ExecutionResponse(BaseModel):
     duration_ms: int | None
     notify_status: str
     report_id: int | None
+    local_execution: LocalExecutionSnapshot | None = None
     created_at: datetime
 
 
@@ -385,7 +590,15 @@ class ReportResponse(BaseModel):
     history_included: bool
     branch: str
     environment_name: str
+    repository_name: str = ""
+    repository_url: str = ""
     git_commit: str
+    expected_commit_sha: str = ""
+    actual_commit_sha: str = ""
+    commit_match_status: CommitMatchStatus = "UNKNOWN"
+    checkout_warning: str = ""
+    external_build_number: str | None = None
+    external_queue_id: str | None = None
     provider_type: str = "MCP"
     external_run_url: str = ""
     generated_at: datetime | None

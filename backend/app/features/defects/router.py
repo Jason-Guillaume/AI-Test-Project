@@ -407,10 +407,13 @@ def download_defect_import_template(
 async def preview_defect_import(
     project_id: int = Form(..., ge=1),
     file: UploadFile = File(...),
+    sheet_name: str | None = Form(default=None),
+    column_mapping: str | None = Form(default=None),
+    ignore_existing_bug_id: bool = Form(default=False),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """校验无宏 .xlsx 工作簿并返回逐行错误、重复提示与待确认预览标识，不写入缺陷。"""
+    """校验无宏 .xlsx 工作簿并返回列映射、逐行错误、重复提示与待确认预览标识，不写入缺陷。"""
     # 限制读取上限（5 MiB + 1），超限时由服务端提前拒绝，避免把超大文件全部读入内存。
     content = await file.read(MAX_UPLOAD_BYTES + 1)
     if not content:
@@ -423,6 +426,9 @@ async def preview_defect_import(
         file_name=file.filename or "defects.xlsx",
         content=content,
         actor=user,
+        sheet_name=sheet_name,
+        column_mapping_json=column_mapping,
+        ignore_existing_bug_id=ignore_existing_bug_id,
     )
 
 

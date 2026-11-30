@@ -66,8 +66,46 @@ class AutomationIntegrationConfig(SoftDeleteBase):
     updated_at = Column(DateTime, nullable=False, server_default=func.now(), onupdate=func.now())
 
 
+class AutomationCodeRepository(SoftDeleteBase):
+    """一个业务项目下的代码仓库接入配置（本期支持云效 Codeup 只读查询与分支追溯）。"""
+
+    __tablename__ = "automation_code_repository"
+    __table_args__ = (
+        Index(
+            "uq_automation_code_repository_project_name_live", "project_id", "name", unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+            sqlite_where=text("deleted_at IS NULL"),
+        ),
+        {"comment": "项目级代码仓库接入配置（云效 Codeup）"},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    project_id = Column(Integer, ForeignKey("project.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False, comment="代码仓库名称")
+    provider = Column(String(30), nullable=False, server_default=text("'CODEUP'"), comment="代码托管平台")
+    api_base_url = Column(
+        String(300),
+        nullable=False,
+        server_default=text("'https://openapi-rdc.aliyuncs.com'"),
+        comment="云效 Codeup OpenAPI 地址",
+    )
+    organization_id = Column(String(100), nullable=False, server_default=text("''"), comment="云效企业组织 ID")
+    repository_id = Column(String(255), nullable=False, server_default=text("''"), comment="Codeup 仓库 ID 或路径标识")
+    repository_url = Column(String(500), nullable=False, server_default=text("''"), comment="代码仓库地址")
+    default_branch = Column(String(200), nullable=False, server_default=text("''"), comment="选定的默认分支")
+    remote_default_branch = Column(String(200), nullable=True, comment="远端默认分支")
+    access_token_encrypted = Column(Text, nullable=True, comment="Codeup 只读个人访问令牌密文")
+    connection_status = Column(String(20), nullable=False, server_default=text("'unknown'"), comment="连通状态")
+    last_checked_at = Column(DateTime, nullable=True, comment="最近检测时间")
+    last_error = Column(String(500), nullable=True, comment="最近一次检测错误")
+    enabled = Column(Boolean, nullable=False, server_default=text("true"))
+    created_by = Column(Integer, ForeignKey("user.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+    updated_at = Column(DateTime, nullable=False, server_default=func.now(), onupdate=func.now())
+
+
 class AutomationProject(SoftDeleteBase):
-    """自动化项目：绑定一个流水线 MCP 连接与远端任务及默认执行参数。"""
+    """自动化项目：保存默认执行参数，可选绑定流水线 MCP 连接与远端任务。"""
 
     __tablename__ = "automation_project"
     __table_args__ = (
@@ -83,10 +121,14 @@ class AutomationProject(SoftDeleteBase):
     id = Column(Integer, primary_key=True, autoincrement=True)
     project_id = Column(Integer, ForeignKey("project.id", ondelete="CASCADE"), nullable=False, index=True)
     integration_config_id = Column(
-        Integer, ForeignKey("automation_integration_config.id", ondelete="RESTRICT"), nullable=False, index=True,
+        Integer, ForeignKey("automation_integration_config.id", ondelete="RESTRICT"), nullable=True, index=True,
     )
+    code_repository_id = Column(
+        Integer, ForeignKey("automation_code_repository.id", ondelete="SET NULL"), nullable=True, index=True,
+    )
+    checkout_param_config = Column(JSON, nullable=True, comment="仓库/分支/提交传递给流水线 Job 的参数映射")
     binding_status = Column(
-        String(20), nullable=False, server_default=text("'BOUND'"), comment="BOUND 或 REBIND_REQUIRED",
+        String(20), nullable=False, server_default=text("'BOUND'"), comment="BOUND、LOCAL_ONLY 或 REBIND_REQUIRED",
     )
     legacy_provider_type = Column(String(20), nullable=True, comment="归档前的原平台名称")
     name = Column(String(120), nullable=False)
@@ -165,6 +207,11 @@ class AutomationExecution(Base):
     integration_config_id = Column(
         Integer, ForeignKey("automation_integration_config.id", ondelete="SET NULL"), nullable=True, index=True,
     )
+    code_repository_id = Column(
+        Integer, ForeignKey("automation_code_repository.id", ondelete="SET NULL"), nullable=True, index=True,
+    )
+    repository_name = Column(String(120), nullable=False, server_default=text("''"), comment="触发时快照的代码仓库名称")
+    repository_url = Column(String(500), nullable=False, server_default=text("''"), comment="触发时快照的代码仓库地址")
     provider_type = Column(String(20), nullable=False, server_default=text("'MCP'"))
     legacy_provider_type = Column(String(20), nullable=True, comment="归档前的原平台名称")
     external_pipeline_id = Column(String(255), nullable=False, server_default=text("''"))
@@ -184,6 +231,13 @@ class AutomationExecution(Base):
     test_scope = Column(String(500), nullable=False, server_default=text("''"))
     run_params = Column(JSON, nullable=True, comment="传给远端任务的非敏感参数")
     git_commit = Column(String(64), nullable=False, server_default=text("''"))
+    expected_commit_sha = Column(String(64), nullable=False, server_default=text("''"), comment="触发时解析的目标提交 SHA")
+    actual_commit_sha = Column(String(64), nullable=False, server_default=text("''"), comment="构建完成后实际检出的提交 SHA")
+    commit_match_status = Column(
+        String(20), nullable=False, server_default=text("'UNKNOWN'"), comment="MATCHED/MISMATCH/UNREPORTED/UNKNOWN",
+    )
+    checkout_warning = Column(String(500), nullable=False, server_default=text("''"), comment="检出与版本一致性提示")
+    platform_run_token = Column(String(64), nullable=True, comment="本次运行唯一关联标识")
     external_status = Column(String(40), nullable=False, server_default=text("''"))
     log_excerpt = Column(Text, nullable=False, server_default=text("''"))
     error_message = Column(String(500), nullable=False, server_default=text("''"))

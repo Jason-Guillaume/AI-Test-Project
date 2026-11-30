@@ -1,7 +1,9 @@
+/* 公开缺陷分享页样式：兼顾桌面双栏批次阅读、手机两步清单/详情与单条直达。 */
 .public-defect {
   min-height: 100vh;
   background: #f5f7fb;
-  color: #1f1f1f;
+  color: #1f2430;
+  overflow-x: clip;
 }
 
 .public-defect-main {
@@ -10,55 +12,533 @@
   padding: 24px 0 48px;
 }
 
+.public-defect-batch-container {
+  width: min(1320px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 20px 0 40px;
+  display: grid;
+  grid-template-columns: minmax(320px, 34%) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.public-defect-batch-container.is-mobile {
+  width: calc(100% - 24px);
+  padding: 12px 0 32px;
+  display: block;
+}
+
+.public-defect-batch-sidebar {
+  position: sticky;
+  top: 16px;
+  min-width: 0;
+  height: calc(100vh - 32px);
+}
+
+.public-defect-batch-container.is-mobile .public-defect-batch-sidebar {
+  position: static;
+  height: auto;
+}
+
+.public-defect-batch-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  max-height: calc(100vh - 32px);
+  margin-bottom: 0;
+}
+
+.public-defect-batch-container.is-mobile .public-defect-batch-panel {
+  height: auto;
+  max-height: none;
+}
+
+.public-defect-batch-detail {
+  min-width: 0;
+}
+
 .public-defect-card,
 .public-defect-panel {
-  background: #fff;
-  border: 1px solid #e6e8ee;
+  background: #ffffff;
+  border: 1px solid #e6e9f0;
   border-radius: 12px;
   padding: 20px;
   margin-bottom: 16px;
+  min-width: 0;
+}
+
+/* 三级字号层级：标题（20px/16px）、正文（14px-15px）、辅助信息（12px-13px）。 */
+.public-defect-eyebrow {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.public-defect-caption {
+  font-size: 13px;
+  line-height: 1.55;
+  margin-bottom: 10px;
+}
+
+.public-defect-batch-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.public-defect-batch-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.public-defect-batch-title.ant-typography {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+.public-defect-batch-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 136px;
+  gap: 8px;
+}
+
+.public-defect-severity-select {
+  width: 100%;
+}
+
+.public-defect-batch-items {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  min-height: 0;
+}
+
+.public-defect-list-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 12px 12px 14px;
+  border: 1px solid #e8ebf2;
+  border-left: 3px solid transparent;
+  border-radius: 8px;
+  background: #ffffff;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.public-defect-list-item:hover {
+  background: #f7faff;
+  border-color: #d0def5;
+}
+
+.public-defect-list-item:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: 2px;
+}
+
+.public-defect-list-item.is-selected {
+  background: #eef5ff;
+  border-color: #91caff;
+  border-left-color: #1677ff;
+}
+
+.public-defect-list-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.public-defect-list-item-no {
+  font-size: 12px;
+  color: #596273;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.public-defect-list-item-tags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.public-defect-list-item-tags .ant-tag {
+  margin-inline-end: 0;
+  font-size: 12px;
+  line-height: 18px;
+  padding-inline: 6px;
+}
+
+.public-defect-list-item-title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: #1f2430;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.public-defect-batch-pagination {
+  display: flex;
+  justify-content: center;
+  padding-top: 8px;
+  border-top: 1px solid #edf0f5;
+}
+
+.public-defect-empty-box {
+  padding: 20px 0 8px;
+}
+
+/* 详情头部与手机端顶部导航栏 */
+.public-defect-detail-shell {
+  min-width: 0;
+}
+
+.public-defect-mobile-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #e6e9f0;
+  border-radius: 10px;
+  backdrop-filter: blur(6px);
+}
+
+.public-defect-mobile-counter {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.public-defect-mobile-step {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.public-defect-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.public-defect-title.ant-typography {
+  margin: 0 0 10px;
+  font-size: 20px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.public-defect-section-title.ant-typography {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
 }
 
 .public-defect-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 12px 0;
+}
+
+.public-defect-meta .ant-tag {
+  margin-inline-end: 0;
+}
+
+.public-defect-loading-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.public-defect-reading-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.public-defect-field-block {
+  padding-top: 12px;
+  border-top: 1px solid #f0f2f7;
+}
+
+.public-defect-field-block:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.public-defect-field-label {
+  display: block;
+  font-size: 13px;
+  color: #4b5565;
+  margin-bottom: 6px;
+}
+
+.public-defect-body-text.ant-typography {
+  margin-bottom: 0;
+  font-size: 15px;
+  line-height: 1.7;
+  color: #1f2430;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .public-defect-grid {
   display: grid;
-  grid-template-columns: 120px 1fr;
-  gap: 8px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px 16px;
+}
+
+.public-defect-grid-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.public-defect-wrap-text {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.public-defect-api-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+
+.public-defect-collapse {
+  background: #fafbfd;
+}
+
+.public-defect-collapse-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.public-defect-collapse-summary {
+  font-size: 12px;
+  flex: none;
+}
+
+.public-defect-log {
+  margin: 0;
+  max-width: 100%;
+  max-height: 420px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  background: #f7f8fa;
+  padding: 12px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+/* 附件区 */
+.public-defect-attachment-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.public-defect-attachment {
+  display: grid;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid #edf0f5;
+}
+
+.public-defect-attachment:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.public-defect-attachment-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.public-defect-attachment-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.public-defect-attachment-name {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.public-defect-attachment-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.public-defect-attachment-sub .ant-tag {
+  margin-inline-end: 0;
+}
+
+.public-defect-attachment-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.public-defect-attachment-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.public-defect-attachment-preview {
+  min-width: 0;
+}
+
+.public-defect-image {
+  display: block;
+  max-width: 100%;
+  max-height: 560px;
+  object-fit: contain;
+  border: 1px solid #e6e9f0;
+  border-radius: 8px;
+}
+
+.public-defect-pdf {
+  display: block;
+  width: 100%;
+  height: min(560px, 60vh);
+  border: 1px solid #e6e9f0;
+  border-radius: 8px;
+}
+
+/* 修复表单与处理结果 */
+.public-defect-repair-panel {
+  border-color: #bae0ff;
+  background: #fbfdff;
+}
+
+.public-defect-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.public-defect-repair-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .public-defect-actions {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+  margin-top: 12px;
 }
 
-.public-defect-attachment { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid #edf0f5; }
-.public-defect-attachment-head { display: flex; justify-content: space-between; gap: 12px; }
-.public-defect-attachment-head > :first-child { min-width: 0; overflow-wrap: anywhere; }
-.public-defect-attachment-head > :last-child { flex: none; }
-.public-defect-image { display: block; max-width: 100%; max-height: 640px; object-fit: contain; }
-.public-defect-pdf { width: 100%; height: 70vh; border: 1px solid #e6e8ee; }
-.public-defect-log { max-height: 480px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #f7f8fa; padding: 12px; }
-.public-defect-batch-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.public-defect-batch-list .ant-btn {
-  max-width: 100%;
-  height: auto;
-  min-height: 32px;
-  padding-block: 4px;
-  justify-content: flex-start;
-  text-align: start;
-  white-space: normal;
+.public-defect-status-line.ant-typography {
+  margin-bottom: 8px;
 }
-.public-defect-batch-list .ant-btn > span { min-width: 0; overflow-wrap: anywhere; }
+
+.public-defect-resolution-box {
+  padding: 12px;
+  border-radius: 8px;
+  background: #f6f8fc;
+  border: 1px solid #e8edf5;
+  margin-bottom: 12px;
+}
 
 @media (max-width: 720px) {
-  .public-defect-main { width: calc(100% - 24px); padding-top: 16px; }
-  .public-defect-grid { grid-template-columns: 1fr; }
-  .public-defect-actions button { width: 100%; }
+  .public-defect-main {
+    width: calc(100% - 24px);
+    padding: 12px 0 32px;
+  }
+
+  .public-defect-card,
+  .public-defect-panel {
+    padding: 16px;
+    margin-bottom: 12px;
+  }
+
+  .public-defect-title.ant-typography {
+    font-size: 18px;
+  }
+
+  .public-defect-batch-filters {
+    grid-template-columns: 1fr;
+  }
+
+  .public-defect-mobile-bar {
+    flex-wrap: wrap;
+  }
+
+  .public-defect-attachment-head {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .public-defect-attachment-ops {
+    width: 100%;
+  }
+
+  .public-defect-repair-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .public-defect-actions button {
+    flex: 1 1 120px;
+  }
+
+  .public-defect-pdf {
+    height: min(420px, 55vh);
+  }
 }
