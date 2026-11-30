@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 from sqlalchemy.orm import Session
 from app.mcp.schemas import MCPApprovalUpdate, MCPServerCreate, MCPServerUpdate
-from app.mcp.client import _json_rpc_result, _mcp_post
+from app.mcp.client import _json_rpc_result, _mcp_post, build_mcp_headers
 from app.mcp.models import MCPServer
 from app.core.security.crypto import decrypt_secret, encrypt_secret
 from app.core.http.errors import bad_request, not_found
@@ -113,16 +113,10 @@ def update_mcp_approvals(db: Session, server_id: int, body: MCPApprovalUpdate, a
 def discover_mcp_tools(db: Session, server_id: int, actor_id: int) -> dict[str, Any]:
     """按 MCP Streamable HTTP 初始化并调用 tools/list；不会执行任何发现到的工具。"""
     row = _server_for_update(db, server_id)
-    headers = {
-        "Accept": "application/json, text/event-stream",
-        "MCP-Protocol-Version": "2025-11-25",
-        "Content-Type": "application/json",
-    }
-    if row.auth_type == "bearer":
-        token = decrypt_secret(row.auth_secret_encrypted)
-        if not token:
-            raise bad_request("MCP Bearer 凭据无法解密，请重新保存凭据")
-        headers["Authorization"] = f"Bearer {token}"
+    secret = decrypt_secret(row.auth_secret_encrypted) if row.auth_type == "bearer" else None
+    if row.auth_type == "bearer" and not secret:
+        raise bad_request("MCP Bearer 凭据无法解密，请重新保存凭据")
+    headers = build_mcp_headers(row.auth_type, secret=secret)
     try:
         with httpx.Client(timeout=httpx.Timeout(12.0), follow_redirects=False) as client:
             initialize = {
@@ -203,16 +197,10 @@ def invoke_approved_mcp_tool(
     if len(encoded_arguments.encode("utf-8")) > 64_000:
         raise RuntimeError("MCP 工具参数超过 64 KB 限制")
 
-    headers = {
-        "Accept": "application/json, text/event-stream",
-        "MCP-Protocol-Version": "2025-11-25",
-        "Content-Type": "application/json",
-    }
-    if row.auth_type == "bearer":
-        token = decrypt_secret(row.auth_secret_encrypted)
-        if not token:
-            raise RuntimeError("MCP Bearer 凭据无法解密")
-        headers["Authorization"] = f"Bearer {token}"
+    secret = decrypt_secret(row.auth_secret_encrypted) if row.auth_type == "bearer" else None
+    if row.auth_type == "bearer" and not secret:
+        raise RuntimeError("MCP Bearer 凭据无法解密")
+    headers = build_mcp_headers(row.auth_type, secret=secret)
     try:
         from app.core.config import settings
 

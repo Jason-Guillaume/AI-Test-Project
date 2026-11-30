@@ -1,4 +1,6 @@
-// Allure 原生报告页。统计卡片之外，用受控地址打开完整 HTML。
+/**
+ * Allure 原生报告页。保留对所有历史报告与附件的统计查看、趋势对比及安全预览能力。
+ */
 import { Button, Card, Col, Descriptions, Row, Select, Statistic, Table } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -7,6 +9,7 @@ import { automationApi } from '@/features/automation/api/automation';
 import { useConsoleScope } from '@/app/providers/ConsoleScopeProvider';
 import { ErrorState, LoadingState, PageContainer } from '@/shared/ui/PageState';
 import { sequenceColumn } from '@/shared/lib/sequence';
+import { providerLabel } from '@/pages/console/AutomationCenter/shared';
 
 /** 单次 Allure 报告、趋势和批次对比。 */
 export function ConsoleAutomationReportPage() {
@@ -36,7 +39,13 @@ export function ConsoleAutomationReportPage() {
   });
 
   if (reportQuery.isPending) return <LoadingState />;
-  if (reportQuery.isError) return <PageContainer><ErrorState error={reportQuery.error} onRetry={reportQuery.refetch} /></PageContainer>;
+  if (reportQuery.isError) {
+    return (
+      <PageContainer>
+        <ErrorState error={reportQuery.error} onRetry={reportQuery.refetch} />
+      </PageContainer>
+    );
+  }
   const report = reportQuery.data;
 
   return (
@@ -51,15 +60,27 @@ export function ConsoleAutomationReportPage() {
       </Row>
       <Descriptions style={{ marginTop: 16 }} column={{ xs: 1, sm: 2, lg: 3 }}>
         <Descriptions.Item label="项目">{report.automation_project_name}</Descriptions.Item>
-        <Descriptions.Item label="CI 平台">{report.provider_type === 'DAGU' ? 'Dagu' : report.provider_type === 'LEGACY' ? '历史执行平台' : '云效 Flow'}</Descriptions.Item>
-        <Descriptions.Item label="运行链接">{report.external_run_url ? <a href={report.external_run_url} target="_blank" rel="noreferrer">打开运行</a> : '-'}</Descriptions.Item>
+        <Descriptions.Item label="来源平台">{providerLabel(report.provider_type)}</Descriptions.Item>
+        <Descriptions.Item label="运行链接">
+          {report.external_run_url ? (
+            <a href={report.external_run_url} target="_blank" rel="noreferrer">
+              打开运行
+            </a>
+          ) : (
+            '-'
+          )}
+        </Descriptions.Item>
         <Descriptions.Item label="分支">{report.branch || '-'}</Descriptions.Item>
         <Descriptions.Item label="环境">{report.environment_name || '-'}</Descriptions.Item>
         <Descriptions.Item label="提交">{report.git_commit || '-'}</Descriptions.Item>
         <Descriptions.Item label="耗时">{report.duration_ms ?? '-'} ms</Descriptions.Item>
-        <Descriptions.Item label="Allure 趋势">{report.history_included ? '已包含 history' : '本次没有 history'}</Descriptions.Item>
+        <Descriptions.Item label="Allure 趋势">
+          {report.history_included ? '已包含 history' : '本次没有 history'}
+        </Descriptions.Item>
       </Descriptions>
-      <Button style={{ margin: '16px 0' }} href={`/api/v1/automation-reports/${report.id}/download`}>下载完整报告</Button>
+      <Button style={{ margin: '16px 0' }} href={`/api/v1/automation-reports/${report.id}/download`}>
+        下载完整报告
+      </Button>
       <Card title="测试套件">
         <Table
           rowKey={(row) => row.name}
@@ -99,10 +120,12 @@ export function ConsoleAutomationReportPage() {
           allowClear
           placeholder="选择另一份报告"
           style={{ width: 360, maxWidth: '100%', marginBottom: 16 }}
-          options={(trendQuery.data || []).filter((item) => item.id !== id).map((item) => ({
-            value: item.id,
-            label: `#${item.id} ${item.branch} ${new Date(item.created_at).toLocaleString()}`,
-          }))}
+          options={(trendQuery.data || [])
+            .filter((item) => item.id !== id)
+            .map((item) => ({
+              value: item.id,
+              label: `#${item.id} ${item.branch} ${new Date(item.created_at).toLocaleString()}`,
+            }))}
           onChange={(value) => setCompareId(value ?? null)}
         />
         {compareQuery.data && (
@@ -121,7 +144,9 @@ export function ConsoleAutomationReportPage() {
             sandbox="allow-scripts allow-popups allow-downloads"
             style={{ width: '100%', height: '80vh', border: '1px solid #f0f0f0' }}
           />
-        ) : '正在准备报告地址'}
+        ) : (
+          '正在准备报告地址'
+        )}
       </Card>
     </PageContainer>
   );

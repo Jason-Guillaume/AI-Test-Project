@@ -1,5 +1,22 @@
-// 自动化项目：绑定 Codeup 仓库和云效流水线或 Dagu DAG。
-import { App, Button, Form, Input, InputNumber, Modal, Select, Space, Tag, Typography } from 'antd';
+/**
+ * 自动化项目页面：明确绑定项目级流水线 MCP 连接与远端任务（如 Jenkins Job）。
+ *
+ * 已归档的旧云效 Flow / Dagu 项目标记为「待重新绑定」，保留原平台名称和历史记录，
+ * 必须由用户显式重新绑定到有效的 MCP 连接和远端任务后方可再次执行。
+ */
+import {
+  Alert,
+  App,
+  Button,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Select,
+  Space,
+  Tag,
+  Typography,
+} from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { automationApi } from '@/features/automation/api/automation';
@@ -9,7 +26,7 @@ import { getErrorMessage } from '@/shared/api/client';
 import { PageContainer } from '@/shared/ui/PageState';
 import { ResourceTable } from '@/shared/ui/ResourceTable';
 import { sequenceColumn } from '@/shared/lib/sequence';
-import { ProjectRequired, StatusTag } from '@/pages/console/AutomationCenter/shared';
+import { ProjectRequired, StatusTag, providerLabel } from '@/pages/console/AutomationCenter/shared';
 
 interface ProjectForm {
   integration_config_id: number;
@@ -28,12 +45,13 @@ interface ProjectForm {
   notification_channel_id?: number | null;
 }
 
-/** 管理 Codeup 仓库、CI 绑定和项目级测试默认值。 */
+/** 管理自动化项目、MCP 连接绑定与默认执行参数。 */
 export function ConsoleAutomationProjectsPage() {
   const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
   const { currentProjectId } = useConsoleScope();
   const [open, setOpen] = useState(false);
+  const [formKey, setFormKey] = useState(0);
   const [editing, setEditing] = useState<AutomationProject | null>(null);
   const [form] = Form.useForm<ProjectForm>();
   const [selectedConfigId, setSelectedConfigId] = useState<number | undefined>();
@@ -49,83 +67,118 @@ export function ConsoleAutomationProjectsPage() {
     queryFn: () => automationApi.listIntegrations(projectId!),
     enabled: projectId != null && open,
   });
-  const selectedIntegration = integrations.data?.items.find((item) => item.id === selectedConfigId);
-  const isDagu = selectedIntegration?.provider_type === 'DAGU';
-  const dags = useQuery({
-    queryKey: ['automation-dags', selectedConfigId],
-    queryFn: () => automationApi.listDags(selectedConfigId!),
-    enabled: open && isDagu && selectedConfigId != null,
+
+  const activeMcpConnections = (integrations.data?.items || []).filter(
+    (item) => item.provider_type === 'MCP' && item.enabled,
+  );
+  const selectedIntegration = activeMcpConnections.find((item) => item.id === selectedConfigId);
+
+  const remoteJobs = useQuery({
+    queryKey: ['automation-mcp-jobs', selectedConfigId],
+    queryFn: () => automationApi.listJobs(selectedConfigId!),
+    enabled: open && selectedConfigId != null && selectedIntegration != null,
+    retry: false,
   });
 
   const saveMutation = useMutation({
     mutationFn: (values: ProjectForm) => {
       const { notification_channel_id, ...rest } = values;
-      const payload = notification_channel_id == null ? rest : { ...rest, notification_channel_id };
+      const payload =
+        notification_channel_id == null ? rest : { ...rest, notification_channel_id };
       return editing
         ? automationApi.updateProject(editing.id, payload)
         : automationApi.createProject(projectId!, payload);
     },
     onSuccess: () => {
-      message.success(editing ? '已更新' : '已创建');
+      message.success(editing ? '自动化项目已更新' : '自动化项目已创建');
       setOpen(false);
       queryClient.invalidateQueries({ queryKey: ['automation-projects'] });
     },
     onError: (error) => message.error(getErrorMessage(error, '保存失败')),
   });
+
   const deleteMutation = useMutation({
     mutationFn: (id: number) => automationApi.deleteProject(id),
     onSuccess: () => {
-      message.success('已删除');
+      message.success('已移入回收站');
       queryClient.invalidateQueries({ queryKey: ['automation-projects'] });
     },
     onError: (error) => message.error(getErrorMessage(error, '删除失败')),
   });
+
   const verifyMutation = useMutation({
     mutationFn: (id: number) => automationApi.verifyProject(id),
-    onSuccess: (result) => message.success(result.message),
+    onSuccess: (result) => {
+      if (result.ok && result.executable_ready) {
+        message.success(result.message);
+      } else {
+        message.warning(result.message);
+      }
+    },
     onError: (error) => message.error(getErrorMessage(error, '验证失败')),
   });
 
-  /** 初始化新自动化项目，默认绑定 Codeup 主分支和平台限时。 */
+  /** 初始化新建自动化项目表单。 */
   const openCreate = () => {
     setEditing(null);
     setSelectedConfigId(undefined);
-    form.resetFields();
-    form.setFieldsValue({ default_branch: 'master', timeout_seconds: 3600, notify_condition: 'ALWAYS' });
+    setFormKey((k) => k + 1);
     setOpen(true);
+    setTimeout(() => {
+      form.setFieldsValue({
+        default_branch: 'master',
+        timeout_seconds: 3600,
+        notify_condition: 'ALWAYS',
+      });
+    }, 0);
   };
 
-  /** 将现有项目配置载入表单；归档 Provider 项目只读展示。 */
+  /** 打开编辑或重新绑定弹窗；待重新绑定项目不预选旧连接，要求明确选择新 MCP 连接和 Job。 */
   const openEdit = (row: AutomationProject) => {
-    if (row.provider_type === 'LEGACY') return;
     setEditing(row);
-    setSelectedConfigId(row.integration_config_id);
-    form.setFieldsValue({
-      integration_config_id: row.integration_config_id,
-      name: row.name,
-      repository_url: row.repository_url,
-      repository_id: row.repository_id,
-      pipeline_id: row.pipeline_id,
-      pipeline_name: row.pipeline_name,
-      default_branch: row.default_branch,
-      default_environment: row.default_environment,
-      pytest_args: row.pytest_args,
-      test_tags: row.test_tags,
-      test_scope: row.test_scope,
-      timeout_seconds: row.timeout_seconds,
-      notify_condition: row.notify_condition,
-      notification_channel_id: row.notification_channel_id,
-    });
+    const isRebind = row.binding_status === 'REBIND_REQUIRED' || row.provider_type !== 'MCP';
+    setSelectedConfigId(isRebind ? undefined : row.integration_config_id);
+    setFormKey((k) => k + 1);
     setOpen(true);
+    setTimeout(() => {
+      form.setFieldsValue({
+        integration_config_id: isRebind ? undefined : row.integration_config_id,
+        name: row.name,
+        repository_url: row.repository_url,
+        repository_id: row.repository_id,
+        pipeline_id: isRebind ? '' : row.pipeline_id,
+        pipeline_name: isRebind ? '' : row.pipeline_name,
+        default_branch: row.default_branch,
+        default_environment: row.default_environment,
+        pytest_args: row.pytest_args,
+        test_tags: row.test_tags,
+        test_scope: row.test_scope,
+        timeout_seconds: row.timeout_seconds,
+        notify_condition: row.notify_condition,
+        notification_channel_id: row.notification_channel_id,
+      });
+    }, 0);
   };
 
-  const providerLabel = (value: string) => value === 'DAGU' ? 'Dagu' : value === 'LEGACY' ? '历史记录' : '云效 Flow';
+  const rebindCount = (listQuery.data?.items || []).filter(
+    (item) => item.binding_status === 'REBIND_REQUIRED',
+  ).length;
 
   return (
     <PageContainer>
       <ProjectRequired projectId={projectId} />
+      {rebindCount > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={`当前有 ${rebindCount} 个旧平台自动化项目处于「待重新绑定」状态。历史运行和报告已完整保留，请在「流水线 MCP 接入」配置连接后点击「重新绑定」。`}
+        />
+      )}
       <Space style={{ marginBottom: 16 }}>
-        <Button type="primary" disabled={projectId == null} onClick={openCreate}>新建自动化项目</Button>
+        <Button type="primary" disabled={projectId == null} onClick={openCreate}>
+          新建自动化项目
+        </Button>
       </Space>
       <ResourceTable
         rowKey={(row) => row.id}
@@ -137,38 +190,90 @@ export function ConsoleAutomationProjectsPage() {
         columns={[
           sequenceColumn<AutomationProject>({ page: 1, pageSize: 100 }),
           { title: '名称', dataIndex: 'name' },
-          { title: 'CI 平台', dataIndex: 'provider_type', render: (value: string) => value === 'DAGU' ? <Tag color="blue">Dagu</Tag> : <Tag>{providerLabel(value)}</Tag> },
-          { title: '仓库', dataIndex: 'repository_url', ellipsis: true },
-          { title: '分支', dataIndex: 'default_branch' },
-          { title: '流水线 / DAG', dataIndex: 'pipeline_id' },
-          { title: '环境', dataIndex: 'default_environment' },
-          { title: '最近状态', dataIndex: 'last_status', render: (status: string | null) => <StatusTag status={status} /> },
-          { title: '最近执行', dataIndex: 'last_execution_at', render: (value: string | null) => value ? new Date(value).toLocaleString() : '-' },
+          {
+            title: '绑定状态',
+            render: (_v, row: AutomationProject) =>
+              row.binding_status === 'REBIND_REQUIRED' ? (
+                <Space size={4}>
+                  <Tag color="warning">待重新绑定</Tag>
+                  {row.legacy_provider_type && (
+                    <Tag>{providerLabel(row.legacy_provider_type)}</Tag>
+                  )}
+                </Space>
+              ) : (
+                <Tag color="blue">{row.integration_config_name || '流水线 MCP'}</Tag>
+              ),
+          },
+          { title: '远端任务（Job）', dataIndex: 'pipeline_id', ellipsis: true },
+          { title: '默认分支', dataIndex: 'default_branch' },
+          { title: '默认环境', dataIndex: 'default_environment' },
+          {
+            title: '最近状态',
+            dataIndex: 'last_status',
+            render: (status: string | null) => <StatusTag status={status} />,
+          },
+          {
+            title: '最近执行',
+            dataIndex: 'last_execution_at',
+            render: (value: string | null) => (value ? new Date(value).toLocaleString() : '-'),
+          },
           {
             title: '操作',
-            render: (_value, row: AutomationProject) => (
-              <Space>
-                <Button size="small" disabled={row.provider_type === 'LEGACY'} onClick={() => verifyMutation.mutate(row.id)}>验证</Button>
-                <Button size="small" disabled={row.provider_type === 'LEGACY'} onClick={() => openEdit(row)}>编辑</Button>
-                <Button size="small" danger onClick={() => modal.confirm({
-                  title: '将自动化项目移入回收站？',
-                  content: '执行记录、报告文件和流水线绑定会保留。排队或运行中的执行不能删除。',
-                  onOk: () => deleteMutation.mutateAsync(row.id),
-                })}>删除</Button>
-              </Space>
-            ),
+            render: (_v, row: AutomationProject) => {
+              const needsRebind = row.binding_status === 'REBIND_REQUIRED';
+              return (
+                <Space>
+                  <Button
+                    size="small"
+                    disabled={needsRebind}
+                    onClick={() => verifyMutation.mutate(row.id)}
+                  >
+                    验证
+                  </Button>
+                  <Button
+                    size="small"
+                    type={needsRebind ? 'primary' : 'default'}
+                    onClick={() => openEdit(row)}
+                  >
+                    {needsRebind ? '重新绑定' : '编辑'}
+                  </Button>
+                  <Button
+                    size="small"
+                    danger
+                    onClick={() =>
+                      modal.confirm({
+                        title: '将自动化项目移入回收站？',
+                        content: '历史执行记录、报告文件和附件索引都会保留。',
+                        onOk: () => deleteMutation.mutateAsync(row.id),
+                      })
+                    }
+                  >
+                    删除
+                  </Button>
+                </Space>
+              );
+            },
           },
         ]}
       />
+
       <Modal
-        title={editing ? '编辑自动化项目' : '新建自动化项目'}
+        title={
+          editing
+            ? editing.binding_status === 'REBIND_REQUIRED'
+              ? '重新绑定自动化项目到流水线 MCP'
+              : '编辑自动化项目'
+            : '新建自动化项目'
+        }
         open={open}
         onCancel={() => setOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={saveMutation.isPending}
+        width={600}
         destroyOnHidden
       >
-        <Form
+        <Form<ProjectForm>
+          key={formKey}
           form={form}
           layout="vertical"
           onValuesChange={(changed: Partial<ProjectForm>) => {
@@ -178,47 +283,92 @@ export function ConsoleAutomationProjectsPage() {
           }}
           onFinish={(values) => saveMutation.mutate(values)}
         >
-          <Form.Item name="integration_config_id" label="CI 接入" rules={[{ required: true, message: '请选择接入配置' }]}>
+          <Form.Item
+            name="integration_config_id"
+            label="流水线 MCP 连接"
+            rules={[{ required: true, message: '请选择项目下的流水线 MCP 连接' }]}
+          >
             <Select
-              options={(integrations.data?.items || []).filter((item) => item.enabled && item.provider_type !== 'LEGACY').map((item) => ({ value: item.id, label: `${item.name} · ${providerLabel(item.provider_type)}` }))}
+              placeholder="选择已启用的流水线 MCP 连接"
+              options={activeMcpConnections.map((item) => ({
+                value: item.id,
+                label: `${item.name} · ${item.executable_ready ? '可执行' : item.connection_status === 'connected' ? '缺少工具' : '未检测'}`,
+              }))}
               onChange={(id: number) => {
-                form.setFieldValue('pipeline_id', undefined);
-                form.setFieldValue('pipeline_name', undefined);
-                queryClient.invalidateQueries({ queryKey: ['automation-dags', id] });
+                form.setFieldValue('pipeline_id', '');
+                form.setFieldValue('pipeline_name', '');
+                queryClient.invalidateQueries({ queryKey: ['automation-mcp-jobs', id] });
               }}
             />
           </Form.Item>
-          <Form.Item name="name" label="名称" rules={[{ required: true, message: '请填写名称' }]}><Input /></Form.Item>
-          <Form.Item name="repository_url" label="Codeup 仓库地址" rules={isDagu ? [{ required: true, message: 'Dagu 执行需要 Codeup 仓库' }] : []}>
-            <Input placeholder="https://codeup.aliyun.com/org/repo.git" />
+          <Form.Item name="name" label="自动化项目名称" rules={[{ required: true, message: '请填写名称' }]}>
+            <Input />
           </Form.Item>
-          <Form.Item name="repository_id" label="仓库标识"><Input /></Form.Item>
-          <Form.Item name="pipeline_id" label={isDagu ? 'Dagu DAG Name' : '云效流水线 ID'} rules={[{ required: true, message: '请选择或填写流水线' }]}>
-            {isDagu ? (
+          {selectedConfigId != null && (remoteJobs.data?.items || []).length > 0 && (
+            <Form.Item label="从远端 Job 列表快速选择">
               <Select
                 showSearch
-                loading={dags.isFetching}
-                placeholder="从当前 Dagu 可用 DAG 中选择"
-                options={(dags.data?.items || []).map((dag) => ({ value: dag.name, label: dag.description ? `${dag.name} · ${dag.description}` : dag.name }))}
+                allowClear
+                loading={remoteJobs.isFetching}
+                placeholder="选择 Jenkins Job 自动填充全路径"
                 optionFilterProp="label"
-                onChange={(value: string) => form.setFieldValue('pipeline_name', value)}
+                options={(remoteJobs.data?.items || []).map((job) => ({
+                  value: job.full_name,
+                  label: job.description ? `${job.full_name} · ${job.description}` : job.full_name,
+                }))}
+                onChange={(value: string | undefined) => {
+                  if (value) {
+                    form.setFieldValue('pipeline_id', value);
+                    form.setFieldValue('pipeline_name', value.split('/').pop() || value);
+                  }
+                }}
               />
-            ) : <Input placeholder="云效流水线 ID" />}
+            </Form.Item>
+          )}
+          {selectedConfigId != null && remoteJobs.isError && (
+            <Typography.Paragraph type="warning">
+              自动拉取远端 Job 列表失败：{getErrorMessage(remoteJobs.error, '请检查连接与权限')}，仍可手动填写 Job 全路径。
+            </Typography.Paragraph>
+          )}
+          <Form.Item
+            name="pipeline_id"
+            label="远端任务 / Jenkins Job 全路径"
+            rules={[{ required: true, message: '请填写远端 Job 全路径' }]}
+          >
+            <Input placeholder="例如：qa-folder/api-regression" />
           </Form.Item>
-          {isDagu && dags.isError && <Typography.Text type="danger">读取 Dagu DAG 列表失败：{getErrorMessage(dags.error, '请检查接入权限和地址')}</Typography.Text>}
-          <Form.Item name="pipeline_name" label="流水线 / DAG 显示名称"><Input /></Form.Item>
-          <Form.Item name="default_branch" label="默认分支"><Input /></Form.Item>
-          <Form.Item name="default_environment" label="测试环境"><Input /></Form.Item>
-          <Form.Item name="pytest_args" label="pytest 参数"><Input placeholder="-q --maxfail=1" /></Form.Item>
-          <Form.Item name="test_tags" label="测试标签"><Input placeholder="smoke" /></Form.Item>
-          <Form.Item name="test_scope" label="测试范围"><Input placeholder="tests/login" /></Form.Item>
-          <Form.Item name="timeout_seconds" label="超时（秒，最多 10800）"><InputNumber min={60} max={10800} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item name="pipeline_name" label="远端任务显示名称">
+            <Input placeholder="可选，留空默认使用 Job 路径" />
+          </Form.Item>
+          <Form.Item name="repository_url" label="代码仓库地址（可选）">
+            <Input placeholder="https://git.example.com/org/repo.git" />
+          </Form.Item>
+          <Form.Item name="default_branch" label="默认分支">
+            <Input />
+          </Form.Item>
+          <Form.Item name="default_environment" label="默认测试环境">
+            <Input />
+          </Form.Item>
+          <Form.Item name="pytest_args" label="pytest 参数">
+            <Input placeholder="-q --maxfail=1" />
+          </Form.Item>
+          <Form.Item name="test_tags" label="测试标签">
+            <Input placeholder="smoke" />
+          </Form.Item>
+          <Form.Item name="test_scope" label="测试范围">
+            <Input placeholder="tests/login" />
+          </Form.Item>
+          <Form.Item name="timeout_seconds" label="超时（秒，最多 10800）">
+            <InputNumber min={60} max={10800} style={{ width: '100%' }} />
+          </Form.Item>
           <Form.Item name="notify_condition" label="飞书通知">
-            <Select options={[
-              { value: 'ALWAYS', label: '每次完成都通知' },
-              { value: 'ONLY_FAILED', label: '仅失败或超时通知' },
-              { value: 'NEVER', label: '不通知' },
-            ]} />
+            <Select
+              options={[
+                { value: 'ALWAYS', label: '每次完成都通知' },
+                { value: 'ONLY_FAILED', label: '仅失败或超时通知' },
+                { value: 'NEVER', label: '不通知' },
+              ]}
+            />
           </Form.Item>
         </Form>
       </Modal>

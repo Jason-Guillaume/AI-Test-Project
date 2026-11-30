@@ -1,14 +1,15 @@
 """自动化测试中心路由。
 
-业务判断和事务都在服务层。回调接口使用签名，不使用用户登录态。
+提供项目级流水线 MCP 连接管理、远端任务列表、自动化项目绑定、参数化构建触发与跟踪，
+以及历史运行与 Allure 报告只读访问。原云效 Flow / Dagu 回调与 DAG 查询端点已移除。
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Header, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi import APIRouter, Depends, Header, Query
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.core.database.session import get_db
@@ -20,7 +21,6 @@ from app.features.automation_center.schemas import (
     AutomationProjectListResponse,
     AutomationProjectResponse,
     AutomationProjectUpdate,
-    CallbackResponse,
     ConnectionTestResponse,
     ConsoleLogResponse,
     ExecutionListResponse,
@@ -30,7 +30,7 @@ from app.features.automation_center.schemas import (
     IntegrationListResponse,
     IntegrationResponse,
     IntegrationUpdate,
-    DaguDagListResponse,
+    RemoteJobListResponse,
     ReportCompareResponse,
     ReportGrantResponse,
     ReportListResponse,
@@ -59,67 +59,58 @@ _MEDIA = {
 }
 
 
-def _headers(request: Request) -> dict[str, str]:
-    """统一成小写头，签名字段不依赖客户端的大小写。"""
-    return {key.lower(): value for key, value in request.headers.items()}
-
-
-@router.get("/projects/{project_id}/automation-integrations", response_model=IntegrationListResponse, summary="CI 接入配置列表")
+@router.get("/projects/{project_id}/automation-integrations", response_model=IntegrationListResponse, summary="流水线 MCP 连接列表")
 def list_integrations(
     project_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user),
     page: int = Query(1, ge=1), page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
 ):
-    """列出 CI 接入配置。"""
+    """列出项目的流水线 MCP 连接。"""
     return _SERVICE.list_integrations(db, project_id, user, page=page, page_size=page_size)
 
 
 @router.post(
     "/projects/{project_id}/automation-integrations", response_model=IntegrationResponse,
-    status_code=201, summary="创建 CI 接入配置",
+    status_code=201, summary="创建流水线 MCP 连接",
 )
 def create_integration(
     project_id: int, body: IntegrationCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user),
 ):
-    """创建 CI 接入配置。"""
+    """创建项目级流水线 MCP 连接。"""
     return _SERVICE.create_integration(db, project_id, body, user)
 
 
-@router.patch("/automation-integrations/{config_id}", response_model=IntegrationResponse, summary="更新 CI 接入配置")
+@router.patch("/automation-integrations/{config_id}", response_model=IntegrationResponse, summary="更新流水线 MCP 连接")
 def update_integration(
     config_id: int, body: IntegrationUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user),
 ):
-    """更新 CI 接入配置。"""
+    """更新项目级流水线 MCP 连接。"""
     return _SERVICE.update_integration(db, config_id, body, user)
 
 
-@router.delete("/automation-integrations/{config_id}", status_code=204, summary="删除 CI 接入配置")
+@router.delete("/automation-integrations/{config_id}", status_code=204, summary="删除流水线 MCP 连接")
 def delete_integration(config_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """删除 CI 接入配置。"""
+    """删除流水线 MCP 连接。"""
     _SERVICE.delete_integration(db, config_id, user)
 
 
-@router.post("/automation-integrations/{config_id}/rotate-callback-key", response_model=IntegrationResponse, summary="轮换回调标识")
-def rotate_callback_key(config_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """轮换回调标识。"""
-    return _SERVICE.rotate_callback_key(db, config_id, user)
-
-
-@router.post("/automation-integrations/{config_id}/test-connection", response_model=ConnectionTestResponse, summary="测试 CI 连接")
+@router.post("/automation-integrations/{config_id}/test-connection", response_model=ConnectionTestResponse, summary="测试 MCP 连接与工具能力")
 def test_connection(
     config_id: int, pipeline_id: str | None = Query(None, max_length=255),
     db: Session = Depends(get_db), user: User = Depends(get_current_user),
 ):
-    """测试 CI 凭据和可选的流水线或 DAG。"""
+    """仅执行 MCP 握手与工具发现，绝不触发构建。"""
     return _SERVICE.test_connection(db, config_id, user, pipeline_id)
 
 
-@router.get("/automation-integrations/{config_id}/dags", response_model=DaguDagListResponse, summary="查询 Dagu DAG")
-def list_dagu_dags(
+@router.get("/automation-integrations/{config_id}/jobs", response_model=RemoteJobListResponse, summary="列出远端流水线任务")
+def list_remote_jobs(
     config_id: int,
-    db: Session = Depends(get_db), user: User = Depends(get_current_user),
+    parent_full_name: str | None = Query(None, max_length=255),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    """查询当前接入可读取的 DAG Name。"""
-    return _SERVICE.list_dagu_dags(db, config_id, user)
+    """通过 MCP 列出指定连接下可绑定的远端任务（如 Jenkins Job）。"""
+    return _SERVICE.list_jobs(db, config_id, user, parent_full_name=parent_full_name)
 
 
 @router.get("/projects/{project_id}/automation-projects", response_model=AutomationProjectListResponse, summary="自动化项目列表")
@@ -139,16 +130,16 @@ def list_projects(
 def create_project(
     project_id: int, body: AutomationProjectCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user),
 ):
-    """创建自动化项目。"""
+    """创建自动化项目并绑定 MCP 连接与远端任务。"""
     return _SERVICE.create_project(db, project_id, body, user)
 
 
-@router.patch("/automation-projects/{automation_project_id}", response_model=AutomationProjectResponse, summary="更新自动化项目")
+@router.patch("/automation-projects/{automation_project_id}", response_model=AutomationProjectResponse, summary="更新或重新绑定自动化项目")
 def update_project(
     automation_project_id: int, body: AutomationProjectUpdate,
     db: Session = Depends(get_db), user: User = Depends(get_current_user),
 ):
-    """更新自动化项目。"""
+    """更新自动化项目，或重新绑定待绑定旧项目。"""
     return _SERVICE.update_project(db, automation_project_id, body, user)
 
 
@@ -161,25 +152,25 @@ def delete_project(
 
 
 @router.post(
-    "/automation-projects/{automation_project_id}/verify", response_model=ConnectionTestResponse, summary="验证自动化项目",
+    "/automation-projects/{automation_project_id}/verify", response_model=ConnectionTestResponse, summary="验证自动化项目绑定",
 )
 def verify_project(
     automation_project_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user),
 ):
-    """验证自动化项目绑定的流水线。"""
+    """只读验证项目绑定的 MCP 连接与远端任务。"""
     return _SERVICE.verify_project(db, automation_project_id, user)
 
 
 @router.post(
     "/automation-projects/{automation_project_id}/executions", response_model=ExecutionResponse,
-    status_code=201, summary="触发自动化执行",
+    status_code=201, summary="触发参数化构建",
 )
 def trigger_execution(
     automation_project_id: int, body: ExecutionTrigger,
     db: Session = Depends(get_db), user: User = Depends(get_current_user),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    """触发绑定的 CI 流水线或 DAG。重复的幂等键返回同一次执行。"""
+    """手动触发参数化构建；相同幂等键返回同一次执行，超时返回待核对不盲目重试。"""
     if idempotency_key and not body.idempotency_key:
         body = body.model_copy(update={"idempotency_key": idempotency_key})
     return _SERVICE.trigger(db, automation_project_id, body, user)
@@ -193,7 +184,7 @@ def list_executions(
     environment_name: str | None = None, started_from: datetime | None = None, started_to: datetime | None = None,
     provider_type: str | None = None, pipeline_id: str | None = Query(None, max_length=255),
 ):
-    """列出自动化执行。"""
+    """列出自动化执行历史（包含已归档历史记录）。"""
     return _SERVICE.list_executions(
         db, project_id, user, page=page, page_size=page_size, automation_project_id=automation_project_id,
         status=status, branch=branch, environment_name=environment_name,
@@ -204,27 +195,27 @@ def list_executions(
 
 @router.get("/automation-executions/{execution_id}", response_model=ExecutionResponse, summary="自动化执行详情")
 def get_execution(execution_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """读取自动化执行。"""
+    """读取自动化执行详情。"""
     return _SERVICE.get_execution(db, execution_id, user)
 
 
-@router.get("/automation-executions/{execution_id}/console-log", response_model=ConsoleLogResponse, summary="获取执行 Console 日志")
+@router.get("/automation-executions/{execution_id}/console-log", response_model=ConsoleLogResponse, summary="获取构建控制台日志")
 def get_execution_console_log(
     execution_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user),
 ):
-    """读取平台保存或服务端获取的执行日志。"""
+    """读取平台保存或 MCP 实例暴露工具提供的执行日志。"""
     return _SERVICE.get_console_log(db, execution_id, user)
 
 
-@router.post("/automation-executions/{execution_id}/cancel", response_model=ExecutionResponse, summary="取消自动化执行")
+@router.post("/automation-executions/{execution_id}/cancel", response_model=ExecutionResponse, summary="取消构建")
 def cancel_execution(execution_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """请求 Provider 取消执行，并要求外部平台确认。"""
+    """按实例暴露的取消工具停止构建。"""
     return _SERVICE.cancel(db, execution_id, user)
 
 
-@router.post("/automation-executions/{execution_id}/sync", response_model=ExecutionResponse, summary="同步 CI 执行状态")
+@router.post("/automation-executions/{execution_id}/sync", response_model=ExecutionResponse, summary="同步构建状态")
 def sync_execution(execution_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """立即同步 CI 状态。"""
+    """立即同步本次 MCP 构建状态。"""
     return _SERVICE.sync_execution(db, execution_id, user)
 
 
@@ -292,42 +283,4 @@ def report_file(report_id: int, token: str, file_path: str, db: Session = Depend
         "X-Frame-Options": "SAMEORIGIN",
         "Access-Control-Allow-Origin": "*",
         "Cache-Control": "private, max-age=60",
-    })
-
-
-@router.post("/automation-callbacks/{callback_key}", response_model=CallbackResponse, summary="接收 CI 执行回传")
-async def ingest_callback(callback_key: str, request: Request, db: Session = Depends(get_db)):
-    """接收 CI 回传的状态和 Allure 报告。"""
-    content_type = request.headers.get("content-type", "")
-    report_bytes = b""
-    results_bytes = b""
-    log_bytes = b""
-    if "multipart/form-data" in content_type:
-        form = await request.form()
-        metadata = str(form.get("metadata") or "")
-        report = form.get("report")
-        results = form.get("results")
-        log = form.get("log")
-        if report is not None and hasattr(report, "read"):
-            report_bytes = await report.read()
-        if results is not None and hasattr(results, "read"):
-            results_bytes = await results.read()
-        if log is not None and hasattr(log, "read"):
-            log_bytes = await log.read()
-    else:
-        metadata = (await request.body()).decode("utf-8")
-    return _SERVICE.ingest_callback(
-        db, callback_key, _headers(request), metadata, report_bytes, results_bytes, log_bytes,
-    )
-
-
-@router.get("/automation-callbacks/{callback_key}/history", summary="下载上一份 Allure history")
-def callback_history(
-    callback_key: str, request: Request, automation_project_id: int = Query(ge=1),
-    db: Session = Depends(get_db),
-):
-    """下载上一份报告的 history，供下一次生成继承趋势。"""
-    payload = _SERVICE.history_archive(db, callback_key, automation_project_id, _headers(request))
-    return Response(payload, media_type="application/zip", headers={
-        "Content-Disposition": "attachment; filename=allure-history.zip",
     })

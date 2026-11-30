@@ -195,14 +195,11 @@ class Settings(BaseSettings):
     ASR_ARTIFACT_DIR: str = "./var/asr-artifacts"
     ASR_ARTIFACT_MAX_BYTES: int = 20000000
 
-    # 云效自动化报告落在服务器持久目录，不进数据库。API 与轮询进程必须指向同一目录。
+    # 自动化报告落在服务器持久目录，不进数据库。API 与轮询进程必须指向同一目录。
     AUTOMATION_REPORT_DIR: str = "./var/automation-reports"
     AUTOMATION_REPORT_MAX_BYTES: int = 200_000_000
     AUTOMATION_POLL_ENABLED: bool = True
     AUTOMATION_POLL_SECONDS: float = 15.0
-    # 仅当目标同时出现在下面的白名单时，才允许用 HTTP 访问受控私网 Dagu。
-    DAGU_ALLOW_INSECURE_HTTP: bool = False
-    DAGU_PRIVATE_HOST_ALLOWLIST: str = ""
     # 飞书卡片里的报告入口。生产环境必须配置完整 HTTPS 域名。
     PUBLIC_APP_BASE_URL: str = ""
     # 运行环境标识：development / test / staging / production

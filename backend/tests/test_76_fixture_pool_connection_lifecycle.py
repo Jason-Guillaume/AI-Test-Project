@@ -185,13 +185,16 @@ def test_connection_soft_delete_redacts_password_and_rejects_repeat_restore(api,
 
 
 def test_automation_integration_delete_keeps_secret_out_of_trash_detail(api, admin):
-    """接入配置软删除后列表消失，回收站不回传令牌密文。"""
+    """流水线 MCP 连接软删除后列表消失，回收站不回传凭据密文。"""
     project_id = _project(api, admin)
     created = api.post(
         f"/projects/{project_id}/automation-integrations", username=admin,
         json={
-            "name": unique("yunxiao"), "organization_id": "org-demo",
-            "access_token": "token-demo-value", "callback_secret": "callback-demo",
+            "name": unique("mcp-jenkins"),
+            "mcp_endpoint": "https://jenkins.example.com/mcp-server/mcp",
+            "mcp_auth_type": "basic",
+            "mcp_username": "ci-bot",
+            "mcp_secret": "token-demo-value",
         },
     )
     assert created.status_code == 201, created.text
@@ -202,6 +205,7 @@ def test_automation_integration_delete_keeps_secret_out_of_trash_detail(api, adm
     assert all(item["id"] != config_id for item in listed.json()["items"])
     item = _trash(api, admin, project_id, "automation_integration", config_id)
     detail = api.get(f"/recycle-bin/{item['id']}", username=admin).json()
+    assert detail["resource_data"]["mcp_secret_encrypted"] is None
     assert detail["resource_data"]["access_token_encrypted"] is None
     assert detail["resource_data"]["callback_secret_encrypted"] is None
     missing = api.delete("/automation-integrations/999999999", username=admin)

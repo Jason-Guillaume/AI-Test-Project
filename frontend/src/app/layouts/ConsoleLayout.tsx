@@ -118,7 +118,7 @@ const BASE_MENU_ITEMS: MenuSection[] = [
       { key: '/console/automation-projects', icon: <ProjectOutlined />, label: '自动化项目' },
       { key: '/console/automation-runs', icon: <PlayCircleOutlined />, label: '执行任务' },
       { key: '/console/automation-history', icon: <HistoryOutlined />, label: '执行历史' },
-      { key: '/console/automation-integration', icon: <ApiOutlined />, label: '集成配置' },
+      { key: '/console/automation-integration', icon: <ApiOutlined />, label: '流水线 MCP 接入' },
     ],
   },
   {
@@ -158,7 +158,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/console/automation-runs': '执行任务',
   '/console/automation-history': '执行历史',
   '/console/automation-reports/:reportId': 'Allure 报告',
-  '/console/automation-integration': '集成配置',
+  '/console/automation-integration': '流水线 MCP 接入',
   '/console/mock-management': '接口 Mock', // 接口 Mock
   '/console/mock-management/services/:serviceId': '服务详情', // 服务详情（动态）
   '/console/mock-management/endpoints/:endpointId': '端点详情', // 端点详情（动态）
