@@ -134,7 +134,6 @@ def test_media_proxy_streams_range_with_limit_and_rejects_multi_range(monkeypatc
         def close(self):
             captured["client_closed"] = True
 
-    monkeypatch.setattr(media_service, "resolve_project_outbound_target", lambda *_: SimpleNamespace(rejection_message=None))
     monkeypatch.setattr(media_service, "get_project_or_404", lambda *_: None)
     monkeypatch.setattr(media_service, "decrypt_secret", lambda _: "https://audio.example.org/file.mp3?signature=hidden")
     monkeypatch.setattr(media_service.httpx, "Client", lambda **_: FakeClient())

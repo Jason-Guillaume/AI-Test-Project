@@ -30,19 +30,6 @@ export interface ProjectMemberCreate {
   role: ProjectRole; // 项目内角色：viewer / member / editor
 }
 
-/** 新增出站目标（被调用地址白名单条目）的请求体，对应 POST /projects/{id}/targets。 */
-export interface OutboundTargetCreate {
-  scheme: 'http' | 'https'; // 协议
-  host: string; // 目标主机名或 IP
-  port: number; // 目标端口
-  is_production: boolean; // 是否生产地址；生产地址的审批更严格
-}
-
-/** 修改出站目标的请求体，对应 PATCH /projects/{id}/targets/{targetId}；目前只有启停开关。 */
-export interface OutboundTargetUpdate {
-  enabled: boolean; // 启用或停用该出站目标
-}
-
 
 // 项目
 
@@ -81,19 +68,6 @@ export interface ProjectMember {
   created_by: number | null; // 谁拉他进来的（操作用户 ID），可为空
   created_at: string; // 加入时间
   updated_at: string; // 角色最后变更时间
-}
-
-// 出站白名单目标：测试流量允许访问的外部地址。
-export interface OutboundTarget {
-  id: number; // 白名单条目 ID
-  project_id: number; // 所属项目 ID
-  scheme: string; // 协议，如 http / https
-  host: string; // 目标主机名或 IP
-  port: number; // 目标端口
-  is_production: boolean; // 是否生产地址（生产地址审批更严格）
-  enabled: boolean; // 是否生效
-  approved_by: number; // 审批人用户 ID
-  created_at: string; // 创建时间
 }
 
 // 项目摘要条目（看板/搜索场景的精简项目视图）。

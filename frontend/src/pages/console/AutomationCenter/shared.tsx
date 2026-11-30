@@ -45,6 +45,7 @@ export function providerLabel(providerType?: string | null, profile?: string | n
 
 /** 格式化代码仓库平台名称。 */
 export function repoProviderLabel(provider?: string | null): string {
+  if (provider === 'GIT_HTTP') return '通用 Git（HTTP）';
   if (provider === 'CODEUP') return '云效 Codeup';
   return provider || '-';
 }

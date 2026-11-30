@@ -245,9 +245,9 @@ def fail_job(db, job_id, token, *, max_attempts=3, now=None):
 
 
 def retrieval_connection(db, project_id, revision_id, category, *, timeout=None):
-    """Resolve an enabled model revision and recheck the project's outbound policy."""
+    """解析启用中的模型版本连接参数。"""
+    _ = project_id
     from app.core.security.crypto import decrypt_secret
-    from app.execution.http.outbound_policy import resolve_project_outbound_target
     from app.knowledge.providers import RetrievalConnection
     from app.platform.model_configuration.models import ModelCredential, ModelResource, ModelRevision
     revision = db.get(ModelRevision, revision_id)
@@ -258,8 +258,8 @@ def retrieval_connection(db, project_id, revision_id, category, *, timeout=None)
             or revision.adapter_key != {'EMBEDDING': 'openai-compatible-embeddings', 'RERANK': 'json-rerank'}[category]):
         raise ValueError('model unavailable')
     endpoint = decrypt_secret(revision.endpoint_ciphertext) or ''
-    if not endpoint or resolve_project_outbound_target(db, endpoint, project_id).rejection_message:
-        raise ValueError('model outbound not authorized')
+    if not endpoint:
+        raise ValueError('model endpoint unavailable')
     # Credential rotations and timeout changes on the same model/endpoint do not
     # alter the vector space. Use the current credential in that case.
     current = db.get(ModelRevision, resource.current_revision_id) if resource.current_revision_id else None

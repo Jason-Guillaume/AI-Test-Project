@@ -216,7 +216,7 @@ def import_confirm(
 @router.post(
     "/apis/{api_id}/debug",
     response_model=ApiDebugResponse,
-    summary="调试发送真实请求（平台管理员 + 出站白名单）",
+    summary="调试发送真实请求（平台管理员）",
 )
 def debug_execute(
     api_id: int,

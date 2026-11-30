@@ -609,13 +609,11 @@ def test_import_update_writes_change_log(api, admin):
     assert "UPDATED" in change_types
 
 
-# ---------------------------------------------------------------- 调试 + 出站白名单
+# ---------------------------------------------------------------- 调试（无出站白名单拦截）
 
 def test_debug_outbound_whitelist_deny_and_hit(api, admin, db):
-    """调试出站白名单：未配目标 403；配目标后放行（连接失败 400，证明白名单通过）。"""
+    """调试不再校验项目出站白名单，直接发起请求（连接 127.0.0.1:9 被拒返回 400）。"""
     from app.core.models.configuration import Environment
-    from app.core.models.identity import User
-    from app.core.models.project import ProjectOutboundTarget
 
     project_id, _ = _create_project(api, admin)
 
@@ -628,11 +626,7 @@ def test_debug_outbound_whitelist_deny_and_hit(api, admin, db):
     assert r.status_code == 201, r.text
     api_id = r.json()["id"]
 
-    # 直接在测试库写一个环境（指向本机不可达端口，连接会立即被拒）。
-    # Environment.name 是全局唯一键：用 unique() 生成名字，避免测试库未被重建
-    # （残留上一次会话的数据）时重复插入报 UniqueViolation。
     env_name = unique("env")
-    admin_id = db.query(User).filter(User.username == admin).one().id
     env = Environment(
         name=env_name,
         display_name="unit",
@@ -648,35 +642,12 @@ def test_debug_outbound_whitelist_deny_and_hit(api, admin, db):
         display_name=env.display_name, base_url=env.base_url, gateway_prefix="", default_headers={}, is_active=True))
     db.commit()
 
-    # 1. 未配出站目标 → 403。
+    # 出站白名单已移除：直接连接 127.0.0.1:9 被拒 → bad_request 400（非 403）。
     r = api.post(
         f"/apis/{api_id}/debug",
         username=admin,
         json={"environment_name": env_name, "timeout": 2},
     )
-    assert r.status_code == 403, r.text
-    assert "白名单" in r.json()["message"]
-
-    # 2. 配置出站目标（http/127.0.0.1/9）后放行；连接被拒 → 400（非 403）。
-    target = ProjectOutboundTarget(
-        project_id=project_id,
-        scheme="http",
-        host="127.0.0.1",
-        port=9,
-        is_production=False,
-        enabled=True,
-        approved_by=admin_id,
-    )
-    db.add(target)
-    db.commit()
-
-    r = api.post(
-        f"/apis/{api_id}/debug",
-        username=admin,
-        json={"environment_name": env_name, "timeout": 2},
-    )
-    assert r.status_code != 403, r.text  # 白名单已通过
-    # 连接 127.0.0.1:9 被拒 → bad_request 400。
     assert r.status_code == 400, r.text
 
 

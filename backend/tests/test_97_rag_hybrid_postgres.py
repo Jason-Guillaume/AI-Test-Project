@@ -96,7 +96,6 @@ def test_postgres_full_path_with_fake_model_http(api, admin, db):
     import time
     from datetime import datetime, timedelta, timezone
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    from app.core.models.project import ProjectOutboundTarget
     from app.knowledge.indexing import claim_job, finish_job, run_job
     from app.knowledge.models import KnowledgeIndexJob
 
@@ -122,8 +121,6 @@ def test_postgres_full_path_with_fake_model_http(api, admin, db):
         assert response.status_code == 201
         project_id = response.json()['id']
         actor = db.query(User).filter_by(username=admin).one()
-        db.add(ProjectOutboundTarget(project_id=project_id, scheme='http', host='127.0.0.1',
-                                     port=server.server_port, enabled=True, approved_by=actor.id))
         base = KnowledgeBase(project_id=project_id, name='test'); db.add(base); db.commit()
         version = service.upload(db, project_id, base.id, actor, 'source.txt', '原路返还款项'.encode())
         service.parse_version(db, version.id)

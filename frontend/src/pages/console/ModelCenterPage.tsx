@@ -575,7 +575,7 @@ export function ModelCenterPage() {
         </Space>
       </div>
       {(category === 'ASR' || category === 'DIARIZATION') && <Alert style={{ marginBottom: 16 }} type="info" showIcon
-        message="参数控件按连接声明生成。ASR 新配置会提供语言、热词、VAD、标点和时间戳示例；仅保留当前供应商协议确认支持的字段。通用适配器按模板透传，不代表厂商真实联调已验证。无鉴权服务仍需通过项目出站授权。" />}
+        message="参数控件按连接声明生成。ASR 新配置会提供语言、热词、VAD、标点和时间戳示例；仅保留当前供应商协议确认支持的字段。通用适配器按模板透传，不代表厂商真实联调已验证。" />}
       {resourceView === 'table' ? <Table<ModelResource> rowKey="id" dataSource={visibleRows} columns={columns} pagination={{ pageSize: 10, showSizeChanger: true }} locale={{ emptyText: resourceSearch ? '没有匹配的模型资源' : `${CATEGORY_LABELS[category]}暂无资源` }} scroll={{ x: 'max-content' }} />
         : visibleRows.length ? <Row gutter={[12, 12]}>
           {visibleRows.map((resource) => {

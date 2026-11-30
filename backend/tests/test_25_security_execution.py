@@ -46,7 +46,6 @@ from app.features.test_management.models.test_case import TestCase
 from app.features.test_management.models.test_step import TestStep
 from app.core.models.configuration import Environment
 from app.core.models.identity import User
-from app.core.models.project import ProjectOutboundTarget
 from tests.conftest import DEFAULT_PASSWORD, unique
 from tests.test_15_test_executor import StubServer
 
@@ -142,12 +141,8 @@ def _env(db, admin_id: int, *, name: str, base_url: str | None = None) -> Enviro
 
 def _whitelist(db, project_id: int, port: int, admin_id: int,
                *, is_production: bool = False) -> None:
-    """为项目添加测试目标的出站访问白名单。"""
-    db.add(ProjectOutboundTarget(
-        project_id=project_id, scheme="http", host="127.0.0.1", port=port,
-        is_production=is_production, enabled=True, approved_by=admin_id,
-    ))
-    db.flush()
+    """项目出站白名单已移除，保留兼容占位。"""
+    _ = (db, project_id, port, admin_id, is_production)
 
 
 def _make_iface(db, project_id: int, *, method: str = "POST", path: str = "/tasks",
@@ -373,20 +368,19 @@ class TestEnvironmentGate:
         assert execution.baseline_status is None
         assert execution.actual_status_codes == []
 
-    def test_dev_name_with_production_outbound_target_is_blocked(self, db, api, admin):
-        """验证开发环境名称包含生产环境`outbound`目标是否被拦截场景及其预期结果。"""
+    def test_dev_name_runs_without_outbound_target_allowlist(self, db, api, admin):
+        """项目出站白名单已移除：开发环境不再依赖出站目标表即可正常执行安全用例。"""
         with CountingStub() as stub:
             stub.add("POST", "/tasks", 200, {"code": 0, "data": {"id": 1}})
             scene = _seed(
                 db, api, admin, port=stub.port, env_name="dev",
-                env_base_url=stub.base_url, is_production_target=True,
+                env_base_url=stub.base_url,
             )
 
             result = _run_security(db, scene.sec_case, scene.env, _actor(db))
 
-        assert result.status == "SKIPPED"
-        assert result.error_code == "SECURITY_PRODUCTION_FORBIDDEN"
-        assert stub.hits == []
+        assert result.status != "SKIPPED"
+        assert len(stub.hits) >= 1
 
     def test_unknown_environment_name_defaults_to_staging_and_is_denied(self, db, api, admin):
         """验证未知环境名称`defaults`到预发环境和是否被拒绝场景及其预期结果。"""

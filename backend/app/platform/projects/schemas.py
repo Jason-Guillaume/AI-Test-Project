@@ -86,38 +86,6 @@ class ProjectMemberResponse(BaseModel):
     updated_at: datetime | None = None
 
 
-class OutboundTargetCreate(BaseModel):
-    """新增项目出站目标（需项目 editor 及以上）。"""
-
-    scheme: Literal["http", "https"] = "https"
-    host: str = Field(..., min_length=1, max_length=253)
-    port: int = Field(..., ge=1, le=65535)
-    # 生产标记要求强制 https，service 侧会二次校验。
-    is_production: bool = False
-
-
-class OutboundTargetUpdate(BaseModel):
-    """更新出站目标开关。"""
-
-    enabled: bool
-
-
-class OutboundTargetResponse(BaseModel):
-    """出站目标响应。"""
-
-    id: int
-    project_id: int
-    scheme: str
-    host: str
-    port: int
-    is_production: bool
-    enabled: bool
-    approved_by: int
-    created_at: datetime
-
-    model_config = ConfigDict(from_attributes=True)
-
-
 class PaginatedProjectResponse(BaseModel):
     """项目列表响应。"""
 
@@ -143,9 +111,6 @@ class ProjectDetailResponse(ProjectResponse):
 
 
 __all__ = [
-    "OutboundTargetCreate",
-    "OutboundTargetResponse",
-    "OutboundTargetUpdate",
     "PaginatedProjectResponse",
     "ProjectBase",
     "ProjectCreate",

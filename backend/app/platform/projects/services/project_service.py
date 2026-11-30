@@ -14,13 +14,12 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.platform.projects.schemas import (
-    OutboundTargetCreate,
     ProjectCreate,
     ProjectMemberCreate,
     ProjectUpdate,
 )
 from app.core.models.identity import User
-from app.core.models.project import Project, ProjectMember, ProjectOutboundTarget
+from app.core.models.project import Project, ProjectMember
 from app.core.http.errors import bad_request, conflict, forbidden, not_found
 from app.core.security.roles import (
     PROJECT_ROLE_EDITOR,
@@ -266,94 +265,3 @@ class ProjectAdminService:
         db.commit()
         db.refresh(project)
         return project
-
-    # ---------------------------------------------------------------- 出站目标
-
-    def list_outbound_targets(self, db: Session, project: Project) -> list[ProjectOutboundTarget]:
-        """列出项目下全部出站目标，按 ID 升序，供执行侧读取白名单。"""
-        return (
-            db.query(ProjectOutboundTarget)
-            .filter(ProjectOutboundTarget.project_id == project.id)
-            .order_by(ProjectOutboundTarget.id)
-            .all()
-        )
-
-    @staticmethod
-    def _normalize_target(body: OutboundTargetCreate) -> tuple[str, str, int, bool]:
-        """规范化出站目标四元组，任何非法输入直接抛 400。
-
-        Returns:
-            (scheme, host, port, is_production)，host 已去掉尾部斜杠。
-        """
-        scheme = body.scheme.lower()
-        if scheme not in {"http", "https"}:
-            raise bad_request("协议只能是 http 或 https")
-        host = body.host.strip().rstrip("/")
-        # 禁止带端口的旧写法，端口由 port 字段单独表达。
-        if any(ch in host for ch in ":[]"):
-            raise bad_request("主机名不能包含端口或方括号")
-        if not host:
-            raise bad_request("主机名不能为空")
-        if len(host) > 253:
-            raise bad_request("主机名过长")
-        if body.is_production and scheme != "https":
-            raise bad_request("生产目标必须使用 https")
-        return scheme, host, body.port, body.is_production
-
-    def create_outbound_target(
-        self, db: Session, project: Project, body: OutboundTargetCreate, *, actor: User
-    ) -> ProjectOutboundTarget:
-        """新增项目出站目标；仅编辑权限及以上可操作。"""
-        role = project_role_for(db, project, actor)
-        if not has_project_role(role, PROJECT_ROLE_EDITOR):
-            raise forbidden("需要项目编辑权限")
-
-        scheme, host, port, is_production = self._normalize_target(body)
-        exists = (
-            db.query(ProjectOutboundTarget)
-            .filter(
-                ProjectOutboundTarget.project_id == project.id,
-                ProjectOutboundTarget.scheme == scheme,
-                ProjectOutboundTarget.host == host,
-                ProjectOutboundTarget.port == port,
-            )
-            .first()
-        )
-        if exists is not None:
-            # 幂等保护：四元组重复直接报冲突，而不是静默新增重复白名单条目。
-            raise conflict("该目标已存在")
-
-        row = ProjectOutboundTarget(
-            project_id=project.id,
-            scheme=scheme,
-            host=host,
-            port=port,
-            is_production=is_production,
-            enabled=True,
-            approved_by=actor.id,
-        )
-        db.add(row)
-        db.commit()
-        db.refresh(row)
-        return row
-
-    def update_outbound_target(
-        self, db: Session, project: Project, target: ProjectOutboundTarget, *, enabled: bool, actor: User
-    ) -> ProjectOutboundTarget:
-        """更新出站目标开关。"""
-        role = project_role_for(db, project, actor)
-        if not has_project_role(role, PROJECT_ROLE_EDITOR):
-            raise forbidden("需要项目编辑权限")
-        target.enabled = enabled
-        db.commit()
-        db.refresh(target)
-        return target
-
-    def delete_outbound_target(self, db: Session, project: Project, target: ProjectOutboundTarget, *, actor: User) -> None:
-        """删除出站目标。"""
-        role = project_role_for(db, project, actor)
-        if not has_project_role(role, PROJECT_ROLE_EDITOR):
-            raise forbidden("需要项目编辑权限")
-        from app.lifecycle.service import delete_resource
-
-        delete_resource(db, "project_outbound_target", target.id, actor=actor, project_id=project.id)

@@ -440,18 +440,18 @@ export function ConsoleAutomationProjectsPage() {
 
           <Form.Item
             name="code_repository_id"
-            label="代码仓库（云效 Codeup）"
+            label="代码仓库"
             extra={
               <span>
                 流水线运行时可选择远端分支并追溯提交 SHA。可在
                 <Link to={`${integrationLink}&tab=repositories`}>「项目设置 → 项目集成 → 代码仓库」</Link>
-                添加仓库。
+                添加通用 Git（HTTP 用户名/密码）或 Codeup 仓库。
               </span>
             }
           >
             <Select
               allowClear
-              placeholder="选择项目下已绑定的 Codeup 代码仓库（存量项目可留空）"
+              placeholder="选择项目下已绑定的代码仓库（可留空并手填仓库地址）"
               options={activeRepos.map((repo) => ({
                 value: repo.id,
                 label: `${repo.name}${repo.default_branch ? `（默认：${repo.default_branch}）` : '（未设默认分支）'}`,
@@ -462,7 +462,7 @@ export function ConsoleAutomationProjectsPage() {
           {selectedRepoId != null ? (
             <Form.Item
               name="default_branch"
-              label="默认分支（来自 Codeup 远端分支）"
+              label="默认分支（来自远端仓库分支）"
               rules={[{ required: true, message: '请从远端分支列表中选择默认分支' }]}
               extra={
                 remoteBranches.isError

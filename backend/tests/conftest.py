@@ -87,7 +87,6 @@ EXPECTED_TABLES = frozenset(
         "organization_member",
         "project",
         "project_member",
-        "project_outbound_target",
         "model_resource",
         "environment",
         "notification",

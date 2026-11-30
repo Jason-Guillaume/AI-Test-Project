@@ -17,8 +17,7 @@ from app.core.http.errors import bad_request, conflict, forbidden, not_found
 from app.core.models.data_lifecycle import LifecycleAuditEvent, RecycleBinItem
 from app.core.models.identity import Organization, OrganizationMember, User
 from app.core.models.notification import Notification
-from app.core.models.project import ProjectMember, ProjectOutboundTarget
-from app.core.models.project import Project
+from app.core.models.project import Project, ProjectMember
 from app.core.models.configuration import Environment, ModelConfiguration
 from app.knowledge.models import KnowledgeBase, KnowledgeDocument, KnowledgeVersion
 from app.features.defects.models.bug import Bug
@@ -154,7 +153,6 @@ RESOURCE_MODELS: dict[str, type[SoftDeleteBase]] = {
     "security_scan_profile": SecurityScanProfile,
     "security_scan_auth_profile": SecurityScanAuthProfile,
     "notification": Notification,
-    "project_outbound_target": ProjectOutboundTarget,
     "project_member": ProjectMember,
     "organization_member": OrganizationMember,
     "test_step": TestStep,
@@ -215,8 +213,6 @@ def _resource_name(row: SoftDeleteBase) -> str:
         return f"数据池条目 #{row.id}"
     if isinstance(row, (ProjectMember, OrganizationMember)):
         return f"成员用户 #{row.user_id}"
-    if isinstance(row, ProjectOutboundTarget):
-        return f"{row.scheme}://{row.host}:{row.port}"
     if isinstance(row, ModelConfiguration):
         return str(row.label)
     if isinstance(row, TestSuiteCase):
@@ -900,13 +896,6 @@ def _unique_conflict(db: Session, resource_type: str, row: SoftDeleteBase) -> di
             OrganizationMember.organization_id == row.organization_id,
             OrganizationMember.user_id == row.user_id,
         )
-    elif resource_type == "project_outbound_target":
-        query = db.query(ProjectOutboundTarget).filter(
-            ProjectOutboundTarget.project_id == row.project_id,
-            ProjectOutboundTarget.scheme == row.scheme,
-            ProjectOutboundTarget.host == row.host,
-            ProjectOutboundTarget.port == row.port,
-        )
     elif resource_type == "test_case_data":
         query = db.query(TestCaseData).filter(
             TestCaseData.test_case_id == row.test_case_id, TestCaseData.name == row.name,
@@ -1020,7 +1009,7 @@ def _dependency_restore_conflict(db: Session, resource_type: str, row: SoftDelet
             return check_active(AutomationIntegrationConfig, row.integration_config_id, "流水线接入配置")
     elif resource_type in {
         "notification_channel", "web_auth_profile", "security_scan_target",
-        "security_scan_auth_profile", "project_outbound_target", "project_member",
+        "security_scan_auth_profile", "project_member",
     }:
         if db.get(Project, row.project_id) is None:
             return "所属项目已不存在，无法恢复"

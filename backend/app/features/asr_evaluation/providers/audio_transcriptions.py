@@ -11,7 +11,6 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.execution.http.outbound_policy import resolve_project_outbound_target
 from .generic_json import AsrProviderError
 
 MAX_AUDIO_BYTES = 50 * 1024 * 1024
@@ -28,9 +27,6 @@ def send_audio_transcription(executor, db, *, project_id, method, url, headers, 
         raise AsrProviderError("文件转写适配器仅支持同步 POST 请求")
     source_url = execution["audio_url"]
     managed = urlsplit(source_url).scheme == "managed-audio"
-    for target in ((url,) if managed else (url, source_url)):
-        if resolve_project_outbound_target(db, target, project_id).rejection_message:
-            raise AsrProviderError("音频源或模型接口不在项目出站授权范围内")
     parameters = body.get("parameters", {})
     if not isinstance(parameters, dict) or any(key in parameters for key in ("file", "model")):
         raise AsrProviderError("音频转写参数无效，不能覆盖 file 或 model")

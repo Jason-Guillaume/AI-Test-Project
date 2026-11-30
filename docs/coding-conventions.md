@@ -170,7 +170,7 @@ backend/
 │   │   └── tasks/                   # 任务状态、命令、租约、回执与处理器
 │   ├── execution/                   # 共用技术执行运行时
 │   │   ├── browser/                 # 唯一 Playwright 执行器、观察器、策略与会话注册表
-│   │   ├── http/                    # 受出站策略约束的共享 HTTP 请求执行
+│   │   ├── http/                    # 共享 HTTP 请求执行（不再受项目出站白名单拦截）
 │   │   └── templates/               # 不读取业务数据的模板解析与上下文契约
 │   ├── platform/                    # 用户、组织、项目、环境、通知与治理等平台能力
 │   ├── features/                    # 正式业务资产、规则、权限和事务
@@ -217,7 +217,7 @@ backend/
 - feature 之间不能依赖对方的私有实现或 `_` 开头的模块
 - 跨 feature/能力的业务调用通过对方明确的公开 service contract；平台基础原语放在 `core/`，共享 HTTP/模板执行能力放在 `execution/`，模型调用与追踪放在 `llm/`
 - `agents/` 可以组合 `skills/`、`mcp/` 与 `tools/`；`agents/browser_authoring/` 持有探索会话服务和模型候选生成，正式 Web 资产保存仍归 `features/web_testing/`
-- `execution/browser/` 只持有浏览器契约与进程资源，不查询业务 ORM；目标白名单由 Web 服务构造后注入，空闲回收后的会话状态通过 Web 服务回调持久化
+- `execution/browser/` 只持有浏览器契约与进程资源，不查询业务 ORM；目标策略由 Web 服务构造后注入，空闲回收后的会话状态通过 Web 服务回调持久化
 - `tools/`、`skills/`、`mcp/` 不反向依赖 Agent 图、任务 Worker 或治理聚合服务；工具 key 与目录名是不同兼容面
 - ORM 模型归属唯一；确需跨域只读查询时，显式导入所属包的模型，不复制模型定义
 - 知识文档、版本和 Chunk 归 `knowledge/` 唯一所有；Agent 装配只通过授权检索接口获取必要片段，不复制文档管理或消息存储
@@ -1058,4 +1058,4 @@ Playwright 只充当 Chromium 驱动，pytest 仍是测试入口。固定操作�
 `app/core/models/__init__.py`。附加 schema 类型 `WEB` 采用向后兼容扩展，旧 API/业务用例继续沿原路径执行。
 
 人工扫码发生在独立的人工浏览器，完成后仅导入目标测试环境的 storage_state。
-生产环境和项目外目标不应通过自动化模块扩大授权；执行时以项目出站白名单为准。
+项目出站白名单已于迁移 `0113` 整体移除，不再要求预先登记 `project_outbound_target`。
