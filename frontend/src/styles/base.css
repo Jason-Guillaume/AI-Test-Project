@@ -145,6 +145,7 @@ body {
 
 /* 业务容器填满侧栏外工作区，与面包屑共用 --page-gutter，避免宽屏居中错位。 */
 .page-container { container: page / inline-size; width: 100%; margin: 0; padding: 26px var(--page-gutter) 40px; }
+.console-workspace-tabs > .ant-tabs-nav { margin: 16px var(--page-gutter) 0; }
 .page-container .ant-card { border-color: #e9edf3; box-shadow: 0 3px 14px rgb(31 48 79 / 3%); }
 .app-layout-dark .page-container .ant-card { border-color: #343a44; box-shadow: none; }
 .page-container .ant-card, .page-container .ant-table-wrapper { border-radius: 12px; }

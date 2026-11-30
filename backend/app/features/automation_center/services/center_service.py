@@ -27,6 +27,7 @@ from app.core.security.crypto import decrypt_secret, encrypt_secret
 from app.execution.http.outbound_policy import resolve_project_outbound_target
 from app.features.automation_center.models.entities import (
     AutomationArtifact,
+    AutomationCodeRepository,
     AutomationExecution,
     AutomationExecutionIdempotency,
     AutomationIntegrationConfig,
@@ -42,11 +43,13 @@ from app.features.automation_center.schemas import (
     AutomationProjectListResponse,
     AutomationProjectResponse,
     AutomationProjectUpdate,
+    CheckoutParamConfig,
     ConnectionTestResponse,
     ConsoleLogResponse,
     ExecutionListResponse,
     ExecutionResponse,
     ExecutionTrigger,
+    LocalExecutionTrigger,
     IntegrationCreate,
     IntegrationListResponse,
     IntegrationResponse,
@@ -58,8 +61,10 @@ from app.features.automation_center.schemas import (
     ReportListResponse,
     ReportResponse,
 )
+from app.features.automation_center.services import local_runner
 from app.features.automation_center.services import storage
 from app.features.automation_center.services.card import build_automation_card
+from app.features.automation_center.services.repository_service import CodeRepositoryService
 from app.features.automation_center.services.stats import TERMINAL_STATUSES
 from app.platform.notifications.models.channel import NotificationChannel
 from app.platform.notifications.services.feishu_service import FeishuNotificationService
@@ -80,7 +85,7 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _redact(text: str, extra_secrets: tuple[str, ...] = ()) -> str:
+def _redact(text: str, extra_secrets: tuple[str, ...] = (), *, limit: int | None = 20_000) -> str:
     """清理日志或错误信息中可能出现的密钥与令牌并截断。"""
     cleaned = text.replace("\x00", "")
     for secret in extra_secrets:
@@ -88,7 +93,19 @@ def _redact(text: str, extra_secrets: tuple[str, ...] = ()) -> str:
             cleaned = cleaned.replace(secret, "***")
     cleaned = _PAT.sub("pt-***", cleaned)
     cleaned = _SECRET_VALUE.sub(lambda match: f"{match.group(1)}=***", cleaned)
-    return cleaned[:20000]
+    return cleaned[:limit]
+
+
+def _commits_match(expected: str, actual: str) -> bool:
+    """比较触发时解析的目标 SHA 与构建回传的实际检出 SHA（兼容短 SHA 前缀）。"""
+    exp = expected.strip().lower()
+    act = actual.strip().lower()
+    if not exp or not act:
+        return False
+    if exp == act:
+        return True
+    shorter, longer = (exp, act) if len(exp) <= len(act) else (act, exp)
+    return len(shorter) >= 7 and longer.startswith(shorter)
 
 
 class AutomationCenterService:
@@ -96,6 +113,7 @@ class AutomationCenterService:
 
     def __init__(self) -> None:
         self._feishu = FeishuNotificationService()
+        self._repos = CodeRepositoryService()
 
     # ---------------------------------------------------------------- 流水线 MCP 连接
 
@@ -299,6 +317,8 @@ class AutomationCenterService:
                     url=item.url,
                     description=item.description,
                     buildable=item.buildable,
+                    parameters=list(item.parameters),
+                    parameterized=item.parameterized,
                 )
                 for item in jobs
             ]
@@ -324,21 +344,41 @@ class AutomationCenterService:
     def create_project(
         self, db: Session, project_id: int, body: AutomationProjectCreate, actor: User,
     ) -> AutomationProjectResponse:
-        """创建自动化项目并明确绑定一个项目级 MCP 连接与远端任务。"""
+        """创建自动化项目，按需绑定项目级流水线和代码仓库。"""
         require_writable_project(db, project_id, actor)
-        config = self._owned_mcp_config(db, project_id, body.integration_config_id)
+        config = (
+            self._owned_mcp_config(db, project_id, body.integration_config_id)
+            if body.integration_config_id is not None else None
+        )
+        repo: AutomationCodeRepository | None = None
+        if body.code_repository_id is not None:
+            # 跨项目校验：代码仓库必须属于当前项目，否则按不存在返 404。
+            repo = self._repos.owned_repository(db, project_id, body.code_repository_id)
+
+        repository_url = body.repository_url.strip() or (repo.repository_url if repo else "")
+        repository_id = body.repository_id.strip() or (repo.repository_id if repo else "")
+        if repo is not None:
+            default_branch = body.default_branch.strip() or repo.default_branch or (repo.remote_default_branch or "")
+            if not default_branch:
+                raise bad_request("绑定的代码仓库尚未识别默认分支，请先选择默认分支")
+        else:
+            default_branch = body.default_branch.strip() or "master"
+
+        checkout_cfg = (body.checkout_param_config or CheckoutParamConfig()).model_dump()
         pipeline_params = self._public_params(body.pipeline_params)
         self._ensure_channel(db, project_id, body.notification_channel_id)
         row = AutomationProject(
             project_id=project_id,
-            integration_config_id=config.id,
-            binding_status="BOUND",
+            integration_config_id=config.id if config else None,
+            code_repository_id=repo.id if repo else None,
+            checkout_param_config=checkout_cfg,
+            binding_status="BOUND" if config else "LOCAL_ONLY",
             legacy_provider_type=None,
             name=body.name.strip(),
             description=body.description,
-            repository_url=body.repository_url.strip(),
-            repository_id=body.repository_id.strip(),
-            default_branch=body.default_branch.strip() or "master",
+            repository_url=repository_url,
+            repository_id=repository_id[:64],
+            default_branch=default_branch,
             default_environment=body.default_environment.strip(),
             pytest_args=body.pytest_args.strip(),
             test_tags=body.test_tags.strip(),
@@ -355,13 +395,14 @@ class AutomationCenterService:
         except IntegrityError as exc:
             db.rollback()
             raise conflict("同名自动化项目已存在") from exc
-        db.add(AutomationPipeline(
-            automation_project_id=row.id,
-            integration_config_id=config.id,
-            name=body.pipeline_name.strip() or body.pipeline_id,
-            pipeline_id=body.pipeline_id,
-            is_default=True,
-        ))
+        if config:
+            db.add(AutomationPipeline(
+                automation_project_id=row.id,
+                integration_config_id=config.id,
+                name=body.pipeline_name.strip() or body.pipeline_id,
+                pipeline_id=body.pipeline_id,
+                is_default=True,
+            ))
         db.commit()
         db.refresh(row)
         return self._project_response(db, row)
@@ -369,31 +410,54 @@ class AutomationCenterService:
     def update_project(
         self, db: Session, automation_project_id: int, body: AutomationProjectUpdate, actor: User,
     ) -> AutomationProjectResponse:
-        """更新自动化项目；支持将「待重新绑定」的旧项目绑定到新的 MCP 连接与远端任务。"""
+        """更新自动化项目；支持将「待重新绑定」的旧项目绑定到新的 MCP 连接、代码仓库与远端任务。"""
         row = self._automation_for(db, automation_project_id, actor, write=True)
+        was_local = row.integration_config_id is None
         rebinding = False
         if body.integration_config_id is not None and body.integration_config_id != row.integration_config_id:
             new_config = self._owned_mcp_config(db, row.project_id, body.integration_config_id)
             row.integration_config_id = new_config.id
             rebinding = True
 
-        bound_config = db.get(AutomationIntegrationConfig, row.integration_config_id)
-        if bound_config is None:
+        bound_config = db.get(AutomationIntegrationConfig, row.integration_config_id) if row.integration_config_id else None
+        if row.integration_config_id is not None and bound_config is None:
             raise not_found("接入配置不存在")
-        if bound_config.provider_type != "MCP":
-            raise bad_request("该项目原执行平台已下线，请先重新绑定一个流水线 MCP 连接")
+        if bound_config is not None and bound_config.provider_type != "MCP":
+            raise bad_request("该项目原执行平台已下线，请先重新绑定一个流水线平台连接")
 
-        pipeline = self._default_pipeline(db, row)
+        pipeline = self._default_pipeline(db, row) if not was_local else None
         if rebinding:
             if not body.pipeline_id:
-                raise bad_request("切换流水线 MCP 连接时必须明确指定新的远端任务（Job）")
+                raise bad_request("切换流水线平台连接时必须明确指定新的远端任务（Job）")
             row.binding_status = "BOUND"
-            pipeline.integration_config_id = bound_config.id
+            if pipeline is None:
+                pipeline = AutomationPipeline(
+                    automation_project_id=row.id, integration_config_id=bound_config.id,
+                    pipeline_id=body.pipeline_id, is_default=True,
+                )
+                db.add(pipeline)
+            else:
+                pipeline.integration_config_id = bound_config.id
             # 重新绑定成功后默认重新启用（除非请求显式传入 enabled=False）
             if body.enabled is None:
                 row.enabled = True
         elif row.binding_status == "REBIND_REQUIRED":
-            raise bad_request("该项目处于待重新绑定状态，请先选择有效的流水线 MCP 连接并指定远端任务")
+            raise bad_request("该项目处于待重新绑定状态，请先选择有效的流水线平台连接并指定远端任务")
+
+        if body.clear_code_repository:
+            row.code_repository_id = None
+        elif body.code_repository_id is not None:
+            repo = self._repos.owned_repository(db, row.project_id, body.code_repository_id)
+            row.code_repository_id = repo.id
+            if body.repository_url is None and repo.repository_url:
+                row.repository_url = repo.repository_url
+            if body.repository_id is None and repo.repository_id:
+                row.repository_id = repo.repository_id[:64]
+            if body.default_branch is None and not row.default_branch:
+                resolved_branch = repo.default_branch or (repo.remote_default_branch or "")
+                if not resolved_branch:
+                    raise bad_request("绑定的代码仓库尚未识别默认分支，请明确选择默认分支")
+                row.default_branch = resolved_branch
 
         for field in (
             "name", "description", "repository_url", "repository_id", "default_branch",
@@ -401,7 +465,12 @@ class AutomationCenterService:
         ):
             value = getattr(body, field)
             if value is not None:
-                setattr(row, field, value.strip())
+                cleaned = value.strip()
+                if field == "repository_id":
+                    cleaned = cleaned[:64]
+                setattr(row, field, cleaned)
+        if body.checkout_param_config is not None:
+            row.checkout_param_config = body.checkout_param_config.model_dump()
         if body.pipeline_params is not None:
             row.pipeline_params = self._public_params(body.pipeline_params)
         if body.timeout_seconds is not None:
@@ -416,11 +485,13 @@ class AutomationCenterService:
             self._ensure_channel(db, row.project_id, body.notification_channel_id)
             row.notification_channel_id = body.notification_channel_id
         if body.pipeline_id is not None:
+            if pipeline is None:
+                raise bad_request("请先选择项目下的流水线连接")
             pipeline.pipeline_id = body.pipeline_id
             pipeline.integration_config_id = bound_config.id
             if body.pipeline_name is not None:
                 pipeline.name = body.pipeline_name.strip() or body.pipeline_id
-        elif body.pipeline_name is not None:
+        elif body.pipeline_name is not None and pipeline is not None:
             pipeline.name = body.pipeline_name.strip() or pipeline.pipeline_id
 
         self._commit_unique(db, "同名自动化项目或流水线已存在")
@@ -447,6 +518,8 @@ class AutomationCenterService:
         row = self._automation_for(db, automation_project_id, actor, write=True)
         if row.binding_status == "REBIND_REQUIRED":
             raise bad_request("该项目处于待重新绑定状态，请先绑定流水线 MCP 连接")
+        if row.integration_config_id is None:
+            raise bad_request("该自动化项目未配置流水线")
         pipeline = self._default_pipeline(db, row)
         config_id = pipeline.integration_config_id or row.integration_config_id
         config = self._owned_mcp_config(db, row.project_id, config_id)
@@ -457,10 +530,12 @@ class AutomationCenterService:
     def trigger(
         self, db: Session, automation_project_id: int, body: ExecutionTrigger, actor: User,
     ) -> ExecutionResponse:
-        """手动触发参数化构建；并发执行按本次队列/构建标识关联，超时记录待核对绝不自动重发。"""
+        """手动触发参数化构建；触发前校验所选分支与目标提交 SHA，并发按运行标识精确关联。"""
         project = self._automation_for(db, automation_project_id, actor, write=True)
         if project.binding_status == "REBIND_REQUIRED":
             raise bad_request("该项目原平台已下线，处于待重新绑定状态，不能发起执行")
+        if project.integration_config_id is None:
+            raise bad_request("该自动化项目未配置流水线，请选择本地脚本执行")
         if not project.enabled:
             raise bad_request("自动化项目已停用")
 
@@ -468,7 +543,7 @@ class AutomationCenterService:
         config_id = pipeline.integration_config_id or project.integration_config_id
         config = self._owned_mcp_config(db, project.project_id, config_id)
         if not config.enabled:
-            raise bad_request("绑定的流水线 MCP 连接已停用")
+            raise bad_request("绑定的流水线平台连接已停用")
         self._assert_outbound_allowed(db, config)
 
         if body.idempotency_key and not re.fullmatch(r"[A-Za-z0-9_.:-]{8,120}", body.idempotency_key):
@@ -479,18 +554,42 @@ class AutomationCenterService:
             return self._execution_response(db, existing)
         self._purge_expired_idempotency(db)
 
+        branch = (body.branch if body.branch is not None else project.default_branch).strip()
+        repo: AutomationCodeRepository | None = None
+        expected_commit_sha = ""
+        repository_name = ""
+        repository_url = project.repository_url or ""
+        if project.code_repository_id is not None:
+            # 绑定了代码仓库时：触发前必须向 Codeup 校验所选分支真实存在并解析最新提交 SHA。
+            repo = self._repos.owned_repository(db, project.project_id, project.code_repository_id)
+            if not branch:
+                raise bad_request("请选择要执行测试的远端分支")
+            branch_info = self._repos.resolve_branch_commit(db, repo, branch)
+            expected_commit_sha = branch_info.commit_sha[:64]
+            repository_name = repo.name
+            repository_url = repo.repository_url or repository_url
+
+        checkout_cfg = CheckoutParamConfig(**(project.checkout_param_config or {}))
+
         execution = AutomationExecution(
             project_id=project.project_id,
             automation_project_id=project.id,
             pipeline_binding_id=pipeline.id,
             integration_config_id=config.id,
+            code_repository_id=repo.id if repo else None,
+            repository_name=repository_name,
+            repository_url=repository_url,
             provider_type="MCP",
             external_pipeline_id=pipeline.pipeline_id,
             trigger_source="MANUAL",
             status="PENDING",
             dispatch_state="PENDING",
             sync_stopped=False,
-            branch=(body.branch if body.branch is not None else project.default_branch).strip(),
+            branch=branch,
+            expected_commit_sha=expected_commit_sha,
+            actual_commit_sha="",
+            commit_match_status="UNKNOWN",
+            checkout_warning="",
             environment_name=(body.environment_name if body.environment_name is not None else project.default_environment).strip(),
             pytest_args=(body.pytest_args if body.pytest_args is not None else project.pytest_args).strip(),
             test_tags=(body.test_tags if body.test_tags is not None else project.test_tags).strip(),
@@ -500,12 +599,40 @@ class AutomationCenterService:
         )
         db.add(execution)
         db.flush()
-        params = self._execution_params(project, pipeline, execution, body.extra_params)
+        execution.platform_run_token = f"atp-{execution.id}-{secrets.token_hex(6)}"
+        params = self._execution_params(
+            project,
+            pipeline,
+            execution,
+            body.extra_params,
+            checkout_cfg=checkout_cfg,
+        )
         execution.run_params = params
         execution.timeout_at = datetime.now() + timedelta(seconds=project.timeout_seconds)
 
         try:
             with self._provider_session(config) as provider:
+                # 触发前只读检查远端 Job 参数声明：若明确不支持所选分支/提交参数则拒绝盲目触发，防止跑错分支。
+                declared_params = provider.inspect_job_parameters(pipeline.pipeline_id)
+                if declared_params is not None and branch:
+                    expected_keys = [
+                        key for key in (
+                            checkout_cfg.branch_param,
+                            checkout_cfg.commit_param if checkout_cfg.pass_commit_sha else "",
+                        )
+                        if key
+                    ]
+                    if expected_keys and not any(key in declared_params for key in expected_keys):
+                        db.rollback()
+                        declared_desc = "、".join(declared_params) if declared_params else "无（非参数化 Job）"
+                        branch_placeholder = checkout_cfg.branch_param or "BRANCH"
+                        raise bad_request(
+                            f"远端任务 {pipeline.pipeline_id} 未声明代码版本参数"
+                            f"（期望：{' / '.join(expected_keys)}，实际声明：{declared_desc}），"
+                            f"无法确保按所选分支「{branch}」检出代码。"
+                            f"请在 Jenkins Job 中开启「参数化构建过程」并添加参数 {branch_placeholder}"
+                            f"（在源码管理分支配置中引用 ${{{branch_placeholder}}}），或在自动化项目中调整参数映射。",
+                        )
                 result = provider.trigger_run(pipeline.pipeline_id, params)
         except ProviderError as exc:
             # 明确的认证失败、工具缺失或工具返回错误：记录失败历史供追溯，同时向调用方返回错误。
@@ -554,6 +681,81 @@ class AutomationCenterService:
         db.refresh(execution)
         return self._execution_response(db, execution)
 
+    def list_local_profiles(self, db: Session, project_id: int, actor: User, peer: str):
+        """仅返回可执行项目下分配给本机账号的配置选项。"""
+        require_writable_project(db, project_id, actor)
+        return list(local_runner.profiles(project_id, actor, peer).values())
+
+    def get_local_version(self, db: Session, project_id: int, actor: User, peer: str, name: str):
+        """预览当前检出版本，运行时再次核对。"""
+        require_writable_project(db, project_id, actor)
+        profile = local_runner.get_profile(project_id, actor, peer, name)
+        version, _ = local_runner.inspect_worktree(local_runner.working_directory(profile))
+        return version
+
+    def trigger_local(
+        self, db: Session, automation_project_id: int, body: LocalExecutionTrigger, actor: User, peer: str,
+    ) -> ExecutionResponse:
+        """由本机开发后端运行管理员配置的脚本，使用已有幂等收据和执行记录。"""
+        project = self._automation_for(db, automation_project_id, actor, write=True)
+        profile = local_runner.get_profile(project.project_id, actor, peer, body.profile)
+        if not project.enabled:
+            raise bad_request("自动化项目已停用")
+        if body.environment_name and body.environment_name not in profile.environments:
+            raise bad_request("所选环境不在本机执行配置中")
+
+        fingerprint = _sha(body.model_dump_json(exclude={"idempotency_key"}).encode())
+        existing = self._existing_idempotent_execution(db, project.id, body.idempotency_key, fingerprint)
+        if existing is not None:
+            return self._execution_response(db, existing)
+
+        root = local_runner.working_directory(profile)
+        version, status = local_runner.inspect_worktree(root)
+        if (version.branch, version.commit_sha) != (body.branch, body.commit_sha):
+            raise conflict("本机分支或提交在预览后发生变化，请刷新代码版本后再运行")
+        script_arg, snapshot = local_runner.prepare_script(profile, root, body.script, status)
+        started = datetime.now()
+        execution = AutomationExecution(
+            project_id=project.project_id, automation_project_id=project.id,
+            provider_type="LOCAL", external_pipeline_id=profile.name, sync_stopped=True,
+            status="RUNNING", dispatch_state="CONFIRMED", notify_status="SKIPPED",
+            branch=version.branch, git_commit=version.commit_sha, actual_commit_sha=version.commit_sha,
+            expected_commit_sha=body.commit_sha, commit_match_status="MATCHED",
+            environment_name=body.environment_name, test_scope=body.script,
+            run_params=snapshot.model_dump(), started_at=started,
+            timeout_at=started + timedelta(seconds=profile.timeout_seconds), created_by=actor.id,
+        )
+        db.add(execution)
+        db.flush()
+        self._remember_idempotency(db, project.id, body.idempotency_key, fingerprint, execution.id)
+        # 先提交收据再启动子进程，重复提交只读取已有记录，且脚本执行期间不持有数据库连接。
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raced = self._existing_idempotent_execution(db, automation_project_id, body.idempotency_key, fingerprint)
+            if raced is not None:
+                return self._execution_response(db, raced)
+            raise
+        try:
+            exit_code, output, truncated, timed_out = local_runner.execute(profile, root, script_arg, body.environment_name)
+            snapshot.exit_code = exit_code
+            snapshot.log_truncated = truncated
+            # 执行器已经按字节保留尾部，此处仅脱敏，以免丢失最终失败信息。
+            execution.log_excerpt = _redact(output, limit=None)
+            execution.status = "TIMEOUT" if timed_out else ("SUCCESS" if exit_code == 0 else "FAILED")
+            if timed_out:
+                execution.error_message = "本机脚本执行超时，已终止进程组"
+        except (OSError, ValueError):
+            execution.status = "FAILED"
+            execution.error_message = "本机脚本进程启动或日志读取失败，请检查本机执行配置"
+        execution.run_params = snapshot.model_dump()
+        execution.finished_at = datetime.now()
+        execution.duration_ms = int((execution.finished_at - started).total_seconds() * 1000)
+        # 退出码和日志与终态同一事务写入，历史页只显示真实结果。
+        db.commit()
+        return self._execution_response(db, execution)
+
     def list_executions(
         self, db: Session, project_id: int, actor: User, *, page: int, page_size: int,
         automation_project_id: int | None, status: str | None, branch: str | None,
@@ -595,6 +797,10 @@ class AutomationCenterService:
         """读取执行日志；历史记录只读本地摘要，MCP 构建按实例暴露的日志工具拉取。"""
         row = self._execution_for(db, execution_id, actor, write=False)
         content = row.log_excerpt or ""
+        if row.provider_type == "LOCAL":
+            return ConsoleLogResponse(
+                execution_id=row.id, content=content, truncated=bool((row.run_params or {}).get("log_truncated")),
+            )
         extra_secrets: tuple[str, ...] = ()
         if row.provider_type == "MCP" and (row.mcp_build_number or (row.pipeline_run_id or "").startswith("build:")):
             config, resource_id = self._execution_provider_args(db, row)
@@ -771,6 +977,23 @@ class AutomationCenterService:
         execution = db.get(AutomationExecution, execution_id)
         if execution is None:
             return
+        project = db.get(AutomationProject, execution.automation_project_id)
+        checkout_cfg = CheckoutParamConfig(**((project.checkout_param_config if project else None) or {}))
+        # 并发构建防串单核对：若远端构建返回了本次运行标识参数且与本记录不一致，立即中止关联。
+        if execution.platform_run_token and checkout_cfg.run_id_param and result.build_parameters:
+            returned_token = result.build_parameters.get(checkout_cfg.run_id_param, "").strip()
+            if returned_token and returned_token != execution.platform_run_token:
+                execution.status = "UNVERIFIED"
+                execution.dispatch_state = "UNVERIFIED"
+                execution.sync_stopped = True
+                execution.external_status = "RUN_TOKEN_MISMATCH"
+                execution.error_message = (
+                    "远端构建携带的运行标识与本次记录不匹配，已停止自动关联，请到 Jenkins 核对并发构建"
+                )
+                execution.last_sync_at = datetime.now()
+                db.commit()
+                return
+
         if result.queue_id and not execution.mcp_queue_id:
             execution.mcp_queue_id = result.queue_id
         if result.build_number:
@@ -778,6 +1001,30 @@ class AutomationCenterService:
             execution.pipeline_run_id = f"build:{result.build_number}"
         elif result.external_run_id and not execution.pipeline_run_id:
             execution.pipeline_run_id = result.external_run_id
+
+        # 回写本次构建实际检出的提交 SHA，并与触发前解析的目标提交核对。
+        if result.actual_commit_sha:
+            actual_sha = result.actual_commit_sha[:64]
+            execution.actual_commit_sha = actual_sha
+            execution.git_commit = actual_sha
+            if execution.expected_commit_sha:
+                if _commits_match(execution.expected_commit_sha, actual_sha):
+                    execution.commit_match_status = "MATCHED"
+                    execution.checkout_warning = ""
+                else:
+                    execution.commit_match_status = "MISMATCH"
+                    execution.checkout_warning = (
+                        f"实际检出提交（{actual_sha[:10]}）与触发时解析的目标提交"
+                        f"（{execution.expected_commit_sha[:10]}）不一致，请检查 Jenkins Job 的源码管理分支配置"
+                    )
+            else:
+                execution.commit_match_status = "UNKNOWN"
+        elif result.status in TERMINAL_STATUSES and not execution.actual_commit_sha:
+            execution.commit_match_status = "UNREPORTED"
+            if execution.expected_commit_sha:
+                execution.checkout_warning = (
+                    "本次构建未回传实际检出的提交 SHA（显示为「未回传」），请检查 Jenkins Git 构建信息插件配置"
+                )
 
         execution.external_status = (result.external_status or result.status)[:40]
         if execution.started_at is None and result.started_at is not None:
@@ -1000,13 +1247,20 @@ class AutomationCenterService:
         pipeline: AutomationPipeline,
         execution: AutomationExecution,
         extra_params: dict[str, str] | None = None,
+        *,
+        checkout_cfg: CheckoutParamConfig | None = None,
     ) -> dict[str, Any]:
-        """构造传递给参数化构建的非敏感参数字典。"""
+        """构造传递给参数化构建的非敏感参数字典（含代码仓库/分支/提交/运行标识映射）。"""
         variables = self._public_params(project.pipeline_params)
         variables.update(self._public_params(pipeline.extra_params))
         variables.update(self._public_params(extra_params))
+        cfg = checkout_cfg or CheckoutParamConfig(**(project.checkout_param_config or {}))
         return {
             "branch": execution.branch,
+            "expected_commit_sha": execution.expected_commit_sha,
+            "repository_url": execution.repository_url,
+            "platform_run_token": execution.platform_run_token or "",
+            "checkout_param_config": cfg.model_dump(),
             "environment_name": execution.environment_name,
             "pytest_args": execution.pytest_args,
             "test_tags": execution.test_tags,
@@ -1240,18 +1494,28 @@ class AutomationCenterService:
             db.query(AutomationIntegrationConfig).execution_options(include_deleted=True)
             .filter(AutomationIntegrationConfig.id == config_id).first()
         )
+        repo = (
+            db.query(AutomationCodeRepository).execution_options(include_deleted=True)
+            .filter(AutomationCodeRepository.id == row.code_repository_id).first()
+            if row.code_repository_id
+            else None
+        )
+        checkout_cfg = CheckoutParamConfig(**(row.checkout_param_config or {}))
         return AutomationProjectResponse(
             id=row.id,
             project_id=row.project_id,
             integration_config_id=config_id,
             integration_config_name=config.name if config else "",
-            provider_type=config.provider_type if config else (row.legacy_provider_type or "LEGACY"),
+            code_repository_id=row.code_repository_id,
+            code_repository_name=repo.name if repo else "",
+            code_repository_provider=repo.provider if repo else None,
+            provider_type=config.provider_type if config else (row.legacy_provider_type or "LOCAL"),
             binding_status=row.binding_status or "BOUND",
             legacy_provider_type=row.legacy_provider_type,
             name=row.name,
             description=row.description,
-            repository_url=row.repository_url,
-            repository_id=row.repository_id,
+            repository_url=row.repository_url or (repo.repository_url if repo else ""),
+            repository_id=row.repository_id or (repo.repository_id if repo else ""),
             pipeline_id=pipeline.pipeline_id if pipeline else "",
             pipeline_name=pipeline.name if pipeline else "",
             default_branch=row.default_branch,
@@ -1260,6 +1524,7 @@ class AutomationCenterService:
             test_tags=row.test_tags,
             test_scope=row.test_scope,
             pipeline_params=row.pipeline_params or {},
+            checkout_param_config=checkout_cfg,
             timeout_seconds=row.timeout_seconds,
             notification_channel_id=row.notification_channel_id,
             notify_condition=row.notify_condition,
@@ -1279,6 +1544,11 @@ class AutomationCenterService:
             if row.integration_config_id
             else None
         )
+        is_local = row.provider_type == "LOCAL"
+        missing_result = (
+            is_local and row.status == "RUNNING" and row.timeout_at is not None
+            and row.timeout_at + timedelta(seconds=15) < datetime.now()
+        )
         return ExecutionResponse(
             id=row.id,
             project_id=row.project_id,
@@ -1286,6 +1556,9 @@ class AutomationCenterService:
             automation_project_name=project.name if project else "",
             integration_config_id=row.integration_config_id,
             integration_config_name=config.name if config else "",
+            code_repository_id=row.code_repository_id,
+            repository_name=row.repository_name or "",
+            repository_url=row.repository_url or (project.repository_url if project else ""),
             pipeline_id=row.external_pipeline_id,
             pipeline_run_id=row.pipeline_run_id,
             external_queue_id=row.mcp_queue_id,
@@ -1294,7 +1567,7 @@ class AutomationCenterService:
             legacy_provider_type=row.legacy_provider_type,
             external_run_url=row.external_run_url,
             trigger_source=row.trigger_source,
-            status=row.status,
+            status="UNVERIFIED" if missing_result else row.status,
             dispatch_state=row.dispatch_state or "CONFIRMED",
             sync_stopped=bool(row.sync_stopped),
             branch=row.branch,
@@ -1303,21 +1576,26 @@ class AutomationCenterService:
             test_tags=row.test_tags,
             test_scope=row.test_scope,
             git_commit=row.git_commit,
+            expected_commit_sha=row.expected_commit_sha or "",
+            actual_commit_sha=row.actual_commit_sha or "",
+            commit_match_status=row.commit_match_status or "UNKNOWN",
+            checkout_warning=row.checkout_warning or "",
             external_status=row.external_status,
             stop_requested=row.stop_requested_at is not None,
             stop_reason=row.stop_reason,
-            log_excerpt=row.log_excerpt,
-            error_message=row.error_message,
+            log_excerpt="" if is_local else row.log_excerpt,
+            error_message="本机进程未回传终态，请核对执行端" if missing_result else row.error_message,
             started_at=row.started_at,
             finished_at=row.finished_at,
             duration_ms=row.duration_ms,
             notify_status=row.notify_status,
             report_id=report.id if report else None,
+            local_execution=row.run_params if is_local else None,
             created_at=row.created_at,
         )
 
     def _report_response(self, db: Session, row: AutomationReport) -> ReportResponse:
-        """组装历史 Allure 报告响应。"""
+        """组装历史 Allure 报告响应（附带仓库、构建号与实际检出提交追溯信息）。"""
         execution = db.get(AutomationExecution, row.execution_id)
         project = db.get(AutomationProject, row.automation_project_id)
         return ReportResponse(
@@ -1339,7 +1617,15 @@ class AutomationCenterService:
             history_included=row.history_included,
             branch=execution.branch if execution else "",
             environment_name=execution.environment_name if execution else "",
+            repository_name=execution.repository_name if execution else "",
+            repository_url=(execution.repository_url if execution else "") or (project.repository_url if project else ""),
             git_commit=execution.git_commit if execution else "",
+            expected_commit_sha=execution.expected_commit_sha if execution else "",
+            actual_commit_sha=execution.actual_commit_sha if execution else "",
+            commit_match_status=(execution.commit_match_status if execution else None) or "UNKNOWN",
+            checkout_warning=execution.checkout_warning if execution else "",
+            external_build_number=execution.mcp_build_number if execution else None,
+            external_queue_id=execution.mcp_queue_id if execution else None,
             provider_type=execution.provider_type if execution else "LEGACY",
             external_run_url=execution.external_run_url if execution else "",
             generated_at=row.generated_at,

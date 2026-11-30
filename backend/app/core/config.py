@@ -200,6 +200,8 @@ class Settings(BaseSettings):
     AUTOMATION_REPORT_MAX_BYTES: int = 200_000_000
     AUTOMATION_POLL_ENABLED: bool = True
     AUTOMATION_POLL_SECONDS: float = 15.0
+    # 仅本机开发进程读取的脚本执行配置文件，默认关闭。
+    AUTOMATION_LOCAL_PROFILES_FILE: str = ""
     # 飞书卡片里的报告入口。生产环境必须配置完整 HTTPS 域名。
     PUBLIC_APP_BASE_URL: str = ""
     # 运行环境标识：development / test / staging / production

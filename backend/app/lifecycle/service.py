@@ -80,6 +80,7 @@ from app.features.test_data.models import (
 from app.features.test_data.models.case_fixture import TestCaseFixture
 from app.features.test_data.models.pool import DataPoolLease
 from app.features.automation_center.models.entities import (
+    AutomationCodeRepository,
     AutomationExecution,
     AutomationIntegrationConfig,
     AutomationPipeline,
@@ -135,6 +136,7 @@ RESOURCE_MODELS: dict[str, type[SoftDeleteBase]] = {
     "data_pool": DataPool,
     "data_pool_item": DataPoolItem,
     "target_database_connection": TargetDatabaseConnection,
+    "automation_code_repository": AutomationCodeRepository,
     "automation_integration": AutomationIntegrationConfig,
     "automation_project": AutomationProject,
     "security_strategy": SecurityStrategy,
@@ -526,6 +528,9 @@ def _assert_deletable(db: Session, resource_type: str, row: SoftDeleteBase, acto
         used = _connection_reference_count(db, row.project_id, row.id)
         if used:
             raise conflict(f"该连接正被 {used} 个 Provider 引用，请先移除引用")
+    elif resource_type == "automation_code_repository":
+        if db.query(AutomationProject.id).filter(AutomationProject.code_repository_id == row.id).first():
+            raise conflict("代码仓库仍被自动化项目绑定，请先解除绑定")
     elif resource_type == "automation_integration":
         if db.query(AutomationProject.id).filter(AutomationProject.integration_config_id == row.id).first():
             raise conflict("接入配置仍被自动化项目使用")
@@ -867,6 +872,11 @@ def _unique_conflict(db: Session, resource_type: str, row: SoftDeleteBase) -> di
             TargetDatabaseConnection.environment_id == row.environment_id,
             TargetDatabaseConnection.name == row.name,
         )
+    elif resource_type == "automation_code_repository":
+        query = db.query(AutomationCodeRepository).filter(
+            AutomationCodeRepository.project_id == row.project_id,
+            AutomationCodeRepository.name == row.name,
+        )
     elif resource_type == "automation_integration":
         query = db.query(AutomationIntegrationConfig).filter(
             or_(
@@ -997,13 +1007,17 @@ def _dependency_restore_conflict(db: Session, resource_type: str, row: SoftDelet
             return "所属项目已不存在，无法恢复数据库连接"
         if db.get(Environment, row.environment_id) is None:
             return "绑定环境已不存在或仍在回收站，请先恢复环境"
+    elif resource_type == "automation_code_repository":
+        if db.get(Project, row.project_id) is None:
+            return "所属项目已不存在，无法恢复代码仓库"
     elif resource_type == "automation_integration":
         if db.get(Project, row.project_id) is None:
             return "所属项目已不存在，无法恢复接入配置"
     elif resource_type == "automation_project":
         if db.get(Project, row.project_id) is None:
             return "所属项目已不存在，无法恢复自动化项目"
-        return check_active(AutomationIntegrationConfig, row.integration_config_id, "流水线接入配置")
+        if row.integration_config_id is not None:
+            return check_active(AutomationIntegrationConfig, row.integration_config_id, "流水线接入配置")
     elif resource_type in {
         "notification_channel", "web_auth_profile", "security_scan_target",
         "security_scan_auth_profile", "project_outbound_target", "project_member",
@@ -1977,6 +1991,12 @@ def purge_preview(db: Session, item_id: int, actor: User) -> dict[str, Any]:
     elif item.resource_type == "target_database_connection":
         if _connection_reference_count(db, row.project_id, row.id):
             dependencies.append("仍被活跃 Data Provider 引用")
+    elif item.resource_type == "automation_code_repository":
+        project_count = db.query(AutomationProject.id).execution_options(include_deleted=True).filter(
+            AutomationProject.code_repository_id == row.id,
+        ).count()
+        if project_count:
+            dependencies.append(f"仍被 {project_count} 个（含已删除）自动化项目绑定")
     elif item.resource_type == "automation_integration":
         project_count = db.query(AutomationProject.id).execution_options(include_deleted=True).filter(
             AutomationProject.integration_config_id == row.id,

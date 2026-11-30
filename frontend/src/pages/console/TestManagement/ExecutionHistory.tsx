@@ -36,11 +36,21 @@ import { bugsApi } from '@/features/defects/api/defects';
 
 /** 执行历史页。 */
 export function ConsoleExecutionHistoryPage() {
-  const { currentProjectId } = useConsoleScope();
+  const { currentProjectId: selectedProjectId } = useConsoleScope();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedRunId = Number(searchParams.get('runId'));
+  const drawerRunId = Number.isSafeInteger(requestedRunId) && requestedRunId > 0 ? requestedRunId : null;
+  const linkedRunQuery = useQuery({
+    queryKey: ['test-run', drawerRunId],
+    queryFn: () => testManagementApi.getRun(drawerRunId!),
+    enabled: drawerRunId != null,
+  });
+  const requestedProjectId = Number(searchParams.get('projectId'));
+  const currentProjectId = Number.isSafeInteger(requestedProjectId) && requestedProjectId > 0
+    ? requestedProjectId : linkedRunQuery.data?.project_id ?? selectedProjectId;
   const { token } = theme.useToken();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [drawerRunId, setDrawerRunId] = useState<number | null>(null);
   const [selectedCe, setSelectedCe] = useState<CaseExecution | null>(null);
   const [baselineRunId, setBaselineRunId] = useState<number>();
   const [candidateRunId, setCandidateRunId] = useState<number>();
@@ -56,19 +66,12 @@ export function ConsoleExecutionHistoryPage() {
   const defectIntent = useRef<{ fingerprint: string; requestKey: string } | null>(null);
   const comparisonDefaultsSet = useRef(false);
   const previousProjectId = useRef(currentProjectId);
-  const [searchParams, setSearchParams] = useSearchParams();
-  const requestedProjectId = Number(searchParams.get('projectId'));
   const requestedExecutionId = Number(searchParams.get('caseExecutionId'));
   const { message: msg } = App.useApp();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const currentProjectRef = useRef(currentProjectId);
   currentProjectRef.current = currentProjectId;
-  const linkedRunQuery = useQuery({
-    queryKey: ['test-run', drawerRunId],
-    queryFn: () => testManagementApi.getRun(drawerRunId!),
-    enabled: drawerRunId != null && requestedExecutionId > 0 && currentProjectId != null,
-  });
   const linkedExecutionQuery = useQuery({
     queryKey: ['case-execution', currentProjectId, drawerRunId, requestedExecutionId],
     queryFn: () => testManagementApi.getCaseExecution(drawerRunId!, requestedExecutionId),
@@ -82,15 +85,9 @@ export function ConsoleExecutionHistoryPage() {
   }, [linkedExecutionQuery.data, requestedExecutionId]);
 
   useEffect(() => {
-    const requestedRunId = Number(searchParams.get('runId'));
-    if (Number.isInteger(requestedRunId) && requestedRunId > 0) setDrawerRunId(requestedRunId);
-  }, [currentProjectId, requestedProjectId, searchParams]);
-
-  useEffect(() => {
     if (previousProjectId.current === currentProjectId) return;
     previousProjectId.current = currentProjectId;
     setPage(1);
-    setDrawerRunId(null);
     setSelectedCe(null);
     setBaselineRunId(undefined);
     setCandidateRunId(undefined);
@@ -213,14 +210,13 @@ export function ConsoleExecutionHistoryPage() {
   };
 
   if (currentProjectId == null) {
+    if (drawerRunId != null && linkedRunQuery.isPending) return <LoadingState />;
+    if (drawerRunId != null && linkedRunQuery.isError) return <ErrorState error={linkedRunQuery.error} onRetry={linkedRunQuery.refetch} />;
     return (
       <PageContainer>
         <EmptyState description="请先在顶部选择一个项目" />
       </PageContainer>
     );
-  }
-  if (requestedProjectId > 0 && requestedProjectId !== currentProjectId) {
-    return <PageContainer><EmptyState description={`此运行链接指向项目 #${requestedProjectId}，请先在顶部切换项目`} /></PageContainer>;
   }
 
   const runRows: TestRun[] = runs;
@@ -265,7 +261,7 @@ export function ConsoleExecutionHistoryPage() {
       width: 190,
       render: (_, row) => (
         <span style={{ display: 'inline-flex', gap: 8 }}>
-          <Button size="small" icon={<EyeOutlined />} onClick={() => setDrawerRunId(row.id)}>
+          <Button size="small" icon={<EyeOutlined />} onClick={() => setSearchParams({ tab: 'platform', runId: String(row.id), projectId: String(row.project_id) })}>
             查看详情
           </Button>
           <Button
@@ -370,7 +366,8 @@ export function ConsoleExecutionHistoryPage() {
       <RunDetailDrawer
         runId={drawerRunId}
         projectId={currentProjectId}
-        onClose={() => { setDrawerRunId(null); setSearchParams({}); }}
+        onClose={() => setSearchParams(currentProjectId === selectedProjectId
+          ? { tab: 'platform' } : { tab: 'platform', projectId: String(currentProjectId) })}
         onSelect={(ce) => setSelectedCe(ce)}
       />
       <CaseExecutionDetail open={selectedCe !== null} execution={selectedCe} onClose={() => setSelectedCe(null)} />

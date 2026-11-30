@@ -1,15 +1,17 @@
 /**
- * Allure 原生报告页。保留对所有历史报告与附件的统计查看、趋势对比及安全预览能力。
+ * Allure 原生报告页。保留对所有历史报告与附件的统计查看、趋势对比及安全预览能力，
+ * 并展示代码仓库、分支、构建号以及触发目标提交 SHA 与实际检出 SHA 的追溯核对。
  */
-import { Button, Card, Col, Descriptions, Row, Select, Statistic, Table } from 'antd';
+import { Alert, Button, Card, Col, Descriptions, Row, Select, Statistic, Table, Tag, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { automationApi } from '@/features/automation/api/automation';
+import type { AutomationReport } from '@/features/automation/contracts';
 import { useConsoleScope } from '@/app/providers/ConsoleScopeProvider';
 import { ErrorState, LoadingState, PageContainer } from '@/shared/ui/PageState';
 import { sequenceColumn } from '@/shared/lib/sequence';
-import { providerLabel } from '@/pages/console/AutomationCenter/shared';
+import { CommitMatchTag, providerLabel, shortSha } from '@/pages/console/AutomationCenter/shared';
 
 /** 单次 Allure 报告、趋势和批次对比。 */
 export function ConsoleAutomationReportPage() {
@@ -47,9 +49,19 @@ export function ConsoleAutomationReportPage() {
     );
   }
   const report = reportQuery.data;
+  const actualSha = (report.actual_commit_sha || report.git_commit || '').trim();
 
   return (
     <PageContainer>
+      {report.commit_match_status === 'MISMATCH' && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="实际检出的代码提交与触发目标不一致"
+          description={report.checkout_warning || '请核对 Jenkins Job 的代码分支参数与源码管理配置。'}
+        />
+      )}
       <Row gutter={[16, 12]}>
         <Col xs={8} sm={4}><Statistic title="总数" value={report.total_cases} /></Col>
         <Col xs={8} sm={4}><Statistic title="成功" value={report.passed_cases} /></Col>
@@ -61,18 +73,42 @@ export function ConsoleAutomationReportPage() {
       <Descriptions style={{ marginTop: 16 }} column={{ xs: 1, sm: 2, lg: 3 }}>
         <Descriptions.Item label="项目">{report.automation_project_name}</Descriptions.Item>
         <Descriptions.Item label="来源平台">{providerLabel(report.provider_type)}</Descriptions.Item>
-        <Descriptions.Item label="运行链接">
+        <Descriptions.Item label="构建号 / 链接">
+          {report.external_build_number ? `#${report.external_build_number} ` : ''}
           {report.external_run_url ? (
             <a href={report.external_run_url} target="_blank" rel="noreferrer">
               打开运行
             </a>
+          ) : report.external_build_number ? null : (
+            '-'
+          )}
+        </Descriptions.Item>
+        <Descriptions.Item label="代码仓库">
+          {report.repository_name || report.repository_url || '-'}
+        </Descriptions.Item>
+        <Descriptions.Item label="所选分支">{report.branch || '-'}</Descriptions.Item>
+        <Descriptions.Item label="环境">{report.environment_name || '-'}</Descriptions.Item>
+        <Descriptions.Item label="目标提交 SHA">
+          {report.expected_commit_sha ? (
+            <Typography.Text code copyable={{ text: report.expected_commit_sha }}>
+              {shortSha(report.expected_commit_sha)}
+            </Typography.Text>
           ) : (
             '-'
           )}
         </Descriptions.Item>
-        <Descriptions.Item label="分支">{report.branch || '-'}</Descriptions.Item>
-        <Descriptions.Item label="环境">{report.environment_name || '-'}</Descriptions.Item>
-        <Descriptions.Item label="提交">{report.git_commit || '-'}</Descriptions.Item>
+        <Descriptions.Item label="实际检出提交">
+          {actualSha ? (
+            <>
+              <Typography.Text code copyable={{ text: actualSha }}>
+                {shortSha(actualSha)}
+              </Typography.Text>{' '}
+              <CommitMatchTag status={report.commit_match_status} warning={report.checkout_warning} />
+            </>
+          ) : (
+            <Tag color="warning">未回传</Tag>
+          )}
+        </Descriptions.Item>
         <Descriptions.Item label="耗时">{report.duration_ms ?? '-'} ms</Descriptions.Item>
         <Descriptions.Item label="Allure 趋势">
           {report.history_included ? '已包含 history' : '本次没有 history'}
@@ -99,16 +135,23 @@ export function ConsoleAutomationReportPage() {
         />
       </Card>
       <Card title="历史趋势" style={{ marginTop: 16 }}>
-        <Table
+        <Table<AutomationReport>
           rowKey={(row) => row.id}
           scroll={{ x: 740 }}
           pagination={false}
           dataSource={trendQuery.data || []}
           columns={[
-            sequenceColumn<{ id: number }>(),
+            sequenceColumn<AutomationReport>(),
             { title: '时间', dataIndex: 'created_at', render: (value: string) => new Date(value).toLocaleString() },
             { title: '分支', dataIndex: 'branch' },
             { title: '环境', dataIndex: 'environment_name' },
+            {
+              title: '实际提交',
+              render: (_v, row) => {
+                const sha = (row.actual_commit_sha || row.git_commit || '').trim();
+                return sha ? <Typography.Text code>{shortSha(sha)}</Typography.Text> : <Tag color="warning">未回传</Tag>;
+              },
+            },
             { title: '通过率', dataIndex: 'pass_rate', render: (value: number) => `${value}%` },
             { title: '失败', dataIndex: 'failed_cases' },
             { title: '跳过', dataIndex: 'skipped_cases' },
