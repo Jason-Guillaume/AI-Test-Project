@@ -177,7 +177,6 @@ export function DebugTab({
         type="info"
         showIcon
         message="调试仅发送一次真实请求，不生成用例、不落库。"
-        description="请求目标必须命中项目「出站白名单」（项目管理 → 出站目标），未命中将返回 403。"
       />
 
       <Card size="small" title="环境与超时">
@@ -246,11 +245,6 @@ export function DebugTab({
                   {result.request_url}
                 </Typography.Text>
               </div>
-              {result.outbound_target_id != null && (
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  命中出站白名单 #{result.outbound_target_id}
-                </Typography.Text>
-              )}
             </div>
             <div>
               <Typography.Text type="secondary">响应头</Typography.Text>

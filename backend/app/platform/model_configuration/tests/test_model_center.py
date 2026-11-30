@@ -36,7 +36,7 @@ def center_sandbox():
     table_prefixes = ("asr_", "model_")
     table_names = {
         "user", "organization", "organization_member", "project", "project_member",
-        "project_outbound_target", "model_configuration", "environment", "notification",
+        "model_configuration", "environment", "notification",
         "api_module", "api_interface",
         "knowledge_index_generation", "knowledge_retrieval_config",
     }

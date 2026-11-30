@@ -22,7 +22,6 @@ import pytest
 from fastapi import HTTPException
 
 from app.execution.http.executor import ApiRequestExecutor
-from app.execution.http.outbound_policy import is_private_ip as _is_private_ip
 from app.features.business.executors.masking import (
     mask_context_for_storage,
     try_parse_json,
@@ -134,60 +133,19 @@ class TestSensitiveDataMasking:
             assert masked[k] == "******", f"{k} 未被脱敏"
 
 
-# --------------------------------------------------------------------------- 3. 出站安全
+# --------------------------------------------------------------------------- 3. HTTP 出站执行（无白名单）
 
 
 class TestOutboundSecurity:
-    """HTTP 出站安全：私网地址防护。"""
+    """项目出站白名单已移除：仅校验端口合法性，不因私网或白名单阻断请求。"""
 
-    def test_private_ip_detection(self):
-        """localhost/127.0.0.1/0.0.0.0/link-local 都被识别为私网。"""
-        assert _is_private_ip("127.0.0.1")
-        assert _is_private_ip("0.0.0.0")
-        assert _is_private_ip("169.254.169.254")  # 元数据接口
-        assert _is_private_ip("192.168.1.1")  # 私有接口
-        assert _is_private_ip("10.0.0.1")  # 私有接口
-        assert _is_private_ip("172.16.0.1")  # 私有接口
-
-    def test_public_ip_allowed(self):
-        """公网 IP 不被阻止。"""
-        assert not _is_private_ip("8.8.8.8")
-        assert not _is_private_ip("1.1.1.1")
-
-    def test_hostname_not_blocked(self):
-        """域名（非 IP）不在私网检测范围。"""
-        assert not _is_private_ip("example.com")
-        assert not _is_private_ip("api.internal.com")
-
-    def test_outbound_block_without_whitelist(self):
-        """无私网白名单时，localhost 被阻止。"""
+    def test_invalid_port_still_raises_value_error(self):
+        """非法端口在发送前仍抛出 ValueError。"""
         executor = ApiRequestExecutor()
-        db = MagicMock()
-        # 模拟白名单查询返回 None。
-        mock_query = MagicMock()
-        mock_query.filter.return_value = mock_query
-        mock_query.first.return_value = None
-        db.query.return_value = mock_query
-
-        result = executor.execute(
-            db, method="GET", url="http://127.0.0.1:8080/api", project_id=1,
-        )
-        assert result.error_message is not None
-        assert "私网" in result.error_message
-
-    def test_outbound_block_metadata_endpoint(self):
-        """metadata endpoint 169.254.169.254 被阻止。"""
-        executor = ApiRequestExecutor()
-        db = MagicMock()
-        mock_query = MagicMock()
-        mock_query.filter.return_value = mock_query
-        mock_query.first.return_value = None
-        db.query.return_value = mock_query
-
-        result = executor.execute(
-            db, method="GET", url="http://169.254.169.254/latest/meta-data", project_id=1,
-        )
-        assert result.error_message is not None
+        with pytest.raises(ValueError):
+            executor.execute(
+                MagicMock(), method="GET", url="http://127.0.0.1:99999/api", project_id=1,
+            )
 
 
 # --------------------------------------------------------------------------- 4. 错误代码标准化

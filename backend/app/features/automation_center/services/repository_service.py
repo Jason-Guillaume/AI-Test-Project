@@ -1,10 +1,9 @@
-"""项目级代码仓库接入服务（云效 Codeup 只读查询与分支追溯）。
+"""项目级代码仓库接入服务（支持通用 Git HTTP 用户名/密码与云效 Codeup OpenAPI）。
 
-负责项目侧「项目设置 → 项目集成 → 代码仓库」的 CRUD、只读连通校验、远端分支分页查询
+负责项目侧「项目设置 → 项目集成 → 代码仓库」的 CRUD、连通校验、远端分支分页查询
 以及触发测试前的分支存在性与提交 SHA 解析。
-- 所有外发请求均先校验项目出站白名单。
-- 凭据使用 Fernet 加密落库，接口响应与错误日志绝不泄露明文令牌。
-- 仅提供只读仓库/分支查询与绑定能力；代码提交、合并、创建或删除分支仍在 Codeup 完成。
+- 凭据（个人访问令牌或 Git HTTP 密码）使用 Fernet 加密落库，接口响应与错误日志绝不泄露明文。
+- 当前提供只读仓库/分支查询与绑定能力；后续拉取代码与脚本修改复用本仓库配置与凭据。
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ import re
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Iterator
+from urllib.parse import urlsplit
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -21,13 +21,13 @@ from app.core.http.errors import bad_request, conflict, not_found
 from app.core.http.pagination import paginate
 from app.core.models.identity import User
 from app.core.security.crypto import decrypt_secret, encrypt_secret
-from app.execution.http.outbound_policy import resolve_project_outbound_target
 from app.features.automation_center.models.entities import AutomationCodeRepository
 from app.features.automation_center.providers.codeup_client import (
     CodeupBranchInfo,
     CodeupClient,
     CodeupError,
 )
+from app.features.automation_center.providers.git_http_client import GitHttpClient
 from app.features.automation_center.schemas import (
     CodeBranchItem,
     CodeBranchListResponse,
@@ -36,6 +36,7 @@ from app.features.automation_center.schemas import (
     CodeRepositoryResponse,
     CodeRepositoryTestResponse,
     CodeRepositoryUpdate,
+    _validate_http_url,
 )
 from app.platform.projects.services.access_service import get_project_or_404, require_writable_project
 
@@ -75,19 +76,21 @@ class CodeRepositoryService:
     def create_repository(
         self, db: Session, project_id: int, body: CodeRepositoryCreate, actor: User,
     ) -> CodeRepositoryResponse:
-        """创建项目级 Codeup 代码仓库绑定；访问令牌加密落库。"""
+        """创建项目级代码仓库绑定；令牌或 Git 密码加密落库。"""
         require_writable_project(db, project_id, actor)
+        raw_secret = body.access_token.strip() if body.access_token else ""
         row = AutomationCodeRepository(
             project_id=project_id,
             name=body.name.strip(),
             provider=body.provider,
-            api_base_url=body.api_base_url.rstrip("/"),
+            api_base_url=body.api_base_url.rstrip("/") if body.api_base_url else "",
             organization_id=body.organization_id.strip(),
             repository_id=body.repository_id.strip(),
             repository_url=body.repository_url.strip(),
+            auth_username=body.auth_username.strip() if body.provider == "GIT_HTTP" else "",
             default_branch=body.default_branch.strip(),
             remote_default_branch=None,
-            access_token_encrypted=encrypt_secret(body.access_token.strip()),
+            access_token_encrypted=encrypt_secret(raw_secret) if raw_secret else None,
             connection_status="unknown",
             enabled=body.enabled,
             created_by=actor.id,
@@ -100,36 +103,67 @@ class CodeRepositoryService:
     def update_repository(
         self, db: Session, repo_id: int, body: CodeRepositoryUpdate, actor: User,
     ) -> CodeRepositoryResponse:
-        """更新代码仓库配置；access_token 留空沿用原密文，连接参数变更后重置检测态。"""
+        """更新代码仓库配置；access_token（令牌或 Git 密码）留空沿用原密文，连接参数变更后重置检测态。"""
         row = self._repo_for_write(db, repo_id, actor)
         new_token = body.access_token.strip() if isinstance(body.access_token, str) and body.access_token.strip() else None
+
+        if row.provider == "GIT_HTTP":
+            if body.repository_url is not None:
+                if not body.repository_url:
+                    raise bad_request("Git 仓库地址不能为空")
+                try:
+                    _validate_http_url(body.repository_url, "Git 仓库地址")
+                except ValueError as exc:
+                    raise bad_request(str(exc)) from exc
+            next_username = "" if body.clear_credentials else (
+                body.auth_username if body.auth_username is not None else (row.auth_username or "")
+            )
+            has_next_secret = False if body.clear_credentials else bool(new_token or row.access_token_encrypted)
+            if bool(next_username) != has_next_secret:
+                raise bad_request("Git HTTP 认证需同时填写用户名和密码；公开仓库请勾选清除凭据")
 
         connection_changed = (
             (body.api_base_url is not None and body.api_base_url.rstrip("/") != row.api_base_url)
             or (body.organization_id is not None and body.organization_id != row.organization_id)
             or (body.repository_id is not None and body.repository_id != row.repository_id)
+            or (body.repository_url is not None and body.repository_url != row.repository_url)
+            or (body.auth_username is not None and body.auth_username != (row.auth_username or ""))
             or bool(new_token)
+            or body.clear_credentials
         )
 
         if body.name is not None:
             row.name = body.name.strip()
-        if body.api_base_url is not None:
-            row.api_base_url = body.api_base_url.rstrip("/")
-        if body.organization_id is not None:
-            row.organization_id = body.organization_id.strip()
-        if body.repository_id is not None:
-            row.repository_id = body.repository_id.strip()
+        if row.provider == "CODEUP":
+            if body.api_base_url is not None:
+                if not body.api_base_url:
+                    raise bad_request("Codeup OpenAPI 地址不能为空")
+                row.api_base_url = body.api_base_url.rstrip("/")
+            if body.organization_id is not None:
+                if not body.organization_id:
+                    raise bad_request("云效企业组织 ID 不能为空")
+                row.organization_id = body.organization_id.strip()
+            if body.repository_id is not None:
+                if not body.repository_id:
+                    raise bad_request("Codeup 仓库标识不能为空")
+                row.repository_id = body.repository_id.strip()
         if body.repository_url is not None:
             row.repository_url = body.repository_url.strip()
+        if row.provider == "GIT_HTTP":
+            if body.clear_credentials:
+                row.auth_username = ""
+                row.access_token_encrypted = None
+            elif body.auth_username is not None:
+                row.auth_username = body.auth_username.strip()
         if body.default_branch is not None:
             row.default_branch = body.default_branch.strip()
-        if new_token:
+        if new_token and not (row.provider == "GIT_HTTP" and body.clear_credentials):
             row.access_token_encrypted = encrypt_secret(new_token)
         if body.enabled is not None:
             row.enabled = body.enabled
 
         if connection_changed:
-            # 连接参数或令牌变化后清空上次检测状态，避免显示过期的连通结论。
+            # 连接参数或凭据变化后清空上次检测状态，避免显示过期的连通结论。
             row.connection_status = "unknown"
             row.last_error = None
 
@@ -188,10 +222,11 @@ class CodeRepositoryService:
         db.commit()
 
         needs_selection = not bool(row.default_branch)
+        provider_label = "Git 仓库" if row.provider == "GIT_HTTP" else "Codeup"
         if needs_selection:
-            msg = "Codeup 只读访问正常，但未能从远端识别默认分支，请从分支列表中选择默认分支"
+            msg = f"{provider_label}访问正常，但未能从远端识别默认分支，请从分支列表中选择默认分支"
         else:
-            msg = f"Codeup 只读访问正常，默认分支为 {row.default_branch}"
+            msg = f"{provider_label}访问正常，默认分支为 {row.default_branch}"
         return CodeRepositoryTestResponse(
             ok=True,
             message=msg,
@@ -298,35 +333,52 @@ class CodeRepositoryService:
         return row
 
     def _assert_outbound_allowed(self, db: Session, row: AutomationCodeRepository) -> None:
-        """沿用项目出站白名单，确保 Codeup OpenAPI 地址经项目授权后才允许访问。"""
-        endpoint = (row.api_base_url or "").strip()
+        """校验代码仓库目标地址非空且端口合法（项目出站白名单已移除）。"""
+        _ = db
+        if row.provider == "GIT_HTTP":
+            endpoint = (row.repository_url or "").strip()
+            label = "Git 仓库地址"
+        else:
+            endpoint = (row.api_base_url or "").strip()
+            label = "Codeup OpenAPI 地址"
         if not endpoint:
-            raise bad_request("Codeup OpenAPI 地址未配置")
+            raise bad_request(f"{label}未配置")
         try:
-            decision = resolve_project_outbound_target(db, endpoint, row.project_id)
+            _ = urlsplit(endpoint).port
         except ValueError as exc:
-            raise bad_request("Codeup OpenAPI 地址端口不合法") from exc
-        if decision.rejection_message:
-            raise bad_request(
-                f"Codeup 地址未获项目出站授权（{decision.rejection_message}），请先在项目出站白名单中添加该地址",
-            )
+            raise bad_request(f"{label}端口不合法") from exc
 
     def _decrypt_token(self, row: AutomationCodeRepository) -> str:
-        """解密 Codeup 只读访问令牌，缺失或损坏时给出明确提示。"""
+        """解密访问令牌或 Git HTTP 密码；公开 Git 仓库允许无凭据。"""
+        if row.provider == "GIT_HTTP" and not row.access_token_encrypted:
+            if row.auth_username:
+                raise bad_request("Git 密码未配置或无法解密，请重新编辑保存凭据")
+            return ""
         token = decrypt_secret(row.access_token_encrypted)
         if not token:
+            if row.provider == "GIT_HTTP":
+                raise bad_request("Git 密码未配置或无法解密，请重新编辑保存凭据")
             raise bad_request("Codeup 访问令牌未配置或无法解密，请重新编辑保存令牌")
         return token
 
     @contextmanager
-    def _client_session(self, row: AutomationCodeRepository, raw_token: str) -> Iterator[CodeupClient]:
-        """管理 Codeup HTTP 客户端生命周期，离开作用域自动关闭连接。"""
-        client = CodeupClient(
-            api_base_url=row.api_base_url,
-            organization_id=row.organization_id,
-            repository_id=row.repository_id,
-            access_token=raw_token,
-        )
+    def _client_session(
+        self, row: AutomationCodeRepository, raw_token: str,
+    ) -> Iterator[CodeupClient | GitHttpClient]:
+        """按代码仓库接入类型构造客户端并管理生命周期。"""
+        if row.provider == "GIT_HTTP":
+            client: CodeupClient | GitHttpClient = GitHttpClient(
+                repository_url=row.repository_url,
+                username=row.auth_username or "",
+                password=raw_token,
+            )
+        else:
+            client = CodeupClient(
+                api_base_url=row.api_base_url,
+                organization_id=row.organization_id,
+                repository_id=row.repository_id,
+                access_token=raw_token,
+            )
         try:
             yield client
         finally:
@@ -334,7 +386,7 @@ class CodeRepositoryService:
 
     @staticmethod
     def _to_response(row: AutomationCodeRepository) -> CodeRepositoryResponse:
-        """组装不含明文令牌的代码仓库响应。"""
+        """组装不含明文凭据的代码仓库响应。"""
         return CodeRepositoryResponse(
             id=row.id,
             project_id=row.project_id,
@@ -344,6 +396,7 @@ class CodeRepositoryService:
             organization_id=row.organization_id,
             repository_id=row.repository_id,
             repository_url=row.repository_url,
+            auth_username=row.auth_username or "",
             default_branch=row.default_branch,
             remote_default_branch=row.remote_default_branch,
             token_configured=bool(row.access_token_encrypted),

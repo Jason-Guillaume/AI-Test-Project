@@ -1,9 +1,8 @@
-"""项目、项目成员与项目出站目标。
+"""项目与项目成员模型。
 
 沿用旧项目的表名、字段与约束语义：
 - project.name 全局唯一（与旧库一致，不做组织内唯一）
 - project_member.role ∈ {viewer, member, editor}，虚拟角色 owner/admin 由服务层推导
-- project_outbound_target：项目作用域的目标服务授权，仅允许批准的 scheme/host/port
 """
 
 from sqlalchemy import (
@@ -98,34 +97,3 @@ class ProjectMember(SoftDeleteBase):
     created_by = Column(Integer, ForeignKey("user.id"), nullable=False)
     created_at = Column(DateTime, nullable=False, server_default=func.now())
     updated_at = Column(DateTime, nullable=False, server_default=func.now(), onupdate=func.now())
-
-
-class ProjectOutboundTarget(SoftDeleteBase):
-    """项目出站目标、协议端口及生产目标授权。"""
-
-    __tablename__ = "project_outbound_target"
-    __table_args__ = (
-        Index(
-            "uq_project_outbound_target_live", "project_id", "scheme", "host", "port", unique=True,
-            postgresql_where=text("deleted_at IS NULL"),
-            sqlite_where=text("deleted_at IS NULL"),
-        ),
-        {"comment": "项目出站目标、协议端口及生产目标授权"},
-    )
-    # 授权粒度到 (project, scheme, host, port) 四元组：唯一约束保证同一目标不会被重复登记，
-    # 服务层据此判断某次外连是否落在该项目的授权范围内。
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    project_id = Column(Integer, ForeignKey("project.id", ondelete="CASCADE"), nullable=False, index=True)
-    scheme = Column(String(8), nullable=False)
-    host = Column(String(253), nullable=False)
-    port = Column(Integer, nullable=False)
-    # scheme/host/port 的取值应在写入侧校验（只允许批准的 scheme 与目标地址，见模块 docstring），
-    # 数据库层不做枚举约束，因此合法性完全依赖服务层防线。
-    is_production = Column(Boolean, nullable=False, default=False, server_default=text("false"))
-    # 生产目标需要更高的审批权限：写入这类记录应触发权限判定，而不是任意成员都能加。
-    enabled = Column(Boolean, nullable=False, default=True, server_default=text("true"))
-    # enabled 用于「保留授权记录但临时放行/封禁」，与删除不同：审计链不断。
-    approved_by = Column(Integer, ForeignKey("user.id"), nullable=False)
-    # 记录审批人，用于追溯生产目标是谁授权的（不可为空，保证每条授权都可归因）。
-    created_at = Column(DateTime, nullable=False, server_default=func.now())

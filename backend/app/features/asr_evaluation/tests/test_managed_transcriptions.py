@@ -47,13 +47,6 @@ def test_managed_audio_upload_enforces_project_and_size(managed_sandbox, tmp_pat
         source_info={"local_media_key": key})
     db.add(version)
     db.commit()
-    targets = []
-
-    def authorize(_db, target, project_id):
-        targets.append((target, project_id))
-        return SimpleNamespace(rejection_message=None)
-
-    monkeypatch.setattr(audio_transcriptions, "resolve_project_outbound_target", authorize)
     monkeypatch.setattr(audio_transcriptions.httpx, "Client", lambda **_: pytest.fail("must not fetch managed audio over HTTP"))
     uploads = []
 
@@ -73,7 +66,6 @@ def test_managed_audio_upload_enforces_project_and_size(managed_sandbox, tmp_pat
 
     assert submit(audio.project_id) == "uploaded"
     assert uploads[0][1] == content and uploads[0][0].closed
-    assert targets == [(config["endpoint"], audio.project_id)]
     with pytest.raises(AsrProviderError, match="当前项目"):
         submit(audio.project_id + 100)
     with pytest.raises(AsrProviderError, match="大小上限"):

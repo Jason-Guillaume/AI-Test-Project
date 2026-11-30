@@ -365,7 +365,7 @@ export function PipelinePlatformsTab({ projectId }: { projectId: number | null }
           <Form.Item
             name="mcp_endpoint"
             label="服务接入地址（MCP Streamable HTTP）"
-            extra="请先在项目出站白名单中放行目标主机与端口；Jenkins 默认路径通常为 /mcp-server/mcp。"
+            extra="Jenkins MCP Server 插件默认路径通常为 /mcp-server/mcp。"
             rules={[
               { required: true, message: '请填写服务接入地址' },
               {

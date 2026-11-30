@@ -1,12 +1,9 @@
-"""Web 授权目标查询适配；浏览器策略本身不访问数据库。"""
+"""Web 浏览器目标策略适配；项目出站白名单已移除，返回无白名单限制的目标策略。"""
 
-from app.core.models.project import ProjectOutboundTarget
 from app.execution.browser.policy import TargetPolicy
 
 
 def build_target_policy(db, project_id):
-    """读取项目启用目标快照并构造本次执行使用的 DNS 冻结策略。"""
-    targets = db.query(ProjectOutboundTarget).filter_by(
-        project_id=project_id, enabled=True
-    ).all()
-    return TargetPolicy((row.scheme, row.host, row.port) for row in targets)
+    """构造本次浏览器执行使用的目标策略（不再查询项目出站白名单）。"""
+    _ = (db, project_id)
+    return TargetPolicy()

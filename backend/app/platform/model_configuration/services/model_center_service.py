@@ -1439,11 +1439,10 @@ def run_model_diagnostic(run_id: int) -> None:
             result = {"message": "模型请求成功", "http_status": int(response.status_code),
                       "response_time_ms": response.response_time_ms}
         elif resource.category in {'EMBEDDING', 'RERANK'}:
-            from app.execution.http.outbound_policy import resolve_project_outbound_target
             from app.knowledge.providers import RetrievalConnection, embed, rerank
             url = decrypt_secret(revision.endpoint_ciphertext) or revision.endpoint_display or ''
-            if resolve_project_outbound_target(db, url, run.project_id).rejection_message:
-                raise ValueError('模型服务不在项目出站白名单')
+            if not url:
+                raise ValueError('模型服务地址未配置')
             connection = RetrievalConnection(
                 endpoint=url, model=revision.model_name, credential=secret,
                 timeout=int((revision.config_json or {}).get('timeout_seconds', 10)),

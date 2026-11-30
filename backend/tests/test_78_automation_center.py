@@ -215,16 +215,11 @@ def user_client(api):
 
 
 def _create_project_and_target(client, *, host: str = "jenkins.local", scheme: str = "https", port: int = 443) -> int:
-    """创建业务项目并授权指定 MCP 主机进入项目出站白名单。"""
+    """创建业务项目（项目出站白名单已移除，不再登记出站目标）。"""
+    _ = (host, scheme, port)
     project = client.post(f"{API}/projects", json={"name": unique("mcp-proj")})
     assert project.status_code == 201, project.text
-    project_id = project.json()["id"]
-    target = client.post(
-        f"{API}/projects/{project_id}/targets",
-        json={"scheme": scheme, "host": host, "port": port, "enabled": True},
-    )
-    assert target.status_code == 201, target.text
-    return project_id
+    return project.json()["id"]
 
 
 def test_pass_rate_excludes_skipped_cases():
@@ -369,10 +364,6 @@ def test_multi_connection_and_cross_project_isolation(admin_client, user_client,
     })
 
     proj_a = _create_project_and_target(admin_client, host="jenkins-a.local")
-    assert admin_client.post(
-        f"{API}/projects/{proj_a}/targets",
-        json={"scheme": "https", "host": "jenkins-b.local", "port": 443, "enabled": True},
-    ).status_code == 201
 
     c1 = admin_client.post(f"{API}/projects/{proj_a}/automation-integrations", json={
         "name": "个人 Jenkins",
@@ -424,31 +415,28 @@ def test_multi_connection_and_cross_project_isolation(admin_client, user_client,
 
 
 def test_auth_error_missing_tools_and_outbound_policy(admin_client, monkeypatch):
-    """认证失败、权限不足、缺少必需工具、出站未授权均给出准确原因，响应不含凭据。"""
+    """认证失败、权限不足、缺少必需工具均给出准确原因，响应不含凭据；不再受出站白名单拦截。"""
     bad_auth = FakeJenkinsMCP(expected_auth="Basic correct-only")
     forbidden_srv = FakeJenkinsMCP(status_override=403)
     partial_tools_srv = FakeJenkinsMCP(tools=[{"name": "getJobs", "description": "仅只读列出 Job"}])
+    lan_srv = FakeJenkinsMCP()
     _patch_mcp_transport(monkeypatch, {
         "https://jenkins-auth.local/mcp-server/mcp": bad_auth,
         "https://jenkins-403.local/mcp-server/mcp": forbidden_srv,
         "https://jenkins-partial.local/mcp-server/mcp": partial_tools_srv,
+        "http://192.168.10.20:8080/mcp-server/mcp": lan_srv,
     })
 
     proj = _create_project_and_target(admin_client, host="jenkins-auth.local")
-    for host in ("jenkins-403.local", "jenkins-partial.local"):
-        assert admin_client.post(
-            f"{API}/projects/{proj}/targets",
-            json={"scheme": "https", "host": host, "port": 443, "enabled": True},
-        ).status_code == 201
 
-    # 未加入出站白名单的地址被拒绝
-    unlisted = admin_client.post(f"{API}/projects/{proj}/automation-integrations", json={
-        "name": "未授权内网",
+    # 项目出站白名单已移除：内网 MCP 地址可直接连接测试，无需预先登记出站目标
+    lan_conn = admin_client.post(f"{API}/projects/{proj}/automation-integrations", json={
+        "name": "内网 Jenkins",
         "mcp_endpoint": "http://192.168.10.20:8080/mcp-server/mcp",
         "mcp_auth_type": "none",
     }).json()["id"]
-    r_unlisted = admin_client.post(f"{API}/automation-integrations/{unlisted}/test-connection")
-    assert r_unlisted.status_code == 400 and "出站授权" in r_unlisted.json()["message"]
+    r_lan = admin_client.post(f"{API}/automation-integrations/{lan_conn}/test-connection")
+    assert r_lan.status_code == 200 and r_lan.json()["ok"] is True
 
     # 认证失败（401），错误信息不含明文 token
     secret_val = "my-super-secret-jenkins-token-999"

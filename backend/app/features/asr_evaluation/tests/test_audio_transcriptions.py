@@ -65,8 +65,6 @@ def install_audio_source(monkeypatch, response, captured):
         captured["source_headers"] = request.headers
         return response
 
-    monkeypatch.setattr(audio_transcriptions, "resolve_project_outbound_target",
-                        lambda *_: SimpleNamespace(rejection_message=None))
     monkeypatch.setattr(audio_transcriptions.httpx, "Client", lambda **kwargs: original_client(
         transport=httpx.MockTransport(handle), **kwargs))
 
@@ -121,14 +119,6 @@ def test_invalid_or_oversized_download_is_never_submitted(monkeypatch, response,
             execution=execution(max_audio_bytes=limit), idempotency_key="probe")
 
 
-def test_denied_target_is_checked_before_any_download(monkeypatch):
-    monkeypatch.setattr(audio_transcriptions, "resolve_project_outbound_target",
-                        lambda *_: SimpleNamespace(rejection_message="denied"))
-    monkeypatch.setattr(audio_transcriptions.httpx, "Client", lambda **_: pytest.fail("must not download"))
-    with pytest.raises(AsrProviderError, match="授权"):
-        GenericJsonProvider(object()).submit(object(), project_id=1, execution=execution(), idempotency_key="probe")
-
-
 def test_shared_executor_sends_file_and_model_in_multipart(monkeypatch):
     captured = {}
 
@@ -138,8 +128,6 @@ def test_shared_executor_sends_file_and_model_in_multipart(monkeypatch):
         return httpx.Response(200, json={"text": "测试"})
 
     original_client = httpx.AsyncClient
-    monkeypatch.setattr(http_executor, "resolve_project_outbound_target",
-                        lambda *_: SimpleNamespace(rejection_message=None))
     monkeypatch.setattr(http_executor.httpx, "AsyncClient", lambda **kwargs: original_client(
         transport=httpx.MockTransport(handle), **kwargs))
     result = http_executor.ApiRequestExecutor().execute(object(), method="POST", project_id=1,

@@ -74,7 +74,6 @@ const RESOURCE_LABELS: Record<string, string> = {
   security_scan_profile: '扫描策略',
   security_scan_auth_profile: '扫描认证配置',
   notification: '站内通知',
-  project_outbound_target: '出站目标',
   project_member: '项目成员',
   organization_member: '组织成员',
   test_step: '测试步骤',

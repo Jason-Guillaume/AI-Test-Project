@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 ProviderType = Literal["MCP"]
-CodeRepositoryProvider = Literal["CODEUP"]
+CodeRepositoryProvider = Literal["CODEUP", "GIT_HTTP"]
 McpAuthType = Literal["none", "bearer", "basic"]
 McpServerProfile = Literal["jenkins", "custom"]
 BindingStatus = Literal["BOUND", "REBIND_REQUIRED", "LOCAL_ONLY"]
@@ -219,44 +219,86 @@ class CheckoutParamConfig(BaseModel):
 
 
 class CodeRepositoryCreate(BaseModel):
-    """创建项目级代码仓库绑定（本期接入阿里云云效 Codeup 只读查询）。"""
+    """创建项目级代码仓库绑定（支持通用 Git HTTP 用户名/密码与云效 Codeup OpenAPI）。"""
 
     provider: CodeRepositoryProvider = "CODEUP"
     name: str = Field(min_length=1, max_length=120)
-    api_base_url: str = Field("https://openapi-rdc.aliyuncs.com", min_length=1, max_length=300)
-    organization_id: str = Field(min_length=1, max_length=100)
-    repository_id: str = Field(min_length=1, max_length=255)
+    api_base_url: str = Field("https://openapi-rdc.aliyuncs.com", max_length=300)
+    organization_id: str = Field("", max_length=100)
+    repository_id: str = Field("", max_length=255)
     repository_url: str = Field("", max_length=500)
+    auth_username: str = Field("", max_length=200)
     default_branch: str = Field("", max_length=200)
-    access_token: str = Field(min_length=1, max_length=4000)
+    access_token: str = Field("", max_length=4000)
     enabled: bool = True
 
-    @field_validator("name", "api_base_url", "organization_id", "repository_id", "repository_url", "default_branch", mode="before")
+    @field_validator(
+        "name",
+        "api_base_url",
+        "organization_id",
+        "repository_id",
+        "repository_url",
+        "auth_username",
+        "default_branch",
+        mode="before",
+    )
     @classmethod
     def strip_repo_text(cls, value: Any) -> Any:
         """清理字符串首尾空白。"""
         return value.strip() if isinstance(value, str) else value
 
-    @field_validator("api_base_url")
-    @classmethod
-    def api_base_valid(cls, value: str) -> str:
-        """校验 Codeup OpenAPI 基础地址。"""
-        return _validate_http_url(value, "Codeup OpenAPI 地址")
+    @model_validator(mode="after")
+    def validate_provider_fields(self) -> "CodeRepositoryCreate":
+        """按接入方式校验必填项与 URL 合法性。"""
+        if self.provider == "GIT_HTTP":
+            if not self.repository_url:
+                raise ValueError("Git 仓库地址不能为空")
+            self.repository_url = _validate_http_url(self.repository_url, "Git 仓库地址")
+            if bool(self.auth_username) != bool(self.access_token):
+                raise ValueError("Git HTTP 认证需同时填写用户名和密码；公开仓库可将两项均留空")
+            # 通用 Git 模式不依赖 Codeup OpenAPI 字段，统一归一化为空串。
+            self.api_base_url = ""
+            self.organization_id = ""
+            self.repository_id = ""
+            return self
+
+        if not self.api_base_url:
+            raise ValueError("Codeup OpenAPI 地址不能为空")
+        self.api_base_url = _validate_http_url(self.api_base_url, "Codeup OpenAPI 地址")
+        if not self.organization_id:
+            raise ValueError("请填写云效企业组织 ID")
+        if not self.repository_id:
+            raise ValueError("请填写 Codeup 仓库 ID 或路径")
+        if not self.access_token:
+            raise ValueError("请填写 Codeup 只读访问令牌")
+        self.auth_username = ""
+        return self
 
 
 class CodeRepositoryUpdate(BaseModel):
-    """更新代码仓库配置；access_token 留空表示沿用原加密凭据。"""
+    """更新代码仓库配置；access_token（令牌或 Git 密码）留空表示沿用原加密凭据。"""
 
     name: str | None = Field(None, min_length=1, max_length=120)
-    api_base_url: str | None = Field(None, min_length=1, max_length=300)
-    organization_id: str | None = Field(None, min_length=1, max_length=100)
-    repository_id: str | None = Field(None, min_length=1, max_length=255)
+    api_base_url: str | None = Field(None, max_length=300)
+    organization_id: str | None = Field(None, max_length=100)
+    repository_id: str | None = Field(None, max_length=255)
     repository_url: str | None = Field(None, max_length=500)
+    auth_username: str | None = Field(None, max_length=200)
     default_branch: str | None = Field(None, max_length=200)
     access_token: str | None = Field(None, max_length=4000)
+    clear_credentials: bool = False
     enabled: bool | None = None
 
-    @field_validator("name", "api_base_url", "organization_id", "repository_id", "repository_url", "default_branch", mode="before")
+    @field_validator(
+        "name",
+        "api_base_url",
+        "organization_id",
+        "repository_id",
+        "repository_url",
+        "auth_username",
+        "default_branch",
+        mode="before",
+    )
     @classmethod
     def strip_optional_repo_text(cls, value: Any) -> Any:
         """清理可选文本字段的首尾空白。"""
@@ -266,13 +308,13 @@ class CodeRepositoryUpdate(BaseModel):
     @classmethod
     def api_base_valid(cls, value: str | None) -> str | None:
         """校验更新后的 Codeup OpenAPI 地址。"""
-        if value is None:
-            return None
+        if value is None or value == "":
+            return value
         return _validate_http_url(value, "Codeup OpenAPI 地址")
 
 
 class CodeRepositoryResponse(BaseModel):
-    """项目代码仓库响应（绝不返回明文访问令牌）。"""
+    """项目代码仓库响应（绝不返回明文访问令牌或 Git 密码）。"""
 
     id: int
     project_id: int
@@ -282,6 +324,7 @@ class CodeRepositoryResponse(BaseModel):
     organization_id: str
     repository_id: str
     repository_url: str
+    auth_username: str = ""
     default_branch: str
     remote_default_branch: str | None = None
     token_configured: bool = False

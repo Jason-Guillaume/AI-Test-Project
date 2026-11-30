@@ -60,9 +60,6 @@ def web_setup(api, admin, db, target_server):
     from app.platform.environment_configuration.models import ProjectEnvironment
     db.add(ProjectEnvironment(project_id=project_id, environment_id=env.id, base_url=env.base_url, is_active=True))
     db.commit()
-    allowed = api.post(f"/projects/{project_id}/targets", username=admin,
-        json={"scheme": "http", "host": "127.0.0.1", "port": target_server, "enabled": True})
-    assert allowed.status_code == 201, allowed.text
     return project_id, env.id
 
 
