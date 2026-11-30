@@ -1,6 +1,6 @@
 """跨领域 HTTP 请求发送实现。
 
-业务执行器和接口调试共享单一流式发送循环；出站授权由共享策略协调，调用方继续适配各自错误契约。
+业务执行器和接口调试共享单一流式发送循环；不再校验项目出站白名单，调用方继续适配各自错误契约。
 """
 
 from __future__ import annotations
@@ -9,12 +9,12 @@ import asyncio
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy.orm import Session
 
 from app.execution.http.contracts import ApiRequestResult, HttpExecutionResult
-from app.execution.http.outbound_policy import resolve_project_outbound_target
 
 _MAX_RESPONSE_BODY = 200_000
 _DEFAULT_RESPONSE_BYTES = 1_000_000
@@ -173,7 +173,7 @@ def _decode_chunks(chunks: list[bytes], *, truncated: bool) -> str:
 
 
 class ApiRequestExecutor:
-    """带项目出站白名单检查的 HTTP 执行器，供业务、测试、安全和造数域调用。"""
+    """跨领域 HTTP 执行器，供业务、测试、安全和造数域调用。"""
 
     def execute(
         self,
@@ -192,16 +192,10 @@ class ApiRequestExecutor:
         timeout: int = 30,
         max_response_bytes: int | None = None,
     ) -> ApiRequestResult:
-        """校验项目出站授权后发送请求；传输错误沿用业务执行器的结果字段。"""
-        try:
-            decision = resolve_project_outbound_target(db, url, project_id)
-        except ValueError:
-            # 业务执行器原来不把非法端口转成出站拒绝结果，保持异常继续向上层传播。
-            raise
-        if decision.rejection_message:
-            result = ApiRequestResult()
-            result.error_message = decision.rejection_message
-            return result
+        """校验目标 URL 端口合法性后直接发送请求；传输错误沿用业务执行器的结果字段。"""
+        _ = (db, project_id)
+        # 保持非法端口在网络 I/O 前抛 ValueError 的原有契约。
+        _ = urlsplit(url).port
 
         result = send_http_request(
             method=method,

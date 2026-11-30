@@ -152,9 +152,6 @@ def test_cross_organization_access_returns_404(api, orgs):
     members = api.get(f"/projects/{project_a_id}/members", username=bob)
     assert members.status_code == 404
 
-    targets = api.get(f"/projects/{project_a_id}/targets", username=bob)
-    assert targets.status_code == 404
-
     # 组织侧统一按 404 隐藏存在性：改名、看成员表、自行加入都不放行。
     rename_org = api.patch(
         f"/organizations/{org_a_id}", username=bob, json={"name": "被劫持的组织"}

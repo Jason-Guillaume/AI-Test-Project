@@ -7,7 +7,7 @@
 
 export type AutomationProviderType = 'MCP';
 export type AutomationProviderHistoryType = 'LOCAL' | 'MCP' | 'YUNXIAO' | 'DAGU' | 'LEGACY';
-export type CodeRepositoryProvider = 'CODEUP';
+export type CodeRepositoryProvider = 'CODEUP' | 'GIT_HTTP';
 export type McpAuthType = 'none' | 'bearer' | 'basic';
 export type McpServerProfile = 'jenkins' | 'custom';
 export type ProjectBindingStatus = 'BOUND' | 'REBIND_REQUIRED' | 'LOCAL_ONLY';
@@ -104,6 +104,7 @@ export interface CodeRepository {
   organization_id: string;
   repository_id: string;
   repository_url: string;
+  auth_username: string;
   default_branch: string;
   remote_default_branch: string | null;
   token_configured: boolean;

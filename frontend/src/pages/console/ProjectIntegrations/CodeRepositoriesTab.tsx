@@ -1,15 +1,14 @@
 /**
- * 项目集成 → 代码仓库页签（阿里云云效 Codeup 只读接入）。
+ * 项目集成 → 代码仓库页签（支持通用 Git HTTP 用户名/密码与云效 Codeup OpenAPI）。
  *
- * 功能范围：仓库绑定、只读访问测试、真实分支分页查询与默认分支选择；
- * 未接入（在 Codeup 完成）：代码提交、合并请求、创建或删除分支。
- * 凭据隔离：此处保存的 Codeup 只读令牌仅用于本平台查询仓库与分支，
- * 与 Jenkins MCP 凭据及 Jenkins 拉代码凭据分别管理。
+ * 功能范围：仓库绑定、连通访问测试、真实分支分页查询与默认分支选择；
+ * 凭据隔离：此处保存的 Git 密码或 Codeup 令牌加密存储，用于本平台仓库查询与后续代码拉取。
  */
 import {
   Alert,
   App,
   Button,
+  Checkbox,
   Descriptions,
   Form,
   Input,
@@ -25,7 +24,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { automationApi } from '@/features/automation/api/automation';
-import type { CodeBranch, CodeRepository } from '@/features/automation/contracts';
+import type { CodeBranch, CodeRepository, CodeRepositoryProvider } from '@/features/automation/contracts';
 import { getErrorMessage } from '@/shared/api/client';
 import { DetailDrawer } from '@/shared/ui/DetailDrawer';
 import { ResourceTable } from '@/shared/ui/ResourceTable';
@@ -34,20 +33,22 @@ import { repoProviderLabel, shortSha } from '@/pages/console/AutomationCenter/sh
 
 interface RepoFormValues {
   name: string;
-  provider: 'CODEUP';
-  api_base_url: string;
-  organization_id: string;
-  repository_id: string;
+  provider: CodeRepositoryProvider;
+  api_base_url?: string;
+  organization_id?: string;
+  repository_id?: string;
   repository_url?: string;
+  auth_username?: string;
   default_branch?: string;
   access_token?: string;
+  clear_credentials?: boolean;
   enabled?: boolean;
 }
 
-/** 渲染代码仓库只读访问状态标签。 */
+/** 渲染代码仓库连通状态标签。 */
 function renderRepoStatus(row: CodeRepository) {
   if (row.connection_status === 'connected') {
-    return <Tag color="success">可只读访问</Tag>;
+    return <Tag color="success">可访问</Tag>;
   }
   if (row.connection_status === 'error') {
     return (
@@ -57,6 +58,25 @@ function renderRepoStatus(row: CodeRepository) {
     );
   }
   return <Tag color="default">未检测</Tag>;
+}
+
+/** 校验 HTTP/HTTPS 地址格式，禁止在 URL 中内嵌凭据、查询参数或片段。 */
+async function validateHttpUrl(_rule: unknown, value?: string) {
+  if (!value || !value.trim()) return;
+  try {
+    const parsed = new URL(value.trim());
+    if (
+      !['http:', 'https:'].includes(parsed.protocol) ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      throw new Error('invalid');
+    }
+  } catch {
+    throw new Error('请输入有效的 HTTP/HTTPS 地址，且不能包含账号密码、查询参数或片段');
+  }
 }
 
 /** 代码仓库管理页签组件。 */
@@ -71,6 +91,8 @@ export function CodeRepositoriesTab({ projectId }: { projectId: number | null })
   const [branchSearch, setBranchSearch] = useState('');
   const [branchPage, setBranchPage] = useState(1);
   const [form] = Form.useForm<RepoFormValues>();
+  const watchedProvider = Form.useWatch('provider', form) || (editing?.provider === 'CODEUP' ? 'CODEUP' : 'GIT_HTTP');
+  const watchedClearCredentials = Form.useWatch('clear_credentials', form) || false;
 
   const listQuery = useQuery({
     queryKey: ['automation-code-repositories', projectId],
@@ -101,25 +123,36 @@ export function CodeRepositoriesTab({ projectId }: { projectId: number | null })
 
   const save = useMutation({
     mutationFn: (values: RepoFormValues) => {
+      const provider: CodeRepositoryProvider = editing
+        ? (editing.provider === 'GIT_HTTP' ? 'GIT_HTTP' : 'CODEUP')
+        : values.provider;
       const payload: Record<string, unknown> = {
         name: values.name,
-        api_base_url: values.api_base_url,
-        organization_id: values.organization_id,
-        repository_id: values.repository_id,
         repository_url: values.repository_url || '',
         default_branch: values.default_branch || '',
-        access_token: values.access_token || undefined,
         enabled: values.enabled,
       };
-      if (!payload.access_token) delete payload.access_token;
+      if (provider === 'GIT_HTTP') {
+        if (values.clear_credentials) {
+          payload.clear_credentials = true;
+        } else {
+          payload.auth_username = values.auth_username || '';
+          if (values.access_token) payload.access_token = values.access_token;
+        }
+      } else {
+        payload.api_base_url = values.api_base_url || 'https://openapi-rdc.aliyuncs.com';
+        payload.organization_id = values.organization_id || '';
+        payload.repository_id = values.repository_id || '';
+        if (values.access_token) payload.access_token = values.access_token;
+      }
       if (!editing) {
-        payload.provider = 'CODEUP';
+        payload.provider = provider;
         return automationApi.createRepository(projectId!, payload);
       }
       return automationApi.updateRepository(editing.id, payload);
     },
     onSuccess: (saved) => {
-      message.success(editing ? '代码仓库已更新' : '代码仓库已绑定，建议点击「测试连接」验证只读访问并识别默认分支');
+      message.success(editing ? '代码仓库已更新' : '代码仓库已绑定，建议点击「测试连接」验证访问并识别默认分支');
       setOpen(false);
       if (inspectRow && inspectRow.id === saved.id) setInspectRow(saved);
       queryClient.invalidateQueries({ queryKey: ['automation-code-repositories'] });
@@ -165,21 +198,22 @@ export function CodeRepositoriesTab({ projectId }: { projectId: number | null })
     onSettled: () => setTestingId(null),
   });
 
-  /** 打开绑定代码仓库弹窗。 */
+  /** 打开绑定代码仓库弹窗，默认选中通用 Git（HTTP 用户名/密码）。 */
   const openCreate = () => {
     setEditing(null);
     setFormKey((k) => k + 1);
     setOpen(true);
     setTimeout(() => {
       form.setFieldsValue({
-        provider: 'CODEUP',
+        provider: 'GIT_HTTP',
         api_base_url: 'https://openapi-rdc.aliyuncs.com',
+        clear_credentials: false,
         enabled: true,
       });
     }, 0);
   };
 
-  /** 打开编辑弹窗，仅回填非敏感配置，访问令牌留空表示沿用原密文。 */
+  /** 打开编辑弹窗，仅回填非敏感配置，密码/令牌留空表示沿用原密文。 */
   const openEdit = (row: CodeRepository) => {
     setEditing(row);
     setFormKey((k) => k + 1);
@@ -187,12 +221,14 @@ export function CodeRepositoriesTab({ projectId }: { projectId: number | null })
     setTimeout(() => {
       form.setFieldsValue({
         name: row.name,
-        provider: 'CODEUP',
-        api_base_url: row.api_base_url,
+        provider: row.provider === 'GIT_HTTP' ? 'GIT_HTTP' : 'CODEUP',
+        api_base_url: row.api_base_url || 'https://openapi-rdc.aliyuncs.com',
         organization_id: row.organization_id,
         repository_id: row.repository_id,
         repository_url: row.repository_url,
+        auth_username: row.auth_username || '',
         default_branch: row.default_branch,
+        clear_credentials: false,
         enabled: row.enabled,
       });
     }, 0);
@@ -218,8 +254,8 @@ export function CodeRepositoriesTab({ projectId }: { projectId: number | null })
         type="info"
         showIcon
         style={{ marginBottom: 16 }}
-        message="云效 Codeup 代码仓库只读接入"
-        description="支持绑定项目代码仓库、测试只读访问、查询真实分支并设置默认分支，用于自动化测试版本选择与提交追溯。代码提交、合并、创建或删除分支请在 Codeup 完成。此处的 Codeup 只读令牌与 Jenkins 凭据及 Jenkins 拉代码凭据分别管理，不会传给 Jenkins。"
+        message="项目代码仓库接入（支持通用 Git HTTP 用户名/密码 与 云效 Codeup OpenAPI）"
+        description="使用通用 Git（HTTP）模式仅需填写仓库地址与用户名/密码（公开仓库可留空），无需组织 ID、仓库标识或创建个人访问令牌；测试连接后自动识别默认分支并实时查询远端真实分支，可直接用于自动化项目与后续代码拉取。"
       />
       <Space style={{ marginBottom: 16 }}>
         <Button type="primary" disabled={projectId == null} onClick={openCreate}>
@@ -336,37 +372,111 @@ export function CodeRepositoriesTab({ projectId }: { projectId: number | null })
           <Form.Item name="name" label="仓库名称" rules={[{ required: true, message: '请填写仓库名称' }]}>
             <Input placeholder="例如：核心接口自动化仓库" />
           </Form.Item>
-          <Form.Item name="provider" label="代码平台" rules={[{ required: true }]}>
-            <Select options={[{ value: 'CODEUP', label: '阿里云云效 Codeup' }]} />
+          <Form.Item name="provider" label="代码平台 / 接入方式" rules={[{ required: true }]}>
+            <Select
+              disabled={editing != null}
+              options={[
+                { value: 'GIT_HTTP', label: '通用 Git（HTTP 用户名/密码，推荐）' },
+                { value: 'CODEUP', label: '阿里云云效 Codeup（OpenAPI 令牌）' },
+              ]}
+            />
           </Form.Item>
-          <Form.Item
-            name="api_base_url"
-            label="Codeup OpenAPI 地址"
-            rules={[{ required: true, message: '请填写 Codeup OpenAPI 地址' }]}
-            extra="默认使用中心版 https://openapi-rdc.aliyuncs.com，需先在项目出站白名单中放行该域名。"
-          >
-            <Input placeholder="https://openapi-rdc.aliyuncs.com" />
-          </Form.Item>
-          <Form.Item
-            name="organization_id"
-            label="云效组织 ID（organizationId）"
-            rules={[{ required: true, message: '请填写云效企业组织 ID' }]}
-          >
-            <Input placeholder="云效组织管理后台中的企业标识" />
-          </Form.Item>
-          <Form.Item
-            name="repository_id"
-            label="仓库标识（repositoryId 或命名空间路径）"
-            rules={[{ required: true, message: '请填写 Codeup 仓库 ID 或路径' }]}
-          >
-            <Input placeholder="例如：1234567 或 org-group/qa-auto-tests" />
-          </Form.Item>
-          <Form.Item
-            name="repository_url"
-            label="代码仓库地址（可选，测试连接时自动回填）"
-          >
-            <Input placeholder="https://codeup.aliyun.com/org/qa-auto-tests.git" />
-          </Form.Item>
+
+          {watchedProvider === 'GIT_HTTP' ? (
+            <>
+              <Form.Item
+                name="repository_url"
+                label="Git 仓库地址（HTTP/HTTPS）"
+                rules={[
+                  { required: true, message: '请填写 Git 仓库地址' },
+                  { validator: validateHttpUrl },
+                ]}
+                extra="支持 Codeup / GitLab / GitHub / 内网 Git 克隆地址；账号密码请在下方独立填写，勿拼入 URL。"
+              >
+                <Input placeholder="https://codeup.aliyun.com/org/group/repo.git" />
+              </Form.Item>
+              {editing?.token_configured && (
+                <Form.Item name="clear_credentials" valuePropName="checked">
+                  <Checkbox>清除已保存的用户名和密码（改为公开仓库匿名访问）</Checkbox>
+                </Form.Item>
+              )}
+              {!watchedClearCredentials && (
+                <>
+                  <Form.Item
+                    name="auth_username"
+                    label="Git 用户名"
+                    extra="私有仓库填写 Git HTTP 登录用户名；公开仓库可将用户名和密码均留空。"
+                  >
+                    <Input placeholder="例如：your-git-username" autoComplete="off" />
+                  </Form.Item>
+                  <Form.Item
+                    name="access_token"
+                    label="Git 密码"
+                    extra="密码在服务端加密保存，仅通过子进程环境变量传递，不写入 URL 或日志。"
+                  >
+                    <Input.Password
+                      placeholder={
+                        editing?.token_configured
+                          ? '已加密保存；留空表示沿用原密码'
+                          : '输入 Git HTTP 拉取密码（公开仓库可留空）'
+                      }
+                      autoComplete="new-password"
+                    />
+                  </Form.Item>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <Form.Item
+                name="api_base_url"
+                label="Codeup OpenAPI 地址"
+                rules={[
+                  { required: true, message: '请填写 Codeup OpenAPI 地址' },
+                  { validator: validateHttpUrl },
+                ]}
+                extra="默认使用中心版 https://openapi-rdc.aliyuncs.com。"
+              >
+                <Input placeholder="https://openapi-rdc.aliyuncs.com" />
+              </Form.Item>
+              <Form.Item
+                name="organization_id"
+                label="云效组织 ID（organizationId）"
+                rules={[{ required: true, message: '请填写云效企业组织 ID' }]}
+              >
+                <Input placeholder="云效组织管理后台中的企业标识" />
+              </Form.Item>
+              <Form.Item
+                name="repository_id"
+                label="仓库标识（repositoryId 或命名空间路径）"
+                rules={[{ required: true, message: '请填写 Codeup 仓库 ID 或路径' }]}
+              >
+                <Input placeholder="例如：1234567 或 org-group/qa-auto-tests" />
+              </Form.Item>
+              <Form.Item
+                name="repository_url"
+                label="代码仓库地址（可选，测试连接时自动回填）"
+              >
+                <Input placeholder="https://codeup.aliyun.com/org/qa-auto-tests.git" />
+              </Form.Item>
+              <Form.Item
+                name="access_token"
+                label="Codeup 只读个人访问令牌"
+                rules={!editing ? [{ required: true, message: '请填写 Codeup 只读访问令牌' }] : []}
+                extra="仅需代码库只读权限；加密保存，与 Jenkins 凭据完全隔离。"
+              >
+                <Input.Password
+                  placeholder={
+                    editing?.token_configured
+                      ? '已加密保存；留空表示沿用原令牌'
+                      : '输入云效个人访问令牌（x-yunxiao-token）'
+                  }
+                  autoComplete="new-password"
+                />
+              </Form.Item>
+            </>
+          )}
+
           <Form.Item
             name="default_branch"
             label="默认分支"
@@ -384,21 +494,6 @@ export function CodeRepositoriesTab({ projectId }: { projectId: number | null })
             ) : (
               <Input placeholder="留空则在测试连接时优先采用远端默认分支" />
             )}
-          </Form.Item>
-          <Form.Item
-            name="access_token"
-            label="Codeup 只读个人访问令牌"
-            rules={!editing ? [{ required: true, message: '请填写 Codeup 只读访问令牌' }] : []}
-            extra="仅需代码库只读权限；加密保存，与 Jenkins 凭据完全隔离。"
-          >
-            <Input.Password
-              placeholder={
-                editing?.token_configured
-                  ? '已加密保存；留空表示沿用原令牌'
-                  : '输入云效个人访问令牌（x-yunxiao-token）'
-              }
-              autoComplete="new-password"
-            />
           </Form.Item>
           <Form.Item name="enabled" label="启用仓库" valuePropName="checked">
             <Switch />
@@ -421,15 +516,31 @@ export function CodeRepositoriesTab({ projectId }: { projectId: number | null })
                 {repoProviderLabel(inspectRow.provider)}
               </Descriptions.Item>
               <Descriptions.Item label="凭据状态">
-                {inspectRow.token_configured ? <Tag color="green">已加密保存</Tag> : <Tag>未配置</Tag>}
+                {inspectRow.token_configured ? (
+                  <Tag color="green">
+                    已加密保存{inspectRow.auth_username ? `（${inspectRow.auth_username}）` : ''}
+                  </Tag>
+                ) : inspectRow.provider === 'GIT_HTTP' ? (
+                  <Tag>匿名（公开仓库）</Tag>
+                ) : (
+                  <Tag>未配置</Tag>
+                )}
               </Descriptions.Item>
-              <Descriptions.Item label="OpenAPI 地址" span={2}>
-                <Typography.Text copyable>{inspectRow.api_base_url}</Typography.Text>
-              </Descriptions.Item>
-              <Descriptions.Item label="组织 ID">{inspectRow.organization_id}</Descriptions.Item>
-              <Descriptions.Item label="仓库标识">{inspectRow.repository_id}</Descriptions.Item>
+              {inspectRow.provider !== 'GIT_HTTP' && (
+                <>
+                  <Descriptions.Item label="OpenAPI 地址" span={2}>
+                    <Typography.Text copyable>{inspectRow.api_base_url}</Typography.Text>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="组织 ID">{inspectRow.organization_id || '-'}</Descriptions.Item>
+                  <Descriptions.Item label="仓库标识">{inspectRow.repository_id || '-'}</Descriptions.Item>
+                </>
+              )}
               <Descriptions.Item label="仓库地址" span={2}>
-                {inspectRow.repository_url || '-'}
+                {inspectRow.repository_url ? (
+                  <Typography.Text copyable>{inspectRow.repository_url}</Typography.Text>
+                ) : (
+                  '-'
+                )}
               </Descriptions.Item>
               <Descriptions.Item label="当前默认分支">
                 {inspectRow.default_branch ? (
@@ -449,7 +560,7 @@ export function CodeRepositoriesTab({ projectId }: { projectId: number | null })
 
             <div>
               <Space style={{ marginBottom: 12, width: '100%', justifyContent: 'space-between' }} wrap>
-                <Typography.Text strong>远端真实分支（实时查询 Codeup）</Typography.Text>
+                <Typography.Text strong>远端真实分支（实时查询）</Typography.Text>
                 <Space>
                   <Input.Search
                     allowClear
@@ -477,7 +588,7 @@ export function CodeRepositoriesTab({ projectId }: { projectId: number | null })
                   showIcon
                   style={{ marginBottom: 12 }}
                   message="读取远端分支失败"
-                  description={getErrorMessage(inspectBranchesQuery.error, '请检查令牌权限或出站白名单')}
+                  description={getErrorMessage(inspectBranchesQuery.error, '请检查仓库地址或账号凭据')}
                 />
               )}
 

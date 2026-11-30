@@ -214,21 +214,14 @@ def list_audios(
 
 
 def check_audio(db: Session, audio_id: int, actor: User) -> dict:
-    """分别记录平台出站授权和音频源可达性；HEAD 不支持时保留未知而非判无效。"""
+    """探测音频源可达性；HEAD 不支持时保留未知而非判无效。"""
     from app.execution.http.executor import ApiRequestExecutor
-    from app.execution.http.outbound_policy import resolve_project_outbound_target
 
     row = db.get(AsrAudio, audio_id)
     if row is None:
         raise not_found("音频资源不存在")
     get_project_or_404(db, row.project_id, actor)
     target_url = decrypt_secret(row.url_ciphertext)
-    decision = resolve_project_outbound_target(db, target_url, row.project_id)
-    if decision.rejection_message:
-        row.availability = "PLATFORM_DENIED"
-        db.commit()
-        return {"id": row.id, "availability": row.availability, "platform_access": "DENIED",
-                "audio_source": "NOT_CHECKED", "http_status": None}
     result = ApiRequestExecutor().execute(
         db, method="HEAD", url=target_url, project_id=row.project_id, timeout=15,
     )

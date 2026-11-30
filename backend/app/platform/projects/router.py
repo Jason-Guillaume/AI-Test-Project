@@ -32,9 +32,6 @@ from app.platform.environment_configuration.services.environment_service import 
     update_project_environment,
 )
 from app.platform.projects.schemas import (
-    OutboundTargetCreate,
-    OutboundTargetResponse,
-    OutboundTargetUpdate,
     PaginatedProjectResponse,
     ProjectCreate,
     ProjectDetailResponse,
@@ -48,7 +45,7 @@ from app.platform.projects.schemas import (
 from app.platform.projects.services.project_service import ProjectAdminService
 from app.platform.projects.services.access_service import get_project_or_404
 from app.core.models.identity import Organization, User
-from app.core.models.project import Project, ProjectMember, ProjectOutboundTarget
+from app.core.models.project import Project, ProjectMember
 from app.core.security.auth import get_current_user
 from app.core.database.session import get_db
 from app.core.http.dependencies import get_db as _db_dep  # noqa: F401  (统一依赖入口)
@@ -360,65 +357,4 @@ def remove_member(
     """移除项目成员。"""
     project = get_project_or_404(db, project_id, user)
     SERVICE.remove_member(db, project, member_id, actor=user)
-    return None
-
-
-@router.get("/{project_id}/targets", response_model=list[OutboundTargetResponse])
-def list_targets(
-    project_id: int,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    """列出项目出站目标。"""
-    project = get_project_or_404(db, project_id, user)
-    return SERVICE.list_outbound_targets(db, project)
-
-
-@router.post(
-    "/{project_id}/targets",
-    response_model=OutboundTargetResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-def create_target(
-    project_id: int,
-    body: OutboundTargetCreate,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    """新增项目出站目标。"""
-    project = get_project_or_404(db, project_id, user)
-    row = SERVICE.create_outbound_target(db, project, body, actor=user)
-    return row
-
-
-@router.patch("/{project_id}/targets/{target_id}", response_model=OutboundTargetResponse)
-def update_target(
-    project_id: int,
-    target_id: int,
-    body: OutboundTargetUpdate,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    """更新出站目标开关。"""
-    project = get_project_or_404(db, project_id, user)
-    row = db.get(ProjectOutboundTarget, target_id)
-    # 跨项目越权防护：目标必须确实属于路径上的项目，否则按不存在处理。
-    if row is None or row.project_id != project.id:
-        raise not_found("出站目标不存在")
-    return SERVICE.update_outbound_target(db, project, row, enabled=body.enabled, actor=user)
-
-
-@router.delete("/{project_id}/targets/{target_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_target(
-    project_id: int,
-    target_id: int,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    """删除出站目标。"""
-    project = get_project_or_404(db, project_id, user)
-    row = db.get(ProjectOutboundTarget, target_id)
-    if row is None or row.project_id != project.id:
-        raise not_found("出站目标不存在")
-    SERVICE.delete_outbound_target(db, project, row, actor=user)
     return None

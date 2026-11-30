@@ -1,21 +1,20 @@
-"""接口调试执行器：用项目环境发真实请求，强制校验出站白名单。
+"""接口调试执行器：用项目环境发真实请求。
 
 仅平台管理员可调用（router 用 require_platform_admin 依赖保证）；本服务仍二次校验，
-防止误挂。流程（spec §10）：
+防止误挂。流程：
 1. 加载接口与子表；admin 视为可见（accessible_project_ids 返回 None）。
 2. 由 environment_name 取 Environment（仅 is_active）。
 3. URL = environment.base_url + gateway_prefix + interface.path，path 参数 {id} 用 override_path_params 替换。
-4. 出站白名单：解析 scheme/host/port，查 ProjectOutboundTarget(project_id, scheme, host, port, enabled=True)；
-   未命中 → 403「目标不在项目出站白名单」。
-5. headers：环境默认 < 接口 HEADER 参数 < override_headers。
-6. body 按 body_type 组装（json/form/multipart/raw）；httpx 同步 client，timeout 由调用方给。
-7. 返回 {status_code, response_body, response_headers, response_time_ms, request_url, outbound_target_id}。
+4. headers：环境默认 < 接口 HEADER 参数 < override_headers。
+5. body 按 body_type 组装（json/form/multipart/raw）；httpx 同步 client，timeout 由调用方给。
+6. 返回 {status_code, response_body, response_headers, response_time_ms, request_url, outbound_target_id}。
    仅临时请求，不生成用例、不落库。
 """
 
 from __future__ import annotations
 
 import json as _json
+from urllib.parse import urlsplit
 from sqlalchemy.orm import Session
 
 from app.features.api_catalog.models.api_interface import ApiInterface
@@ -26,7 +25,6 @@ from app.features.api_catalog.services.request_service import (
 )
 from app.platform.environment_configuration.services.environment_service import resolve_project_environment_by_name
 from app.execution.http.executor import send_http_request
-from app.execution.http.outbound_policy import resolve_project_outbound_target
 from app.execution.http.request_builder import (
     build_environment_url,
     get_environment_headers,
@@ -58,11 +56,9 @@ class DebugService:
 
         # 非法端口发生在任何网络 I/O 之前，维持调试接口原有的 400 错误契约。
         try:
-            decision = resolve_project_outbound_target(db, url, iface.project_id)
+            _ = urlsplit(url).port
         except ValueError as exc:
             raise bad_request(f"调试目标地址端口非法：{url}") from exc
-        if decision.target is None:
-            raise forbidden("目标不在项目出站白名单")
 
         # 覆盖顺序保持为环境默认、接口示例、调试覆盖，后值只替换同名字段。
         params = load_interface_request_params(db, iface.id)
@@ -110,7 +106,7 @@ class DebugService:
             response_headers=result.response_headers,
             response_time_ms=result.response_time_ms,
             request_url=result.request_url,
-            outbound_target_id=decision.target.id,
+            outbound_target_id=None,
         )
 
     def _build_send_kwargs(self, body_obj, body: ApiDebugRequest) -> dict:

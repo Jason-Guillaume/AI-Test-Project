@@ -172,13 +172,8 @@ def _make_env(db, base_url, admin_id, name=None):
 
 
 def _whitelist(db, project_id, port, admin_id):
-    """为项目添加允许访问的测试目标。"""
-    from app.core.models.project import ProjectOutboundTarget
-    db.add(ProjectOutboundTarget(
-        project_id=project_id, scheme="http", host="127.0.0.1", port=port,
-        is_production=False, enabled=True, approved_by=admin_id,
-    ))
-    db.commit()
+    """项目出站白名单已移除，保留兼容占位避免修改大量调用点。"""
+    _ = (db, project_id, port, admin_id)
 
 
 def _make_iface(db, project_id, method, path, name=None):

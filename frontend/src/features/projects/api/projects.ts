@@ -1,10 +1,10 @@
 import { api } from '@/shared/api/client';
 import type { AxiosRequestConfig } from 'axios';
 import type { Environment } from '@/features/environments/contracts';
-import type { OutboundTarget, Project, ProjectDetail, ProjectMember, ProjectRole } from '@/features/projects/contracts';
+import type { Project, ProjectDetail, ProjectMember, ProjectRole } from '@/features/projects/contracts';
 import type { Paginated } from '@/shared/api/contracts';
 
-import type { ProjectListQuery, ProjectCreate, ProjectUpdate, ProjectMemberCreate, OutboundTargetCreate, OutboundTargetUpdate } from '../contracts';
+import type { ProjectListQuery, ProjectCreate, ProjectUpdate, ProjectMemberCreate } from '../contracts';
 
 
 
@@ -13,11 +13,10 @@ import type { EnvironmentUpdate, ProjectEnvironmentCreate } from '@/features/env
 
 
 /**
- * 项目管理接口集合，由项目列表页、项目详情页、成员弹窗与出站目标弹窗调用。
+ * 项目管理接口集合，由项目列表页、项目详情页与成员弹窗调用。
  * 覆盖端点：GET /projects、POST /projects、GET/PATCH/DELETE /projects/{id}、
  * POST /projects/{id}/owner、GET /projects/{id}/members、
- * PUT/PATCH/DELETE /projects/{id}/members/{memberId}、
- * GET/POST /projects/{id}/targets、PATCH/DELETE /projects/{id}/targets/{targetId}。
+ * PUT/PATCH/DELETE /projects/{id}/members/{memberId}。
  */
 export const projectsApi = {
   /** 分页查询项目列表，可带关键词与组织过滤。 */
@@ -47,18 +46,6 @@ export const projectsApi = {
   /** 移除项目成员，无返回体。 */
   removeMember: (id: number, memberId: number) =>
     api.delete<void>(`/projects/${id}/members/${memberId}`),
-  /** 查询项目的出站目标列表。 */
-  listTargets: (id: number) =>
-    api.get<OutboundTarget[]>(`/projects/${id}/targets`),
-  /** 新增出站目标。 */
-  createTarget: (id: number, body: OutboundTargetCreate) =>
-    api.post<OutboundTarget>(`/projects/${id}/targets`, body),
-  /** 启停出站目标。 */
-  updateTarget: (id: number, targetId: number, body: OutboundTargetUpdate) =>
-    api.patch<OutboundTarget>(`/projects/${id}/targets/${targetId}`, body),
-  /** 删除出站目标，无返回体。 */
-  removeTarget: (id: number, targetId: number) =>
-    api.delete<void>(`/projects/${id}/targets/${targetId}`),
   /** 查询项目已绑定环境；响应不包含默认请求头。 */
   listEnvironments: (id: number, include_inactive = false) =>
     api.get<Paginated<Environment>>(`/projects/${id}/environments`, { params: { include_inactive } }),

@@ -15,7 +15,6 @@ from app.features.business.models.business_binding import BusinessBinding
 from app.features.test_management.executors import preparation
 from app.features.test_management.models.test_case import TestCase
 from app.core.models.configuration import Environment
-from app.core.models.project import ProjectOutboundTarget
 from app.core.http.errors import CODE_SECURITY_TARGET_NOT_ALLOWED
 from app.core.http.errors import CODE_SECURITY_PRODUCTION_FORBIDDEN
 
@@ -67,40 +66,9 @@ def resolve_api(
 def outbound_is_production(
     db: Session, project_id: int | None, environment: Environment
 ) -> bool:
-    """环境 base_url 指向的出站目标是否被登记为生产目标。
-
-    环境名写着 ``dev`` 但目标其实是生产网关时，只有白名单里那一行
-    ``is_production=True`` 能拦住它（§20.2）。解析不出 scheme/host/port 时返回
-    False——那种 base_url 本来也发不出请求。
-    """
-    base = (getattr(environment, "base_url", "") or "").strip()
-    if not base or "://" not in base:
-        return False
-    scheme, rest = base.split("://", 1)
-    hostport = rest.split("/", 1)[0]
-    if ":" in hostport:
-        host, port_text = hostport.rsplit(":", 1)
-        try:
-            port = int(port_text)
-        except ValueError:
-            return False
-    else:
-        host = hostport
-        port = 443 if scheme.lower() == "https" else 80
-    if not host or project_id is None:
-        return False
-    row = (
-        db.query(ProjectOutboundTarget)
-        .filter(
-            ProjectOutboundTarget.project_id == project_id,
-            ProjectOutboundTarget.scheme == scheme.lower(),
-            ProjectOutboundTarget.host == host,
-            ProjectOutboundTarget.port == port,
-            ProjectOutboundTarget.enabled.is_(True),
-        )
-        .first()
-    )
-    return bool(getattr(row, "is_production", False)) if row is not None else False
+    """项目出站白名单已移除，生产环境拦截仅依据环境名称分类判定。"""
+    _ = (db, project_id, environment)
+    return False
 
 
 def environment_decision(

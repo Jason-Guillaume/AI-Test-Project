@@ -44,7 +44,7 @@ def test_importing_core_does_not_load_runtime_or_business_packages() -> None:
 
 
 def test_core_models_register_only_the_nine_baseline_tables() -> None:
-    """验证规范模型入口只注册九张基线表，且不会创建数据库 session。"""
+    """验证规范模型入口只注册核心基线表，且不会创建数据库 session。"""
     script = """
 import sys
 import app.core.models
@@ -56,7 +56,6 @@ expected_tables = {
     "organization_member",
     "project",
     "project_member",
-    "project_outbound_target",
     "model_configuration",
     "environment",
     "notification",

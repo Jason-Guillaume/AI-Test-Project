@@ -15,6 +15,7 @@ import secrets
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any, Iterator
+from urllib.parse import urlsplit
 
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
@@ -24,7 +25,6 @@ from app.core.http.errors import bad_request, conflict, not_found
 from app.core.http.pagination import paginate
 from app.core.models.identity import User
 from app.core.security.crypto import decrypt_secret, encrypt_secret
-from app.execution.http.outbound_policy import resolve_project_outbound_target
 from app.features.automation_center.models.entities import (
     AutomationArtifact,
     AutomationCodeRepository,
@@ -1159,16 +1159,15 @@ class AutomationCenterService:
     # ---------------------------------------------------------------- 内部工具
 
     def _assert_outbound_allowed(self, db: Session, config: AutomationIntegrationConfig) -> None:
-        """沿用项目出站白名单策略，使获授权的个人或公司内网 MCP 地址可达，未授权地址明确拒绝。"""
+        """校验 MCP 连接地址非空且端口合法（项目出站白名单已移除）。"""
+        _ = db
         endpoint = (config.mcp_endpoint or "").strip()
         if not endpoint:
             raise bad_request("MCP 连接地址未配置")
         try:
-            decision = resolve_project_outbound_target(db, endpoint, config.project_id)
+            _ = urlsplit(endpoint).port
         except ValueError as exc:
             raise bad_request("MCP 地址端口不合法") from exc
-        if decision.rejection_message:
-            raise bad_request(f"MCP 地址未获项目出站授权（{decision.rejection_message}），请先在项目出站白名单中添加该地址")
 
     def _sanitize_error(self, config: AutomationIntegrationConfig, message: str) -> str:
         """从错误信息中剔除当前连接的密文解密值及通用密钥片段。"""

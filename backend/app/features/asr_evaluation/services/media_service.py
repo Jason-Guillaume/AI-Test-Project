@@ -19,7 +19,6 @@ from app.core.config import settings
 from app.core.http.errors import bad_request, not_found
 from app.core.models.identity import User
 from app.core.security.crypto import decrypt_secret
-from app.execution.http.outbound_policy import resolve_project_outbound_target
 from app.platform.projects.services.access_service import get_project_or_404
 from app.features.asr_evaluation.models import AsrAudio, AsrAudioVersion
 
@@ -83,9 +82,6 @@ def stream_audio(
             "Cache-Control": "private, no-store", "X-ASR-Range-Supported": "true",
         })
     source_url = decrypt_secret(version.url_ciphertext if version is not None else row.url_ciphertext)
-    decision = resolve_project_outbound_target(db, source_url, row.project_id)
-    if decision.rejection_message:
-        raise not_found("音频源不在项目出站授权范围内")
     headers = {"Accept-Encoding": "identity"}
     if range_header:
         if _RANGE.fullmatch(range_header.strip()) is None:

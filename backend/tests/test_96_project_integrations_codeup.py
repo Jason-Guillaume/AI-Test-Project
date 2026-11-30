@@ -259,13 +259,6 @@ def test_e2e_codeup_non_default_branch_jenkins_history_and_report(api, admin, ad
     member = _bind_user(api, member_name)
     member_id = member.get(f"{API}/me").json()["id"]
     proj = _create_project_and_target(admin_client, host="openapi-rdc.aliyuncs.com")
-    assert admin_client.post(f"{API}/projects/{proj}/targets", json={
-        "name": "Jenkins MCP",
-        "scheme": "https",
-        "host": "jenkins.local",
-        "port": 443,
-        "enabled": True,
-    }).status_code == 201
     # 将普通成员加入该项目所属组织并分配 member 角色
     proj_detail = admin_client.get(f"{API}/projects/{proj}").json()
     if proj_detail.get("organization_id"):
@@ -455,9 +448,6 @@ def test_codeup_errors_undetermined_default_branch_and_deleted_branch(admin_clie
     )
 
     proj = _create_project_and_target(admin_client, host="openapi-rdc.aliyuncs.com")
-    assert admin_client.post(f"{API}/projects/{proj}/targets", json={
-        "name": "Jenkins", "scheme": "https", "host": "jenkins.local", "port": 443, "enabled": True,
-    }).status_code == 201
 
     repo_id = admin_client.post(f"{API}/projects/{proj}/code-repositories", json={
         "name": "无默认分支仓库",
@@ -576,9 +566,6 @@ def test_job_preflight_commit_mismatch_unreported_and_concurrent_run_token(admin
     )
 
     proj = _create_project_and_target(admin_client, host="openapi-rdc.aliyuncs.com")
-    assert admin_client.post(f"{API}/projects/{proj}/targets", json={
-        "name": "Jenkins", "scheme": "https", "host": "jenkins.local", "port": 443, "enabled": True,
-    }).status_code == 201
 
     repo_id = admin_client.post(f"{API}/projects/{proj}/code-repositories", json={
         "name": "核对仓库",
@@ -647,9 +634,6 @@ def test_cross_project_repo_isolation_viewer_permissions_and_delete_guard(api, m
 
     p1 = _create_project_and_target(c1, host="openapi-rdc.aliyuncs.com")
     p2 = _create_project_and_target(c2, host="jenkins.local")
-    assert c1.post(f"{API}/projects/{p1}/targets", json={
-        "name": "Jenkins", "scheme": "https", "host": "jenkins.local", "port": 443, "enabled": True,
-    }).status_code == 201
 
     # 将 viewer 加入 p1 所属组织并设为项目 viewer
     viewer_id = cv.get(f"{API}/me").json()["id"]
