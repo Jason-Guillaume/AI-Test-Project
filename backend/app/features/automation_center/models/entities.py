@@ -1,7 +1,7 @@
 """自动化测试中心的数据模型。
 
-一次 CI 运行对应一条 AutomationExecution，报告文件只存路径。
-凭证列只保存 Fernet 密文，响应层不得读出明文。
+本模块定义流水线 MCP 连接配置、自动化项目、流水线绑定、执行记录、Allure 报告及附件索引。
+所有凭据列只保存 Fernet 密文，响应层不得读出明文；历史云效 Flow / Dagu 归档字段保留兼容读取。
 """
 
 from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint
@@ -12,7 +12,7 @@ from app.core.database.soft_delete import SoftDeleteBase
 
 
 class AutomationIntegrationConfig(SoftDeleteBase):
-    """一个业务项目下的 CI 接入配置。令牌和回调密钥只以密文保存。"""
+    """一个业务项目下的流水线 MCP 连接配置（历史归档记录保留只读）。"""
 
     __tablename__ = "automation_integration_config"
     __table_args__ = (
@@ -26,29 +26,48 @@ class AutomationIntegrationConfig(SoftDeleteBase):
             postgresql_where=text("deleted_at IS NULL"),
             sqlite_where=text("deleted_at IS NULL"),
         ),
-        {"comment": "CI 接入配置：地址、组织、密文凭证与回调标识"},
+        {"comment": "流水线 MCP 接入配置与历史归档连接"},
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     project_id = Column(Integer, ForeignKey("project.id", ondelete="CASCADE"), nullable=False, index=True)
-    name = Column(String(100), nullable=False, comment="配置名称")
-    provider_type = Column(String(20), nullable=False, server_default=text("'YUNXIAO'"), comment="执行平台")
+    name = Column(String(100), nullable=False, comment="连接名称")
+    provider_type = Column(String(20), nullable=False, server_default=text("'MCP'"), comment="执行平台类型")
     enabled = Column(Boolean, nullable=False, server_default=text("true"))
-    api_base_url = Column(String(300), nullable=False, comment="云效 OpenAPI 域名")
-    organization_id = Column(String(64), nullable=False, server_default=text("''"), comment="云效企业 ID，Region 版可空")
-    deployment = Column(String(20), nullable=False, server_default=text("'central'"), comment="central 或 region")
-    access_token_encrypted = Column(Text, nullable=False, comment="个人访问令牌密文")
-    callback_key = Column(String(64), nullable=False, comment="回调地址中的公开标识，不是密钥")
-    callback_secret_encrypted = Column(Text, nullable=False, comment="回调 HMAC 密钥密文")
-    dagu_base_url = Column(String(500), nullable=True, comment="Dagu REST API Base URL")
-    dagu_api_key_encrypted = Column(Text, nullable=True, comment="Dagu Builtin Auth API Key 密文")
+
+    # 项目级 MCP 连接字段
+    mcp_endpoint = Column(String(1000), nullable=True, comment="MCP Streamable HTTP 地址")
+    mcp_auth_type = Column(String(20), nullable=False, server_default=text("'none'"), comment="认证方式：none、bearer 或 basic")
+    mcp_username = Column(String(200), nullable=True, comment="Basic 认证用户名")
+    mcp_secret_encrypted = Column(Text, nullable=True, comment="MCP Token / API Token 密文")
+    mcp_server_profile = Column(String(40), nullable=False, server_default=text("'jenkins'"), comment="平台适配模板")
+    mcp_tool_mapping = Column(JSON, nullable=True, comment="可扩展的工具名与参数映射")
+    connection_status = Column(String(20), nullable=False, server_default=text("'unknown'"), comment="连接状态")
+    executable_ready = Column(Boolean, nullable=False, server_default=text("false"), comment="是否满足可执行流水线条件")
+    discovered_tools_json = Column(JSON, nullable=False, default=list, server_default=text("'[]'"))
+    capabilities_json = Column(JSON, nullable=False, default=dict, server_default=text("'{}'"))
+    last_checked_at = Column(DateTime, nullable=True, comment="最近检测时间")
+    last_error = Column(String(500), nullable=True, comment="最近一次检测错误")
+
+    # 历史归档列保留兼容，不再用于新接入写入
+    api_base_url = Column(String(300), nullable=False, server_default=text("''"), comment="历史字段")
+    organization_id = Column(String(64), nullable=False, server_default=text("''"), comment="历史字段")
+    deployment = Column(String(20), nullable=False, server_default=text("'central'"), comment="历史字段")
+    access_token_encrypted = Column(Text, nullable=False, server_default=text("''"), comment="历史字段")
+    callback_key = Column(String(64), nullable=False, comment="内部唯一标识")
+    callback_secret_encrypted = Column(Text, nullable=False, server_default=text("''"), comment="历史字段")
+    dagu_base_url = Column(String(500), nullable=True, comment="历史字段")
+    dagu_api_key_encrypted = Column(Text, nullable=True, comment="历史字段")
     dagu_api_key_configured = Column(Boolean, nullable=False, server_default=text("false"))
+
     default_timeout_seconds = Column(Integer, nullable=False, server_default=text("3600"), comment="默认执行超时秒数")
     created_by = Column(Integer, ForeignKey("user.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, nullable=False, server_default=func.now())
     updated_at = Column(DateTime, nullable=False, server_default=func.now(), onupdate=func.now())
+
+
 class AutomationProject(SoftDeleteBase):
-    """外部自动化项目。脚本留在 Codeup，这里只保存绑定和默认执行参数。"""
+    """自动化项目：绑定一个流水线 MCP 连接与远端任务及默认执行参数。"""
 
     __tablename__ = "automation_project"
     __table_args__ = (
@@ -58,7 +77,7 @@ class AutomationProject(SoftDeleteBase):
             sqlite_where=text("deleted_at IS NULL"),
         ),
         Index("ix_automation_project_project_created", "project_id", "created_at"),
-        {"comment": "自动化项目：仓库、默认分支、通知策略"},
+        {"comment": "自动化项目：MCP 连接绑定、默认参数与通知策略"},
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -66,16 +85,20 @@ class AutomationProject(SoftDeleteBase):
     integration_config_id = Column(
         Integer, ForeignKey("automation_integration_config.id", ondelete="RESTRICT"), nullable=False, index=True,
     )
+    binding_status = Column(
+        String(20), nullable=False, server_default=text("'BOUND'"), comment="BOUND 或 REBIND_REQUIRED",
+    )
+    legacy_provider_type = Column(String(20), nullable=True, comment="归档前的原平台名称")
     name = Column(String(120), nullable=False)
     description = Column(String(500), nullable=False, server_default=text("''"))
-    repository_url = Column(String(500), nullable=False, server_default=text("''"), comment="Codeup 仓库地址")
-    repository_id = Column(String(64), nullable=False, server_default=text("''"), comment="Codeup 仓库标识")
+    repository_url = Column(String(500), nullable=False, server_default=text("''"), comment="代码仓库地址")
+    repository_id = Column(String(64), nullable=False, server_default=text("''"), comment="仓库标识")
     default_branch = Column(String(200), nullable=False, server_default=text("'master'"))
     default_environment = Column(String(100), nullable=False, server_default=text("''"))
     pytest_args = Column(String(500), nullable=False, server_default=text("''"))
     test_tags = Column(String(300), nullable=False, server_default=text("''"))
     test_scope = Column(String(500), nullable=False, server_default=text("''"))
-    pipeline_params = Column(JSON, nullable=True, comment="附加流水线变量")
+    pipeline_params = Column(JSON, nullable=True, comment="附加流水线参数")
     timeout_seconds = Column(Integer, nullable=False, server_default=text("3600"))
     notification_channel_id = Column(
         Integer, ForeignKey("notification_channel.id", ondelete="SET NULL"), nullable=True,
@@ -88,20 +111,23 @@ class AutomationProject(SoftDeleteBase):
 
 
 class AutomationPipeline(Base):
-    """自动化项目绑定的一条云效 Flow 流水线或 Dagu DAG。"""
+    """自动化项目绑定的一条远端流水线 / Jenkins Job，明确记录连接 ID 与远端任务标识。"""
 
     __tablename__ = "automation_pipeline"
     __table_args__ = (
         UniqueConstraint("automation_project_id", "pipeline_id", name="uq_automation_pipeline_binding"),
-        {"comment": "外部 CI 流水线或 DAG 绑定"},
+        {"comment": "远端流水线 / Job 绑定"},
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     automation_project_id = Column(
         Integer, ForeignKey("automation_project.id", ondelete="CASCADE"), nullable=False, index=True,
     )
+    integration_config_id = Column(
+        Integer, ForeignKey("automation_integration_config.id", ondelete="SET NULL"), nullable=True, index=True,
+    )
     name = Column(String(120), nullable=False, server_default=text("''"))
-    pipeline_id = Column(String(255), nullable=False, comment="云效流水线 ID 或 Dagu DAG Name")
+    pipeline_id = Column(String(255), nullable=False, comment="远端 Job 全路径或任务标识")
     is_default = Column(Boolean, nullable=False, server_default=text("true"))
     extra_params = Column(JSON, nullable=True)
     created_at = Column(DateTime, nullable=False, server_default=func.now())
@@ -109,7 +135,7 @@ class AutomationPipeline(Base):
 
 
 class AutomationExecution(Base):
-    """一次 CI 流水线或 DAG 运行。重复运行新增记录，不覆盖历史。"""
+    """一次流水线执行记录。重复运行新增记录，不覆盖历史。"""
 
     __tablename__ = "automation_execution"
     __table_args__ = (
@@ -123,6 +149,8 @@ class AutomationExecution(Base):
             postgresql_where=text("pipeline_run_id IS NOT NULL"),
         ),
         Index("ix_automation_execution_stop_requested", "status", "stop_requested_at"),
+        Index("ix_automation_execution_mcp_queue", "integration_config_id", "mcp_queue_id"),
+        Index("ix_automation_execution_mcp_build", "integration_config_id", "external_pipeline_id", "mcp_build_number"),
         {"comment": "自动化执行记录"},
     )
 
@@ -137,10 +165,14 @@ class AutomationExecution(Base):
     integration_config_id = Column(
         Integer, ForeignKey("automation_integration_config.id", ondelete="SET NULL"), nullable=True, index=True,
     )
-    provider_type = Column(String(20), nullable=False, server_default=text("'YUNXIAO'"))
+    provider_type = Column(String(20), nullable=False, server_default=text("'MCP'"))
+    legacy_provider_type = Column(String(20), nullable=True, comment="归档前的原平台名称")
     external_pipeline_id = Column(String(255), nullable=False, server_default=text("''"))
     pipeline_run_id = Column(String(64), nullable=True, comment="外部运行实例 ID")
+    mcp_queue_id = Column(String(120), nullable=True, comment="MCP 远端队列项标识")
+    mcp_build_number = Column(String(64), nullable=True, comment="MCP 远端构建号")
     external_run_url = Column(String(1000), nullable=False, server_default=text("''"))
+    sync_stopped = Column(Boolean, nullable=False, server_default=text("false"), comment="是否已停止同步")
     stop_reason = Column(String(20), nullable=True, comment="外部终止请求原因：CANCELLED 或 TIMEOUT")
     stop_requested_at = Column(DateTime, nullable=True)
     trigger_source = Column(String(20), nullable=False, server_default=text("'MANUAL'"))
@@ -150,7 +182,7 @@ class AutomationExecution(Base):
     pytest_args = Column(String(500), nullable=False, server_default=text("''"))
     test_tags = Column(String(300), nullable=False, server_default=text("''"))
     test_scope = Column(String(500), nullable=False, server_default=text("''"))
-    run_params = Column(JSON, nullable=True, comment="传给云效的非敏感参数")
+    run_params = Column(JSON, nullable=True, comment="传给远端任务的非敏感参数")
     git_commit = Column(String(64), nullable=False, server_default=text("''"))
     external_status = Column(String(40), nullable=False, server_default=text("''"))
     log_excerpt = Column(Text, nullable=False, server_default=text("''"))
@@ -166,7 +198,7 @@ class AutomationExecution(Base):
     next_dispatch_at = Column(DateTime, nullable=True)
     dispatch_state = Column(
         String(20), nullable=False, server_default=text("'CONFIRMED'"), default="CONFIRMED",
-        comment="PENDING 表示本地记录已提交但远端尚未确认，CONFIRMED 表示运行 ID 已对齐",
+        comment="CONFIRMED 表示已获得可追踪标识，UNVERIFIED 表示待核对，FAILED 表示触发失败",
     )
     created_by = Column(Integer, ForeignKey("user.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, nullable=False, server_default=func.now())
@@ -252,12 +284,12 @@ class AutomationExecutionIdempotency(Base):
 
 
 class AutomationCallbackReceipt(Base):
-    """回调幂等收据。同一配置下的幂等键只能成功处理一次。"""
+    """历史回调幂等收据（保留表结构兼容历史库，不再写入）。"""
 
     __tablename__ = "automation_callback_receipt"
     __table_args__ = (
         UniqueConstraint("integration_config_id", "idempotency_key", name="uq_automation_callback_idempotency"),
-        {"comment": "自动化回调幂等收据"},
+        {"comment": "历史自动化回调幂等收据"},
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)

@@ -1,50 +1,115 @@
-// 统一管理云效 Flow 与 Dagu 接入配置。
-import { App, Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Typography } from 'antd';
+/**
+ * 流水线 MCP 接入页面（唯一接入管理入口）。
+ *
+ * 支持在当前业务项目下管理多个 MCP 连接（首期面向 Jenkins MCP Server，同时保留自定义 MCP
+ * 模板与工具映射扩展能力）。页面分别展示「连接成功」与「可执行流水线」，连接测试仅做握手与
+ * 只读工具发现，绝不触发构建。明文凭据只在提交时上传，编辑留空沿用原加密值。
+ */
+import {
+  Alert,
+  App,
+  Button,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Select,
+  Space,
+  Switch,
+  Tag,
+  Tooltip,
+  Typography,
+} from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { automationApi } from '@/features/automation/api/automation';
-import type { AutomationIntegration, AutomationProviderType } from '@/features/automation/contracts';
+import type {
+  AutomationIntegration,
+  McpAuthType,
+  McpServerProfile,
+} from '@/features/automation/contracts';
 import { useConsoleScope } from '@/app/providers/ConsoleScopeProvider';
 import { getErrorMessage } from '@/shared/api/client';
 import { PageContainer } from '@/shared/ui/PageState';
 import { ResourceTable } from '@/shared/ui/ResourceTable';
 import { sequenceColumn } from '@/shared/lib/sequence';
-import { ProjectRequired } from '@/pages/console/AutomationCenter/shared';
+import { ProjectRequired, providerLabel } from '@/pages/console/AutomationCenter/shared';
 
-function isPrivateHttpHost(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal') || host.endsWith('.local')) return true;
-  if (host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return true;
-  const octets = host.split('.').map(Number);
-  if (octets.length !== 4 || octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
-  return octets[0] === 10 || octets[0] === 127 || octets[0] === 169 && octets[1] === 254 ||
-    octets[0] === 192 && octets[1] === 168 || octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31;
-}
-
-interface IntegrationForm {
-  provider_type: AutomationProviderType;
+interface IntegrationFormValues {
   name: string;
-  api_base_url?: string;
-  organization_id?: string;
-  deployment?: 'central' | 'region';
-  access_token?: string;
-  dagu_base_url?: string;
-  dagu_api_key?: string;
-  callback_secret?: string;
+  mcp_server_profile: McpServerProfile;
+  mcp_endpoint: string;
+  mcp_auth_type: McpAuthType;
+  mcp_username?: string;
+  mcp_secret?: string;
+  mcp_tool_mapping_text?: string;
   default_timeout_seconds?: number;
   enabled?: boolean;
 }
 
-/** 管理 CI 接入与凭证状态；明文凭证仅写入，不从接口读取。 */
+const AUTH_TYPE_LABEL: Record<string, string> = {
+  basic: '用户名 + API Token',
+  bearer: 'Bearer Token',
+  none: '匿名',
+};
+
+/** 渲染「连接状态」标签。 */
+function renderConnectionStatus(row: AutomationIntegration) {
+  if (row.provider_type !== 'MCP' || row.connection_status === 'archived') {
+    return <Tag>已归档</Tag>;
+  }
+  if (row.connection_status === 'connected') {
+    return <Tag color="success">连接成功</Tag>;
+  }
+  if (row.connection_status === 'error') {
+    return (
+      <Tooltip title={row.last_error || '连接失败'}>
+        <Tag color="error">连接失败</Tag>
+      </Tooltip>
+    );
+  }
+  return <Tag color="default">未检测</Tag>;
+}
+
+/** 渲染「可执行流水线」状态与缺失工具明细。 */
+function renderExecutableStatus(row: AutomationIntegration) {
+  if (row.provider_type !== 'MCP') {
+    return <Typography.Text type="secondary">已停用</Typography.Text>;
+  }
+  if (row.connection_status !== 'connected') {
+    return <Typography.Text type="secondary">待检测</Typography.Text>;
+  }
+  if (row.executable_ready) {
+    const optional = row.capabilities?.optional_capabilities;
+    return (
+      <Space size={4} wrap>
+        <Tag color="blue">可执行流水线</Tag>
+        {optional?.console_log && <Tag>日志</Tag>}
+        {optional?.stop_build && <Tag>取消</Tag>}
+      </Space>
+    );
+  }
+  const missing = row.capabilities?.missing_required_tools || [];
+  return (
+    <Tooltip title={missing.length ? `缺少必需工具：${missing.join('、')}` : '缺少流水线执行必需工具'}>
+      <Tag color="warning">不可执行（缺 {missing.length || 1} 项）</Tag>
+    </Tooltip>
+  );
+}
+
+/** 流水线 MCP 接入管理页。 */
 export function ConsoleAutomationIntegrationPage() {
   const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
   const { currentProjectId } = useConsoleScope();
   const [open, setOpen] = useState(false);
+  const [formKey, setFormKey] = useState(0);
   const [editing, setEditing] = useState<AutomationIntegration | null>(null);
-  const [form] = Form.useForm<IntegrationForm>();
-  const [providerType, setProviderType] = useState('YUNXIAO');
-  const [daguBaseUrl, setDaguBaseUrl] = useState('');
+  const [inspectRow, setInspectRow] = useState<AutomationIntegration | null>(null);
+  const [testingId, setTestingId] = useState<number | null>(null);
+  const [form] = Form.useForm<IntegrationFormValues>();
+  const authType = Form.useWatch('mcp_auth_type', form) || 'basic';
+
   const listQuery = useQuery({
     queryKey: ['automation-integrations', currentProjectId],
     queryFn: () => automationApi.listIntegrations(currentProjectId!),
@@ -52,84 +117,130 @@ export function ConsoleAutomationIntegrationPage() {
   });
 
   const save = useMutation({
-    mutationFn: (values: IntegrationForm) => {
-      const payload: Record<string, unknown> = { ...values };
-      for (const key of ['access_token', 'dagu_api_key', 'callback_secret']) {
-        if (!payload[key]) delete payload[key];
+    mutationFn: (values: IntegrationFormValues) => {
+      let toolMapping: Record<string, unknown> | undefined;
+      if (values.mcp_tool_mapping_text && values.mcp_tool_mapping_text.trim()) {
+        try {
+          const parsed = JSON.parse(values.mcp_tool_mapping_text);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('工具映射必须是 JSON 对象');
+          }
+          toolMapping = parsed as Record<string, unknown>;
+        } catch (err) {
+          throw new Error(err instanceof Error ? err.message : '工具映射 JSON 格式不正确');
+        }
+      } else if (editing) {
+        toolMapping = {};
       }
-      if (editing) return automationApi.updateIntegration(editing.id, payload);
-      return automationApi.createIntegration(currentProjectId!, payload);
+      const payload: Record<string, unknown> = {
+        name: values.name,
+        mcp_server_profile: values.mcp_server_profile,
+        mcp_endpoint: values.mcp_endpoint,
+        mcp_auth_type: values.mcp_auth_type,
+        mcp_username: values.mcp_auth_type === 'basic' ? values.mcp_username : undefined,
+        mcp_secret: values.mcp_secret || undefined,
+        mcp_tool_mapping: toolMapping,
+        default_timeout_seconds: values.default_timeout_seconds,
+        enabled: values.enabled,
+      };
+      if (!payload.mcp_secret) delete payload.mcp_secret;
+      if (!editing) {
+        payload.provider_type = 'MCP';
+        return automationApi.createIntegration(currentProjectId!, payload);
+      }
+      return automationApi.updateIntegration(editing.id, payload);
     },
     onSuccess: () => {
-      message.success(editing ? '配置已更新' : '配置已创建');
+      message.success(editing ? 'MCP 连接已更新' : 'MCP 连接已创建');
       setOpen(false);
       queryClient.invalidateQueries({ queryKey: ['automation-integrations'] });
     },
     onError: (error) => message.error(getErrorMessage(error, '保存失败')),
   });
+
   const toggleEnabled = useMutation({
-    mutationFn: (row: AutomationIntegration) => automationApi.updateIntegration(row.id, { enabled: !row.enabled }),
+    mutationFn: (row: AutomationIntegration) =>
+      automationApi.updateIntegration(row.id, { enabled: !row.enabled }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['automation-integrations'] }),
     onError: (error) => message.error(getErrorMessage(error, '状态更新失败')),
   });
+
   const test = useMutation({
-    mutationFn: ({ id, pipelineId }: { id: number; pipelineId?: string }) => automationApi.testConnection(id, pipelineId),
-    onSuccess: (result) => message.success(result.service_version ? `${result.message}（版本 ${result.service_version}）` : result.message),
-    onError: (error) => message.error(getErrorMessage(error, '连接失败')),
+    mutationFn: (row: AutomationIntegration) => {
+      setTestingId(row.id);
+      return automationApi.testConnection(row.id);
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ['automation-integrations'] });
+      if (result.executable_ready) {
+        message.success(
+          result.service_version
+            ? `${result.message}（服务版本 ${result.service_version}）`
+            : result.message,
+        );
+      } else {
+        message.warning(result.message);
+      }
+    },
+    onError: (error) => {
+      queryClient.invalidateQueries({ queryKey: ['automation-integrations'] });
+      message.error(getErrorMessage(error, '连接测试失败'));
+    },
+    onSettled: () => setTestingId(null),
   });
 
-  /** 初始化新接入表单，默认使用云效，避免误提交空的 Dagu 凭证。 */
+  /** 打开新建连接弹窗，默认选择 Jenkins MCP 模板与用户名 + API Token 认证。 */
   const openCreate = () => {
     setEditing(null);
-    setProviderType('YUNXIAO');
-    setDaguBaseUrl('');
-    form.resetFields();
-    form.setFieldsValue({
-      provider_type: 'YUNXIAO', deployment: 'central', api_base_url: 'https://openapi-rdc.aliyuncs.com',
-      default_timeout_seconds: 3600, enabled: true,
-    });
+    setFormKey((k) => k + 1);
     setOpen(true);
+    setTimeout(() => {
+      form.setFieldsValue({
+        mcp_server_profile: 'jenkins',
+        mcp_auth_type: 'basic',
+        default_timeout_seconds: 3600,
+        enabled: true,
+      });
+    }, 0);
   };
 
-  /** 将可编辑的非密文配置载入表单。 */
+  /** 打开编辑弹窗，仅回填非敏感配置，凭据留空表示沿用原加密值。 */
   const openEdit = (row: AutomationIntegration) => {
-    if (row.provider_type === 'LEGACY') return;
+    if (row.provider_type !== 'MCP') return;
     setEditing(row);
-    setProviderType(row.provider_type);
-    setDaguBaseUrl(row.dagu_base_url || '');
-    form.resetFields();
-    form.setFieldsValue({
-      provider_type: row.provider_type,
-      name: row.name,
-      api_base_url: row.api_base_url,
-      organization_id: row.organization_id,
-      deployment: row.deployment,
-      dagu_base_url: row.dagu_base_url || undefined,
-      default_timeout_seconds: row.default_timeout_seconds,
-      enabled: row.enabled,
-    });
+    setFormKey((k) => k + 1);
     setOpen(true);
+    setTimeout(() => {
+      form.setFieldsValue({
+        name: row.name,
+        mcp_server_profile: row.mcp_server_profile || 'jenkins',
+        mcp_endpoint: row.mcp_endpoint || '',
+        mcp_auth_type: row.mcp_auth_type || 'basic',
+        mcp_username: row.mcp_username || undefined,
+        mcp_tool_mapping_text:
+          row.mcp_tool_mapping && Object.keys(row.mcp_tool_mapping).length > 0
+            ? JSON.stringify(row.mcp_tool_mapping, null, 2)
+            : '',
+        default_timeout_seconds: row.default_timeout_seconds,
+        enabled: row.enabled,
+      });
+    }, 0);
   };
-
-  /** Dagu 仅验证 API 与 DAG 列表；云效需要用户提供一个流水线 ID。 */
-  const testConnection = (row: AutomationIntegration) => {
-    if (row.provider_type === 'DAGU') {
-      test.mutate({ id: row.id });
-      return;
-    }
-    const pipelineId = window.prompt('用于验证的云效流水线 ID');
-    if (pipelineId?.trim()) test.mutate({ id: row.id, pipelineId: pipelineId.trim() });
-  };
-
-  const providerLabel = (value: string) => value === 'DAGU' ? 'Dagu' : value === 'LEGACY' ? '已停用历史配置' : '云效 Flow';
 
   return (
     <PageContainer>
       <ProjectRequired projectId={currentProjectId} />
-      <Typography.Paragraph>
-        Dagu API Key 由平台加密保存。Dagu Runner 的 Codeup Deploy Key 和回调密钥需保存在执行主机的受限凭证文件中；这些凭证不会放入 DAG 参数。
-      </Typography.Paragraph>
-      <Button type="primary" disabled={currentProjectId == null} onClick={openCreate}>新建 CI 接入</Button>
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 16 }}
+        message="同一项目可配置多个流水线 MCP 连接（如个人 Jenkins 与后续公司平台）。请先在项目出站白名单中添加目标主机，再执行连接测试。连接测试仅做握手与工具发现，不会触发构建。"
+      />
+      <Space style={{ marginBottom: 16 }}>
+        <Button type="primary" disabled={currentProjectId == null} onClick={openCreate}>
+          新建流水线 MCP 连接
+        </Button>
+      </Space>
       <ResourceTable
         rowKey={(row) => row.id}
         loading={listQuery.isFetching}
@@ -139,95 +250,252 @@ export function ConsoleAutomationIntegrationPage() {
         onPaginationChange={() => undefined}
         columns={[
           sequenceColumn<AutomationIntegration>({ page: 1, pageSize: 100 }),
-          { title: '名称', dataIndex: 'name' },
-          { title: '平台', dataIndex: 'provider_type', render: providerLabel },
-          { title: '地址 / 企业', render: (_value, row: AutomationIntegration) => row.provider_type === 'DAGU' ? row.dagu_base_url : row.organization_id || row.api_base_url },
-          { title: '凭证', render: (_value, row: AutomationIntegration) => {
-            const configured = row.provider_type === 'DAGU' ? row.dagu_api_key_configured : row.token_configured;
-            return configured ? <Tag color="green">已配置</Tag> : <Tag>未配置</Tag>;
-          } },
-          { title: '状态', render: (_value, row: AutomationIntegration) => <Switch checked={row.enabled} size="small" disabled={row.provider_type === 'LEGACY'} loading={toggleEnabled.isPending} onChange={() => toggleEnabled.mutate(row)} /> },
-          { title: '回调地址', dataIndex: 'callback_path', ellipsis: true },
+          { title: '连接名称', dataIndex: 'name' },
+          {
+            title: '类型',
+            render: (_v, row: AutomationIntegration) =>
+              row.provider_type === 'MCP' ? (
+                <Tag color="geekblue">{providerLabel(row.provider_type, row.mcp_server_profile)}</Tag>
+              ) : (
+                <Tag>{providerLabel(row.provider_type)}</Tag>
+              ),
+          },
+          {
+            title: 'MCP 地址',
+            dataIndex: 'mcp_endpoint',
+            ellipsis: true,
+            render: (value: string | null) => value || '-',
+          },
+          {
+            title: '认证方式',
+            render: (_v, row: AutomationIntegration) =>
+              row.provider_type !== 'MCP' ? (
+                '-'
+              ) : (
+                <Space size={4}>
+                  <span>{AUTH_TYPE_LABEL[row.mcp_auth_type] || row.mcp_auth_type}</span>
+                  {row.mcp_auth_type !== 'none' &&
+                    (row.secret_configured ? <Tag color="green">已配置</Tag> : <Tag>未配置</Tag>)}
+                </Space>
+              ),
+          },
+          {
+            title: '连接状态',
+            render: (_v, row: AutomationIntegration) => renderConnectionStatus(row),
+          },
+          {
+            title: '可执行流水线',
+            render: (_v, row: AutomationIntegration) => renderExecutableStatus(row),
+          },
+          {
+            title: '最近检测',
+            dataIndex: 'last_checked_at',
+            render: (value: string | null) => (value ? new Date(value).toLocaleString() : '-'),
+          },
+          {
+            title: '启用',
+            render: (_v, row: AutomationIntegration) => (
+              <Switch
+                checked={row.enabled}
+                size="small"
+                disabled={row.provider_type !== 'MCP'}
+                loading={toggleEnabled.isPending}
+                onChange={() => toggleEnabled.mutate(row)}
+              />
+            ),
+          },
           {
             title: '操作',
-            render: (_value, row: AutomationIntegration) => (
+            render: (_v, row: AutomationIntegration) => (
               <Space>
-                <Button size="small" disabled={row.provider_type === 'LEGACY'} loading={test.isPending} onClick={() => testConnection(row)}>测试连接</Button>
-                <Button size="small" disabled={row.provider_type === 'LEGACY'} onClick={() => openEdit(row)}>编辑</Button>
-                <Button size="small" danger onClick={() => modal.confirm({
-                  title: '将接入配置移入回收站？',
-                  content: '仍被自动化项目使用时会拒绝删除。',
-                  onOk: async () => {
-                    await automationApi.deleteIntegration(row.id);
-                    queryClient.invalidateQueries({ queryKey: ['automation-integrations'] });
-                  },
-                })}>删除</Button>
+                <Button
+                  size="small"
+                  disabled={row.provider_type !== 'MCP'}
+                  loading={testingId === row.id}
+                  onClick={() => test.mutate(row)}
+                >
+                  测试连接
+                </Button>
+                <Button
+                  size="small"
+                  disabled={row.provider_type !== 'MCP'}
+                  onClick={() => setInspectRow(row)}
+                >
+                  能力详情
+                </Button>
+                <Button
+                  size="small"
+                  disabled={row.provider_type !== 'MCP'}
+                  onClick={() => openEdit(row)}
+                >
+                  编辑
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  onClick={() =>
+                    modal.confirm({
+                      title: '将该连接移入回收站？',
+                      content: '仍被自动化项目引用时会拒绝删除，历史执行与报告不受影响。',
+                      onOk: async () => {
+                        await automationApi.deleteIntegration(row.id);
+                        queryClient.invalidateQueries({ queryKey: ['automation-integrations'] });
+                      },
+                    })
+                  }
+                >
+                  删除
+                </Button>
               </Space>
             ),
           },
         ]}
       />
+
       <Modal
-        title={editing ? '编辑 CI 接入' : '新建 CI 接入'}
+        title={editing ? '编辑流水线 MCP 连接' : '新建流水线 MCP 连接'}
         open={open}
         onCancel={() => setOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={save.isPending}
+        width={620}
         destroyOnHidden
       >
-        <Form
+        <Form<IntegrationFormValues>
+          key={formKey}
           form={form}
           layout="vertical"
-          onValuesChange={(changed: Partial<IntegrationForm>) => {
-            if (changed.provider_type !== undefined) setProviderType(changed.provider_type);
-            if (changed.dagu_base_url !== undefined) setDaguBaseUrl(changed.dagu_base_url || '');
-          }}
           onFinish={(values) => save.mutate(values)}
         >
-          <Form.Item name="provider_type" label="执行平台" rules={[{ required: true }]}>
-            <Select disabled={Boolean(editing)} options={[{ value: 'YUNXIAO', label: '云效 Flow' }, { value: 'DAGU', label: 'Dagu' }]} />
+          <Form.Item name="name" label="连接名称" rules={[{ required: true, message: '请填写连接名称' }]}>
+            <Input placeholder="例如：个人 Jenkins MCP" />
           </Form.Item>
-          <Form.Item name="name" label="实例名称" rules={[{ required: true, message: '请填写名称' }]}><Input /></Form.Item>
-          {providerType === 'YUNXIAO' ? <>
-            <Form.Item name="deployment" label="部署形态"><Select options={[{ value: 'central', label: '中心版' }, { value: 'region', label: 'Region 版' }]} /></Form.Item>
-            <Form.Item name="api_base_url" label="API 地址" rules={[{ required: true }]}><Input /></Form.Item>
-            <Form.Item name="organization_id" label="企业 ID"><Input /></Form.Item>
-            <Form.Item name="access_token" label="个人访问令牌" rules={!editing ? [{ required: true, min: 8 }] : []}>
-              <Input.Password placeholder={editing ? '留空表示不修改' : ''} autoComplete="new-password" />
-            </Form.Item>
-          </> : <>
-            <Form.Item
-              name="dagu_base_url"
-              label="Dagu API Base URL"
-              rules={[
-                { required: !editing, message: '请填写 Dagu HTTPS 地址' },
-                { validator: async (_rule, value) => {
-                  if (!value && editing) return;
+          <Form.Item name="mcp_server_profile" label="平台模板" rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: 'jenkins', label: 'Jenkins MCP（标准 Jenkins MCP Server 插件）' },
+                { value: 'custom', label: '自定义 MCP（兼容其他或公司流水线平台）' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item
+            name="mcp_endpoint"
+            label="MCP Streamable HTTP 地址"
+            rules={[
+              { required: true, message: '请填写 MCP 地址' },
+              {
+                validator: async (_rule, value: string) => {
+                  if (!value) return;
                   try {
-                    const parsed = new URL(value);
-                    if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash || !['', '/', '/api/v1'].includes(parsed.pathname)) {
+                    const parsed = new URL(value.trim());
+                    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
                       throw new Error('invalid');
                     }
-                    if (parsed.protocol === 'http:' && !isPrivateHttpHost(parsed.hostname)) throw new Error('public-http');
                   } catch {
-                    throw new Error('请使用 HTTPS；受控私网 HTTP 需为 loopback、私有 IP 或内部域名');
+                    throw new Error('请输入有效的 HTTP/HTTPS 地址，且不能包含账号密码、查询参数或片段');
                   }
-                } },
-              ]}
-            ><Input placeholder="https://dagu.example.com/api/v1" /></Form.Item>
-            {daguBaseUrl.startsWith('http://') && <Typography.Paragraph type="warning">
-              私网 HTTP 仅在服务端显式启用 DAGU_ALLOW_INSECURE_HTTP 后可连接；公网 HTTP 地址会被拒绝。生产环境请配置 HTTPS 反向代理。
-            </Typography.Paragraph>}
-            <Form.Item name="dagu_api_key" label="Dagu API Key" rules={!editing ? [{ required: true, min: 8 }] : []}>
-              <Input.Password placeholder={editing && editing.dagu_api_key_configured ? '已配置；留空保持原值' : ''} autoComplete="new-password" />
-            </Form.Item>
-          </>}
-          <Form.Item name="callback_secret" label="回调 HMAC 密钥" rules={!editing ? [{ required: true, min: 8 }] : []}>
-            <Input.Password placeholder={editing?.callback_secret_configured ? '已配置；留空保持原值' : ''} autoComplete="new-password" />
+                },
+              },
+            ]}
+          >
+            <Input placeholder="https://jenkins.example.com/mcp-server/mcp" />
           </Form.Item>
-          <Form.Item name="default_timeout_seconds" label="默认超时（秒，最多 10800）"><InputNumber min={60} max={10800} style={{ width: '100%' }} /></Form.Item>
-          <Form.Item name="enabled" label="启用接入" valuePropName="checked"><Switch /></Form.Item>
+          <Form.Item name="mcp_auth_type" label="认证方式" rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: 'basic', label: '用户名 + API Token（Basic，Jenkins 推荐）' },
+                { value: 'bearer', label: 'Bearer Token' },
+                { value: 'none', label: '匿名（无需认证）' },
+              ]}
+            />
+          </Form.Item>
+          {authType === 'basic' && (
+            <Form.Item
+              name="mcp_username"
+              label="Jenkins 用户名"
+              rules={[{ required: true, message: '请填写用户名' }]}
+            >
+              <Input placeholder="Jenkins 登录用户名" autoComplete="off" />
+            </Form.Item>
+          )}
+          {authType !== 'none' && (
+            <Form.Item
+              name="mcp_secret"
+              label={authType === 'basic' ? 'API Token' : 'Bearer Token'}
+              rules={!editing ? [{ required: true, message: '请填写凭据令牌' }] : []}
+            >
+              <Input.Password
+                placeholder={
+                  editing?.secret_configured ? '已加密保存；留空表示沿用原凭据' : '输入访问令牌（加密保存）'
+                }
+                autoComplete="new-password"
+              />
+            </Form.Item>
+          )}
+          <Form.Item
+            name="mcp_tool_mapping_text"
+            label="自定义工具映射 JSON（可选，扩展其他平台时填写）"
+            extra="留空自动按 Jenkins MCP 默认工具匹配；可覆盖 list_jobs / trigger_build / get_queue_item / get_build / get_build_log / stop_build。"
+          >
+            <Input.TextArea
+              rows={3}
+              placeholder='例如：{"trigger_build": {"tool": "triggerBuild", "params": {"job": "jobFullName"}}}'
+            />
+          </Form.Item>
+          <Form.Item name="default_timeout_seconds" label="默认超时（秒，60-10800）">
+            <InputNumber min={60} max={10800} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="enabled" label="启用连接" valuePropName="checked">
+            <Switch />
+          </Form.Item>
         </Form>
+      </Modal>
+
+      <Modal
+        title={inspectRow ? `能力与工具详情：${inspectRow.name}` : '能力与工具详情'}
+        open={inspectRow != null}
+        onCancel={() => setInspectRow(null)}
+        footer={null}
+        width={680}
+        destroyOnHidden
+      >
+        {inspectRow && (
+          <Space direction="vertical" style={{ width: '100%' }} size={12}>
+            <Space>
+              <span>连接状态：</span>
+              {renderConnectionStatus(inspectRow)}
+              <span>可执行状态：</span>
+              {renderExecutableStatus(inspectRow)}
+            </Space>
+            {inspectRow.last_error && (
+              <Alert type="warning" showIcon message={inspectRow.last_error} />
+            )}
+            {(inspectRow.capabilities?.missing_required_tools || []).length > 0 && (
+              <Alert
+                type="error"
+                showIcon
+                message="缺少流水线执行必需工具"
+                description={(inspectRow.capabilities.missing_required_tools || []).join('；')}
+              />
+            )}
+            <div>
+              <Typography.Text strong>已发现工具（{inspectRow.discovered_tools.length}）：</Typography.Text>
+              <div style={{ marginTop: 8 }}>
+                {inspectRow.discovered_tools.length === 0 ? (
+                  <Typography.Text type="secondary">暂无发现记录，请先点击「测试连接」。</Typography.Text>
+                ) : (
+                  <Space wrap>
+                    {inspectRow.discovered_tools.map((tool) => (
+                      <Tooltip key={tool.name} title={tool.description || '无描述'}>
+                        <Tag>{tool.name}</Tag>
+                      </Tooltip>
+                    ))}
+                  </Space>
+                )}
+              </div>
+            </div>
+          </Space>
+        )}
       </Modal>
     </PageContainer>
   );
