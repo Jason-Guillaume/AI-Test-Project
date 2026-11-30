@@ -1,152 +1,98 @@
-// 免登录缺陷详情。
-// 本页不使用控制台布局，也不读取平台登录态。
-// 凭证只从 URL Fragment 读取，并通过 Authorization 调用公开接口。
-import { App, Button, Input, Spin, Tag, Typography } from 'antd';
+// 免登录缺陷公开分享入口页。
+// 本页不使用控制台布局，也不读取平台登录态；凭证只从 URL Fragment 读取并保存在内存中。
+// 职责：
+//   - 单条分享（/public/defects/share/:shareId）：直接展示 PublicDefectDetail；
+//   - 批次分享（/public/defects/share/batch/:batchId）：
+//     * 桌面端（> 720px）采用左侧清单、右侧详情双栏布局，默认选中首条；
+//     * 手机端（<= 720px）首屏先展示可搜索、筛选、分页的清单，不预加载详情和访问记录，
+//       点选后进入全宽详情，返回时恢复搜索词、筛选、页码、滚动位置与焦点。
+// 已知限制：当前批次搜索与分页基于单次返回的摘要在前端执行，后端分页待大批次实测决定。
+import { SearchOutlined } from '@ant-design/icons';
+import { Button, Empty, Input, Pagination, Select, Spin, Tag, Typography } from 'antd';
 import { isAxiosError } from 'axios';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { publicDefectApi, type PublicBatch, type PublicDefect } from '@/features/defects/api/publicShare';
+import { publicDefectApi, type PublicBatch } from '@/features/defects/api/publicShare';
 import { captureShareToken, forgetShareToken } from '@/features/defects/api/shareToken';
 import { getErrorMessage } from '@/shared/api/client';
+import {
+  BATCH_PAGE_SIZE,
+  extractSeverityOptions,
+  filterBatchItems,
+  getAdjacentShareIds,
+  pageForShareId,
+  paginateBatchItems,
+  type RepairDraft,
+} from './batchState';
+import { PublicDefectDetail } from './PublicDefectDetail';
 import './share.css';
 
+const MOBILE_MEDIA_QUERY = '(max-width: 720px)';
+
 const STATUS_COLOR: Record<string, string> = {
-  待确认: 'orange', 处理中: 'blue', 已修复: 'cyan', 已关闭: 'default', 已拒绝: 'red',
+  待确认: 'orange',
+  处理中: 'blue',
+  已修复: 'cyan',
+  已关闭: 'default',
+  已拒绝: 'red',
 };
 
-/**
- * 把公开接口错误变成不包含内部信息的说明。
- * 不打印原始错误对象，避免凭证随 Authorization 头进入控制台。
- */
+interface MobileReturnSnapshot {
+  scrollY: number;
+  originShareId: string;
+  originPage: number;
+}
+
+interface PendingListRestore {
+  shareId: string;
+  scrollY: number | null;
+}
+
+/** 将公开接口错误转为安全提示文案，不泄露凭证或内部实现。 */
 function friendlyError(error: unknown): string {
   if (!isAxiosError(error)) return '网络异常，请稍后重试';
   return getErrorMessage(error, '分享链接暂时无法打开');
 }
 
+/** 判定是否为凭证无效、过期或已撤销的状态码。 */
 function isTokenRejected(error: unknown): boolean {
   if (!isAxiosError(error) || !error.response) return false;
   return [401, 403, 404, 410].includes(error.response.status);
 }
 
-function textOf(value: unknown): string {
-  if (value == null || value === '') return '未记录';
-  if (typeof value === 'string') return value;
-  return JSON.stringify(value, null, 2);
+/** 判定是否为组件卸载或重拉触发的主动取消错误。 */
+function isCanceledError(error: unknown): boolean {
+  return isAxiosError(error) && error.code === 'ERR_CANCELED';
 }
 
-function PublicAttachment({ shareId, batchId, token, attachment }: {
-  shareId: string;
-  batchId?: string;
-  token: string;
-  attachment: NonNullable<PublicDefect['content']['attachments']>[number];
-}) {
-  const [preview, setPreview] = useState<{ url: string; type: string; text?: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!attachment.available) return;
-    let active = true;
-    let url = '';
-    publicDefectApi.attachment(shareId, token, attachment.id, false, batchId)
-      .then(async (blob) => {
-        if (!active) return;
-        url = URL.createObjectURL(blob);
-        const type = blob.type.split(';')[0];
-        const text = type === 'text/plain' ? await blob.text() : undefined;
-        if (active) setPreview({ url, type, text });
-      })
-      .catch(() => { if (active) setError('附件已删除或暂时无法读取'); });
-    return () => { active = false; if (url) URL.revokeObjectURL(url); };
-  }, [attachment.available, attachment.id, shareId, batchId, token]);
+/** 监听窄屏断点（720px），驱动批次页在桌面双栏与手机清单/详情两步流之间切换。 */
+function useIsMobileViewport(): boolean {
+  const [isMobile, setIsMobile] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia(MOBILE_MEDIA_QUERY).matches;
+  });
 
-  return (
-    <div className="public-defect-attachment">
-      <div className="public-defect-attachment-head">
-        <Typography.Text strong>{attachment.filename}</Typography.Text>
-        <Typography.Text type="secondary">{(attachment.size / 1024).toFixed(1)} KB</Typography.Text>
-      </div>
-      {!attachment.available ? <Typography.Text type="secondary">附件已删除</Typography.Text> : error ? <Typography.Text type="secondary">{error}</Typography.Text> : !preview ? <Spin size="small" /> : null}
-      {preview?.type.startsWith('image/') && <img className="public-defect-image" src={preview.url} alt={attachment.filename} />}
-      {preview?.type === 'application/pdf' && <iframe className="public-defect-pdf" src={preview.url} title={attachment.filename} sandbox="" />}
-      {preview?.type === 'text/plain' && <pre className="public-defect-log">{preview.text}</pre>}
-      {preview && <a href={preview.url} download={attachment.filename}>下载附件</a>}
-    </div>
-  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mediaQuery = window.matchMedia(MOBILE_MEDIA_QUERY);
+    const handleChange = (event: MediaQueryListEvent) => setIsMobile(event.matches);
+    setIsMobile(mediaQuery.matches);
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
+
+  return isMobile;
 }
 
 /**
- * 公开缺陷页。按 shareId 隔离视图；加载时采集并立即清理 Fragment 凭证，不写入持久化存储。
+ * 公开缺陷分享路由入口。按 batchId / shareId 隔离视图并注入防索引、防 Referer 元信息。
  */
 export function PublicDefectSharePage() {
   const { shareId = '', batchId } = useParams();
-  if (batchId) return <PublicDefectBatchView key={batchId} batchId={batchId} />;
-  return <PublicDefectShareView key={shareId} shareId={shareId} />;
-}
-
-function PublicDefectBatchView({ batchId }: { batchId: string }) {
-  const [tokenState] = useState(() => captureShareToken(batchId));
-  const token = tokenState.status === 'present' ? tokenState.token : '';
-  const [batch, setBatch] = useState<PublicBatch | null>(null);
-  const [selectedShareId, setSelectedShareId] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    if (!token) {
-      setError('未检测到访问凭证，请重新使用飞书批次链接进入；为保障安全，页面刷新不会保留凭证。');
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
-    publicDefectApi.batch(batchId, token)
-      .then((result) => {
-        if (cancelled) return;
-        setBatch(result);
-        setSelectedShareId((current) => current || result.items[0]?.share_id || '');
-        document.title = `缺陷批次 · ${result.items.length} 条`;
-      })
-      .catch((reason) => {
-        if (isTokenRejected(reason)) forgetShareToken(batchId);
-        if (!cancelled) setError(friendlyError(reason));
-      })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [batchId, token]);
-
-  return <main className="public-defect">
-    <div className="public-defect-main">
-      <header className="public-defect-card">
-        <Typography.Text type="secondary">测试开发平台 · 缺陷批次分享</Typography.Text>
-        <Typography.Title level={3}>本次分享的缺陷（{batch?.items.length ?? 0}）</Typography.Title>
-        {loading && <Spin />}
-        {error && <Typography.Paragraph type="secondary">{error}</Typography.Paragraph>}
-        {batch && <div className="public-defect-batch-list">
-          {batch.items.map((item) => <Button
-            key={item.share_id}
-            type={selectedShareId === item.share_id ? 'primary' : 'default'}
-            onClick={() => setSelectedShareId(item.share_id)}
-          >{item.bug_no} {item.title || '缺陷'}{item.severity_label ? ` · ${item.severity_label}` : ''}</Button>)}
-        </div>}
-      </header>
-    </div>
-    {batch && selectedShareId && <PublicDefectShareView key={selectedShareId} shareId={selectedShareId} batchId={batchId} />}
-  </main>;
-}
-
-function PublicDefectShareView({ shareId, batchId }: { shareId: string; batchId?: string }) {
-  const { message, modal } = App.useApp();
-  const tokenKey = batchId ?? shareId;
-  const [tokenState] = useState(() => captureShareToken(tokenKey));
-  const token = tokenState.status === 'present' ? tokenState.token : '';
-  const [data, setData] = useState<PublicDefect | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [description, setDescription] = useState('');
-  const [version, setVersion] = useState('');
-  const [commitSha, setCommitSha] = useState('');
-  const [name, setName] = useState('');
 
   useEffect(() => {
-    document.title = '缺陷详情';
+    // 公开分享页禁止搜索引擎收录，且避免页面外跳时在 Referer 中带出路径信息。
+    document.title = batchId ? '缺陷批次分享' : '缺陷详情';
     const robots = document.createElement('meta');
     robots.name = 'robots';
     robots.content = 'noindex, nofollow';
@@ -158,164 +104,417 @@ function PublicDefectShareView({ shareId, batchId }: { shareId: string; batchId?
       robots.remove();
       referrer.remove();
     };
-  }, []);
+  }, [batchId]);
+
+  if (batchId) return <PublicDefectBatchView key={batchId} batchId={batchId} />;
+  return <PublicSingleDefectView key={shareId} shareId={shareId} />;
+}
+
+/**
+ * 单条公开缺陷视图：直接采集凭证并渲染详情，不展示批次专属搜索与分页控件。
+ */
+function PublicSingleDefectView({ shareId }: { shareId: string }) {
+  const [tokenState] = useState(() => captureShareToken(shareId));
+  const token = tokenState.status === 'present' ? tokenState.token : '';
+
+  return (
+    <main className="public-defect">
+      <div className="public-defect-main">
+        <PublicDefectDetail
+          shareId={shareId}
+          token={token}
+          tokenKey={shareId}
+        />
+      </div>
+    </main>
+  );
+}
+
+/**
+ * 批次公开缺陷视图：管理摘要加载、搜索、严重程度筛选、本地分页、
+ * 按 shareId 隔离的修复草稿以及手机端清单/详情往返状态恢复。
+ */
+function PublicDefectBatchView({ batchId }: { batchId: string }) {
+  const [tokenState] = useState(() => captureShareToken(batchId));
+  const token = tokenState.status === 'present' ? tokenState.token : '';
+  const isMobile = useIsMobileViewport();
+  const isMobileRef = useRef(isMobile);
+  isMobileRef.current = isMobile;
+
+  const [batch, setBatch] = useState<PublicBatch | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const [keyword, setKeyword] = useState('');
+  const [severity, setSeverity] = useState('');
+  const [page, setPage] = useState(1);
+  const [selectedShareId, setSelectedShareId] = useState('');
+  const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
+
+  // 仅在内存中保存每条缺陷的未提交修复草稿与实时状态覆盖，绝不落本地存储。
+  const [drafts, setDrafts] = useState<Record<string, RepairDraft>>({});
+  const [statusOverrides, setStatusOverrides] = useState<Record<string, string>>({});
+
+  const detailPaneRef = useRef<HTMLDivElement | null>(null);
+  const itemButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const mobileReturnRef = useRef<MobileReturnSnapshot | null>(null);
+  const pendingRestoreRef = useRef<PendingListRestore | null>(null);
 
   useEffect(() => {
-    if (!shareId || tokenState.status !== 'present') {
+    if (!token) {
+      setError('未检测到访问凭证，请重新使用飞书批次链接进入；为保障安全，页面刷新不会保留凭证。');
       setLoading(false);
-      setError('未检测到访问凭证，请重新使用飞书分享链接进入；为保障安全，页面刷新不会保留凭证。');
       return;
     }
-    let cancelled = false;
-    (batchId ? publicDefectApi.batchItem(batchId, shareId, token) : publicDefectApi.get(shareId, token))
-      .then((detail) => {
-        if (cancelled) return;
-        setData(detail);
-        document.title = detail.content.title ? `${detail.content.bug_no || '缺陷'} ${detail.content.title}` : '缺陷详情';
-        (batchId ? publicDefectApi.recordBatchView(batchId, shareId, token) : publicDefectApi.recordView(shareId, token)).catch(() => undefined);
+
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+
+    publicDefectApi
+      .batch(batchId, token, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setBatch(result);
+        document.title = `缺陷批次 · ${result.items.length} 条`;
+        // 仅在桌面端默认选中首条；手机端停留在清单时不触发任何详情和访问记录请求。
+        if (!isMobileRef.current) {
+          setSelectedShareId((current) => current || result.items[0]?.share_id || '');
+        }
       })
       .catch((reason) => {
-        if (isTokenRejected(reason)) forgetShareToken(tokenKey);
-        if (!cancelled) setError(friendlyError(reason));
+        if (controller.signal.aborted || isCanceledError(reason)) return;
+        if (isTokenRejected(reason)) {
+          forgetShareToken(batchId);
+        }
+        setError(friendlyError(reason));
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       });
+
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [shareId, batchId, token, tokenKey, tokenState.status]);
+  }, [batchId, token]);
+
+  const batchItems = useMemo(() => batch?.items ?? [], [batch]);
+  const severityOptions = useMemo(() => extractSeverityOptions(batchItems), [batchItems]);
+  const filteredItems = useMemo(
+    () => filterBatchItems(batchItems, keyword, severity),
+    [batchItems, keyword, severity],
+  );
+  const paginated = useMemo(
+    () => paginateBatchItems(filteredItems, page, BATCH_PAGE_SIZE),
+    [filteredItems, page],
+  );
+  const adjacent = useMemo(
+    () => getAdjacentShareIds(filteredItems, selectedShareId),
+    [filteredItems, selectedShareId],
+  );
+
+  useEffect(() => {
+    // 若用户从手机清单切换到桌面宽屏且尚未选中条目，则自动补选当前可见的首条。
+    if (!isMobile && batch && !selectedShareId && batch.items.length > 0) {
+      setSelectedShareId(filteredItems[0]?.share_id ?? batch.items[0].share_id);
+    }
+  }, [isMobile, batch, selectedShareId, filteredItems]);
+
+  useLayoutEffect(() => {
+    // 手机端返回清单后，按先恢复滚动位置再无滚动聚焦原条目的顺序复位阅读现场。
+    if (!isMobile || mobileView !== 'list' || !pendingRestoreRef.current) return;
+    const target = pendingRestoreRef.current;
+    pendingRestoreRef.current = null;
+
+    const restore = () => {
+      const targetButton = itemButtonRefs.current.get(target.shareId);
+      if (target.scrollY !== null) {
+        window.scrollTo({ top: target.scrollY, left: 0, behavior: 'auto' });
+        targetButton?.focus({ preventScroll: true });
+      } else if (targetButton) {
+        targetButton.scrollIntoView({ block: 'center', behavior: 'auto' });
+        targetButton.focus({ preventScroll: true });
+      }
+    };
+
+    restore();
+    // 再延迟一帧兜底，确保 Ant Design 分页与标签排版稳定后滚动位置不偏移。
+    const frameId = window.requestAnimationFrame(restore);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [isMobile, mobileView, paginated.page]);
+
+  /** 按 shareId 隔离维护未提交修复草稿；提交成功或清空后移除键。 */
+  const handleDraftChange = useCallback((shareId: string, next: RepairDraft | null) => {
+    setDrafts((previous) => {
+      if (!next) {
+        if (!(shareId in previous)) return previous;
+        const cloned = { ...previous };
+        delete cloned[shareId];
+        return cloned;
+      }
+      return { ...previous, [shareId]: next };
+    });
+  }, []);
+
+  /** 详情读取或修复提交后，用服务端最新 live_status 同步左侧清单状态标签。 */
+  const handleStatusChange = useCallback((shareId: string, liveStatus: string) => {
+    setStatusOverrides((previous) => {
+      if (previous[shareId] === liveStatus) return previous;
+      return { ...previous, [shareId]: liveStatus };
+    });
+  }, []);
+
+  /** 更新搜索关键词并回到第 1 页。 */
+  function handleKeywordChange(nextKeyword: string) {
+    setKeyword(nextKeyword);
+    setPage(1);
+  }
+
+  /** 更新严重程度筛选并回到第 1 页。 */
+  function handleSeverityChange(nextSeverity: string | undefined) {
+    setSeverity(nextSeverity ?? '');
+    setPage(1);
+  }
+
+  /** 清除全部筛选条件并回到第 1 页。 */
+  function handleClearFilters() {
+    setKeyword('');
+    setSeverity('');
+    setPage(1);
+  }
 
   /**
-   * 二次确认后提交已解决。提交期间按钮保持 loading，避免重复点击。
+   * 选中清单中的某条缺陷。
+   * 桌面端只切换右侧详情并将详情复位到顶部，不扰动左侧清单滚动位置；
+   * 手机端记录当前滚动位置与页码后进入全宽详情。
    */
-  function submit() {
-    if (!data?.can_submit || !token) return;
-    const repair = description.trim();
-    if (!repair) {
-      message.warning('请填写修复说明');
+  function handleSelectItem(shareId: string) {
+    if (isMobile) {
+      mobileReturnRef.current = {
+        scrollY: window.scrollY,
+        originShareId: shareId,
+        originPage: paginated.page,
+      };
+      setSelectedShareId(shareId);
+      setMobileView('detail');
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
       return;
     }
-    modal.confirm({
-      title: '确认提交已解决？',
-      content: '是否确认该缺陷已经修复，并提交修复结果？',
-      okText: '确认已解决',
-      cancelText: '取消',
-      onOk: async () => {
-        setSubmitting(true);
-        try {
-          const body = {
-            repair_description: repair,
-            fix_version: version.trim() || undefined,
-            commit_sha: commitSha.trim() || undefined,
-            reporter_name: name.trim() || undefined,
-          };
-          const result = batchId
-            ? await publicDefectApi.resolveBatchItem(batchId, shareId, token, body)
-            : await publicDefectApi.resolve(shareId, token, body);
-          const latest = batchId
-            ? await publicDefectApi.batchItem(batchId, shareId, token)
-            : await publicDefectApi.get(shareId, token);
-          setData(latest);
-          message.success(result.message);
-        } catch (reason) {
-          if (isTokenRejected(reason)) forgetShareToken(tokenKey);
-          message.error(friendlyError(reason));
-        } finally {
-          setSubmitting(false);
-        }
-      },
+
+    setSelectedShareId(shareId);
+    window.requestAnimationFrame(() => {
+      const detailPane = detailPaneRef.current;
+      if (!detailPane) return;
+      detailPane.scrollTop = 0;
+      const top = detailPane.getBoundingClientRect().top;
+      if (top < 0) {
+        detailPane.scrollIntoView({ block: 'start', behavior: 'auto' });
+      }
     });
   }
 
-  const content = data?.content;
-  const Root = batchId ? 'div' : 'main';
+  /** 手机端在详情内切换上一条/下一条，可跨页并回到详情顶部。 */
+  function handleMobileStep(nextShareId: string) {
+    setSelectedShareId(nextShareId);
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }
+
+  /** 手机端点击“返回清单”，恢复原页码、滚动位置与焦点（若跨页切换则定位到当前条目所在页）。 */
+  function handleMobileBack() {
+    const snapshot = mobileReturnRef.current;
+    if (snapshot && selectedShareId === snapshot.originShareId) {
+      setPage(snapshot.originPage);
+      pendingRestoreRef.current = {
+        shareId: snapshot.originShareId,
+        scrollY: snapshot.scrollY,
+      };
+    } else if (selectedShareId) {
+      const targetPage = pageForShareId(filteredItems, selectedShareId, BATCH_PAGE_SIZE);
+      setPage(targetPage);
+      pendingRestoreRef.current = {
+        shareId: selectedShareId,
+        scrollY: null,
+      };
+    }
+    setMobileView('list');
+  }
+
+  const hasActiveFilters = Boolean(keyword.trim() || severity);
+  const showDetail = Boolean(batch && selectedShareId && (!isMobile || mobileView === 'detail'));
+  const showList = !isMobile || mobileView === 'list';
+
   return (
-    <Root className="public-defect">
-      <div className="public-defect-main">
-        <header className="public-defect-card">
-          <Typography.Text type="secondary">测试开发平台 · 免登录缺陷详情</Typography.Text>
-          {loading && <Typography.Title level={3}>正在读取缺陷</Typography.Title>}
-          {!loading && error && (
-            <>
-              <Typography.Title level={3} style={{ marginBottom: 8 }}>无法打开分享链接</Typography.Title>
-              <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>{error}</Typography.Paragraph>
-            </>
-          )}
-          {data && content && <>
-            <Typography.Title level={3} style={{ marginBottom: 8 }}>{content.bug_no || '缺陷'} {content.title || ''}</Typography.Title>
-            <div className="public-defect-meta">
-              {content.severity_label && <Tag color="red">{content.severity_label}</Tag>}
-              <Tag color={STATUS_COLOR[data.live_status] || 'blue'}>当前状态：{data.live_status}</Tag>
-              {content.created_at && <Tag>创建于 {content.created_at}</Tag>}
-            </div>
-          </>}
-        </header>
-        {data && content && <>
-          <section className="public-defect-panel">
-            <Typography.Title level={4}>基本信息</Typography.Title>
-            <div className="public-defect-grid">
-              {Object.entries({
-                所属项目: content.project_name, 创建人: content.reporter_name, 发现环境: content.environment,
-              }).filter(([, value]) => value !== undefined).map(([label, value]) => <div key={label} style={{ display: 'contents' }}>
-                <Typography.Text type="secondary">{label}</Typography.Text>
-                <Typography.Text>{textOf(value)}</Typography.Text>
-              </div>)}
-            </div>
-          </section>
-          {(['api_method', 'api_url', 'api_request_headers', 'api_request_body', 'api_response'] as const).some((field) => content[field] !== undefined) && (
-            <section className="public-defect-panel">
-              <Typography.Title level={4}>接口信息</Typography.Title>
-              {content.api_method && <Tag color="geekblue">{content.api_method}</Tag>}
-              {content.api_url !== undefined && <Typography.Paragraph><Typography.Text strong>请求地址</Typography.Text><br />{textOf(content.api_url)}</Typography.Paragraph>}
-              {content.api_request_headers !== undefined && <Typography.Paragraph><Typography.Text strong>请求头</Typography.Text><pre className="public-defect-log">{textOf(content.api_request_headers)}</pre></Typography.Paragraph>}
-              {content.api_request_body !== undefined && <Typography.Paragraph><Typography.Text strong>请求体</Typography.Text><pre className="public-defect-log">{textOf(content.api_request_body)}</pre></Typography.Paragraph>}
-              {content.api_response !== undefined && <Typography.Paragraph><Typography.Text strong>接口响应</Typography.Text><pre className="public-defect-log">{textOf(content.api_response)}</pre></Typography.Paragraph>}
-            </section>
-          )}
-          {content.attachments && <section className="public-defect-panel">
-            <Typography.Title level={4}>附件</Typography.Title>
-            {content.attachments.length ? content.attachments.map((attachment) => <PublicAttachment key={attachment.id} shareId={shareId} batchId={batchId} token={token} attachment={attachment} />) : <Typography.Text type="secondary">本次分享时没有附件</Typography.Text>}
-          </section>}
-          <section className="public-defect-panel">
-            <Typography.Title level={4}>问题详情</Typography.Title>
-            {([
-              ['缺陷描述', content.description], ['复现步骤', content.steps_to_reproduce],
-              ['预期结果', content.expected_result], ['实际结果', content.actual_result],
-            ] as Array<[string, unknown]>).filter(([, value]) => value !== undefined).map(([label, value]) => (
-              <Typography.Paragraph key={label} style={{ whiteSpace: 'pre-wrap' }}><Typography.Text strong>{label}</Typography.Text><br />{textOf(value)}</Typography.Paragraph>
-            ))}
-          </section>
-          {(content.sources || content.agent_executions || content.allure !== undefined) && (
-            <section className="public-defect-panel">
-              <Typography.Title level={4}>测试证据</Typography.Title>
-              <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{textOf({
-                sources: content.sources, agent_executions: content.agent_executions, allure: content.allure,
-              })}</pre>
-            </section>
-          )}
-          <section className="public-defect-panel">
-            <Typography.Title level={4}>开发处理</Typography.Title>
-            <Typography.Paragraph type="secondary">{data.identity_note} 当前操作来自免登录分享链接。</Typography.Paragraph>
-            <Typography.Paragraph>当前状态：{data.live_status}</Typography.Paragraph>
-            {data.resolution && <Typography.Paragraph>
-              已提交修复结果：{data.resolution.repair_description}<br />
-              提交时间：{new Date(data.resolution.submitted_at).toLocaleString()}
-              {data.resolution.actor_display_name ? ` · 自报姓名：${data.resolution.actor_display_name}` : ''}
-            </Typography.Paragraph>}
-            {data.can_submit && <>
-              <Input.TextArea value={description} onChange={(event) => setDescription(event.target.value)} rows={4} maxLength={2000} placeholder="请填写修复说明" />
-              <Input style={{ marginTop: 8 }} value={version} onChange={(event) => setVersion(event.target.value)} maxLength={80} placeholder="修复版本（选填）" />
-              <Input style={{ marginTop: 8 }} value={commitSha} onChange={(event) => setCommitSha(event.target.value)} maxLength={64} placeholder="Commit SHA（选填）" />
-              <Input style={{ marginTop: 8 }} value={name} onChange={(event) => setName(event.target.value)} maxLength={40} placeholder="你的姓名（选填，自报且未认证）" />
-              <div className="public-defect-actions" style={{ marginTop: 12 }}>
-                <Button type="primary" loading={submitting} onClick={submit}>已解决</Button>
+    <main className="public-defect">
+      <div className={`public-defect-batch-container${isMobile ? ' is-mobile' : ''}`}>
+        {showList && (
+          <aside className="public-defect-batch-sidebar" aria-label="缺陷批次清单">
+            <section className="public-defect-card public-defect-batch-panel">
+              <div className="public-defect-batch-head">
+                <Typography.Text type="secondary" className="public-defect-eyebrow">
+                  测试开发平台 · 缺陷批次分享
+                </Typography.Text>
+                <div className="public-defect-batch-title-row">
+                  <Typography.Title level={3} className="public-defect-batch-title">
+                    本次分享的缺陷（{batch?.items.length ?? 0}）
+                  </Typography.Title>
+                  {batch && hasActiveFilters && (
+                    <Typography.Text type="secondary" className="public-defect-caption">
+                      匹配 {filteredItems.length} 条
+                    </Typography.Text>
+                  )}
+                </div>
               </div>
-            </>}
-            {!data.can_submit && <Typography.Text type="secondary">{data.allow_resolve ? '当前状态不能再次提交修复。' : '该链接不允许提交修复结果。'}</Typography.Text>}
+
+              {loading && (
+                <div className="public-defect-loading-row">
+                  <Spin size="small" />
+                  <Typography.Text type="secondary">正在读取缺陷清单...</Typography.Text>
+                </div>
+              )}
+
+              {!loading && error && (
+                <Typography.Paragraph type="secondary" role="alert" style={{ marginBottom: 0 }}>
+                  {error}
+                </Typography.Paragraph>
+              )}
+
+              {!loading && batch && (
+                <>
+                  <div className="public-defect-batch-filters">
+                    <Input
+                      allowClear
+                      prefix={<SearchOutlined />}
+                      value={keyword}
+                      onChange={(event) => handleKeywordChange(event.target.value)}
+                      placeholder="搜索编号或标题"
+                      aria-label="搜索缺陷编号或标题"
+                    />
+                    {severityOptions.length > 0 && (
+                      <Select
+                        allowClear
+                        className="public-defect-severity-select"
+                        placeholder="全部严重程度"
+                        aria-label="按严重程度筛选"
+                        value={severity || undefined}
+                        onChange={handleSeverityChange}
+                        options={severityOptions.map((label) => ({ label, value: label }))}
+                      />
+                    )}
+                  </div>
+
+                  {filteredItems.length === 0 ? (
+                    <div className="public-defect-empty-box">
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        description={hasActiveFilters ? '没有符合筛选条件的缺陷' : '当前批次没有可展示的缺陷'}
+                      >
+                        {hasActiveFilters && (
+                          <Button onClick={handleClearFilters}>清除筛选</Button>
+                        )}
+                      </Empty>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="public-defect-batch-items" role="list">
+                        {paginated.items.map((item) => {
+                          const isSelected = selectedShareId === item.share_id;
+                          const displayStatus = statusOverrides[item.share_id] ?? item.status;
+                          const hasDraft = Boolean(drafts[item.share_id]);
+                          return (
+                            <div key={item.share_id} role="listitem">
+                              <button
+                                ref={(node) => {
+                                  if (node) itemButtonRefs.current.set(item.share_id, node);
+                                  else itemButtonRefs.current.delete(item.share_id);
+                                }}
+                                type="button"
+                                data-share-id={item.share_id}
+                                aria-current={isSelected ? 'true' : undefined}
+                                className={`public-defect-list-item${isSelected ? ' is-selected' : ''}`}
+                                onClick={() => handleSelectItem(item.share_id)}
+                              >
+                                <span className="public-defect-list-item-top">
+                                  <span className="public-defect-list-item-no">{item.bug_no}</span>
+                                  <span className="public-defect-list-item-tags">
+                                    {item.severity_label && (
+                                      <Tag color="red" bordered={false}>
+                                        {item.severity_label}
+                                      </Tag>
+                                    )}
+                                    {displayStatus && (
+                                      <Tag color={STATUS_COLOR[displayStatus] || 'blue'} bordered={false}>
+                                        {displayStatus}
+                                      </Tag>
+                                    )}
+                                    {hasDraft && (
+                                      <Tag color="gold" bordered={false}>
+                                        草稿
+                                      </Tag>
+                                    )}
+                                  </span>
+                                </span>
+                                <span className="public-defect-list-item-title">
+                                  {item.title || '未命名缺陷'}
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {paginated.total > BATCH_PAGE_SIZE && (
+                        <div className="public-defect-batch-pagination">
+                          <Pagination
+                            size="small"
+                            simple={isMobile}
+                            current={paginated.page}
+                            pageSize={BATCH_PAGE_SIZE}
+                            total={paginated.total}
+                            showSizeChanger={false}
+                            onChange={(nextPage) => setPage(nextPage)}
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </section>
+          </aside>
+        )}
+
+        {showDetail && (
+          <section
+            ref={detailPaneRef}
+            className="public-defect-batch-detail"
+            aria-label="缺陷详情"
+          >
+            <PublicDefectDetail
+              shareId={selectedShareId}
+              batchId={batchId}
+              token={token}
+              tokenKey={batchId}
+              draft={drafts[selectedShareId]}
+              onDraftChange={handleDraftChange}
+              onStatusChange={handleStatusChange}
+              mobileNav={
+                isMobile
+                  ? {
+                      index: adjacent.index,
+                      total: adjacent.total,
+                      prevShareId: adjacent.prevShareId,
+                      nextShareId: adjacent.nextShareId,
+                      onBack: handleMobileBack,
+                      onSelect: handleMobileStep,
+                    }
+                  : undefined
+              }
+            />
           </section>
-        </>}
+        )}
       </div>
-    </Root>
+    </main>
   );
 }
