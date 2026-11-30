@@ -1003,7 +1003,7 @@ def _dependency_restore_conflict(db: Session, resource_type: str, row: SoftDelet
     elif resource_type == "automation_project":
         if db.get(Project, row.project_id) is None:
             return "所属项目已不存在，无法恢复自动化项目"
-        return check_active(AutomationIntegrationConfig, row.integration_config_id, "云效接入配置")
+        return check_active(AutomationIntegrationConfig, row.integration_config_id, "流水线接入配置")
     elif resource_type in {
         "notification_channel", "web_auth_profile", "security_scan_target",
         "security_scan_auth_profile", "project_outbound_target", "project_member",
@@ -1676,6 +1676,7 @@ def get_recycle_item(db: Session, item_id: int, actor: User) -> dict[str, Any]:
             elif column.name in {
                 "password_encrypted", "access_token_encrypted", "callback_secret_encrypted",
                 "secret_encrypted", "credential_encrypted", "api_key_encrypted",
+                "mcp_secret_encrypted",
             }:
                 value = None
             elif column.name in {

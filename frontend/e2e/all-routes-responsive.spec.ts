@@ -46,7 +46,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/console/test-reports': '测试报告', '/console/test-reports/1': '报告详情',
   '/console/automation-projects': '自动化项目', '/console/automation-runs': '执行任务',
   '/console/automation-history': '执行历史', '/console/automation-reports/1': 'Allure 报告',
-  '/console/automation-integration': '集成配置', '/console/notification-channels': '通知渠道',
+  '/console/automation-integration': '流水线 MCP 接入', '/console/notification-channels': '通知渠道',
   '/console/test-data': '测试数据', '/console/mock-management': '接口 Mock',
   '/console/mock-management/services/1': '服务详情', '/console/mock-management/endpoints/1': '端点详情',
   '/console/mock-management/executions': '接口 Mock 执行', '/console/web-ui': 'Web UI 工作区',
