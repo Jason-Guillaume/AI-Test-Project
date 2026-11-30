@@ -28,6 +28,7 @@ import {
 import { getErrorMessage } from '@/shared/api/client';
 import { PageHeader } from '@/shared/ui/PageHeader';
 import { PageContainer } from '@/shared/ui/PageState';
+import { sequenceColumn } from '@/shared/lib/sequence';
 
 const RESOURCE_LABELS: Record<string, string> = {
   user: '用户账号',
@@ -139,10 +140,13 @@ function RecycleBinContent({ adminMode, projectId }: { adminMode: boolean; proje
     queryClient.invalidateQueries({ queryKey: ['test-cases'] });
     queryClient.invalidateQueries({ queryKey: ['test-scope-cases'] });
     queryClient.invalidateQueries({ queryKey: ['test-scopes'] });
+    queryClient.invalidateQueries({ queryKey: ['test-scope-stats'] });
     queryClient.invalidateQueries({ queryKey: ['test-points'] });
     queryClient.invalidateQueries({ queryKey: ['test-strategies'] });
     queryClient.invalidateQueries({ queryKey: ['api'] });
+    queryClient.invalidateQueries({ queryKey: ['api-catalog'] });
     queryClient.invalidateQueries({ queryKey: ['business'] });
+    queryClient.invalidateQueries({ queryKey: ['test-data'] });
     queryClient.invalidateQueries({ queryKey: ['test-suites'] });
     queryClient.invalidateQueries({ queryKey: ['test-plans'] });
     queryClient.invalidateQueries({ queryKey: ['test-reports'] });
@@ -194,6 +198,7 @@ function RecycleBinContent({ adminMode, projectId }: { adminMode: boolean; proje
   });
 
   const columns: TableColumnsType<RecycleBinItem> = useMemo(() => [
+    sequenceColumn<RecycleBinItem>({ page, pageSize: 20 }),
     {
       title: '数据名称', dataIndex: 'display_name', ellipsis: true,
       render: (value: string, row) => <Button type="link" style={{ padding: 0 }} onClick={() => setDetailId(row.id)}>{value || `#${row.resource_id}`}</Button>,
@@ -202,10 +207,10 @@ function RecycleBinContent({ adminMode, projectId }: { adminMode: boolean; proje
     { title: '项目', dataIndex: 'project_id', width: 90, render: (value: number | null) => value ?? '平台级' },
     { title: '删除人', dataIndex: 'deleted_by_name', width: 120, render: (value: string | null, row) => value || (row.deleted_by ? `用户 #${row.deleted_by}` : '系统') },
     { title: '删除时间', dataIndex: 'deleted_at', width: 170, render: (value: string) => value.replace('T', ' ').slice(0, 19) },
-    { title: '删除原因', dataIndex: 'deletion_reason', width: 180, ellipsis: true, render: (value: string | null) => value || '未填写' },
+    { title: '删除原因', dataIndex: 'deletion_reason', width: '12%', ellipsis: true, render: (value: string | null) => value || '未填写' },
     { title: '原始 ID', dataIndex: 'resource_id', width: 90 },
     {
-      title: '恢复冲突', dataIndex: 'restore_conflict', width: 220,
+      title: '恢复冲突', dataIndex: 'restore_conflict', width: '13%', ellipsis: true,
       render: (value: string | null) => value ? <Tag color="orange">{value}</Tag> : <Tag color="green">可恢复</Tag>,
     },
     { title: '保留状态', dataIndex: 'deletion_status', width: 110, render: () => <Tag>保留中 · 自动清理关闭</Tag> },
@@ -226,7 +231,7 @@ function RecycleBinContent({ adminMode, projectId }: { adminMode: boolean; proje
         </Space>
       ),
     },
-  ], [adminMode, message, restoreManyMutation, isRestorePending]);
+  ], [adminMode, message, restoreManyMutation, isRestorePending, page]);
 
   const rows = listQuery.data?.items ?? [];
   return (
@@ -272,7 +277,7 @@ function RecycleBinContent({ adminMode, projectId }: { adminMode: boolean; proje
                 preserveSelectedRowKeys: true,
                 onChange: (keys) => setSelectedIds(keys.map(Number)),
               }}
-              scroll={{ x: 1450 }}
+              scroll={{ x: 1620 }}
               pagination={{
                 current: page, pageSize: 20, total: listQuery.data?.total ?? 0,
                 showSizeChanger: false, onChange: (nextPage) => setPage(nextPage),

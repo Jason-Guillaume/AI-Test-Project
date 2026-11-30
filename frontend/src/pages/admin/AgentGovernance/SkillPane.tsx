@@ -11,6 +11,7 @@ import type { AgentDefinition, DefinitionVersion, SkillDefinition, SkillInput } 
 import { dataLifecycleApi } from '@/features/data-lifecycle/api';
 import { getErrorMessage } from '@/shared/api/client';
 import { EmptyState, ErrorState, LoadingState } from '@/shared/ui/PageState';
+import { sequenceColumn } from '@/shared/lib/sequence';
 
 function skillCategory(name: string) {
   return name.includes(' · ') ? name.split(' · ')[0] : '通用';
@@ -373,7 +374,7 @@ export function SkillPane() {
             <Row gutter={[16, 16]}>
               <Col xs={24} xl={14}>
                 <Card title="Skill 概览" extra={<Switch checked={draft.is_enabled} checkedChildren="启用" unCheckedChildren="停用" onChange={(checked) => updateDraft({ is_enabled: checked })} />}>
-                  <Form layout="vertical">
+                  <Form className="form-reading-width" layout="vertical">
                     <Form.Item label="Skill 名称" required><Input value={draft.name} maxLength={120} onChange={(event) => updateDraft({ name: event.target.value })} /></Form.Item>
                     <Form.Item label="用途说明"><Input.TextArea value={draft.description} rows={4} maxLength={2000} showCount onChange={(event) => updateDraft({ description: event.target.value })} /></Form.Item>
                     <Form.Item label="关联的 MCP 工具">
@@ -475,7 +476,7 @@ export function DefinitionHistoryModal({ target, onClose, onRestored }: {
         dataSource={versions.data}
         pagination={false}
         onRow={(row) => ({ onClick: () => setSelectedVersion(row.version), style: { cursor: 'pointer', background: selected?.version === row.version ? 'rgba(82, 112, 255, 0.08)' : undefined } })}
-        columns={[{ title: '版本', dataIndex: 'version', render: (value: number) => `v${value}` }, { title: '保存时间', dataIndex: 'created_at', render: (value: string) => new Date(value).toLocaleString() }]}
+        columns={[sequenceColumn<DefinitionVersion>(), { title: '版本', dataIndex: 'version', render: (value: number) => `v${value}` }, { title: '保存时间', dataIndex: 'created_at', render: (value: string) => new Date(value).toLocaleString() }]}
       />
       <Typography.Text type="secondary">恢复会保留此历史快照，并将当前配置另存为新的版本号。</Typography.Text>
       <Card size="small" title={`与当前版本 v${latest?.version ?? '-' } 的差异`} style={{ marginTop: 12 }}>

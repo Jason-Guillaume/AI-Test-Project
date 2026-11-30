@@ -7,6 +7,7 @@ import type { TableColumnsType } from 'antd';
 import type { Dayjs } from 'dayjs';
 import { mockManagementApi } from '@/features/mocking/api/mockManagement';
 import { EmptyState, PageContainer } from '@/shared/ui/PageState';
+import { sequenceColumn } from '@/shared/lib/sequence';
 import { useConsoleScope } from '@/app/providers/ConsoleScopeProvider';
 import type { MockExecution } from '@/features/mocking/contracts';
 import { statusCodeColor } from './constants';
@@ -76,7 +77,7 @@ export function ConsoleMockExecutionListPage() {
   const pageSize = execQuery.data?.page_size ?? 50;
 
   const columns: TableColumnsType<MockExecution> = [
-    { title: 'ID', dataIndex: 'id', width: 60 },
+    sequenceColumn<MockExecution>({ page, pageSize }),
     {
       title: '时间',
       dataIndex: 'created_at',
@@ -85,7 +86,7 @@ export function ConsoleMockExecutionListPage() {
     },
     {
       title: '服务 / 接口',
-      width: 240,
+      width: '20%',
       render: (_, r) => (
         <Space direction="vertical" size={0}>
           <span>
@@ -97,12 +98,15 @@ export function ConsoleMockExecutionListPage() {
     },
     {
       title: '请求',
-      width: 140,
-      render: (_, r) => (
-        <Tag color="blue">
-          {r.method} {r.path}
-        </Tag>
-      ),
+      ellipsis: { showTitle: false },
+      render: (_, r) => {
+        const label = `${r.method} ${r.path}`;
+        return (
+          <Typography.Text className="table-code-path" code ellipsis={{ tooltip: label }}>
+            {label}
+          </Typography.Text>
+        );
+      },
     },
     {
       title: '状态码',
@@ -276,7 +280,7 @@ export function ConsoleMockExecutionListPage() {
         size="small"
         columns={columns}
         dataSource={rows}
-        scroll={{ x: 1400 }}
+        scroll={{ x: 1520 }}
         loading={execQuery.isLoading}
         pagination={{
           current: page,

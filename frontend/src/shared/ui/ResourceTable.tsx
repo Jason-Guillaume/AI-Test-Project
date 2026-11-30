@@ -39,7 +39,7 @@ export function ResourceTable<T>({
   total: number; // 后端返回的总条数，用于计算总页数
   pagination: PaginationState; // 当前分页状态，驱动 current/pageSize
   onPaginationChange: (next: PaginationState) => void; // 翻页或改每页条数时的回调
-  emptyText?: string; // 空态文案
+  emptyText?: ReactNode; // 空态文案或节点
   expandedRowRender?: (row: T) => ReactNode; // 可选的展开行渲染函数
   onRowClick?: (row: T) => void; // 可选的行点击回调（打开详情抽屉等）
   rowStyle?: CSSProperties; // 可选的行样式（如 cursor: pointer）
@@ -59,7 +59,18 @@ export function ResourceTable<T>({
       expandable={expandedRowRender ? { expandedRowRender } : undefined}
       onRow={(record) => ({
         ...(rowStyle ? { style: rowStyle } : {}),
-        ...(onRowClick ? { onClick: () => onRowClick(record) } : {}),
+        ...(onRowClick
+          ? {
+            onClick: (event) => {
+              // 点击复选框列、按钮、链接或复制图标时，不触发整行打开详情，避免打断多选操作。
+              const target = event.target as HTMLElement | null;
+              if (target?.closest('.ant-table-selection-column, .ant-checkbox-wrapper, input, button, a, .ant-typography-copy')) {
+                return;
+              }
+              onRowClick(record);
+            },
+          }
+          : {}),
       })}
       pagination={{
         current: pagination.page,

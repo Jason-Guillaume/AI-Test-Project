@@ -6,6 +6,7 @@ import { zapApi } from '@/features/security-testing/zap/api';
 import type { ScanMode, ScanProfile, ScanProfileCreate, ScanProfileUpdate } from '@/features/security-testing/zap/contracts';
 import { getErrorMessage } from '@/shared/api/client';
 import { ErrorState, LoadingState } from '@/shared/ui/PageState';
+import { sequenceColumn } from '@/shared/lib/sequence';
 import { ACTIVE_SCAN_MODES, SCAN_MODE_OPTIONS, authModeLabel, scanModeLabel } from './constants';
 import { PAGE_SIZE, joinCsv, splitCsv } from './policyUtils';
 
@@ -66,11 +67,13 @@ export function ProfilesBlock({ projectId }: { projectId: number }) {
   });
 
   const columns: TableColumnsType<ScanProfile> = [
+    sequenceColumn<ScanProfile>(),
     {
       title: '策略',
       dataIndex: 'name',
+      ellipsis: { showTitle: false },
       render: (_, r) => (
-        <Space direction="vertical" size={0} style={{ maxWidth: 260 }}>
+        <Space direction="vertical" size={0} style={{ width: '100%' }}>
           <Space size={6} wrap>
             <Typography.Text strong>{r.name}</Typography.Text>
             {r.is_builtin ? (
@@ -80,7 +83,7 @@ export function ProfilesBlock({ projectId }: { projectId: number }) {
             )}
           </Space>
           {r.description ? (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis={{ tooltip: r.description }}>
               {r.description}
             </Typography.Text>
           ) : null}
@@ -179,7 +182,7 @@ export function ProfilesBlock({ projectId }: { projectId: number }) {
         </Space>
       </Card>
 
-      <Table<ScanProfile> scroll={{ x: 'max-content' }}
+      <Table<ScanProfile> scroll={{ x: 1080 }}
         rowKey="id"
         size="small"
         columns={columns}

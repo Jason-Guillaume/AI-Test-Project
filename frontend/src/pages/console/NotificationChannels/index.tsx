@@ -42,6 +42,7 @@ import type { TableColumnsType } from 'antd';
 import { notificationChannelsApi } from '@/features/notifications/api/notificationChannels';
 import { getErrorMessage } from '@/shared/api/client';
 import { ErrorState, EmptyState, LoadingState, PageContainer } from '@/shared/ui/PageState';
+import { sequenceColumn } from '@/shared/lib/sequence';
 import { useConsoleScope } from '@/app/providers/ConsoleScopeProvider';
 import { fmtTime } from '@/shared/lib/format';
 import { NOTIFY_CONDITION_OPTIONS, NOTIFY_STATUS_COLOR, NOTIFY_STATUS_OPTIONS } from '@/features/notifications/constants';
@@ -171,7 +172,7 @@ function RecordsDrawer({
   const records = recordsQuery.data?.items ?? [];
 
   const columns: TableColumnsType<NotificationRecord> = [
-    { title: '记录ID', dataIndex: 'id', width: 80 },
+    sequenceColumn<NotificationRecord>(),
     {
       title: '状态',
       dataIndex: 'status',
@@ -304,8 +305,8 @@ export function ConsoleNotificationChannelsPage() {
   };
 
   const columns: TableColumnsType<NotificationChannel> = [
-    { title: 'ID', dataIndex: 'id', width: 60 },
-    { title: '名称', dataIndex: 'name', width: 180 },
+    sequenceColumn<NotificationChannel>(),
+    { title: '名称', dataIndex: 'name', width: '14%', className: 'table-record-name' },
     {
       title: '类型',
       dataIndex: 'channel_type',
@@ -320,10 +321,15 @@ export function ConsoleNotificationChannelsPage() {
     },
     {
       title: 'Webhook（脱敏）',
-      width: 240,
+      ellipsis: { showTitle: false },
       render: (_, row) =>
         row.webhook_configured ? (
-          <Typography.Text copyable={{ text: row.webhook_masked }} style={{ fontSize: 12 }}>
+          <Typography.Text
+            className="table-code-path"
+            copyable={{ text: row.webhook_masked }}
+            ellipsis={{ tooltip: row.webhook_masked }}
+            style={{ fontSize: 12 }}
+          >
             {row.webhook_masked}
           </Typography.Text>
         ) : (
@@ -433,7 +439,7 @@ export function ConsoleNotificationChannelsPage() {
           size="middle"
           columns={columns}
           dataSource={channels}
-          scroll={{ x: 1380 }}
+          scroll={{ x: 1540 }}
           pagination={false}
         />
       )}
