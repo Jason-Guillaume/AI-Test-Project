@@ -1,5 +1,5 @@
 // 测试资产页：只管理测试策略和测试点。
-// 用例已拆到 /console/test-cases，这里不再用树把三类资产叠在一起。
+// 策略和测试点使用独立页签，关联用例从同一工作区的用例库打开。
 //
 // 权限（服务端为准）：读 = 项目可见（viewer+）；写 = 项目成员（member+）。
 // 列表接口返回裸数组。策略和测试点数量不大，一次取 100 条后在页面内搜索。
@@ -264,7 +264,7 @@ export function TestAssetWorkspace() {
     <PageContainer>
       <Space style={{ marginBottom: 16 }} wrap>
         <span>策略和测试点在这里维护。用例请到独立的用例库查看和编辑。</span>
-        <Button onClick={() => navigate('/console/test-cases')}>打开测试用例</Button>
+        <Button onClick={() => navigate('/console/test-design?tab=cases')}>打开用例库</Button>
       </Space>
       <Tabs
         items={[

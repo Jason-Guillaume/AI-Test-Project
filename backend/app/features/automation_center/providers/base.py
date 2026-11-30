@@ -30,13 +30,15 @@ class ProviderError(Exception):
 
 @dataclass(frozen=True)
 class RemoteJob:
-    """远端流水线 / Jenkins Job 摘要。"""
+    """远端流水线 / Jenkins Job 摘要（含可选的参数化构建声明）。"""
 
     full_name: str
     name: str
     url: str = ""
     description: str = ""
     buildable: bool = True
+    parameters: tuple[str, ...] = ()
+    parameterized: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,8 @@ class ProviderExecution:
     error_message: str | None = None
     trigger_source: str = "MANUAL"
     uncertain: bool = False
+    actual_commit_sha: str | None = None
+    build_parameters: dict[str, str] = field(default_factory=dict)
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
 
@@ -81,6 +85,8 @@ class AutomationProvider(Protocol):
     def test_connection(self, resource_id: str | None = None) -> ProviderConnectionResult: ...
 
     def list_jobs(self, parent_full_name: str | None = None) -> list[RemoteJob]: ...
+
+    def inspect_job_parameters(self, resource_id: str) -> list[str] | None: ...
 
     def trigger_run(self, resource_id: str, params: dict[str, Any]) -> ProviderExecution: ...
 

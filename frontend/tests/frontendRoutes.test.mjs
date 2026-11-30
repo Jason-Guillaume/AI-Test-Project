@@ -23,11 +23,14 @@ const ADDITIVE_ROUTES = [
   '/admin/recycle-bin',
   // 用例管理中心从 test-asset 拆出的独立用例页。
   '/console/test-cases',
+  '/console/test-design',
+  '/console/execution-records',
   '/console/automation-projects',
   '/console/automation-runs',
   '/console/automation-history',
   '/console/automation-reports/:reportId',
   '/console/automation-integration',
+  '/console/project-integrations',
   '/console/knowledge',
   '/console/asr/audio',
   '/console/model-center',
@@ -155,6 +158,18 @@ test('retired ASR bookmarks redirect to tuning without loading old pages', () =>
   assert.doesNotMatch(app, /ASREvaluation\/(JobsPage|ComparisonsPage|ExperimentsPage|RunWorkbenchPage)/);
   // 旧入口只做前端重定向，不再挂载能创建任务的工作台页面。
   assert.doesNotMatch(app, /asr\/audio\/recent-runs|\/asr\/jobs\/wizard/);
+});
+
+test('legacy automation-integration route redirects to project-integrations pipelines tab', () => {
+  const legacy = byPath.get('/console/automation-integration');
+  const current = byPath.get('/console/project-integrations');
+  assert.ok(legacy, '/console/automation-integration must stay registered for old bookmarks');
+  assert.ok(current, '/console/project-integrations must be registered');
+  assert.match(
+    legacy.element,
+    /Navigate to="\/console\/project-integrations\?tab=pipelines" replace|LegacyConsoleEntry path="project-integrations" tab="pipelines"/,
+    'legacy automation integration route must redirect to pipelines tab',
+  );
 });
 
 test('route guards: admin requires admin, console requires login, auth pages are guest-only', () => {

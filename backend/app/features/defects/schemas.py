@@ -514,6 +514,21 @@ class DefectImportPreviewItem(BaseModel):
     valid: bool = True
 
 
+class DefectImportColumnMapping(BaseModel):
+    """单列表头的自动识别或人工映射结果，供前端校验核对与调整。"""
+
+    column_index: int = Field(..., ge=0, description="0 起始列索引")
+    column_letter: str = Field(..., description="Excel 列字母（如 A、B）")
+    source_header: str = Field(..., description="工作表首行原始表头文本")
+    target_field: str | None = Field(default=None, description="映射的系统字段键；为空表示忽略不导入")
+    target_label: str | None = Field(default=None, description="映射的系统字段中文名")
+    match_type: Literal["exact", "alias", "manual", "unmapped"] = Field(
+        default="unmapped",
+        description="匹配方式：exact 精确表头 / alias 别名识别 / manual 手动指定 / unmapped 未识别",
+    )
+    sample_values: list[str] = Field(default_factory=list, description="该列前若干条非空示例值")
+
+
 class DefectImportPreviewResponse(BaseModel):
     """缺陷 Excel 导入预览响应。存在任何错误时 preview_token 为空，阻止确认提交。"""
 
@@ -522,10 +537,14 @@ class DefectImportPreviewResponse(BaseModel):
     file_name: str
     file_hash: str
     content_digest: str
+    sheet_name: str | None = None
+    available_sheets: list[str] = Field(default_factory=list)
     preview_token: str | None = None
     expires_at: datetime | None = None
     total_rows: int = 0
     valid_rows: int = 0
+    column_mappings: list[DefectImportColumnMapping] = Field(default_factory=list)
+    has_existing_bug_id_errors: bool = False
     unknown_columns: list[str] = Field(default_factory=list)
     ignored_system_columns: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
@@ -629,6 +648,7 @@ __all__ = [
     "BugStatus",
     "BugUpdate",
     "DefectExportRequest",
+    "DefectImportColumnMapping",
     "DefectImportConfirmRequest",
     "DefectImportConfirmResponse",
     "DefectImportCreatedItem",

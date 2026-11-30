@@ -22,9 +22,10 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { CaretRightOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TableColumnsType } from 'antd';
+import { useSearchParams } from 'react-router-dom';
 import { testManagementApi } from '@/features/test-management/api/testManagement';
 import { projectsApi } from '@/features/projects/api/projects';
 import { getErrorMessage } from '@/shared/api/client';
@@ -33,6 +34,7 @@ import { sequenceColumn } from '@/shared/lib/sequence';
 import { useConsoleScope } from '@/app/providers/ConsoleScopeProvider';
 import { TEST_EXECUTION_MODE_OPTIONS, TEST_PLAN_STATUS_OPTIONS } from './constants';
 import { ManagementRowActions } from './ManagementRowActions';
+import { PlanRunControls } from './PlanRunControls';
 import type { Environment } from '@/features/environments/contracts';
 import type { TestPlan, TestPlanCreate, TestPlanStatus, TestPlanSuiteResponse, TestPlanUpdate, TestSuite } from '@/features/test-management/contracts';
 
@@ -55,7 +57,11 @@ const PLAN_STATUS_COLOR: Record<string, string> = {
 export function ConsoleTestPlansPage() {
   const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
-  const { currentProjectId } = useConsoleScope();
+  const { currentProjectId: selectedProjectId } = useConsoleScope();
+  const [params, setParams] = useSearchParams();
+  const linkedProjectId = Number(params.get('projectId'));
+  const currentProjectId = Number.isSafeInteger(linkedProjectId) && linkedProjectId > 0 ? linkedProjectId : selectedProjectId;
+  const runPlanId = Number(params.get('planId'));
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<TestPlan | null>(null);
@@ -177,6 +183,7 @@ export function ConsoleTestPlansPage() {
   }
 
   const plans = plansQuery.data ?? [];
+  const activePlan = plans.find((plan) => plan.id === runPlanId && plan.status !== 'DISABLED') ?? null;
 
   const columns: TableColumnsType<TestPlan> = [
     sequenceColumn<TestPlan>(),
@@ -203,15 +210,23 @@ export function ConsoleTestPlansPage() {
     },
     {
       title: '操作',
-      width: 160,
+      width: 225,
       render: (_, row) => (
-        <ManagementRowActions
-          onEdit={() => openEdit(row)}
-          manageLabel="管理套件"
-          onManage={() => setPlanDrawerId(row.id)}
-          deleteTitle={`删除计划「${row.name}」？正在运行的计划会拒绝删除，历史运行记录将保留。`}
-          onDelete={() => removeMutation.mutateAsync(row.id)}
-        />
+        <Space>
+          <Button size="small" type="primary" aria-label="运行" icon={<CaretRightOutlined />} disabled={row.status === 'DISABLED'}
+            onClick={() => {
+              const next = new URLSearchParams(params);
+              next.set('planId', String(row.id));
+              setParams(next);
+            }}>运行</Button>
+          <ManagementRowActions
+            onEdit={() => openEdit(row)}
+            manageLabel="管理套件"
+            onManage={() => setPlanDrawerId(row.id)}
+            deleteTitle={`删除计划「${row.name}」？正在运行的计划会拒绝删除，历史运行记录将保留。`}
+            onDelete={() => removeMutation.mutateAsync(row.id)}
+          />
+        </Space>
       ),
     },
   ];
@@ -243,6 +258,18 @@ export function ConsoleTestPlansPage() {
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建计划</Button>
         </Space>
       </Space>
+
+      <PlanRunControls
+        key={currentProjectId}
+        projectId={currentProjectId}
+        activePlan={activePlan}
+        environments={environments}
+        onClose={() => {
+          const next = new URLSearchParams(params);
+          next.delete('planId');
+          setParams(next, { replace: true });
+        }}
+      />
 
       {plansQuery.isLoading ? (
         <LoadingState />
@@ -292,6 +319,7 @@ export function ConsoleTestPlansPage() {
       </Modal>
 
       <PlanSuitesDrawer
+        projectId={currentProjectId}
         planId={planDrawerId}
         onClose={() => setPlanDrawerId(null)}
         addSuiteId={addSuiteId}
@@ -305,6 +333,7 @@ export function ConsoleTestPlansPage() {
 
 /** 计划↔套件关联管理抽屉。 */
 function PlanSuitesDrawer({
+  projectId: currentProjectId,
   planId,
   onClose,
   addSuiteId,
@@ -312,6 +341,7 @@ function PlanSuitesDrawer({
   addSuiteSort,
   setAddSuiteSort,
 }: {
+  projectId: number;
   planId: number | null;
   onClose: () => void;
   addSuiteId: number | null;
@@ -321,7 +351,6 @@ function PlanSuitesDrawer({
 }) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
-  const { currentProjectId } = useConsoleScope();
 
   const planSuitesQuery = useQuery({
     queryKey: ['plan-suites', planId],

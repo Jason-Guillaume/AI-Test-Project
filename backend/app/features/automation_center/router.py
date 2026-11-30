@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -21,6 +21,12 @@ from app.features.automation_center.schemas import (
     AutomationProjectListResponse,
     AutomationProjectResponse,
     AutomationProjectUpdate,
+    CodeBranchListResponse,
+    CodeRepositoryCreate,
+    CodeRepositoryListResponse,
+    CodeRepositoryResponse,
+    CodeRepositoryTestResponse,
+    CodeRepositoryUpdate,
     ConnectionTestResponse,
     ConsoleLogResponse,
     ExecutionListResponse,
@@ -30,16 +36,19 @@ from app.features.automation_center.schemas import (
     IntegrationListResponse,
     IntegrationResponse,
     IntegrationUpdate,
+    LocalExecutionTrigger,
     RemoteJobListResponse,
     ReportCompareResponse,
     ReportGrantResponse,
     ReportListResponse,
     ReportResponse,
 )
-from app.features.automation_center.services import AutomationCenterService
+from app.features.automation_center.services import AutomationCenterService, CodeRepositoryService
+from app.features.automation_center.services.local_runner import LocalProfileOption, LocalVersion
 
 router = APIRouter(tags=["自动化测试中心"])
 _SERVICE = AutomationCenterService()
+_REPO_SERVICE = CodeRepositoryService()
 _MEDIA = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -57,6 +66,64 @@ _MEDIA = {
     ".mp4": "video/mp4",
     ".webm": "video/webm",
 }
+
+
+@router.get("/projects/{project_id}/code-repositories", response_model=CodeRepositoryListResponse, summary="项目代码仓库列表")
+def list_code_repositories(
+    project_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+    page: int = Query(1, ge=1), page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+):
+    """列出当前业务项目绑定的代码仓库（云效 Codeup）。"""
+    return _REPO_SERVICE.list_repositories(db, project_id, user, page=page, page_size=page_size)
+
+
+@router.post(
+    "/projects/{project_id}/code-repositories", response_model=CodeRepositoryResponse,
+    status_code=201, summary="绑定代码仓库",
+)
+def create_code_repository(
+    project_id: int, body: CodeRepositoryCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+):
+    """创建项目级 Codeup 代码仓库绑定，凭据加密存储。"""
+    return _REPO_SERVICE.create_repository(db, project_id, body, user)
+
+
+@router.patch("/code-repositories/{repo_id}", response_model=CodeRepositoryResponse, summary="更新代码仓库")
+def update_code_repository(
+    repo_id: int, body: CodeRepositoryUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+):
+    """更新代码仓库信息与默认分支；访问令牌留空沿用原值。"""
+    return _REPO_SERVICE.update_repository(db, repo_id, body, user)
+
+
+@router.delete("/code-repositories/{repo_id}", status_code=204, summary="删除代码仓库")
+def delete_code_repository(repo_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """将未被活跃自动化项目引用的代码仓库移入回收站。"""
+    _REPO_SERVICE.delete_repository(db, repo_id, user)
+
+
+@router.post("/code-repositories/{repo_id}/test-connection", response_model=CodeRepositoryTestResponse, summary="测试代码仓库只读访问")
+def test_code_repository_connection(
+    repo_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+):
+    """测试 Codeup 只读访问并识别远端默认分支。"""
+    return _REPO_SERVICE.test_connection(db, repo_id, user)
+
+
+@router.get("/code-repositories/{repo_id}/branches", response_model=CodeBranchListResponse, summary="查询代码仓库真实分支")
+def list_code_repository_branches(
+    repo_id: int,
+    page: int = Query(1, ge=1),
+    per_page: int = Query(50, ge=1, le=100),
+    search: str | None = Query(None, max_length=200),
+    fetch_all: bool = Query(False),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """调用 Codeup 官方接口实时查询分支列表与最新提交 SHA。"""
+    return _REPO_SERVICE.list_branches(
+        db, repo_id, user, page=page, per_page=per_page, search=search, fetch_all=fetch_all,
+    )
 
 
 @router.get("/projects/{project_id}/automation-integrations", response_model=IntegrationListResponse, summary="流水线 MCP 连接列表")
@@ -159,6 +226,35 @@ def verify_project(
 ):
     """只读验证项目绑定的 MCP 连接与远端任务。"""
     return _SERVICE.verify_project(db, automation_project_id, user)
+
+
+@router.post(
+    "/automation-projects/{automation_project_id}/local-executions", response_model=ExecutionResponse,
+    status_code=201, summary="在本机开发后端运行脚本",
+)
+def trigger_local_execution(
+    automation_project_id: int, body: LocalExecutionTrigger, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(get_current_user),
+):
+    """从已授权的本机执行配置选择脚本，保存实际退出状态。"""
+    return _SERVICE.trigger_local(db, automation_project_id, body, user, request.client.host if request.client else "")
+
+
+@router.get("/projects/{project_id}/automation-local-profiles", response_model=list[LocalProfileOption])
+def list_local_profiles(
+    project_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+):
+    """列出该用户在本机配置中可选择的脚本和环境。"""
+    return _SERVICE.list_local_profiles(db, project_id, user, request.client.host if request.client else "")
+
+
+@router.get("/projects/{project_id}/automation-local-version", response_model=LocalVersion)
+def get_local_version(
+    project_id: int, profile: str, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(get_current_user),
+):
+    """返回选定工作区当前检出的分支和提交。"""
+    return _SERVICE.get_local_version(db, project_id, user, request.client.host if request.client else "", profile)
 
 
 @router.post(

@@ -98,7 +98,7 @@ test('手机上的批次分享能在卡片内读完长缺陷标题', async ({ pa
   expect(await selector.evaluate((button) => {
     const range = button.ownerDocument.createRange();
     range.selectNodeContents(button);
-    const card = button.closest('header')!.getBoundingClientRect();
+    const card = button.closest('.public-defect-batch-panel, header')!.getBoundingClientRect();
     return [...range.getClientRects()].every((line) => line.left >= card.left && line.right <= card.right);
   })).toBe(true);
   expect(await page.locator('html').evaluate((root) => root.scrollWidth)).toBeLessThanOrEqual(390);

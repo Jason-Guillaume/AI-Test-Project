@@ -25,13 +25,11 @@ import {
   DeleteOutlined,
   FileSearchOutlined,
   FileTextOutlined,
-  ProfileOutlined,
   ExperimentOutlined,
   HistoryOutlined,
   LogoutOutlined,
   MenuOutlined,
   PartitionOutlined,
-  PlayCircleOutlined,
   ProjectOutlined,
   RobotOutlined,
   SafetyOutlined,
@@ -92,10 +90,8 @@ const BASE_MENU_ITEMS: MenuSection[] = [
     children: [
       { key: '/console/api-catalog', icon: <ApiOutlined />, label: '接口管理' },
       { key: '/console/business-management', icon: <PartitionOutlined />, label: '业务管理' },
-      { key: '/console/test-asset', icon: <FileTextOutlined />, label: '测试资产' },
-      { key: '/console/test-cases', icon: <ProfileOutlined />, label: '测试用例' },
+      { key: '/console/test-design', icon: <FileTextOutlined />, label: '测试设计与用例' },
       { key: '/console/asr/funasr', icon: <ExperimentOutlined />, label: 'ASR 调优' },
-      { key: '/console/test-suites', icon: <BlockOutlined />, label: '测试套件' },
       { key: '/console/test-plans', icon: <ScheduleOutlined />, label: '测试计划' },
       { key: '/console/web-ui', icon: <ChromeOutlined />, label: 'Web UI 工作区' },
       { key: '/console/security-testing', icon: <SafetyOutlined />, label: '安全测试工作区' },
@@ -106,8 +102,7 @@ const BASE_MENU_ITEMS: MenuSection[] = [
   {
     type: 'submenu', key: 'results', label: '结果', icon: <HistoryOutlined />,
     children: [
-      { key: '/console/execution-center', icon: <PlayCircleOutlined />, label: '执行中心' },
-      { key: '/console/execution-history', icon: <HistoryOutlined />, label: '执行历史' },
+      { key: '/console/execution-records', icon: <HistoryOutlined />, label: '执行记录' },
       { key: '/console/test-reports', icon: <FileSearchOutlined />, label: '测试报告' },
       { key: '/console/defects', icon: <BugOutlined />, label: '缺陷管理' },
     ],
@@ -116,15 +111,13 @@ const BASE_MENU_ITEMS: MenuSection[] = [
     type: 'submenu', key: 'automation-center', label: '自动化测试中心', icon: <ExperimentOutlined />,
     children: [
       { key: '/console/automation-projects', icon: <ProjectOutlined />, label: '自动化项目' },
-      { key: '/console/automation-runs', icon: <PlayCircleOutlined />, label: '执行任务' },
-      { key: '/console/automation-history', icon: <HistoryOutlined />, label: '执行历史' },
-      { key: '/console/automation-integration', icon: <ApiOutlined />, label: '流水线 MCP 接入' },
     ],
   },
   {
     type: 'submenu', key: 'project-settings', label: '项目设置', icon: <ProjectOutlined />,
     children: [
       { key: '/console/projects', icon: <ProjectOutlined />, label: '项目管理' },
+      { key: '/console/project-integrations', icon: <ApiOutlined />, label: '项目集成' },
       { key: '/console/notification-channels', icon: <SendOutlined />, label: '通知渠道' },
       { key: '/console/recycle-bin', icon: <DeleteOutlined />, label: '回收站' },
     ],
@@ -146,19 +139,15 @@ const ROUTE_TITLES: Record<string, string> = {
   '/console/defects': '缺陷管理', // 缺陷管理
   '/console/api-catalog': '接口管理', // 接口管理
   '/console/business-management': '业务管理', // 业务管理
-  '/console/test-asset': '测试资产', // 测试资产
-  '/console/test-cases': '测试用例',
-  '/console/test-suites': '测试套件', // 测试套件
+  '/console/test-design': '测试设计与用例',
   '/console/test-plans': '测试计划', // 测试计划
-  '/console/execution-center': '执行中心', // 执行中心
-  '/console/execution-history': '执行历史', // 执行历史
+  '/console/execution-records': '执行记录',
   '/console/test-reports': '测试报告', // 测试报告
   '/console/test-reports/:reportId': '报告详情', // 报告详情（动态，与列表页区分）
   '/console/automation-projects': '自动化项目',
-  '/console/automation-runs': '执行任务',
-  '/console/automation-history': '执行历史',
   '/console/automation-reports/:reportId': 'Allure 报告',
-  '/console/automation-integration': '流水线 MCP 接入',
+  '/console/automation-integration': '项目集成',
+  '/console/project-integrations': '项目集成',
   '/console/mock-management': '接口 Mock', // 接口 Mock
   '/console/mock-management/services/:serviceId': '服务详情', // 服务详情（动态）
   '/console/mock-management/endpoints/:endpointId': '端点详情', // 端点详情（动态）

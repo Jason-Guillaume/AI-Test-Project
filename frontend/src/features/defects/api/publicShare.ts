@@ -79,17 +79,20 @@ export interface PublicResolveResult {
   actor_display_name: string | null;
 }
 
-function authHeader(token: string) {
-  return { headers: { Authorization: `Bearer ${token}` } };
+function authHeader(token: string, signal?: AbortSignal) {
+  return { headers: { Authorization: `Bearer ${token}` }, signal };
 }
 
 /**
  * 公开缺陷接口。调用方必须传入内存中的凭证，不能把凭证拼进请求路径。
  */
 export const publicDefectApi = {
-  /** 读取授权后的缺陷详情。 */
-  get: async (shareId: string, token: string) => {
-    const response = await publicClient.get<PublicDefect>(`/public/defect-shares/${encodeURIComponent(shareId)}`, authHeader(token));
+  /** 读取授权后的缺陷详情。支持传入 signal 在切换或卸载时取消在途请求。 */
+  get: async (shareId: string, token: string, signal?: AbortSignal) => {
+    const response = await publicClient.get<PublicDefect>(
+      `/public/defect-shares/${encodeURIComponent(shareId)}`,
+      authHeader(token, signal),
+    );
     return response.data;
   },
   /** 记录一次访问。失败不影响阅读。 */
@@ -105,28 +108,39 @@ export const publicDefectApi = {
     );
     return response.data;
   },
-  batch: async (batchId: string, token: string) => {
-    const response = await publicClient.get<PublicBatch>(`/public/defect-shares/batches/${encodeURIComponent(batchId)}`, authHeader(token));
+  /** 读取批次摘要清单。支持传入 signal 取消在途请求。 */
+  batch: async (batchId: string, token: string, signal?: AbortSignal) => {
+    const response = await publicClient.get<PublicBatch>(
+      `/public/defect-shares/batches/${encodeURIComponent(batchId)}`,
+      authHeader(token, signal),
+    );
     return response.data;
   },
-  batchItem: async (batchId: string, shareId: string, token: string) => {
-    const response = await publicClient.get<PublicDefect>(`/public/defect-shares/batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(shareId)}`, authHeader(token));
+  /** 读取批次内单条缺陷详情。支持传入 signal 防止快速切换时慢响应覆盖当前视图。 */
+  batchItem: async (batchId: string, shareId: string, token: string, signal?: AbortSignal) => {
+    const response = await publicClient.get<PublicDefect>(
+      `/public/defect-shares/batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(shareId)}`,
+      authHeader(token, signal),
+    );
     return response.data;
   },
+  /** 记录批次内单条缺陷访问。仅在用户实际打开并加载成功详情时调用。 */
   recordBatchView: async (batchId: string, shareId: string, token: string) => {
     await publicClient.post(`/public/defect-shares/batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(shareId)}/views`, null, authHeader(token));
   },
+  /** 提交批次内单条缺陷已解决结果。 */
   resolveBatchItem: async (batchId: string, shareId: string, token: string, body: { repair_description: string; fix_version?: string; commit_sha?: string; reporter_name?: string }) => {
     const response = await publicClient.post<PublicResolveResult>(`/public/defect-shares/batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(shareId)}/resolve`, body, authHeader(token));
     return response.data;
   },
-  attachment: async (shareId: string, token: string, attachmentId: number, download = false, batchId?: string) => {
+  /** 按需读取或下载授权附件。仅在用户点击预览或下载时调用。 */
+  attachment: async (shareId: string, token: string, attachmentId: number, download = false, batchId?: string, signal?: AbortSignal) => {
     const path = batchId
       ? `/public/defect-shares/batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(shareId)}/attachments/${attachmentId}`
       : `/public/defect-shares/${encodeURIComponent(shareId)}/attachments/${attachmentId}`;
     const response = await publicClient.get<Blob>(
       path,
-      { ...authHeader(token), params: download ? { download: true } : undefined, responseType: 'blob' },
+      { ...authHeader(token, signal), params: download ? { download: true } : undefined, responseType: 'blob' },
     );
     return response.data;
   },
