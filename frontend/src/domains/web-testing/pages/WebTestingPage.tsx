@@ -1,0 +1,218 @@
+/**
+ * Web UI 自动化页面：页面对象库、加密登录态档案与受控结构化 Playwright 步骤执行。
+ */
+import { PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { App, Button, Card, Form, Input, Modal, Select, Space, Table, Tabs, Tag } from 'antd';
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { webTestingApi } from '@/domains/web-testing/api/webTestingApi';
+import { getErrorMessage } from '@/shared/api/httpClient';
+import { queryKeys } from '@/shared/api/queryKeys';
+import { CodeEditor } from '@/shared/components/CodeEditor';
+import { PageHeader } from '@/shared/components/PageHeader';
+import { ProjectRequiredState } from '@/shared/components/StateViews';
+import { formatDateTime, safeJsonParse, safeJsonStringify } from '@/shared/lib/formatters';
+import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
+
+export function WebTestingPage() {
+  const { message } = App.useApp();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { projectId } = useWorkspace();
+  const [modalMode, setModalMode] = useState<'page' | 'auth' | null>(null);
+  const [stepsJson, setStepsJson] = useState(
+    '[\n  {"action": "navigate", "url": "https://example.com"},\n  {"action": "assert_visible", "locator": "role=heading"}\n]',
+  );
+  const [execResult, setExecResult] = useState('');
+  const [form] = Form.useForm();
+  const [execForm] = Form.useForm();
+
+  const pagesQuery = useQuery({
+    queryKey: queryKeys.webTesting.pages(projectId ?? 0),
+    queryFn: () => webTestingApi.listPages(projectId!),
+    enabled: Boolean(projectId),
+  });
+  const authsQuery = useQuery({
+    queryKey: queryKeys.webTesting.authProfiles(projectId ?? 0),
+    queryFn: () => webTestingApi.listAuthProfiles(projectId!),
+    enabled: Boolean(projectId),
+  });
+
+  const createPageMutation = useMutation({
+    mutationFn: (v: { name: string; url_path: string; description?: string }) =>
+      webTestingApi.createPage(projectId!, { name: v.name, url_path: v.url_path, description: v.description ?? '' }),
+    onSuccess: () => {
+      message.success('页面对象已创建');
+      setModalMode(null);
+      form.resetFields();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.webTesting.pages(projectId!) });
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  const createAuthMutation = useMutation({
+    mutationFn: (v: { name: string; storage_state_json: string }) => {
+      const parsed = safeJsonParse<Record<string, unknown>>(v.storage_state_json || '{}');
+      if (!parsed.ok) throw new Error('storage_state 必须是合法 JSON');
+      return webTestingApi.createAuthProfile(projectId!, { name: v.name, storage_state: parsed.data });
+    },
+    onSuccess: () => {
+      message.success('加密认证配置已保存');
+      setModalMode(null);
+      form.resetFields();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.webTesting.authProfiles(projectId!) });
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  const executeMutation = useMutation({
+    mutationFn: (v: { name: string; start_url: string; auth_profile_id?: number }) => {
+      const parsed = safeJsonParse<Array<Record<string, unknown>>>(stepsJson || '[]');
+      if (!parsed.ok || !Array.isArray(parsed.data)) throw new Error('步骤配置必须是 JSON 数组');
+      return webTestingApi.execute(projectId!, {
+        name: v.name,
+        start_url: v.start_url,
+        auth_profile_id: v.auth_profile_id ?? null,
+        steps: parsed.data,
+        timeout_ms: 30_000,
+      });
+    },
+    onSuccess: (res) => {
+      setExecResult(safeJsonStringify(res));
+      message.success('UI 受控执行完成');
+    },
+    onError: (e) => message.error(getErrorMessage(e, 'UI 执行失败')),
+  });
+
+  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+
+  return (
+    <div className="atp-page-shell">
+      <PageHeader
+        title="UI 自动化"
+        subtitle="基于 Playwright 的受控结构化浏览器自动化：页面对象、加密登录态档案与白名单目标执行"
+        extra={
+          <Space>
+            <Button icon={<PlusOutlined />} onClick={() => setModalMode('auth')}>
+              导入认证态
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalMode('page')}>
+              新建页面对象
+            </Button>
+          </Space>
+        }
+      />
+
+      <Card size="small">
+        <Tabs
+          items={[
+            {
+              key: 'pages',
+              label: `页面对象 (${pagesQuery.data?.length ?? 0})`,
+              children: (
+                <Table
+                  size="small"
+                  rowKey="id"
+                  loading={pagesQuery.isFetching}
+                  dataSource={pagesQuery.data ?? []}
+                  columns={[
+                    { title: '页面名称', dataIndex: 'name' },
+                    { title: 'URL 路径', dataIndex: 'url_path', render: (v: string) => <Tag>{v || '/'}</Tag> },
+                    { title: '描述', dataIndex: 'description', ellipsis: true },
+                    { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
+                  ]}
+                />
+              ),
+            },
+            {
+              key: 'auths',
+              label: `加密认证配置 (${authsQuery.data?.length ?? 0})`,
+              children: (
+                <Table
+                  size="small"
+                  rowKey="id"
+                  loading={authsQuery.isFetching}
+                  dataSource={authsQuery.data ?? []}
+                  columns={[
+                    { title: '配置名称', dataIndex: 'name' },
+                    { title: '脱敏摘要', dataIndex: 'masked_summary' },
+                    { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
+                  ]}
+                />
+              ),
+            },
+            {
+              key: 'runner',
+              label: '受控步骤调试执行',
+              children: (
+                <Space direction="vertical" style={{ width: '100%' }} size={12}>
+                  <Form form={execForm} layout="inline" onFinish={(v) => executeMutation.mutate(v)}>
+                    <Form.Item name="name" initialValue="冒烟巡检" rules={[{ required: true }]}>
+                      <Input placeholder="任务名称" style={{ width: 160 }} />
+                    </Form.Item>
+                    <Form.Item name="start_url" rules={[{ required: true, message: '请输入授权目标 URL' }]}>
+                      <Input placeholder="https://target.example.com/login" style={{ width: 280 }} />
+                    </Form.Item>
+                    <Form.Item name="auth_profile_id">
+                      <Select
+                        allowClear
+                        placeholder="可选：认证态"
+                        style={{ width: 160 }}
+                        options={(authsQuery.data ?? []).map((a) => ({ value: a.id, label: a.name }))}
+                      />
+                    </Form.Item>
+                    <Button type="primary" htmlType="submit" icon={<PlayCircleOutlined />} loading={executeMutation.isPending}>
+                      触发执行
+                    </Button>
+                  </Form>
+                  <div className="atp-split-pane" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                    <CodeEditor title="结构化动作序列（禁止原始 JS）" language="json" height={220} value={stepsJson} onChange={setStepsJson} />
+                    <CodeEditor title="执行结果" language="json" readOnly height={220} value={execResult || '// 触发后展示 Playwright 执行摘要'} />
+                  </div>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </Card>
+
+      <Modal
+        title={modalMode === 'auth' ? '导入加密认证态 (storage_state)' : '新建页面对象'}
+        open={modalMode !== null}
+        onCancel={() => setModalMode(null)}
+        onOk={() => form.submit()}
+        confirmLoading={createPageMutation.isPending || createAuthMutation.isPending}
+        destroyOnClose
+      >
+        {modalMode === 'page' ? (
+          <Form form={form} layout="vertical" onFinish={(v) => createPageMutation.mutate(v)}>
+            <Form.Item name="name" label="页面名称" rules={[{ required: true, message: '请输入名称' }]}>
+              <Input placeholder="例如：订单确认页" />
+            </Form.Item>
+            <Form.Item name="url_path" label="相对路径" initialValue="/">
+              <Input placeholder="/checkout" />
+            </Form.Item>
+            <Form.Item name="description" label="描述">
+              <Input.TextArea rows={2} />
+            </Form.Item>
+          </Form>
+        ) : (
+          <Form form={form} layout="vertical" onFinish={(v) => createAuthMutation.mutate(v)}>
+            <Form.Item name="name" label="档案名称" rules={[{ required: true, message: '请输入名称' }]}>
+              <Input placeholder="例如：测试账号 Cookie 状态" />
+            </Form.Item>
+            <Form.Item
+              name="storage_state_json"
+              label="Playwright storage_state JSON"
+              initialValue='{"cookies": [], "origins": []}'
+              rules={[{ required: true }]}
+            >
+              <Input.TextArea rows={6} />
+            </Form.Item>
+          </Form>
+        )}
+      </Modal>
+    </div>
+  );
+}
