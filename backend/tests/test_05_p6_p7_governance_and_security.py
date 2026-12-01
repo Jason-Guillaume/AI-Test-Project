@@ -37,7 +37,7 @@ def test_database_governance_physical_vs_orm_exact_match() -> None:
 
     orm_tables = set(Base.metadata.tables.keys())
     assert physical_tables == orm_tables, f"物理表与 ORM 不一致：diff={physical_tables ^ orm_tables}"
-    assert len(physical_tables) == 53
+    assert len(physical_tables) == 60
     assert fk_count >= 50
     assert idx_count >= 80
 

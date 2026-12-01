@@ -1,0 +1,168 @@
+"""测试用例、版本快照、批量操作与多格式导入导出 Pydantic Schema。"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class TestCaseCreate(BaseModel):
+    suite_id: int | None = None
+    requirement_id: int | None = None
+    scope_id: int | None = None
+    test_point_id: int | None = None
+    api_definition_id: int | None = None
+    scenario_id: int | None = None
+    external_id: str | None = None
+    title: str = Field(..., min_length=1, max_length=255)
+    category: str = Field(default="functional", max_length=64)
+    case_type: Literal["manual", "api", "web", "script", "scenario"] = "manual"
+    priority: Literal["P0", "P1", "P2", "P3"] = "P2"
+    preconditions: str = ""
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+    test_data: dict[str, Any] = Field(default_factory=dict)
+    expected_result: str = ""
+    assertions: list[dict[str, Any]] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    knowledge_refs: list[dict[str, Any]] = Field(default_factory=list)
+    is_idempotent: bool = True
+    sort_order: int = 0
+
+
+class TestCaseUpdate(BaseModel):
+    suite_id: int | None = None
+    requirement_id: int | None = None
+    scope_id: int | None = None
+    test_point_id: int | None = None
+    api_definition_id: int | None = None
+    scenario_id: int | None = None
+    external_id: str | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    category: str | None = Field(default=None, max_length=64)
+    case_type: Literal["manual", "api", "web", "script", "scenario"] | None = None
+    priority: Literal["P0", "P1", "P2", "P3"] | None = None
+    preconditions: str | None = None
+    steps: list[dict[str, Any]] | None = None
+    test_data: dict[str, Any] | None = None
+    expected_result: str | None = None
+    assertions: list[dict[str, Any]] | None = None
+    tags: list[str] | None = None
+    knowledge_refs: list[dict[str, Any]] | None = None
+    is_idempotent: bool | None = None
+    sort_order: int | None = None
+    change_note: str = ""
+
+
+class TestCaseCloneRequest(BaseModel):
+    target_suite_id: int | None = None
+    title: str | None = None
+
+
+class TestCaseBatchUpdate(BaseModel):
+    case_ids: list[int] = Field(..., min_length=1)
+    suite_id: int | None = None
+    requirement_id: int | None = None
+    scope_id: int | None = None
+    test_point_id: int | None = None
+    category: str | None = None
+    priority: Literal["P0", "P1", "P2", "P3"] | None = None
+    review_status: Literal["draft", "approved", "rejected"] | None = None
+    tags: list[str] | None = None
+    archive: bool | None = None
+
+
+class TestCaseBatchDelete(BaseModel):
+    case_ids: list[int] = Field(..., min_length=1)
+
+
+class TestCaseReviewRequest(BaseModel):
+    review_status: Literal["approved", "rejected"]
+    comment: str = ""
+
+
+class TestCaseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    project_id: int
+    suite_id: int | None = None
+    requirement_id: int | None = None
+    scope_id: int | None = None
+    test_point_id: int | None = None
+    generation_batch_id: int | None = None
+    api_definition_id: int | None = None
+    scenario_id: int | None = None
+    external_id: str | None = None
+    title: str
+    category: str
+    case_type: str
+    priority: str
+    review_status: str
+    preconditions: str
+    steps: list[dict[str, Any]]
+    test_data: dict[str, Any]
+    expected_result: str
+    assertions: list[dict[str, Any]]
+    tags: list[str]
+    knowledge_refs: list[dict[str, Any]]
+    is_idempotent: bool
+    sort_order: int
+    version: int
+    archived_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class TestCaseRevisionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    case_id: int
+    version: int
+    snapshot: dict[str, Any]
+    changed_by: int | None = None
+    change_note: str
+    created_at: datetime
+
+
+class ImportRowPreview(BaseModel):
+    row: int
+    suite_path: str = ""
+    title: str = ""
+    case_type: str = "manual"
+    priority: str = "P2"
+    category: str = "functional"
+    preconditions: str = ""
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+    expected_result: str = ""
+    tags: list[str] = Field(default_factory=list)
+    external_id: str | None = None
+    valid: bool = True
+    errors: list[str] = Field(default_factory=list)
+    duplicate_case_id: int | None = None
+    duplicate_reason: str = ""
+
+
+class ImportPreviewOut(BaseModel):
+    file_format: Literal["csv", "xlsx", "xmind"]
+    detected_headers: list[str] = Field(default_factory=list)
+    applied_mapping: dict[str, str] = Field(default_factory=dict)
+    total_rows: int
+    valid_rows: int
+    invalid_rows: int
+    duplicate_rows: int
+    items: list[ImportRowPreview]
+
+
+class ImportConfirmOut(BaseModel):
+    file_format: Literal["csv", "xlsx", "xmind"]
+    total_rows: int
+    created: int
+    updated: int
+    skipped: int
+    suites_created: int
+    failed: int
+    partial_success: bool
+    created_case_ids: list[int] = Field(default_factory=list)
+    errors: list[dict[str, Any]] = Field(default_factory=list)
