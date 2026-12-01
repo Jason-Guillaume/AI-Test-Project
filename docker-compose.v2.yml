@@ -1,0 +1,67 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: atp-v2-postgres
+    environment:
+      POSTGRES_USER: ${V2_POSTGRES_USER:-atp_v2}
+      POSTGRES_PASSWORD: ${V2_POSTGRES_PASSWORD:-atp_v2_dev_pass}
+      POSTGRES_DB: ${V2_POSTGRES_DB:-testplatform_v2}
+    ports:
+      - "${V2_POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - atp_v2_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${V2_POSTGRES_USER:-atp_v2} -d ${V2_POSTGRES_DB:-testplatform_v2}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: atp-v2-redis
+    ports:
+      - "${V2_REDIS_PORT:-6380}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: atp-v2-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: ${V2_ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+psycopg://${V2_POSTGRES_USER:-atp_v2}:${V2_POSTGRES_PASSWORD:-atp_v2_dev_pass}@postgres:5432/${V2_POSTGRES_DB:-testplatform_v2}
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${V2_SECRET_KEY:-v2-compose-dev-secret-key-at-least-32-chars}
+      CORS_ORIGINS: ${V2_CORS_ORIGINS:-http://localhost:5180,http://127.0.0.1:5180,http://localhost:5173}
+      RUN_MIGRATIONS: "true"
+    ports:
+      - "${V2_BACKEND_PORT:-8010}:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/readyz', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: atp-v2-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${V2_FRONTEND_PORT:-5180}:80"
+
+volumes:
+  atp_v2_pgdata:

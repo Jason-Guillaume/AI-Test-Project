@@ -1,44 +1,17 @@
-# 运行时依赖（版本与旧项目实测可运行版本线对齐，Python >= 3.11）
-fastapi==0.141.1
-# FastAPI 0.141.1 需要 Starlette 0.49/0.50 线，锁定避免拉到不兼容主线
-starlette>=0.49,<0.51
-uvicorn[standard]==0.53.0
-sqlalchemy>=2.0,<2.1
-alembic==1.20.0
-psycopg[binary]>=3.3,<4
-pydantic>=2.10,<3
-pydantic-settings>=2.9,<3
-python-dotenv>=1.0
-python-multipart>=0.0.9
-PyJWT>=2.9,<3
-bcrypt>=4.2,<5
-cryptography>=43,<51
-# 接口管理：OpenAPI/Swagger YAML 解析（safe_load，不执行任意对象）
-PyYAML>=6,<7
-# 测试用例 Excel 模板与批量导入
-openpyxl>=3.1,<4
-# 接口管理：调试执行器发真实出站请求（runtime 用；测试也复用）
-httpx>=0.27,<1
-# 接口测试 Agent：用 langgraph StateGraph 编排节点/边与 human-in-the-loop 暂停
-# （LLMProvider 仍自写 httpx 调 OpenAI 兼容；持久化仍用自建 agent_session 表，不用 langgraph checkpointer）
-langgraph>=1.2,<2
-# 测试数据中心 Data Factory：FAKER Provider 只调固定白名单方法生成假数据（不执行用户代码）
-Faker>=33,<40
-# Agent LLM 可观测：Langfuse 埋点（未配置 key 时全链路 no-op，不阻塞主流程）
-langfuse>=3,<6
-# 开发机走 SOCKS 代理时 httpx（Langfuse SDK 内部）需要 socksio；无代理环境下无副作用
-socksio>=1,<2
-
-# Web UI 自动化：固定结构化操作，浏览器二进制用 python -m playwright install chromium 安装
-playwright==1.64.0
-
-# 测试
-pytest>=8.0,<10
-
-# Text PDF knowledge extraction
-pypdf>=5,<7
-
-# 分布式限流（Redis 客户端）
-redis>=5,<6
-
-pgvector>=0.3,<1
+# AI-Test-Project V2 后端基础工程依赖（P1，彻底移除 LangGraph 及历史冗余包）
+fastapi>=0.115.0,<1.0
+uvicorn[standard]>=0.32.0,<1.0
+sqlalchemy>=2.0.36,<2.2
+alembic>=1.14.0,<2.0
+psycopg[binary]>=3.2.0,<4.0
+pydantic[email]>=2.10.0,<3.0
+pydantic-settings>=2.7.0,<3.0
+PyJWT>=2.10.0,<3.0
+bcrypt>=4.2.0,<5.0
+cryptography>=43.0.0,<51.0
+httpx>=0.28.0,<1.0
+redis>=5.2.0,<6.0
+python-multipart>=0.0.20,<1.0
+# 测试依赖
+pytest>=8.3.0,<10.0
+pytest-asyncio>=0.25.0,<2.0
