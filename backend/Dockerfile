@@ -1,4 +1,6 @@
-FROM python:3.14-slim
+FROM python:3.12-slim
+
+ARG PIP_INDEX_URL=https://pypi.org/simple
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -7,7 +9,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --default-timeout=120 --retries=5 -i "${PIP_INDEX_URL}" -r requirements.txt
 
 COPY . .
 COPY docker-entrypoint.sh /usr/local/bin/testplatform-entrypoint

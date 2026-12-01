@@ -49,7 +49,7 @@ test('V2 P1 基础浏览器 E2E：登录、创建组织、创建项目、查看�
   await expect(page.getByText('project.create').first()).toBeVisible({ timeout: 10000 });
 
   // 6. 退出登录并回到 /login
-  await page.getByText('平台管理员').click();
-  await page.getByText('退出登录').click();
+  await page.locator('.ant-pro-layout-header, header').getByText('平台管理员').first().click();
+  await page.getByRole('menuitem', { name: '退出登录' }).click();
   await expect(page).toHaveURL(/\/login/, { timeout: 10000 });
 });

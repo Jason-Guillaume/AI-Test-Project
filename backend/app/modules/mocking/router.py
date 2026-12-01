@@ -78,7 +78,7 @@ def list_mock_logs(project_id: int, auth: AuthContext = Depends(get_auth_context
     return [MockLogOut.model_validate(l) for l in MockingService.list_logs(db, auth, project_id)]
 
 
-@router.api_route("/mock/{project_id}/{subpath:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+@router.api_route("/mock/{project_id}/{subpath:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
 async def serve_mock_endpoint(project_id: int, subpath: str, request: Request, db: Session = Depends(get_db)) -> Response:
     raw_body = (await request.body()).decode("utf-8", errors="ignore")
     status_code, resp_headers, body = await MockingService.dispatch_mock_request(
