@@ -1,7 +1,109 @@
+/* 全平台企业级设计样式与基础布局规范 */
+:root {
+  --atp-bg-page: #f5f7fa;
+  --atp-bg-surface: #ffffff;
+  --atp-bg-subtle: #f8fafc;
+  --atp-border: #e2e8f0;
+  --atp-border-strong: #cbd5e1;
+  --atp-text-primary: #0f172a;
+  --atp-text-secondary: #475569;
+  --atp-brand: #1d4ed8;
+  --atp-admin-dark: #0f172a;
+}
+
+* {
+  box-sizing: border-box;
+}
+
 html,
 body,
 #root {
   margin: 0;
   padding: 0;
   min-height: 100vh;
+  background-color: var(--atp-bg-page);
+  color: var(--atp-text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Inter', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.atp-page-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.atp-page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--atp-bg-surface);
+  border: 1px solid var(--atp-border);
+  border-radius: 8px;
+  padding: 14px 18px;
+}
+
+.atp-surface {
+  background: var(--atp-bg-surface);
+  border: 1px solid var(--atp-border);
+  border-radius: 8px;
+}
+
+.atp-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.atp-markdown {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--atp-text-primary);
+  word-break: break-word;
+}
+
+.atp-markdown pre {
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  overflow-x: auto;
+  font-size: 12px;
+}
+
+.atp-markdown code {
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+
+.atp-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.atp-log-viewer {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 6px;
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow: auto;
+}
+
+.atp-split-pane {
+  display: grid;
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .atp-split-pane {
+    grid-template-columns: 1fr !important;
+  }
 }

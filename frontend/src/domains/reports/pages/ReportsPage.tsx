@@ -1,0 +1,184 @@
+/**
+ * 报告中心页面：历史通过率趋势图（ECharts）、报告列表、失败用例下钻、Allure 报告入口与公开分享。
+ */
+import { LinkOutlined, ShareAltOutlined } from '@ant-design/icons';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { App, Button, Card, Descriptions, Drawer, Space, Table, Tag } from 'antd';
+import type * as echarts from 'echarts';
+import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { reportsApi } from '@/domains/reports/api/reportsApi';
+import { getErrorMessage } from '@/shared/api/httpClient';
+import { queryKeys } from '@/shared/api/queryKeys';
+import type { ReportOut } from '@/shared/api/types';
+import { EChartBox } from '@/shared/components/EChartBox';
+import { PageHeader } from '@/shared/components/PageHeader';
+import { EmptyState, ProjectRequiredState } from '@/shared/components/StateViews';
+import { StatusTag } from '@/shared/components/StatusTag';
+import { formatDateTime, formatDuration, safeJsonStringify } from '@/shared/lib/formatters';
+import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
+
+export function ReportsPage() {
+  const { message } = App.useApp();
+  const navigate = useNavigate();
+  const { projectId } = useWorkspace();
+  const [activeReport, setActiveReport] = useState<ReportOut | null>(null);
+
+  const listQuery = useQuery({
+    queryKey: queryKeys.reports.list(projectId ?? 0),
+    queryFn: () => reportsApi.list(projectId!, { page: 1, page_size: 50 }),
+    enabled: Boolean(projectId),
+  });
+
+  const trendQuery = useQuery({
+    queryKey: queryKeys.reports.trend(projectId ?? 0),
+    queryFn: () => reportsApi.trend(projectId!),
+    enabled: Boolean(projectId),
+  });
+
+  const resultsQuery = useQuery({
+    queryKey: queryKeys.testManagement.runResults(projectId ?? 0, activeReport?.run_id ?? 0),
+    queryFn: () => reportsApi.listRunResults(projectId!, activeReport!.run_id!),
+    enabled: Boolean(projectId && activeReport?.run_id),
+  });
+
+  const shareMutation = useMutation({
+    mutationFn: (reportId: number) => reportsApi.share(projectId!, reportId),
+    onSuccess: ({ share_token }) => {
+      const url = `${window.location.origin}/share/reports/${share_token}`;
+      void navigator.clipboard.writeText(url).catch(() => undefined);
+      message.success('报告公开分享链接已生成并复制到剪贴板');
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  const trendOption = useMemo<echarts.EChartsOption>(() => {
+    const pts = trendQuery.data ?? [];
+    return {
+      tooltip: { trigger: 'axis' },
+      legend: { data: ['通过率 (%)', '失败用例数'], top: 0, textStyle: { fontSize: 12 } },
+      grid: { left: 45, right: 45, top: 32, bottom: 26 },
+      xAxis: { type: 'category', data: pts.map((p) => p.name || `#${p.run_id}`) },
+      yAxis: [
+        { type: 'value', name: '通过率', min: 0, max: 100 },
+        { type: 'value', name: '失败数', minInterval: 1 },
+      ],
+      series: [
+        {
+          name: '通过率 (%)',
+          type: 'line',
+          smooth: true,
+          itemStyle: { color: '#1d4ed8' },
+          data: pts.map((p) => Number((p.pass_rate * (p.pass_rate <= 1 ? 100 : 1)).toFixed(1))),
+        },
+        {
+          name: '失败用例数',
+          type: 'bar',
+          yAxisIndex: 1,
+          barMaxWidth: 20,
+          itemStyle: { color: '#f87171' },
+          data: pts.map((p) => p.failed_count),
+        },
+      ],
+    };
+  }, [trendQuery.data]);
+
+  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+
+  return (
+    <div className="atp-page-shell">
+      <PageHeader
+        title="报告中心"
+        subtitle="质量趋势分析、执行报告归档、失败明细下钻、Allure 在线报告入口与只读公开分享"
+      />
+
+      <Card size="small" title="历史执行趋势">
+        {(trendQuery.data ?? []).length > 0 ? (
+          <EChartBox option={trendOption} height={240} />
+        ) : (
+          <EmptyState description="暂无趋势数据，运行测试套件或计划后自动生成趋势曲线" />
+        )}
+      </Card>
+
+      <Card size="small" title={`测试报告列表 (${listQuery.data?.total ?? 0})`}>
+        <Table
+          size="small"
+          rowKey="id"
+          loading={listQuery.isFetching}
+          dataSource={listQuery.data?.items ?? []}
+          columns={[
+            { title: '报告标题', dataIndex: 'title', ellipsis: true },
+            { title: '类型', dataIndex: 'report_type', width: 110, render: (v: string) => <Tag>{v}</Tag> },
+            { title: '关联运行 ID', dataIndex: 'run_id', width: 100, render: (v: number | null) => (v ? `#${v}` : '-') },
+            { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
+            {
+              title: '操作',
+              width: 220,
+              render: (_, r) => (
+                <Space size={4}>
+                  <Button size="small" type="link" onClick={() => setActiveReport(r)}>
+                    查看详情
+                  </Button>
+                  {r.allure_artifact_id ? (
+                    <Button
+                      size="small"
+                      type="link"
+                      icon={<LinkOutlined />}
+                      href={`/api/v1/projects/${projectId}/artifacts/${r.allure_artifact_id}/download`}
+                      target="_blank"
+                    >
+                      Allure
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="small"
+                    type="link"
+                    icon={<ShareAltOutlined />}
+                    onClick={() => shareMutation.mutate(r.id)}
+                  >
+                    分享
+                  </Button>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </Card>
+
+      <Drawer
+        title={activeReport ? `报告详情 · ${activeReport.title}` : '报告详情'}
+        open={Boolean(activeReport)}
+        onClose={() => setActiveReport(null)}
+        width={760}
+      >
+        {activeReport ? (
+          <Space direction="vertical" style={{ width: '100%' }} size={16}>
+            <Descriptions bordered size="small" column={2}>
+              <Descriptions.Item label="报告类型">{activeReport.report_type}</Descriptions.Item>
+              <Descriptions.Item label="生成时间">{formatDateTime(activeReport.created_at)}</Descriptions.Item>
+              <Descriptions.Item label="汇总指标" span={2}>
+                <pre style={{ margin: 0, fontSize: 12 }}>{safeJsonStringify(activeReport.summary_json)}</pre>
+              </Descriptions.Item>
+            </Descriptions>
+
+            {activeReport.run_id ? (
+              <Table
+                size="small"
+                rowKey="id"
+                loading={resultsQuery.isFetching}
+                dataSource={resultsQuery.data ?? []}
+                pagination={false}
+                columns={[
+                  { title: '用例标题', dataIndex: 'case_title' },
+                  { title: '状态', dataIndex: 'status', width: 85, render: (v: string) => <StatusTag value={v} /> },
+                  { title: '耗时', dataIndex: 'duration_ms', width: 90, render: (v: number) => formatDuration(v) },
+                  { title: '失败原因', dataIndex: 'error_message', ellipsis: true },
+                ]}
+              />
+            ) : null}
+          </Space>
+        ) : null}
+      </Drawer>
+    </div>
+  );
+}

@@ -1,94 +1,190 @@
 /**
- * 应用根路由与全局主题/Query/Antd App 装配（全路由 React.lazy 懒加载分包）。
+ * 应用根路由与全局 Provider 装配：
+ * - 双空间清晰边界：普通项目工作台（/workspace/*）与系统管理后台（/admin/*）
+ * - 全量 React.lazy 路由级懒加载分包
+ * - 本轮冻结 AI 评测与 ASR 评测，不注册对应路由入口
  */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { App as AntdApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { AuthProvider, RequireAdmin, RequireAuth } from '@/auth/AuthContext';
-import { LoadingView } from '@/components/StatusView';
-import { AppLayout } from '@/layouts/AppLayout';
+import { platformThemeConfig } from '@/app/designTokens';
+import { queryClient } from '@/app/queryClient';
+import { AuthProvider } from '@/shared/auth/AuthContext';
+import { RequireAdmin, RequireAuth } from '@/shared/auth/RouteGuards';
+import { LoadingState } from '@/shared/components/StateViews';
+import { AdminLayout } from '@/shared/layouts/AdminLayout';
+import { WorkspaceLayout } from '@/shared/layouts/WorkspaceLayout';
+import { WorkspaceProvider } from '@/shared/workspace/WorkspaceContext';
 
-const LoginPage = lazy(() => import('@/pages/Login').then((m) => ({ default: m.LoginPage })));
-const DashboardPage = lazy(() => import('@/pages/Dashboard').then((m) => ({ default: m.DashboardPage })));
-const OrganizationsPage = lazy(() => import('@/pages/Organizations').then((m) => ({ default: m.OrganizationsPage })));
-const ProjectsPage = lazy(() => import('@/pages/Projects').then((m) => ({ default: m.ProjectsPage })));
-const ApiTestingPage = lazy(() => import('@/pages/ApiTesting').then((m) => ({ default: m.ApiTestingPage })));
-const TestManagementPage = lazy(() => import('@/pages/TestManagement').then((m) => ({ default: m.TestManagementPage })));
-const DefectsPage = lazy(() => import('@/pages/Defects').then((m) => ({ default: m.DefectsPage })));
-const PublicDefectSharePage = lazy(() => import('@/pages/Defects/PublicShare').then((m) => ({ default: m.PublicDefectSharePage })));
-const ReportsPage = lazy(() => import('@/pages/Reports').then((m) => ({ default: m.ReportsPage })));
-const AutomationPage = lazy(() => import('@/pages/Automation').then((m) => ({ default: m.AutomationPage })));
-const ToolboxPage = lazy(() => import('@/pages/Toolbox').then((m) => ({ default: m.ToolboxPage })));
-const AgentWorkbenchPage = lazy(() => import('@/pages/AgentWorkbench').then((m) => ({ default: m.AgentWorkbenchPage })));
-const AiCenterPage = lazy(() => import('@/pages/AiCenter').then((m) => ({ default: m.AiCenterPage })));
-const AiEvaluationPage = lazy(() => import('@/pages/AiEvaluation').then((m) => ({ default: m.AiEvaluationPage })));
-const AuditLogsPage = lazy(() => import('@/pages/AuditLogs').then((m) => ({ default: m.AuditLogsPage })));
-const AdminUsersPage = lazy(() => import('@/pages/AdminUsers').then((m) => ({ default: m.AdminUsersPage })));
+// 认证与公开分享路由
+const LoginPage = lazy(() => import('@/domains/auth/pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const PublicDefectSharePage = lazy(() =>
+  import('@/domains/defects/pages/PublicDefectSharePage').then((m) => ({ default: m.PublicDefectSharePage })),
+);
+const PublicReportSharePage = lazy(() =>
+  import('@/domains/reports/pages/PublicReportSharePage').then((m) => ({ default: m.PublicReportSharePage })),
+);
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      refetchOnWindowFocus: false,
-    },
-  },
-});
+// 普通项目工作台页面
+const ProjectOverviewPage = lazy(() =>
+  import('@/domains/dashboard/pages/ProjectOverviewPage').then((m) => ({ default: m.ProjectOverviewPage })),
+);
+const ProjectsPage = lazy(() =>
+  import('@/domains/projects/pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage })),
+);
+const TestAssetsPage = lazy(() =>
+  import('@/domains/test-management/pages/TestAssetsPage').then((m) => ({ default: m.TestAssetsPage })),
+);
+const TestPlansPage = lazy(() =>
+  import('@/domains/test-management/pages/TestPlansPage').then((m) => ({ default: m.TestPlansPage })),
+);
+const ApiTestingPage = lazy(() =>
+  import('@/domains/api-testing/pages/ApiTestingPage').then((m) => ({ default: m.ApiTestingPage })),
+);
+const ScenariosPage = lazy(() =>
+  import('@/domains/scenarios/pages/ScenariosPage').then((m) => ({ default: m.ScenariosPage })),
+);
+const WebTestingPage = lazy(() =>
+  import('@/domains/web-testing/pages/WebTestingPage').then((m) => ({ default: m.WebTestingPage })),
+);
+const DataFactoryPage = lazy(() =>
+  import('@/domains/data-factory/pages/DataFactoryPage').then((m) => ({ default: m.DataFactoryPage })),
+);
+const MockServicePage = lazy(() =>
+  import('@/domains/mocking/pages/MockServicePage').then((m) => ({ default: m.MockServicePage })),
+);
+const SecurityTestingPage = lazy(() =>
+  import('@/domains/security-testing/pages/SecurityTestingPage').then((m) => ({ default: m.SecurityTestingPage })),
+);
+const LocalPipelinesPage = lazy(() =>
+  import('@/domains/pipelines/pages/LocalPipelinesPage').then((m) => ({ default: m.LocalPipelinesPage })),
+);
+const DefectsPage = lazy(() =>
+  import('@/domains/defects/pages/DefectsPage').then((m) => ({ default: m.DefectsPage })),
+);
+const ReportsPage = lazy(() =>
+  import('@/domains/reports/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })),
+);
+const KnowledgeBasePage = lazy(() =>
+  import('@/domains/knowledge/pages/KnowledgeBasePage').then((m) => ({ default: m.KnowledgeBasePage })),
+);
+const AgentWorkbenchPage = lazy(() =>
+  import('@/domains/agent-workbench/pages/AgentWorkbenchPage').then((m) => ({ default: m.AgentWorkbenchPage })),
+);
+const RecycleBinPage = lazy(() =>
+  import('@/domains/recycle-bin/pages/RecycleBinPage').then((m) => ({ default: m.RecycleBinPage })),
+);
+
+// 系统管理后台页面
+const UsersManagementPage = lazy(() =>
+  import('@/domains/admin-system/pages/UsersManagementPage').then((m) => ({ default: m.UsersManagementPage })),
+);
+const OrganizationsManagementPage = lazy(() =>
+  import('@/domains/admin-system/pages/OrganizationsManagementPage').then((m) => ({
+    default: m.OrganizationsManagementPage,
+  })),
+);
+const PermissionsAndTokensPage = lazy(() =>
+  import('@/domains/admin-system/pages/PermissionsAndTokensPage').then((m) => ({
+    default: m.PermissionsAndTokensPage,
+  })),
+);
+const AuditLogsPage = lazy(() =>
+  import('@/domains/admin-system/pages/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage })),
+);
+const SystemSettingsPage = lazy(() =>
+  import('@/domains/admin-system/pages/SystemSettingsPage').then((m) => ({ default: m.SystemSettingsPage })),
+);
+const ModelsManagementPage = lazy(() =>
+  import('@/domains/admin-ai/pages/ModelsManagementPage').then((m) => ({ default: m.ModelsManagementPage })),
+);
+const AgentsManagementPage = lazy(() =>
+  import('@/domains/admin-ai/pages/AgentsManagementPage').then((m) => ({ default: m.AgentsManagementPage })),
+);
+const SkillsManagementPage = lazy(() =>
+  import('@/domains/admin-ai/pages/SkillsManagementPage').then((m) => ({ default: m.SkillsManagementPage })),
+);
+const ToolsManagementPage = lazy(() =>
+  import('@/domains/admin-ai/pages/ToolsManagementPage').then((m) => ({ default: m.ToolsManagementPage })),
+);
+const McpManagementPage = lazy(() =>
+  import('@/domains/admin-ai/pages/McpManagementPage').then((m) => ({ default: m.McpManagementPage })),
+);
 
 export function App() {
   return (
-    <ConfigProvider
-      locale={zhCN}
-      theme={{
-        token: {
-          colorPrimary: '#1677ff',
-          borderRadius: 6,
-        },
-      }}
-    >
+    <ConfigProvider locale={zhCN} theme={platformThemeConfig}>
       <AntdApp>
         <QueryClientProvider client={queryClient}>
           <BrowserRouter>
             <AuthProvider>
-              <Suspense fallback={<LoadingView tip="页面加载中..." />}>
-                <Routes>
-                  <Route path="/login" element={<LoginPage />} />
-                  <Route path="/share/defects/:token" element={<PublicDefectSharePage />} />
-                  <Route
-                    path="/"
-                    element={
-                      <RequireAuth>
-                        <AppLayout />
-                      </RequireAuth>
-                    }
-                  >
-                    <Route index element={<Navigate to="/dashboard" replace />} />
-                    <Route path="dashboard" element={<DashboardPage />} />
-                    <Route path="organizations" element={<OrganizationsPage />} />
-                    <Route path="projects" element={<ProjectsPage />} />
-                    <Route path="api-testing" element={<ApiTestingPage />} />
-                    <Route path="test-management" element={<TestManagementPage />} />
-                    <Route path="defects" element={<DefectsPage />} />
-                    <Route path="reports" element={<ReportsPage />} />
-                    <Route path="automation" element={<AutomationPage />} />
-                    <Route path="toolbox" element={<ToolboxPage />} />
-                    <Route path="agent-workbench" element={<AgentWorkbenchPage />} />
-                    <Route path="ai-center" element={<AiCenterPage />} />
-                    <Route path="ai-evaluation" element={<AiEvaluationPage />} />
-                    <Route path="audit-logs" element={<AuditLogsPage />} />
+              <WorkspaceProvider>
+                <Suspense fallback={<LoadingState tip="页面模块加载中..." fullHeight />}>
+                  <Routes>
+                    <Route path="/login" element={<LoginPage />} />
+                    <Route path="/share/defects/:token" element={<PublicDefectSharePage />} />
+                    <Route path="/share/reports/:token" element={<PublicReportSharePage />} />
+
+                    {/* 空间 1：普通项目工作台 */}
                     <Route
-                      path="admin/users"
+                      path="/workspace"
+                      element={
+                        <RequireAuth>
+                          <WorkspaceLayout />
+                        </RequireAuth>
+                      }
+                    >
+                      <Route index element={<Navigate to="/workspace/overview" replace />} />
+                      <Route path="overview" element={<ProjectOverviewPage />} />
+                      <Route path="projects" element={<ProjectsPage />} />
+                      <Route path="test-assets" element={<TestAssetsPage />} />
+                      <Route path="test-plans" element={<TestPlansPage />} />
+                      <Route path="api-testing" element={<ApiTestingPage />} />
+                      <Route path="scenarios" element={<ScenariosPage />} />
+                      <Route path="web-testing" element={<WebTestingPage />} />
+                      <Route path="data-factory" element={<DataFactoryPage />} />
+                      <Route path="mocking" element={<MockServicePage />} />
+                      <Route path="security-testing" element={<SecurityTestingPage />} />
+                      <Route path="pipelines" element={<LocalPipelinesPage />} />
+                      <Route path="defects" element={<DefectsPage />} />
+                      <Route path="reports" element={<ReportsPage />} />
+                      <Route path="knowledge" element={<KnowledgeBasePage />} />
+                      <Route path="agent-workbench" element={<AgentWorkbenchPage />} />
+                      <Route path="recycle-bin" element={<RecycleBinPage />} />
+                    </Route>
+
+                    {/* 空间 2：系统管理后台 */}
+                    <Route
+                      path="/admin"
                       element={
                         <RequireAdmin>
-                          <AdminUsersPage />
+                          <AdminLayout />
                         </RequireAdmin>
                       }
-                    />
-                  </Route>
-                  <Route path="*" element={<Navigate to="/dashboard" replace />} />
-                </Routes>
-              </Suspense>
+                    >
+                      <Route index element={<Navigate to="/admin/users" replace />} />
+                      <Route path="users" element={<UsersManagementPage />} />
+                      <Route path="organizations" element={<OrganizationsManagementPage />} />
+                      <Route path="permissions" element={<PermissionsAndTokensPage />} />
+                      <Route path="models" element={<ModelsManagementPage />} />
+                      <Route path="agents" element={<AgentsManagementPage />} />
+                      <Route path="skills" element={<SkillsManagementPage />} />
+                      <Route path="tools" element={<ToolsManagementPage />} />
+                      <Route path="mcp" element={<McpManagementPage />} />
+                      <Route path="audit-logs" element={<AuditLogsPage />} />
+                      <Route path="settings" element={<SystemSettingsPage />} />
+                    </Route>
+
+                    {/* 兼容旧路由重定向 */}
+                    <Route path="/" element={<Navigate to="/workspace/overview" replace />} />
+                    <Route path="/dashboard" element={<Navigate to="/workspace/overview" replace />} />
+                    <Route path="/projects" element={<Navigate to="/workspace/projects" replace />} />
+                    <Route path="*" element={<Navigate to="/workspace/overview" replace />} />
+                  </Routes>
+                </Suspense>
+              </WorkspaceProvider>
             </AuthProvider>
           </BrowserRouter>
         </QueryClientProvider>

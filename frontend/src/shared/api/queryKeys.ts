@@ -1,0 +1,101 @@
+/**
+ * 全平台统一 TanStack Query Key 工厂。
+ * 所有页面与组件必须通过本工厂构造查询键，确保跨模块写入与项目切换时精准失效缓存。
+ */
+export const queryKeys = {
+  auth: {
+    me: ['auth', 'me'] as const,
+  },
+  dashboard: {
+    overview: ['dashboard', 'overview'] as const,
+  },
+  organizations: {
+    all: ['organizations'] as const,
+    list: (params?: Record<string, unknown>) => ['organizations', 'list', params ?? {}] as const,
+    members: (orgId: number) => ['organizations', orgId, 'members'] as const,
+  },
+  projects: {
+    all: ['projects'] as const,
+    list: (params?: Record<string, unknown>) => ['projects', 'list', params ?? {}] as const,
+    detail: (projectId: number) => ['projects', projectId] as const,
+    members: (projectId: number) => ['projects', projectId, 'members'] as const,
+    environments: (projectId: number) => ['projects', projectId, 'environments'] as const,
+    credentials: (projectId: number) => ['projects', projectId, 'credentials'] as const,
+    targets: (projectId: number) => ['projects', projectId, 'targets'] as const,
+  },
+  apiTesting: {
+    collections: (projectId: number) => ['project', projectId, 'api-collections'] as const,
+    apis: (projectId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'apis', params ?? {}] as const,
+    debugHistories: (projectId: number) => ['project', projectId, 'api-debug-histories'] as const,
+  },
+  testManagement: {
+    cases: (projectId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'test-cases', params ?? {}] as const,
+    suites: (projectId: number) => ['project', projectId, 'test-suites'] as const,
+    plans: (projectId: number) => ['project', projectId, 'test-plans'] as const,
+    runs: (projectId: number) => ['project', projectId, 'test-runs'] as const,
+    runResults: (projectId: number, runId: number) =>
+      ['project', projectId, 'test-runs', runId, 'results'] as const,
+  },
+  scenarios: {
+    list: (projectId: number) => ['project', projectId, 'scenarios'] as const,
+  },
+  pipelines: {
+    list: (projectId: number) => ['project', projectId, 'pipelines'] as const,
+    repos: (projectId: number) => ['project', projectId, 'git-repositories'] as const,
+    jobs: (projectId: number) => ['project', projectId, 'jobs'] as const,
+    artifacts: (projectId: number) => ['project', projectId, 'artifacts'] as const,
+  },
+  dataFactory: {
+    pools: (projectId: number) => ['project', projectId, 'data-pools'] as const,
+    templates: (projectId: number) => ['project', projectId, 'data-templates'] as const,
+  },
+  mocking: {
+    rules: (projectId: number) => ['project', projectId, 'mock-rules'] as const,
+    logs: (projectId: number) => ['project', projectId, 'mock-logs'] as const,
+  },
+  webTesting: {
+    pages: (projectId: number) => ['project', projectId, 'web-pages'] as const,
+    authProfiles: (projectId: number) => ['project', projectId, 'web-auth-profiles'] as const,
+  },
+  securityTesting: {
+    scans: (projectId: number) => ['project', projectId, 'security-scans'] as const,
+    findings: (projectId: number) => ['project', projectId, 'security-findings'] as const,
+  },
+  defects: {
+    list: (projectId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'defects', params ?? {}] as const,
+    comments: (projectId: number, defectId: number) =>
+      ['project', projectId, 'defects', defectId, 'comments'] as const,
+    shares: (projectId: number) => ['project', projectId, 'defect-shares'] as const,
+    publicShare: (token: string) => ['public', 'defect-share', token] as const,
+  },
+  reports: {
+    list: (projectId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'reports', params ?? {}] as const,
+    trend: (projectId: number) => ['project', projectId, 'reports-trend'] as const,
+    publicReport: (token: string) => ['public', 'report', token] as const,
+  },
+  knowledge: {
+    documents: (projectId: number) => ['project', projectId, 'knowledge-documents'] as const,
+    search: (projectId: number, query: string) =>
+      ['project', projectId, 'knowledge-search', query] as const,
+  },
+  agentWorkbench: {
+    sessions: (projectId: number) => ['project', projectId, 'agent-sessions'] as const,
+    messages: (projectId: number, sessionId: number) =>
+      ['project', projectId, 'agent-sessions', sessionId, 'messages'] as const,
+    approvals: (projectId: number) => ['project', projectId, 'agent-approvals'] as const,
+  },
+  admin: {
+    users: (params?: Record<string, unknown>) => ['admin', 'users', params ?? {}] as const,
+    apiTokens: ['admin', 'api-tokens'] as const,
+    auditLogs: (params?: Record<string, unknown>) => ['admin', 'audit-logs', params ?? {}] as const,
+    models: (orgId: number) => ['admin', 'models', orgId] as const,
+    agents: (projectId: number) => ['admin', 'agents', projectId] as const,
+    skills: (projectId: number) => ['admin', 'skills', projectId] as const,
+    tools: (projectId: number) => ['admin', 'tools', projectId] as const,
+    mcpServers: (projectId: number) => ['admin', 'mcp-servers', projectId] as const,
+  },
+};
