@@ -42,6 +42,10 @@
 | Playwright Python | https://github.com/microsoft/playwright-python | **已集成** | Apache-2.0 | Web UI 自动化执行与前端 E2E 回归 |
 | MCP Python SDK | https://github.com/modelcontextprotocol/python-sdk | **已集成** | MIT | MCP 协议客户端接入 |
 | JiWER | https://github.com/jitsi/jiwer | **已集成** | Apache-2.0 | ASR 语音评测 CER / WER 指标计算 |
+| pgvector & pgvector-python | https://github.com/pgvector/pgvector / https://github.com/pgvector/pgvector-python | **已集成** | PostgreSQL License / MIT | PostgreSQL 原生语义向量存储与多维度局部 HNSW 近似最近邻检索 |
+| jieba | https://github.com/fxsjy/jieba | **已集成** | MIT | 中文搜索引擎模式分词，驱动 PostgreSQL GIN `TSVECTOR` 关键词召回 |
+| pypdf | https://github.com/py-pdf/pypdf | **已集成** | BSD-3-Clause | PDF 文档按页提取正文与页码引用 |
+| python-docx | https://github.com/python-openxml/python-docx | **已集成** | MIT | Word `.docx` 标题层级与表格结构解析 |
 | Langfuse | https://github.com/langfuse/langfuse | **已集成** | MIT（核心） | LLM 调用可观测与 Trace 采集（配置驱动） |
 | Ant Design 5 & ProComponents | https://github.com/ant-design/pro-components | **已集成** | MIT | 前端统一布局/表格/表单标准组件 |
 | openapi-typescript | https://github.com/openapi-ts/openapi-typescript | **已集成** | MIT | 从后端 OpenAPI 自动生成前端 TypeScript 类型 |
@@ -57,6 +61,8 @@
 | --- | --- | --- | --- |
 | WireMock | https://github.com/wiremock/wiremock | Apache-2.0 | 适配器就绪（内置轻量 Mock 已实测） |
 | OWASP ZAP | https://github.com/zaproxy/zaproxy | Apache-2.0 | 适配器就绪（需独立部署 ZAP 实例联调） |
+| Docling Serve | https://github.com/docling-project/docling | MIT | 可选外部 HTTP 适配就绪（通过 `DOCLING_SERVE_URL` 接入复杂版面 PDF，避免主服务安装 PyTorch） |
+| FlagEmbedding (BGE) | https://github.com/FlagOpen/FlagEmbedding | MIT | 优先通过 OpenAI/Rerank API 接入（Xinference/vLLM/TEI/SiliconFlow），可选本地按需动态加载 |
 | Promptfoo | https://github.com/promptfoo/promptfoo | MIT | 预留扩展（V2 已内置 AI 安全探针集评测） |
 
 ---

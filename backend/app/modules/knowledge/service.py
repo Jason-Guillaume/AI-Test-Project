@@ -1,134 +1,276 @@
-"""知识库服务（文档入库、分块、PostgreSQL 词法+轻量向量混合检索）。
+"""知识库与混合检索统一业务门面（Facade）。
 
-安全红线：
-- 严格按 project_id 隔离，禁止跨项目检索；
-- 检索结果统一标记为不可信参考数据（UNTRUSTED_KNOWLEDGE），不得覆盖系统安全指令。
+职责划分：
+- 知识库/文档/版本/回收站/业务资产同步 -> `documents.py`
+- 多格式解析 -> `parsers.py`
+- 清洗与结构分块 -> `chunking.py`
+- Embedding 适配 -> `embedding.py`
+- Rerank 适配 -> `reranking.py`
+- 索引流水线与统一 Job -> `indexing.py`
+- pgvector + PG 全文/三元组 RRF 混合检索 -> `retrieval.py`
 """
 from __future__ import annotations
 
-import math
-import re
-from collections import Counter
 from typing import Any
 
-from sqlalchemy import select
+from fastapi import BackgroundTasks
 from sqlalchemy.orm import Session
 
-from app.core.deps import AuthContext, require_project_role
-from app.modules.knowledge.models import KnowledgeChunk, KnowledgeDocument
-from app.modules.system.service import record_audit
-
-TOKEN_RE = re.compile(r"[\u4e00-\u9fff]|[a-zA-Z0-9_]+")
-
-
-def _tokenize(text: str) -> list[str]:
-    return [t.lower() for t in TOKEN_RE.findall(text)]
-
-
-def _chunk_text(content: str, chunk_size: int = 500, overlap: int = 60) -> list[str]:
-    text = content.strip()
-    if not text:
-        return []
-    chunks: list[str] = []
-    start = 0
-    while start < len(text):
-        end = min(start + chunk_size, len(text))
-        chunks.append(text[start:end])
-        if end >= len(text):
-            break
-        start = max(end - overlap, start + 1)
-    return chunks
-
-
-def _cosine_similarity(q_tokens: list[str], d_tokens: list[str]) -> float:
-    if not q_tokens or not d_tokens:
-        return 0.0
-    q_cnt = Counter(q_tokens)
-    d_cnt = Counter(d_tokens)
-    dot = sum(q_cnt[k] * d_cnt.get(k, 0) for k in q_cnt)
-    norm_q = math.sqrt(sum(v * v for v in q_cnt.values()))
-    norm_d = math.sqrt(sum(v * v for v in d_cnt.values()))
-    if norm_q == 0 or norm_d == 0:
-        return 0.0
-    return dot / (norm_q * norm_d)
+from app.core.deps import AuthContext
+from app.modules.knowledge import documents as doc_ops
+from app.modules.knowledge.models import KnowledgeBase, KnowledgeDocument, KnowledgeDocumentVersion
+from app.modules.knowledge.retrieval import hybrid_search
+from app.modules.knowledge.schemas import (
+    AgentKnowledgeSearchResponse,
+    BusinessAssetSyncOut,
+    BusinessAssetSyncRequest,
+    KnowledgeBaseCreate,
+    KnowledgeBaseUpdate,
+    KnowledgeDocCreate,
+    KnowledgeDocUpdate,
+    KnowledgeSearchRequest,
+)
 
 
 class KnowledgeService:
-    """项目知识库文档入库、分块与混合检索服务。"""
+    """知识库管理与混合检索统一服务入口（兼容既有 V2 调用并暴露完整 RAG 能力）。"""
+
+    # ─── 知识库管理 ────────────────────────────────────────────────────────────
 
     @staticmethod
-    def list_documents(db: Session, auth: AuthContext, project_id: int) -> list[KnowledgeDocument]:
-        require_project_role(db, auth, project_id, min_role="viewer")
-        return list(db.scalars(select(KnowledgeDocument).where(KnowledgeDocument.project_id == project_id).order_by(KnowledgeDocument.id.desc())).all())
+    def list_knowledge_bases(
+        db: Session, auth: AuthContext, project_id: int, *, category: str | None = None
+    ) -> list[KnowledgeBase]:
+        return doc_ops.list_knowledge_bases(db, auth, project_id, category=category)
+
+    @staticmethod
+    def create_knowledge_base(
+        db: Session, auth: AuthContext, project_id: int, body: KnowledgeBaseCreate
+    ) -> KnowledgeBase:
+        return doc_ops.create_knowledge_base(db, auth, project_id, body)
+
+    @staticmethod
+    def update_knowledge_base(
+        db: Session, auth: AuthContext, project_id: int, kb_id: int, body: KnowledgeBaseUpdate
+    ) -> KnowledgeBase:
+        return doc_ops.update_knowledge_base(db, auth, project_id, kb_id, body)
+
+    # ─── 文档与版本管理 ────────────────────────────────────────────────────────
+
+    @staticmethod
+    def list_documents(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        *,
+        knowledge_base_id: int | None = None,
+        category: str | None = None,
+        source_type: str | None = None,
+        index_status: str | None = None,
+        include_deleted: bool = False,
+    ) -> list[KnowledgeDocument]:
+        return doc_ops.list_documents(
+            db,
+            auth,
+            project_id,
+            knowledge_base_id=knowledge_base_id,
+            category=category,
+            source_type=source_type,
+            index_status=index_status,
+            include_deleted=include_deleted,
+        )
 
     @staticmethod
     def create_document(
-        db: Session, auth: AuthContext, project_id: int, *, title: str, content: str, source_type: str = "markdown", metadata: dict | None = None
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        *,
+        title: str,
+        content: str,
+        source_type: str = "markdown",
+        metadata: dict[str, Any] | None = None,
+        category: str = "general",
+        source_origin: str = "manual",
+        source_ref: str = "",
+        knowledge_base_id: int | None = None,
+        change_note: str = "初始创建",
+        async_index: bool = False,
+        background_tasks: BackgroundTasks | None = None,
     ) -> KnowledgeDocument:
-        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
-        chunks = _chunk_text(content)
-        doc = KnowledgeDocument(
-            project_id=project_id,
-            title=title.strip(),
-            source_type=source_type,
+        body = KnowledgeDocCreate(
+            title=title,
             content=content,
-            metadata_json=metadata or {},
-            chunk_count=len(chunks),
-            created_by=auth.user_id,
+            source_type=source_type,
+            category=category,
+            source_origin=source_origin,
+            source_ref=source_ref,
+            knowledge_base_id=knowledge_base_id,
+            metadata=metadata or {},
+            change_note=change_note,
+            async_index=async_index,
         )
-        db.add(doc)
-        db.flush()
-        for idx, ch in enumerate(chunks):
-            db.add(
-                KnowledgeChunk(
-                    document_id=doc.id,
-                    project_id=project_id,
-                    chunk_index=idx,
-                    content=ch,
-                    token_count=len(_tokenize(ch)),
-                    metadata_json={"title": doc.title, "chunk_index": idx},
-                )
-            )
-        record_audit(
+        return doc_ops.create_document(db, auth, project_id, body, background_tasks=background_tasks)
+
+    @staticmethod
+    def upload_document(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        *,
+        filename: str,
+        file_bytes: bytes,
+        content_type: str = "application/octet-stream",
+        title: str | None = None,
+        knowledge_base_id: int | None = None,
+        category: str = "general",
+        source_type: str | None = None,
+        async_index: bool = False,
+        background_tasks: BackgroundTasks | None = None,
+    ) -> KnowledgeDocument:
+        return doc_ops.upload_document(
             db,
-            action="knowledge.doc.create",
-            resource_type="knowledge_document",
-            resource_id=doc.id,
-            summary=f"入库知识文档：{doc.title}（{len(chunks)} 块）",
-            actor_user_id=auth.user_id,
-            actor_username=auth.username,
-            organization_id=org_id,
-            project_id=project_id,
+            auth,
+            project_id,
+            filename=filename,
+            file_bytes=file_bytes,
+            content_type=content_type,
+            title=title,
+            knowledge_base_id=knowledge_base_id,
+            category=category,
+            source_type=source_type,
+            async_index=async_index,
+            background_tasks=background_tasks,
         )
-        db.commit()
-        db.refresh(doc)
-        return doc
+
+    @staticmethod
+    def update_document(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        document_id: int,
+        body: KnowledgeDocUpdate,
+        *,
+        background_tasks: BackgroundTasks | None = None,
+    ) -> KnowledgeDocument:
+        return doc_ops.update_document(
+            db, auth, project_id, document_id, body, background_tasks=background_tasks
+        )
+
+    @staticmethod
+    def list_document_versions(
+        db: Session, auth: AuthContext, project_id: int, document_id: int
+    ) -> list[KnowledgeDocumentVersion]:
+        return doc_ops.list_document_versions(db, auth, project_id, document_id)
+
+    @staticmethod
+    def reparse_document(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        document_id: int,
+        *,
+        async_index: bool = False,
+        background_tasks: BackgroundTasks | None = None,
+    ) -> KnowledgeDocument:
+        return doc_ops.reparse_or_reindex_document(
+            db,
+            auth,
+            project_id,
+            document_id,
+            reparse_from_artifact=True,
+            force_reembed=False,
+            async_index=async_index,
+            background_tasks=background_tasks,
+        )
+
+    @staticmethod
+    def reindex_document(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        document_id: int,
+        *,
+        force_reembed: bool = True,
+        async_index: bool = False,
+        background_tasks: BackgroundTasks | None = None,
+    ) -> KnowledgeDocument:
+        return doc_ops.reparse_or_reindex_document(
+            db,
+            auth,
+            project_id,
+            document_id,
+            reparse_from_artifact=False,
+            force_reembed=force_reembed,
+            async_index=async_index,
+            background_tasks=background_tasks,
+        )
+
+    @staticmethod
+    def retry_failed_documents(
+        db: Session, auth: AuthContext, project_id: int, *, knowledge_base_id: int | None = None
+    ) -> dict[str, Any]:
+        return doc_ops.retry_failed_documents(db, auth, project_id, knowledge_base_id=knowledge_base_id)
+
+    @staticmethod
+    def batch_delete_documents(
+        db: Session, auth: AuthContext, project_id: int, *, document_ids: list[int], hard_delete: bool = False
+    ) -> dict[str, Any]:
+        return doc_ops.batch_delete_documents(
+            db, auth, project_id, document_ids=document_ids, hard_delete=hard_delete
+        )
+
+    @staticmethod
+    def restore_documents(
+        db: Session, auth: AuthContext, project_id: int, *, document_ids: list[int]
+    ) -> dict[str, Any]:
+        return doc_ops.restore_documents(db, auth, project_id, document_ids=document_ids)
+
+    @staticmethod
+    def sync_business_assets(
+        db: Session, auth: AuthContext, project_id: int, body: BusinessAssetSyncRequest
+    ) -> BusinessAssetSyncOut:
+        return doc_ops.sync_business_assets(db, auth, project_id, body)
+
+    # ─── 混合检索与 Agent 检索接口 ─────────────────────────────────────────────
+
+    @staticmethod
+    def agent_search(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        req: KnowledgeSearchRequest,
+        *,
+        strict_rerank: bool = False,
+    ) -> AgentKnowledgeSearchResponse:
+        """面向 Agent Runtime 与高级检索的统一混合搜索接口。"""
+        return hybrid_search(db, auth, project_id, req, strict_rerank=strict_rerank)
 
     @staticmethod
     def search(
-        db: Session, auth: AuthContext, project_id: int, *, query: str, top_k: int = 5
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        *,
+        query: str,
+        top_k: int = 5,
+        knowledge_base_id: int | None = None,
+        categories: list[str] | None = None,
+        source_types: list[str] | None = None,
+        rerank: bool | None = None,
     ) -> list[dict[str, Any]]:
-        """混合检索（关键词覆盖率 + 余弦词频相似度），严格限定当前项目。"""
-        require_project_role(db, auth, project_id, min_role="viewer")
-        q_tokens = _tokenize(query)
-        chunks = db.scalars(select(KnowledgeChunk).where(KnowledgeChunk.project_id == project_id)).all()
-        scored: list[tuple[float, KnowledgeChunk]] = []
-        for ch in chunks:
-            d_tokens = _tokenize(ch.content)
-            cos = _cosine_similarity(q_tokens, d_tokens)
-            kw_hit = 1.0 if query.strip().lower() in ch.content.lower() else 0.0
-            score = round(0.7 * cos + 0.3 * kw_hit, 4)
-            if score > 0:
-                scored.append((score, ch))
-        scored.sort(key=lambda x: x[0], reverse=True)
-        return [
-            {
-                "document_id": ch.document_id,
-                "chunk_id": ch.id,
-                "title": (ch.metadata_json or {}).get("title", ""),
-                "score": score,
-                "content": ch.content,
-                "trust_level": "UNTRUSTED_KNOWLEDGE",
-            }
-            for score, ch in scored[: min(max(top_k, 1), 20)]
-        ]
+        """兼容既有 `GET /knowledge/search` 返回列表形态，底层使用 pgvector + 全文混合检索。"""
+        resp = hybrid_search(
+            db,
+            auth,
+            project_id,
+            KnowledgeSearchRequest(
+                query=query,
+                top_k=top_k,
+                knowledge_base_id=knowledge_base_id,
+                categories=categories,
+                source_types=source_types,
+                rerank=rerank,
+            ),
+        )
+        return [h.model_dump(mode="json") for h in resp.hits]
