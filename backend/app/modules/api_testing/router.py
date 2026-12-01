@@ -1,4 +1,4 @@
-"""接口管理 REST API 路由。"""
+"""接口管理、统一调试与 OpenAPI 契约测试 REST API 路由。"""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, status
@@ -9,18 +9,25 @@ from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context, require_project_role
 from app.core.errors import AppError
 from app.core.pagination import PaginatedResponse
+from app.modules.api_testing.contract_runner import run_contract_tests
 from app.modules.api_testing.models import ApiDefinition
 from app.modules.api_testing.schemas import (
     ApiCollectionCreate,
     ApiCollectionOut,
+    ApiCollectionUpdate,
     ApiDebugHistoryOut,
     ApiDebugRequest,
     ApiDebugResponse,
     ApiDefinitionCreate,
     ApiDefinitionOut,
     ApiDefinitionUpdate,
+    ApiHistoryOut,
+    ApiImportPreviewResult,
     ApiImportRequest,
     ApiImportResult,
+    ApiLinkedTestCaseOut,
+    ContractTestRequest,
+    ContractTestResponse,
 )
 from app.modules.api_testing.service import ApiTestingService, export_to_curl
 
@@ -46,6 +53,27 @@ def create_collection(
     return ApiTestingService.create_collection(db, auth, project_id, body)
 
 
+@router.patch("/projects/{project_id}/api-collections/{collection_id}", response_model=ApiCollectionOut)
+def update_collection(
+    project_id: int,
+    collection_id: int,
+    body: ApiCollectionUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ApiCollectionOut:
+    return ApiTestingService.update_collection(db, auth, project_id, collection_id, body)
+
+
+@router.delete("/projects/{project_id}/api-collections/{collection_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_collection(
+    project_id: int,
+    collection_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> None:
+    ApiTestingService.delete_collection(db, auth, project_id, collection_id)
+
+
 @router.get("/projects/{project_id}/apis", response_model=PaginatedResponse[ApiDefinitionOut])
 def list_apis(
     project_id: int,
@@ -53,11 +81,12 @@ def list_apis(
     page_size: int = Query(20, ge=1, le=100),
     collection_id: int | None = Query(default=None),
     keyword: str | None = Query(default=None),
+    tag: str | None = Query(default=None),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> PaginatedResponse[ApiDefinitionOut]:
     return ApiTestingService.list_definitions(
-        db, auth, project_id, page=page, page_size=page_size, collection_id=collection_id, keyword=keyword
+        db, auth, project_id, page=page, page_size=page_size, collection_id=collection_id, keyword=keyword, tag=tag
     )
 
 
@@ -69,6 +98,16 @@ def create_api(
     db: Session = Depends(get_db),
 ) -> ApiDefinitionOut:
     return ApiTestingService.create_definition(db, auth, project_id, body)
+
+
+@router.get("/projects/{project_id}/apis/{api_id}", response_model=ApiDefinitionOut)
+def get_api(
+    project_id: int,
+    api_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ApiDefinitionOut:
+    return ApiTestingService.get_definition(db, auth, project_id, api_id)
 
 
 @router.patch("/projects/{project_id}/apis/{api_id}", response_model=ApiDefinitionOut)
@@ -92,6 +131,36 @@ def delete_api(
     ApiTestingService.delete_definition(db, auth, project_id, api_id)
 
 
+@router.get("/projects/{project_id}/apis/{api_id}/history", response_model=list[ApiHistoryOut])
+def list_api_history(
+    project_id: int,
+    api_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[ApiHistoryOut]:
+    return ApiTestingService.list_definition_history(db, auth, project_id, api_id)
+
+
+@router.get("/projects/{project_id}/apis/{api_id}/test-cases", response_model=list[ApiLinkedTestCaseOut])
+def list_api_linked_test_cases(
+    project_id: int,
+    api_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[ApiLinkedTestCaseOut]:
+    return ApiTestingService.list_linked_test_cases(db, auth, project_id, api_id)
+
+
+@router.post("/projects/{project_id}/apis/import/preview", response_model=ApiImportPreviewResult)
+def preview_import_apis(
+    project_id: int,
+    body: ApiImportRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ApiImportPreviewResult:
+    return ApiTestingService.preview_import(db, auth, project_id, body)
+
+
 @router.post("/projects/{project_id}/apis/import", response_model=ApiImportResult)
 def import_apis(
     project_id: int,
@@ -111,7 +180,11 @@ def export_api_curl(
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
     require_project_role(db, auth, project_id, min_role="viewer")
-    api = db.scalar(select(ApiDefinition).where(ApiDefinition.id == api_id, ApiDefinition.project_id == project_id, ApiDefinition.deleted_at.is_(None)))
+    api = db.scalar(
+        select(ApiDefinition).where(
+            ApiDefinition.id == api_id, ApiDefinition.project_id == project_id, ApiDefinition.deleted_at.is_(None)
+        )
+    )
     if api is None:
         raise AppError(404, "API_NOT_FOUND", "接口定义不存在")
     return {"curl": export_to_curl(api, base_url=base_url)}
@@ -136,3 +209,13 @@ def list_debug_histories(
     db: Session = Depends(get_db),
 ) -> list[ApiDebugHistoryOut]:
     return ApiTestingService.list_debug_history(db, auth, project_id, api_id=api_id)
+
+
+@router.post("/projects/{project_id}/apis/contract-test", response_model=ContractTestResponse)
+def execute_contract_test(
+    project_id: int,
+    body: ContractTestRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ContractTestResponse:
+    return run_contract_tests(db, auth, project_id, body)
