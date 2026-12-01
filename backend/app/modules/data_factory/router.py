@@ -1,90 +1,108 @@
-"""数据工厂 REST API 路由。"""
+"""数据工厂 REST API 路由（模板、批量造数、导入导出、参数引用、历史与受控清理）。"""
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any
-from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import AuthContext, get_auth_context
+from app.core.deps import AuthContext, get_auth_context, require_project_role
+from app.modules.data_factory.schemas import (
+    DataHistoryOut,
+    DataPoolGenerateRequest,
+    DataPoolImportRequest,
+    DataPoolOut,
+    DataReferenceResolveRequest,
+    DataTemplateCreate,
+    DataTemplateOut,
+    DataTemplateUpdate,
+    ToolInvokeRequest,
+)
 from app.modules.data_factory.service import DataFactoryService
 
 router = APIRouter(tags=["data_factory"])
 
 
-class ToolInvokeRequest(BaseModel):
-    tool_name: str
-    payload: dict[str, Any] = Field(default_factory=dict)
-
-
-class DataTemplateCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=160)
-    description: str = ""
-    schema_spec: dict[str, str] = Field(default_factory=dict)
-    cleanup_config: dict[str, Any] = Field(default_factory=dict)
-
-
-class DataTemplateOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    project_id: int
-    name: str
-    description: str
-    schema_spec: dict[str, Any]
-    created_at: datetime
-
-
-class DataPoolGenerateRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=160)
-    template_id: int | None = None
-    environment_id: int | None = None
-    count: int = Field(default=5, ge=1, le=200)
-    schema_override: dict[str, str] | None = None
-
-
-class DataPoolOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    project_id: int
-    environment_id: int | None = None
-    template_id: int | None = None
-    name: str
-    records_json: list[dict[str, Any]]
-    status: str
-    cleaned_at: datetime | None = None
-    created_at: datetime
-
-
 @router.post("/projects/{project_id}/data-factory/invoke")
-def invoke_tool(project_id: int, body: ToolInvokeRequest, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> dict[str, Any]:
-    from app.core.deps import require_project_role
+def invoke_tool(
+    project_id: int,
+    body: ToolInvokeRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
     require_project_role(db, auth, project_id, min_role="viewer")
     return DataFactoryService.invoke_tool(body.tool_name, body.payload)
 
 
 @router.get("/projects/{project_id}/data-templates", response_model=list[DataTemplateOut])
-def list_templates(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[DataTemplateOut]:
+def list_templates(
+    project_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[DataTemplateOut]:
     return [DataTemplateOut.model_validate(t) for t in DataFactoryService.list_templates(db, auth, project_id)]
 
 
 @router.post("/projects/{project_id}/data-templates", response_model=DataTemplateOut, status_code=status.HTTP_201_CREATED)
-def create_template(project_id: int, body: DataTemplateCreate, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> DataTemplateOut:
+def create_template(
+    project_id: int,
+    body: DataTemplateCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> DataTemplateOut:
     return DataTemplateOut.model_validate(
         DataFactoryService.create_template(
-            db, auth, project_id, name=body.name, description=body.description, schema_spec=body.schema_spec, cleanup_config=body.cleanup_config
+            db,
+            auth,
+            project_id,
+            name=body.name,
+            description=body.description,
+            schema_spec=body.schema_spec,
+            cleanup_config=body.cleanup_config,
         )
     )
 
 
+@router.patch("/projects/{project_id}/data-templates/{template_id}", response_model=DataTemplateOut)
+def update_template(
+    project_id: int,
+    template_id: int,
+    body: DataTemplateUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> DataTemplateOut:
+    return DataTemplateOut.model_validate(
+        DataFactoryService.update_template(db, auth, project_id, template_id, body.model_dump(exclude_unset=True))
+    )
+
+
+@router.delete("/projects/{project_id}/data-templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_template(
+    project_id: int,
+    template_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> None:
+    DataFactoryService.delete_template(db, auth, project_id, template_id)
+
+
 @router.get("/projects/{project_id}/data-pools", response_model=list[DataPoolOut])
-def list_pools(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[DataPoolOut]:
+def list_pools(
+    project_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[DataPoolOut]:
     return [DataPoolOut.model_validate(p) for p in DataFactoryService.list_pools(db, auth, project_id)]
 
 
 @router.post("/projects/{project_id}/data-pools/generate", response_model=DataPoolOut, status_code=status.HTTP_201_CREATED)
-def generate_pool(project_id: int, body: DataPoolGenerateRequest, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> DataPoolOut:
+def generate_pool(
+    project_id: int,
+    body: DataPoolGenerateRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> DataPoolOut:
     return DataPoolOut.model_validate(
         DataFactoryService.generate_pool(
             db,
@@ -95,10 +113,74 @@ def generate_pool(project_id: int, body: DataPoolGenerateRequest, auth: AuthCont
             environment_id=body.environment_id,
             count=body.count,
             schema_override=body.schema_override,
+            seed=body.seed,
+            mode=body.mode,
+            provision_via_api=body.provision_via_api,
         )
     )
 
 
+@router.post("/projects/{project_id}/data-pools/import", response_model=DataPoolOut, status_code=status.HTTP_201_CREATED)
+def import_pool(
+    project_id: int,
+    body: DataPoolImportRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> DataPoolOut:
+    return DataPoolOut.model_validate(
+        DataFactoryService.import_pool(
+            db,
+            auth,
+            project_id,
+            name=body.name,
+            environment_id=body.environment_id,
+            fmt=body.format,
+            content=body.content,
+            is_base64=body.is_base64,
+        )
+    )
+
+
+@router.get("/projects/{project_id}/data-pools/{pool_id}/export")
+def export_pool(
+    project_id: int,
+    pool_id: int,
+    fmt: Literal["json", "csv", "excel"] = Query(default="json", alias="format"),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> Response:
+    content_bytes, media_type, ext = DataFactoryService.export_pool(db, auth, project_id, pool_id, fmt)
+    return Response(
+        content=content_bytes,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="dataset_{pool_id}.{ext}"'},
+    )
+
+
 @router.post("/projects/{project_id}/data-pools/{pool_id}/cleanup", response_model=DataPoolOut)
-def cleanup_pool(project_id: int, pool_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> DataPoolOut:
+def cleanup_pool(
+    project_id: int,
+    pool_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> DataPoolOut:
     return DataPoolOut.model_validate(DataFactoryService.cleanup_pool(db, auth, project_id, pool_id))
+
+
+@router.post("/projects/{project_id}/data-factory/resolve-references")
+def resolve_dataset_references(
+    project_id: int,
+    body: DataReferenceResolveRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return {"resolved": DataFactoryService.resolve_dataset_references(db, auth, project_id, body.payload)}
+
+
+@router.get("/projects/{project_id}/data-factory/history", response_model=list[DataHistoryOut])
+def list_data_factory_history(
+    project_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[DataHistoryOut]:
+    return DataFactoryService.list_history(db, auth, project_id)

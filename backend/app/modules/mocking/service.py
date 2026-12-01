@@ -1,71 +1,95 @@
-"""Mock 管理服务（对接 WireMock Admin API 并提供受控项目级 Mock 路由与请求日志）。"""
+"""Mock 管理服务（唯一运行期 Mock 规则体系 + 项目隔离 + 场景状态机 + 请求日志）。"""
 from __future__ import annotations
 
 import asyncio
-import os
+import json
 from typing import Any
 
-import httpx
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
-from app.modules.data_factory.service import generate_value
 from app.modules.mocking.models import MockRequestLog, MockRule
+from app.modules.mocking.rule_matcher import (
+    match_body,
+    match_headers,
+    match_path_pattern,
+    match_query,
+    render_dynamic_response,
+)
+from app.modules.mocking.schemas import MockRuleOut, MockScenarioStateOut
+from app.modules.mocking.wiremock_adapter import delete_wiremock_stub, sync_wiremock_stub
 from app.modules.system.service import record_audit
 
-WIREMOCK_ADMIN_URL = os.getenv("WIREMOCK_ADMIN_URL", "").rstrip("/")
+# 项目隔离的场景状态表：(project_id, scenario_name) -> current_state
 _SCENARIO_STATES: dict[tuple[int, str], str] = {}
 
 
-def _sync_wiremock_stub(rule: MockRule) -> str | None:
-    """若配置了外部 WireMock 容器（WIREMOCK_ADMIN_URL），同步创建/更新其 Stub 映射。"""
-    if not WIREMOCK_ADMIN_URL:
-        return None
-    mapping = {
-        "request": {"method": rule.method.upper(), "urlPath": f"/p/{rule.project_id}/{rule.path_pattern.lstrip('/')}"},
-        "response": {
-            "status": rule.response_status,
-            "headers": rule.response_headers or {"Content-Type": "application/json"},
-            "jsonBody": rule.response_body if isinstance(rule.response_body, (dict, list)) else None,
-            "body": rule.response_body if isinstance(rule.response_body, str) else None,
-            "fixedDelayMilliseconds": rule.delay_ms,
-        },
-    }
-    try:
-        with httpx.Client(timeout=5.0) as client:
-            resp = client.post(f"{WIREMOCK_ADMIN_URL}/__admin/mappings", json=mapping)
-            if resp.status_code < 400:
-                return str(resp.json().get("id", ""))
-    except Exception:  # noqa: BLE001
-        return None
-    return None
+def _pack_match_meta(match_headers_dict: dict[str, str] | None, match_body_val: Any, fault_cfg: dict[str, Any] | None) -> dict[str, Any]:
+    """在不新增未迁移物理列的前提下，于 match_headers JSONB 中托管 match_body 与 fault_config 元数据。"""
+    packed: dict[str, Any] = {k: v for k, v in (match_headers_dict or {}).items() if not k.startswith("_")}
+    if match_body_val is not None:
+        packed["_match_body"] = match_body_val
+    if fault_cfg and fault_cfg.get("type") not in (None, "none"):
+        packed["_fault_config"] = fault_cfg
+    return packed
 
 
-def _render_dynamic_body(body: Any) -> Any:
-    if isinstance(body, str) and body.startswith("{{faker.") and body.endswith("}}"):
-        return generate_value(body[8:-2].strip())
-    if isinstance(body, dict):
-        return {k: _render_dynamic_body(v) for k, v in body.items()}
-    if isinstance(body, list):
-        return [_render_dynamic_body(v) for v in body]
-    return body
+def _unpack_match_meta(raw_match_headers: dict[str, Any] | None) -> tuple[dict[str, str], Any, dict[str, Any] | None]:
+    raw = dict(raw_match_headers or {})
+    m_body = raw.pop("_match_body", None)
+    fault_cfg = raw.pop("_fault_config", None)
+    clean_headers = {str(k): str(v) for k, v in raw.items() if not str(k).startswith("_")}
+    return clean_headers, m_body, fault_cfg
+
+
+def to_rule_out(rule: MockRule) -> MockRuleOut:
+    clean_headers, m_body, fault_cfg = _unpack_match_meta(rule.match_headers)
+    return MockRuleOut(
+        id=rule.id,
+        project_id=rule.project_id,
+        environment_id=rule.environment_id,
+        name=rule.name,
+        method=rule.method,
+        path_pattern=rule.path_pattern,
+        match_headers=clean_headers,
+        match_query=dict(rule.match_query or {}),
+        match_body=m_body,
+        response_status=rule.response_status,
+        response_headers=dict(rule.response_headers or {}),
+        response_body=rule.response_body,
+        delay_ms=rule.delay_ms,
+        fault_config=fault_cfg,
+        scenario_name=rule.scenario_name,
+        required_state=rule.required_state,
+        next_state=rule.next_state,
+        wiremock_stub_id=rule.wiremock_stub_id,
+        enabled=rule.enabled,
+        created_at=rule.created_at,
+    )
 
 
 class MockingService:
-    """Mock 规则、场景状态、WireMock 同步与请求记录服务。"""
+    """Mock 规则 CRUD、启停、场景状态管理、运行期分发与请求日志服务。"""
 
     @staticmethod
-    def list_rules(db: Session, auth: AuthContext, project_id: int) -> list[MockRule]:
+    def list_rules(db: Session, auth: AuthContext, project_id: int) -> list[MockRuleOut]:
         require_project_role(db, auth, project_id, min_role="viewer")
-        return list(db.scalars(select(MockRule).where(MockRule.project_id == project_id).order_by(MockRule.id.desc())).all())
+        rows = db.scalars(select(MockRule).where(MockRule.project_id == project_id).order_by(MockRule.id.desc())).all()
+        return [to_rule_out(r) for r in rows]
 
     @staticmethod
-    def create_rule(db: Session, auth: AuthContext, project_id: int, data: dict[str, Any]) -> MockRule:
+    def create_rule(db: Session, auth: AuthContext, project_id: int, data: dict[str, Any]) -> MockRuleOut:
         org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
-        rule = MockRule(project_id=project_id, **data)
-        rule.wiremock_stub_id = _sync_wiremock_stub(rule)
+        payload = dict(data)
+        m_body = payload.pop("match_body", None)
+        fault_cfg = payload.pop("fault_config", None)
+        clean_headers = payload.get("match_headers") or {}
+        payload["match_headers"] = _pack_match_meta(clean_headers, m_body, fault_cfg)
+
+        rule = MockRule(project_id=project_id, **payload)
+        rule.wiremock_stub_id = sync_wiremock_stub(rule, match_headers=clean_headers, match_body=m_body)
         db.add(rule)
         db.flush()
         record_audit(
@@ -81,10 +105,66 @@ class MockingService:
         )
         db.commit()
         db.refresh(rule)
-        return rule
+        return to_rule_out(rule)
 
     @staticmethod
-    def toggle_rule(db: Session, auth: AuthContext, project_id: int, rule_id: int, enabled: bool) -> MockRule:
+    def update_rule(db: Session, auth: AuthContext, project_id: int, rule_id: int, data: dict[str, Any]) -> MockRuleOut:
+        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
+        rule = db.scalar(select(MockRule).where(MockRule.id == rule_id, MockRule.project_id == project_id))
+        if rule is None:
+            raise AppError(404, "MOCK_RULE_NOT_FOUND", "Mock 规则不存在")
+
+        cur_headers, cur_body, cur_fault = _unpack_match_meta(rule.match_headers)
+        updates = dict(data)
+        has_meta_update = any(k in updates for k in ("match_headers", "match_body", "fault_config"))
+        new_headers = updates.pop("match_headers", cur_headers)
+        new_body = updates.pop("match_body", cur_body)
+        new_fault = updates.pop("fault_config", cur_fault)
+        if has_meta_update:
+            rule.match_headers = _pack_match_meta(new_headers, new_body, new_fault)
+        for k, v in updates.items():
+            setattr(rule, k, v)
+
+        rule.wiremock_stub_id = sync_wiremock_stub(rule, match_headers=new_headers, match_body=new_body)
+        record_audit(
+            db,
+            action="mock.rule.update",
+            resource_type="mock_rule",
+            resource_id=rule.id,
+            summary=f"更新 Mock 规则：{rule.method} {rule.path_pattern}",
+            actor_user_id=auth.user_id,
+            actor_username=auth.username,
+            organization_id=org_id,
+            project_id=project_id,
+        )
+        db.commit()
+        db.refresh(rule)
+        return to_rule_out(rule)
+
+    @staticmethod
+    def delete_rule(db: Session, auth: AuthContext, project_id: int, rule_id: int) -> None:
+        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
+        rule = db.scalar(select(MockRule).where(MockRule.id == rule_id, MockRule.project_id == project_id))
+        if rule is None:
+            raise AppError(404, "MOCK_RULE_NOT_FOUND", "Mock 规则不存在")
+        delete_wiremock_stub(rule.wiremock_stub_id)
+        summary = f"删除 Mock 规则：{rule.method} {rule.path_pattern}"
+        db.delete(rule)
+        record_audit(
+            db,
+            action="mock.rule.delete",
+            resource_type="mock_rule",
+            resource_id=rule_id,
+            summary=summary,
+            actor_user_id=auth.user_id,
+            actor_username=auth.username,
+            organization_id=org_id,
+            project_id=project_id,
+        )
+        db.commit()
+
+    @staticmethod
+    def toggle_rule(db: Session, auth: AuthContext, project_id: int, rule_id: int, enabled: bool) -> MockRuleOut:
         require_project_role(db, auth, project_id, min_role="tester")
         rule = db.scalar(select(MockRule).where(MockRule.id == rule_id, MockRule.project_id == project_id))
         if rule is None:
@@ -92,48 +172,158 @@ class MockingService:
         rule.enabled = enabled
         db.commit()
         db.refresh(rule)
-        return rule
+        return to_rule_out(rule)
 
     @staticmethod
-    def list_logs(db: Session, auth: AuthContext, project_id: int) -> list[MockRequestLog]:
+    def list_scenarios(db: Session, auth: AuthContext, project_id: int) -> list[MockScenarioStateOut]:
         require_project_role(db, auth, project_id, min_role="viewer")
-        return list(
-            db.scalars(select(MockRequestLog).where(MockRequestLog.project_id == project_id).order_by(MockRequestLog.id.desc()).limit(100)).all()
-        )
+        defined = {
+            r.scenario_name
+            for r in db.scalars(
+                select(MockRule).where(MockRule.project_id == project_id, MockRule.scenario_name.is_not(None))
+            ).all()
+            if r.scenario_name
+        }
+        for pid, sname in _SCENARIO_STATES:
+            if pid == project_id:
+                defined.add(sname)
+        return [
+            MockScenarioStateOut(scenario_name=name, current_state=_SCENARIO_STATES.get((project_id, name), "Started"))
+            for name in sorted(defined)
+        ]
+
+    @staticmethod
+    def reset_scenarios(db: Session, auth: AuthContext, project_id: int, scenario_name: str | None = None) -> int:
+        require_project_role(db, auth, project_id, min_role="tester")
+        keys = [
+            k for k in list(_SCENARIO_STATES.keys()) if k[0] == project_id and (scenario_name is None or k[1] == scenario_name)
+        ]
+        for k in keys:
+            _SCENARIO_STATES.pop(k, None)
+        return len(keys)
+
+    @staticmethod
+    def list_logs(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        *,
+        rule_id: int | None = None,
+        method: str | None = None,
+        response_status: int | None = None,
+    ) -> list[MockRequestLog]:
+        require_project_role(db, auth, project_id, min_role="viewer")
+        stmt = select(MockRequestLog).where(MockRequestLog.project_id == project_id)
+        if rule_id is not None:
+            stmt = stmt.where(MockRequestLog.rule_id == rule_id)
+        if method:
+            stmt = stmt.where(MockRequestLog.method == method.upper())
+        if response_status is not None:
+            stmt = stmt.where(MockRequestLog.response_status == response_status)
+        return list(db.scalars(stmt.order_by(MockRequestLog.id.desc()).limit(100)).all())
+
+    @staticmethod
+    def clear_logs(db: Session, auth: AuthContext, project_id: int) -> int:
+        require_project_role(db, auth, project_id, min_role="tester")
+        res = db.execute(delete(MockRequestLog).where(MockRequestLog.project_id == project_id))
+        db.commit()
+        return int(res.rowcount or 0)
 
     @staticmethod
     async def dispatch_mock_request(
-        db: Session, *, project_id: int, method: str, path: str, headers: dict[str, str], query: dict[str, str], raw_body: str
+        db: Session,
+        *,
+        project_id: int,
+        method: str,
+        path: str,
+        headers: dict[str, str],
+        query: dict[str, str],
+        raw_body: str,
     ) -> tuple[int, dict[str, str], Any]:
+        """运行期项目级隔离 Mock 请求匹配与动态/延迟/异常响应分发。"""
         norm_path = "/" + path.lstrip("/")
         rules = db.scalars(
-            select(MockRule).where(MockRule.project_id == project_id, MockRule.enabled.is_(True), MockRule.method == method.upper())
+            select(MockRule)
+            .where(MockRule.project_id == project_id, MockRule.enabled.is_(True), MockRule.method == method.upper())
+            .order_by(MockRule.id.asc())
         ).all()
 
         matched: MockRule | None = None
+        matched_path_params: dict[str, str] = {}
+        matched_fault: dict[str, Any] | None = None
+
         for r in rules:
-            if "/" + r.path_pattern.lstrip("/") != norm_path:
+            ok_path, p_params = match_path_pattern(r.path_pattern, norm_path)
+            if not ok_path:
                 continue
             if r.scenario_name and r.required_state:
                 cur_state = _SCENARIO_STATES.get((project_id, r.scenario_name), "Started")
                 if cur_state != r.required_state:
                     continue
-            if any(query.get(k) != str(v) for k, v in (r.match_query or {}).items()):
+            clean_headers, m_body, fault_cfg = _unpack_match_meta(r.match_headers)
+            if not match_headers(clean_headers, headers):
+                continue
+            if not match_query(r.match_query or {}, query):
+                continue
+            if not match_body(m_body, raw_body):
                 continue
             matched = r
+            matched_path_params = p_params
+            matched_fault = fault_cfg
             break
 
         if matched is None:
-            db.add(MockRequestLog(project_id=project_id, method=method.upper(), path=norm_path, request_headers=headers, request_body=raw_body[:2000], response_status=404))
+            db.add(
+                MockRequestLog(
+                    project_id=project_id,
+                    method=method.upper(),
+                    path=norm_path,
+                    request_headers=headers,
+                    request_body=raw_body[:2000],
+                    response_status=404,
+                )
+            )
             db.commit()
             return 404, {"Content-Type": "application/json"}, {"code": "MOCK_NOT_MATCHED", "message": f"未匹配 Mock 规则：{method} {norm_path}"}
 
-        if matched.delay_ms > 0:
-            await asyncio.sleep(min(matched.delay_ms, 5000) / 1000.0)
+        # 响应延迟与故障延迟
+        total_delay = int(matched.delay_ms or 0) + int((matched_fault or {}).get("extra_delay_ms") or 0)
+        if total_delay > 0:
+            await asyncio.sleep(min(total_delay, 5000) / 1000.0)
+
+        # 场景状态流转
         if matched.scenario_name and matched.next_state:
             _SCENARIO_STATES[(project_id, matched.scenario_name)] = matched.next_state
 
-        rendered = _render_dynamic_body(matched.response_body)
+        try:
+            body_json = json.loads(raw_body) if raw_body else None
+        except json.JSONDecodeError:
+            body_json = None
+
+        resp_status = matched.response_status
+        resp_headers = dict(matched.response_headers or {})
+        rendered: Any = render_dynamic_response(
+            matched.response_body,
+            path_params=matched_path_params,
+            query=query,
+            headers=headers,
+            body_json=body_json,
+        )
+
+        # 故障/异常响应注入
+        if matched_fault:
+            ftype = matched_fault.get("type")
+            if matched_fault.get("status_code"):
+                resp_status = int(matched_fault["status_code"])
+            if ftype == "malformed_json":
+                resp_headers["Content-Type"] = "application/json"
+                rendered = '{"broken": true,'
+            elif ftype == "empty_body":
+                rendered = ""
+            elif ftype == "timeout_simulation":
+                resp_status = int(matched_fault.get("status_code") or 504)
+                rendered = {"code": "MOCK_TIMEOUT", "message": "Mock 规则模拟上游超时"}
+
         db.add(
             MockRequestLog(
                 project_id=project_id,
@@ -142,8 +332,8 @@ class MockingService:
                 path=norm_path,
                 request_headers=headers,
                 request_body=raw_body[:2000],
-                response_status=matched.response_status,
+                response_status=resp_status,
             )
         )
         db.commit()
-        return matched.response_status, dict(matched.response_headers or {}), rendered
+        return resp_status, resp_headers, rendered
