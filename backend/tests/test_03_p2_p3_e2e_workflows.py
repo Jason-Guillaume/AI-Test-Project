@@ -295,7 +295,7 @@ paths:
         ci_run = client.post(f"/api/v1/projects/{pid}/pipelines/{pipe_id}/trigger", headers=h, json={"branch": "rebuild/v2"})
         assert ci_run.status_code == 200
         assert ci_run.json()["summary_json"]["build_number"] == 42
-        assert ci_run.json()["summary_json"]["allure_artifact_id"] is not None
+        assert ci_run.json()["summary_json"]["log_artifact_id"] is not None
 
         # ── 闭环 7：数据工厂（GeniusQA 工具 + Faker 批量造数 + 生产保护 + 清理） ─
         b64 = client.post(

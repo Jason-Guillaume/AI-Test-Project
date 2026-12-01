@@ -64,6 +64,17 @@ class ExecutionService:
         job.error_message = error_message
         job.finished_at = datetime.now(UTC)
         db.flush()
+        if status in {"failed", "timeout"}:
+            from app.modules.notifications.notification_service import NotificationService
+
+            NotificationService.dispatch_event_safe(
+                project_id=job.project_id,
+                event_type="job_failed",
+                title=f"执行任务失败：#{job.id}（{job.job_type}）",
+                content=f"任务状态：{status}；失败原因：{error_message or '未提供错误详情'}",
+                resource_type="job",
+                resource_id=job.id,
+            )
 
     @staticmethod
     def create_run(
@@ -127,17 +138,64 @@ class ExecutionService:
         return res
 
     @staticmethod
+    def evaluate_run_status(
+        *,
+        total_count: int,
+        passed_count: int,
+        failed_count: int,
+        blocked_count: int,
+        skipped_count: int,
+        cancelled_count: int,
+        unexecuted_count: int,
+    ) -> str:
+        """统一测试运行结论判定（严禁将全量未执行、全量阻塞或空结果集判定为 passed）。"""
+        if total_count <= 0:
+            return "incomplete"
+        if failed_count > 0:
+            return "failed"
+        if cancelled_count == total_count:
+            return "cancelled"
+        if blocked_count > 0:
+            return "blocked"
+        executed_count = passed_count + failed_count + blocked_count
+        if executed_count <= 0 or passed_count <= 0:
+            return "incomplete"
+        return "passed"
+
+    @staticmethod
     def finalize_run(db: Session, run: TestRun, *, summary_extra: dict | None = None) -> TestRun:
         rows = db.scalars(select(TestResult).where(TestResult.run_id == run.id)).all()
         run.total_count = len(rows)
         run.passed_count = sum(1 for r in rows if r.status == "passed")
         run.failed_count = sum(1 for r in rows if r.status in {"failed", "error"})
-        run.skipped_count = sum(1 for r in rows if r.status in {"skipped", "blocked"})
+        run.blocked_count = sum(1 for r in rows if r.status == "blocked")
+        run.skipped_count = sum(1 for r in rows if r.status == "skipped")
+        run.cancelled_count = sum(1 for r in rows if r.status == "cancelled")
+        run.unexecuted_count = sum(1 for r in rows if r.status in {"unexecuted", "pending", "not_run"})
         run.duration_ms = sum(r.duration_ms for r in rows)
-        run.status = "passed" if run.failed_count == 0 else "failed"
+        run.status = ExecutionService.evaluate_run_status(
+            total_count=run.total_count,
+            passed_count=run.passed_count,
+            failed_count=run.failed_count,
+            blocked_count=run.blocked_count,
+            skipped_count=run.skipped_count,
+            cancelled_count=run.cancelled_count,
+            unexecuted_count=run.unexecuted_count,
+        )
         run.finished_at = datetime.now(UTC)
+        executed_count = run.passed_count + run.failed_count + run.blocked_count
         pass_rate = round((run.passed_count / run.total_count) * 100, 2) if run.total_count else 0.0
         run.summary_json = {
+            "status": run.status,
+            "total_count": run.total_count,
+            "executed_count": executed_count,
+            "passed_count": run.passed_count,
+            "failed_count": run.failed_count,
+            "blocked_count": run.blocked_count,
+            "skipped_count": run.skipped_count,
+            "cancelled_count": run.cancelled_count,
+            "unexecuted_count": run.unexecuted_count,
+            "duration_ms": run.duration_ms,
             "pass_rate": pass_rate,
             **(summary_extra or {}),
         }

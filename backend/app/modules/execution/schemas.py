@@ -40,7 +40,10 @@ class TestRunOut(BaseModel):
     total_count: int
     passed_count: int
     failed_count: int
+    blocked_count: int = 0
     skipped_count: int
+    cancelled_count: int = 0
+    unexecuted_count: int = 0
     duration_ms: int
     summary_json: dict
     started_at: datetime

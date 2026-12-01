@@ -19,6 +19,8 @@ const TestManagementPage = lazy(() => import('@/pages/TestManagement').then((m) 
 const DefectsPage = lazy(() => import('@/pages/Defects').then((m) => ({ default: m.DefectsPage })));
 const PublicDefectSharePage = lazy(() => import('@/pages/Defects/PublicShare').then((m) => ({ default: m.PublicDefectSharePage })));
 const ReportsPage = lazy(() => import('@/pages/Reports').then((m) => ({ default: m.ReportsPage })));
+const NotificationsPage = lazy(() => import('@/pages/Notifications').then((m) => ({ default: m.NotificationsPage })));
+const RecycleBinPage = lazy(() => import('@/pages/RecycleBin').then((m) => ({ default: m.RecycleBinPage })));
 const AutomationPage = lazy(() => import('@/pages/Automation').then((m) => ({ default: m.AutomationPage })));
 const ToolboxPage = lazy(() => import('@/pages/Toolbox').then((m) => ({ default: m.ToolboxPage })));
 const AgentWorkbenchPage = lazy(() => import('@/pages/AgentWorkbench').then((m) => ({ default: m.AgentWorkbenchPage })));
@@ -71,6 +73,8 @@ export function App() {
                     <Route path="test-management" element={<TestManagementPage />} />
                     <Route path="defects" element={<DefectsPage />} />
                     <Route path="reports" element={<ReportsPage />} />
+                    <Route path="notifications" element={<NotificationsPage />} />
+                    <Route path="recycle-bin" element={<RecycleBinPage />} />
                     <Route path="automation" element={<AutomationPage />} />
                     <Route path="toolbox" element={<ToolboxPage />} />
                     <Route path="agent-workbench" element={<AgentWorkbenchPage />} />

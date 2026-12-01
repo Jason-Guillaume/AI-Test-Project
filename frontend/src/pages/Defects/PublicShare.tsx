@@ -88,13 +88,12 @@ export function PublicDefectSharePage() {
               <Form.Item name="operator_name" rules={[{ required: true, message: '请输入处理人' }]}>
                 <Input placeholder="处理人姓名" style={{ width: 130 }} />
               </Form.Item>
-              <Form.Item name="proposed_status" initialValue="已修复">
+              <Form.Item name="proposed_status" initialValue="已解决">
                 <Select
                   style={{ width: 110 }}
                   options={[
-                    { label: '处理中', value: '处理中' },
-                    { label: '已修复', value: '已修复' },
-                    { label: '已拒绝', value: '已拒绝' },
+                    { label: '已解决', value: '已解决' },
+                    { label: '待复测', value: '待复测' },
                   ]}
                 />
               </Form.Item>

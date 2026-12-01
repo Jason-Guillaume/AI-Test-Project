@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.defects.schemas import DefectCreate, DefectOut
-from app.modules.defects.service import DefectService
+from app.modules.defects.defect_service import DefectService
 from app.modules.execution.schemas import TestRunOut
 from app.modules.execution.service import ExecutionService
 from app.modules.projects.models import AuthorizedTarget, Environment
