@@ -70,27 +70,33 @@ def build_mcp_headers(
     return headers
 
 
-def _json_rpc_result(response: httpx.Response) -> dict[str, Any]:
-    """解析 JSON-RPC 或 text/event-stream 格式的 MCP 响应结果。"""
+def _json_rpc_result(response: httpx.Response) -> Any:
+    """解析 JSON-RPC 或 text/event-stream 格式的 MCP 响应结果（兼容对象与数组结果）。"""
     response.raise_for_status()
     if len(response.content) > _MAX_RESPONSE_BYTES:
         raise ValueError("MCP 响应超过 2 MB 限制")
     content_type = response.headers.get("content-type", "").lower()
+    raw_text = response.text
     candidates: list[str] = []
-    if "text/event-stream" in content_type:
+    if "text/event-stream" in content_type or raw_text.lstrip().startswith(("event:", "data:")):
         data_lines: list[str] = []
-        for line in response.text.splitlines() + [""]:
-            if line.startswith("data:"):
-                data_lines.append(line[5:].strip())
-            elif not line and data_lines:
+        for line in raw_text.splitlines() + [""]:
+            stripped = line.strip()
+            if stripped.startswith("data:"):
+                data_lines.append(stripped[5:].strip())
+            elif not stripped and data_lines:
                 candidates.append("\n".join(data_lines))
                 data_lines.clear()
     else:
-        candidates.append(response.text)
+        candidates.append(raw_text)
     for candidate in candidates:
         if not candidate or candidate == "[DONE]":
             continue
-        payload = json.loads(candidate)
+        try:
+            payload = json.loads(candidate)
+        except ValueError:
+            # 跳过非 JSON 的 SSE 心跳帧或注释行，继续尝试后续事件帧。
+            continue
         if isinstance(payload, dict) and ("result" in payload or "error" in payload):
             if "error" in payload:
                 error_obj = payload["error"]
@@ -101,7 +107,7 @@ def _json_rpc_result(response: httpx.Response) -> dict[str, Any]:
                 )
                 raise ValueError(str(message)[:400])
             result = payload.get("result")
-            return result if isinstance(result, dict) else {}
+            return {} if result is None else result
     raise ValueError("MCP 服务没有返回有效的 JSON-RPC 响应")
 
 
@@ -270,8 +276,8 @@ class MCPStreamableHTTPClient:
         })
         return _normalize_discovered_tools(tools_result)
 
-    def call_tool(self, tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
-        """调用指定 MCP 工具并返回原始结果字典。isError 时抛出 MCPClientError。"""
+    def call_tool(self, tool_name: str, arguments: dict[str, Any] | None = None) -> Any:
+        """调用指定 MCP 工具并返回原始结果（兼容对象与顶层数组）。isError 时抛出 MCPClientError。"""
         self.initialize()
         _, result = self._post({
             "jsonrpc": "2.0",
@@ -279,15 +285,19 @@ class MCPStreamableHTTPClient:
             "method": "tools/call",
             "params": {"name": tool_name, "arguments": arguments or {}},
         })
-        payload = result or {}
-        if payload.get("isError") is True:
+        payload = {} if result is None else result
+        if isinstance(payload, dict) and payload.get("isError") is True:
             detail = extract_tool_text(payload) or f"MCP 工具 {tool_name} 执行失败"
             raise MCPClientError(self._scrub(detail)[:400], is_tool_error=True)
         return payload
 
 
-def extract_tool_text(result: dict[str, Any]) -> str:
+def extract_tool_text(result: Any) -> str:
     """从 MCP tools/call 结果的 content 数组中提取可读文本。"""
+    if isinstance(result, str):
+        return result.strip()
+    if not isinstance(result, dict):
+        return ""
     content = result.get("content")
     if isinstance(content, list):
         parts = [
@@ -300,10 +310,33 @@ def extract_tool_text(result: dict[str, Any]) -> str:
     return ""
 
 
-def parse_tool_payload(result: dict[str, Any]) -> Any:
-    """优先读取 structuredContent，否则尝试把 content 文本解析为 JSON。"""
+def parse_tool_payload(result: Any) -> Any:
+    """解析 MCP 工具结果：兼容顶层数组、structuredContent、单段 JSON 文本及多段 JSON 文本。"""
+    if isinstance(result, list):
+        return result
+    if not isinstance(result, dict):
+        return result
     if "structuredContent" in result and result["structuredContent"] is not None:
         return result["structuredContent"]
+    content = result.get("content")
+    if isinstance(content, list):
+        text_parts = [
+            str(item.get("text")).strip()
+            for item in content
+            if isinstance(item, dict) and item.get("text") is not None and str(item.get("text")).strip()
+        ]
+        if len(text_parts) > 1:
+            # 某些 MCP 服务会把列表中的每个元素分别包装为独立的 content text 项。
+            parsed_items: list[Any] = []
+            all_json = True
+            for part in text_parts:
+                try:
+                    parsed_items.append(json.loads(part))
+                except ValueError:
+                    all_json = False
+                    break
+            if all_json:
+                return parsed_items
     text = extract_tool_text(result)
     if not text:
         return result

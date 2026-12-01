@@ -183,26 +183,45 @@ def _extract_build_parameters(payload: Any) -> dict[str, str]:
 
 def _extract_queue_id(payload: Any) -> str | None:
     """从 triggerBuild / 队列响应中提取本次提交的唯一队列项 ID。"""
+    if isinstance(payload, int) and not isinstance(payload, bool) and payload > 0:
+        return str(payload)
     if isinstance(payload, dict):
-        for key in ("queueId", "queue_id", "queueItemId", "queue_item_id", "id"):
+        for key in (
+            "queueId",
+            "queue_id",
+            "queueItemId",
+            "queue_item_id",
+            "queueItemNumber",
+            "queueNumber",
+            "queue_number",
+            "itemId",
+            "item_id",
+            "id",
+        ):
             val = payload.get(key)
-            if val is not None and str(val).strip():
+            if val is not None and not isinstance(val, bool) and str(val).strip():
                 # 仅在明确队列上下文或纯数字/短 ID 时采纳
                 return str(val).strip()
-        for key in ("queueUrl", "queueLocation", "location", "url"):
+        for key in ("queueUrl", "queueLocation", "queueItemUrl", "location", "url"):
             val = payload.get(key)
             if isinstance(val, str):
                 match = _QUEUE_URL_RE.search(val)
                 if match:
                     return match.group(1)
-        nested = payload.get("queueItem") or payload.get("queue")
-        if isinstance(nested, dict):
-            return _extract_queue_id(nested)
+        for nested_key in ("queueItem", "queue", "data", "result"):
+            nested = payload.get(nested_key)
+            if isinstance(nested, dict):
+                found = _extract_queue_id(nested)
+                if found:
+                    return found
     elif isinstance(payload, str):
-        match = _QUEUE_URL_RE.search(payload)
+        stripped = payload.strip()
+        if stripped.isdigit() and int(stripped) > 0:
+            return stripped
+        match = _QUEUE_URL_RE.search(stripped)
         if match:
             return match.group(1)
-        m2 = re.search(r"queue\s*(?:item|id)?\s*[:=#]?\s*(\d+)", payload, re.IGNORECASE)
+        m2 = re.search(r"queue\s*(?:item|id|number)?\s*[:=#]?\s*(\d+)", stripped, re.IGNORECASE)
         if m2:
             return m2.group(1)
     return None
@@ -213,16 +232,14 @@ def _extract_build_number(payload: Any) -> str | None:
     if isinstance(payload, dict):
         for key in ("buildNumber", "build_number", "number"):
             val = payload.get(key)
-            if val is not None and str(val).strip().isdigit():
+            if val is not None and not isinstance(val, bool) and str(val).strip().isdigit():
                 return str(val).strip()
-        executable = payload.get("executable")
-        if isinstance(executable, dict):
-            found = _extract_build_number(executable)
-            if found:
-                return found
-        build = payload.get("build")
-        if isinstance(build, dict):
-            return _extract_build_number(build)
+        for nested_key in ("executable", "build", "data", "result"):
+            nested = payload.get(nested_key)
+            if isinstance(nested, dict):
+                found = _extract_build_number(nested)
+                if found:
+                    return found
     elif isinstance(payload, str):
         m = re.search(r"build\s*(?:number|#)?\s*[:=#]?\s*(\d+)", payload, re.IGNORECASE)
         if m:
@@ -448,7 +465,8 @@ class McpPipelineProvider:
         capabilities["protocol_version"] = self._client.protocol_version
         self._cached_capabilities = capabilities
 
-        # 如果指定了 resource_id（如验证项目绑定的 Job），仅通过只读列表校验目标是否存在。
+        # 如果指定了 resource_id（如验证项目绑定的 Job），优先使用 getJob 精准校验（兼容文件夹与超过分页上限的 Job），
+        # 仅在服务端未暴露 getJob 时回退到只读 list_jobs。
         if resource_id:
             if not executable_ready:
                 return ProviderConnectionResult(
@@ -461,8 +479,7 @@ class McpPipelineProvider:
                     capabilities=capabilities,
                     missing_required_tools=missing_required,
                 )
-            jobs = self.list_jobs()
-            matched = any(job.full_name == resource_id or job.name == resource_id for job in jobs)
+            matched = self._verify_remote_job_exists(resource_id)
             if not matched:
                 raise ProviderError(f"远端未找到目标 Job：{resource_id}")
             return ProviderConnectionResult(
@@ -547,16 +564,51 @@ class McpPipelineProvider:
                 return None
         return None
 
+    def _verify_remote_job_exists(self, resource_id: str) -> bool:
+        """优先调用 getJob 精准核验远端任务存在性，未暴露 getJob 或返回结构不足时回退到 list_jobs。"""
+        get_job_tool = self._resolved_tool("get_job", required=False)
+        if get_job_tool:
+            job_key = self._param_key("get_job", get_job_tool, "job", ("jobFullName", "jobName", "job", "name"))
+            try:
+                payload = self._call(get_job_tool, {job_key: resource_id})
+                if isinstance(payload, dict) and any(
+                    payload.get(field) for field in ("fullName", "full_name", "name", "url", "_class")
+                ):
+                    return True
+            except ProviderError as exc:
+                # 明确返回 404 或工具报不存在时直接判定未找到；仅在未知格式时尝试列表兜底。
+                if exc.status_code == 404:
+                    return False
+        jobs = self.list_jobs()
+        return any(job.full_name == resource_id or job.name == resource_id for job in jobs)
+
     @staticmethod
     def _extract_job_list(payload: Any) -> list[dict[str, Any]]:
-        """兼容 list / {jobs: [...]} / {items: [...]} 多种工具返回结构。"""
+        """兼容 list / {jobs/items/data/results/list: [...]} / NDJSON 字符串多种工具返回结构。"""
         if isinstance(payload, list):
             return [item for item in payload if isinstance(item, dict)]
         if isinstance(payload, dict):
-            for key in ("jobs", "items", "data", "results"):
+            for key in ("jobs", "items", "data", "results", "list"):
                 val = payload.get(key)
                 if isinstance(val, list):
                     return [item for item in val if isinstance(item, dict)]
+        if isinstance(payload, str):
+            items: list[dict[str, Any]] = []
+            for line in payload.splitlines():
+                text = line.strip()
+                if not text:
+                    continue
+                try:
+                    import json as _json
+                    parsed = _json.loads(text)
+                except ValueError:
+                    continue
+                if isinstance(parsed, dict):
+                    items.append(parsed)
+                elif isinstance(parsed, list):
+                    items.extend(x for x in parsed if isinstance(x, dict))
+            if items:
+                return items
         return []
 
     def trigger_run(self, resource_id: str, params: dict[str, Any]) -> ProviderExecution:
@@ -570,6 +622,9 @@ class McpPipelineProvider:
         arguments: dict[str, Any] = {job_key: resource_id}
         if build_params:
             arguments[params_key] = build_params
+        # Jenkins MCP Server 支持通过 tree 精简返回，确保稳定拿到队列 id 与 executable[number,url]。
+        if "tree" in self._tool_schema_properties(tool_name):
+            arguments["tree"] = "id,executable[number,url],url"
 
         try:
             payload = self._call(tool_name, arguments)
@@ -639,7 +694,10 @@ class McpPipelineProvider:
             assert queue_tool is not None
             q_key = self._param_key("get_queue_item", queue_tool, "queue_id", ("id", "queueId", "queue_id"))
             q_arg: Any = int(resolved_queue) if resolved_queue.isdigit() else resolved_queue
-            queue_payload = self._call(queue_tool, {q_key: q_arg})
+            queue_args: dict[str, Any] = {q_key: q_arg}
+            if "tree" in self._tool_schema_properties(queue_tool):
+                queue_args["tree"] = "id,cancelled,why,executable[number,url],url"
+            queue_payload = self._call(queue_tool, queue_args)
             if isinstance(queue_payload, dict) and queue_payload.get("cancelled") is True:
                 return ProviderExecution(
                     provider_type=self.provider_type,
