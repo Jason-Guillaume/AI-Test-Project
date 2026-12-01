@@ -21,8 +21,8 @@ schemathesis>=4.0.0,<5.0
 jsonpath-ng>=1.6.0,<2.0
 jsonschema>=4.20.0,<5.0
 playwright>=1.50.0,<2.0
-# P4-P5 Agent（唯一框架 Pydantic AI）、MCP、ASR 评测与可观测
-pydantic-ai-slim[openai]>=1.0.0
+# P4-P5 Agent（唯一框架 Pydantic AI，含 OpenAI / Anthropic 适配）、MCP、ASR 评测与可观测
+pydantic-ai-slim[openai,anthropic]>=1.0.0
 mcp>=1.0.0
 jiwer>=3.0.0,<5.0
 langfuse>=2.0.0,<6.0

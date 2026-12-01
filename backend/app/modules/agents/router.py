@@ -1,224 +1,219 @@
-"""Agent、LLM 模型中心、Tool、Skill、MCP、SSE 会话、审批与用例生成闭环 REST API 路由。"""
+"""Agent、LLM 模型中心、Skill、Tool、MCP、实时 SSE 会话与人工审批 REST API 路由。"""
 from __future__ import annotations
 
-import json
-from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context, require_project_role
 from app.core.errors import AppError
+from app.modules.agents.approval_service import ApprovalService
+from app.modules.agents.mcp_manager import McpManagerService
+from app.modules.agents.model_center import ModelCenterService
 from app.modules.agents.models import (
-    AgentApproval,
-    AgentConfig,
     AgentMessage,
     AgentSession,
-    AgentSkill,
-    McpServer,
-    ModelConfig,
+    ToolExecutionLog,
 )
-from app.modules.agents.runtime import run_agent_turn
+from app.modules.agents.runtime import (
+    clear_session_cancelled,
+    mark_session_cancelled,
+    run_agent_turn,
+    stream_agent_turn,
+)
+from app.modules.agents.schemas import (
+    AgentConfigCreate,
+    AgentConfigOut,
+    AgentConfigUpdate,
+    AgentSkillCreate,
+    AgentSkillOut,
+    AgentSkillUpdate,
+    ApprovalDecisionRequest,
+    ApprovalOut,
+    ApprovalReapplyRequest,
+    CaseGenCommitRequest,
+    CaseGenDraftRequest,
+    ChatTurnRequest,
+    McpServerCreate,
+    McpServerOut,
+    McpServerUpdate,
+    McpToolToggleRequest,
+    MessageOut,
+    ModelConfigCreate,
+    ModelConfigOut,
+    ModelConfigUpdate,
+    ModelProviderCreate,
+    ModelProviderOut,
+    ModelProviderUpdate,
+    PaginatedMessagesOut,
+    SessionCreate,
+    SessionOut,
+    ToolExecutionLogOut,
+)
 from app.modules.agents.service import AgentPlatformService
-from app.modules.agents.tools import PLATFORM_TOOLS
+from app.modules.agents.skill_manager import SkillManagerService
+from app.modules.agents.tool_registry import PLATFORM_TOOLS
 
 router = APIRouter(tags=["agents"])
 
 
-# ─── Schemas ──────────────────────────────────────────────────────────────────
-
-class ModelConfigCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=120)
-    provider: Literal["openai_compatible", "anthropic", "domestic", "test_double"] = "openai_compatible"
-    base_url: str = ""
-    model_id: str = Field(..., min_length=1, max_length=160)
-    api_key: str = ""
-    supports_streaming: bool = True
-    supports_tool_calling: bool = True
-    supports_structured_output: bool = True
-    temperature: float = 0.2
-    max_tokens: int = 2048
-    timeout_seconds: int = 60
-    max_retries: int = 1
-    input_price_per_1k: float = 0.0
-    output_price_per_1k: float = 0.0
-    is_default: bool = False
+# ─── 模型供应商与模型管理中心 ────────────────────────────────────────────────
 
 
-class ModelConfigOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    organization_id: int
-    name: str
-    provider: str
-    base_url: str
-    model_id: str
-    masked_api_key: str
-    supports_streaming: bool
-    supports_tool_calling: bool
-    supports_structured_output: bool
-    temperature: float
-    max_tokens: int
-    total_tokens_used: int
-    total_cost_usd: float
-    is_default: bool
-    is_active: bool
-    created_at: datetime
+@router.get("/organizations/{organization_id}/model-providers", response_model=list[ModelProviderOut])
+def list_model_providers(
+    organization_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> list[ModelProviderOut]:
+    return [ModelProviderOut.model_validate(p) for p in ModelCenterService.list_providers(db, auth, organization_id)]
 
 
-class AgentConfigOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    project_id: int
-    name: str
-    slug: str
-    description: str
-    default_model_id: int | None = None
-    allowed_tools: list[str]
-    allowed_skills: list[str]
-    max_model_calls: int
-    max_tool_calls: int
-    token_budget: int
-    require_approval_for_side_effects: bool
-    enabled: bool
+@router.post(
+    "/organizations/{organization_id}/model-providers",
+    response_model=ModelProviderOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_model_provider(
+    organization_id: int,
+    body: ModelProviderCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ModelProviderOut:
+    return ModelProviderOut.model_validate(
+        ModelCenterService.create_provider(db, auth, organization_id, body.model_dump())
+    )
 
 
-class AgentSkillOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    slug: str
-    name: str
-    description: str
-    markdown_content: str
-    version: str
-    source: str
-    tags: list[str]
-    enabled: bool
+@router.patch("/organizations/{organization_id}/model-providers/{provider_id}", response_model=ModelProviderOut)
+def update_model_provider(
+    organization_id: int,
+    provider_id: int,
+    body: ModelProviderUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ModelProviderOut:
+    return ModelProviderOut.model_validate(
+        ModelCenterService.update_provider(db, auth, organization_id, provider_id, body.model_dump(exclude_unset=True))
+    )
 
 
-class McpServerCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=160)
-    transport: Literal["stdio", "streamable_http", "sse"] = "streamable_http"
-    endpoint_url: str = ""
-    command: str = ""
-    allowed_tools: list[str] = Field(default_factory=list)
-    timeout_seconds: int = 30
+@router.post("/organizations/{organization_id}/model-providers/{provider_id}/discover")
+def discover_provider_models(
+    organization_id: int,
+    provider_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return ModelCenterService.discover_provider_models(db, auth, organization_id, provider_id)
 
-
-class McpServerOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    name: str
-    transport: str
-    endpoint_url: str
-    allowed_tools: list[str]
-    discovered_tools: list[Any]
-    enabled: bool
-    last_connected_at: datetime | None = None
-
-
-class SessionCreate(BaseModel):
-    agent_id: int | None = None
-    title: str = "新对话"
-
-
-class SessionOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    project_id: int
-    agent_id: int | None = None
-    title: str
-    status: str
-    loaded_skills: list[str]
-    total_tokens: int
-    last_trace_id: str
-    created_at: datetime
-
-
-class MessageOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    role: str
-    content: str
-    tool_calls_json: list[Any]
-    structured_output: dict[str, Any] | None = None
-    trace_id: str
-    token_count: int
-    created_at: datetime
-
-
-class ChatTurnRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=8000)
-    model_id: int | None = None
-    load_skill_slugs: list[str] = Field(default_factory=list)
-
-
-class ApprovalDecisionRequest(BaseModel):
-    approve: bool = True
-    override_args: dict[str, Any] | None = None
-
-
-class ApprovalOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    session_id: int
-    tool_name: str
-    operation_summary: str
-    actual_args: dict[str, Any]
-    args_hash: str
-    status: str
-    expires_at: datetime
-    execution_result: dict[str, Any] | None = None
-    created_at: datetime
-
-
-class CaseGenDraftRequest(BaseModel):
-    requirement_text: str = Field(..., min_length=2)
-    api_definition_id: int | None = None
-
-
-class CaseGenCommitRequest(BaseModel):
-    suite_id: int | None = None
-    approved_cases: list[dict[str, Any]] = Field(..., min_length=1)
-
-
-# ─── LLM 模型中心 ─────────────────────────────────────────────────────────────
 
 @router.get("/organizations/{organization_id}/models", response_model=list[ModelConfigOut])
-def list_models(organization_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[ModelConfigOut]:
-    return [ModelConfigOut.model_validate(m) for m in AgentPlatformService.list_models(db, auth, organization_id)]
+def list_models(
+    organization_id: int,
+    model_kind: str | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[ModelConfigOut]:
+    return [
+        ModelConfigOut.model_validate(m)
+        for m in ModelCenterService.list_models(db, auth, organization_id, model_kind=model_kind)
+    ]
 
 
 @router.post("/organizations/{organization_id}/models", response_model=ModelConfigOut, status_code=status.HTTP_201_CREATED)
-def create_model(organization_id: int, body: ModelConfigCreate, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> ModelConfigOut:
-    return ModelConfigOut.model_validate(AgentPlatformService.create_model(db, auth, organization_id, body.model_dump()))
+def create_model(
+    organization_id: int,
+    body: ModelConfigCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ModelConfigOut:
+    return ModelConfigOut.model_validate(ModelCenterService.create_model(db, auth, organization_id, body.model_dump()))
+
+
+@router.patch("/organizations/{organization_id}/models/{model_id}", response_model=ModelConfigOut)
+def update_model(
+    organization_id: int,
+    model_id: int,
+    body: ModelConfigUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ModelConfigOut:
+    return ModelConfigOut.model_validate(
+        ModelCenterService.update_model(db, auth, organization_id, model_id, body.model_dump(exclude_unset=True))
+    )
+
+
+@router.post("/organizations/{organization_id}/models/{model_id}/toggle", response_model=ModelConfigOut)
+def toggle_model(
+    organization_id: int,
+    model_id: int,
+    is_active: bool = Query(...),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ModelConfigOut:
+    return ModelConfigOut.model_validate(
+        ModelCenterService.toggle_model(db, auth, organization_id, model_id, is_active=is_active)
+    )
 
 
 @router.post("/organizations/{organization_id}/models/{model_id}/test")
-def test_model(organization_id: int, model_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> dict[str, Any]:
-    return AgentPlatformService.test_model_connectivity(db, auth, organization_id, model_id)
+def test_model(
+    organization_id: int,
+    model_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return ModelCenterService.test_model_connectivity(db, auth, organization_id, model_id)
 
 
 # ─── Agent / Tool / Skill / MCP ──────────────────────────────────────────────
 
+
 @router.get("/projects/{project_id}/agents", response_model=list[AgentConfigOut])
-def list_agents(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[AgentConfigOut]:
+def list_agents(
+    project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> list[AgentConfigOut]:
     return [AgentConfigOut.model_validate(a) for a in AgentPlatformService.list_agents(db, auth, project_id)]
 
 
+@router.post("/projects/{project_id}/agents", response_model=AgentConfigOut, status_code=status.HTTP_201_CREATED)
+def create_agent(
+    project_id: int,
+    body: AgentConfigCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> AgentConfigOut:
+    return AgentConfigOut.model_validate(AgentPlatformService.create_agent(db, auth, project_id, body.model_dump()))
+
+
+@router.patch("/projects/{project_id}/agents/{agent_id}", response_model=AgentConfigOut)
+def update_agent(
+    project_id: int,
+    agent_id: int,
+    body: AgentConfigUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> AgentConfigOut:
+    return AgentConfigOut.model_validate(
+        AgentPlatformService.update_agent(db, auth, project_id, agent_id, body.model_dump(exclude_unset=True))
+    )
+
+
 @router.get("/projects/{project_id}/tools")
-def list_tools(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_tools(
+    project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> list[dict[str, Any]]:
     require_project_role(db, auth, project_id, min_role="viewer")
     return [
         {
             "name": t.name,
+            "category": t.category,
             "description": t.description,
             "json_schema": t.json_schema,
+            "return_contract": t.return_contract,
             "permission": t.permission,
             "risk_level": t.risk_level,
             "has_side_effects": t.has_side_effects,
@@ -229,48 +224,172 @@ def list_tools(project_id: int, auth: AuthContext = Depends(get_auth_context), d
     ]
 
 
+@router.get("/projects/{project_id}/tool-logs", response_model=list[ToolExecutionLogOut])
+def list_tool_logs(
+    project_id: int,
+    limit: int = Query(default=50, ge=1, le=200),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[ToolExecutionLogOut]:
+    require_project_role(db, auth, project_id, min_role="viewer")
+    rows = db.scalars(
+        select(ToolExecutionLog)
+        .where(ToolExecutionLog.project_id == project_id)
+        .order_by(ToolExecutionLog.id.desc())
+        .limit(limit)
+    ).all()
+    return [ToolExecutionLogOut.model_validate(r) for r in rows]
+
+
 @router.get("/projects/{project_id}/skills", response_model=list[AgentSkillOut])
-def list_skills(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[AgentSkillOut]:
-    return [AgentSkillOut.model_validate(s) for s in AgentPlatformService.list_skills(db, auth, project_id)]
+def list_skills(
+    project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> list[AgentSkillOut]:
+    return [AgentSkillOut.model_validate(s) for s in SkillManagerService.list_skills(db, auth, project_id)]
+
+
+@router.post("/projects/{project_id}/skills", response_model=AgentSkillOut, status_code=status.HTTP_201_CREATED)
+def create_skill(
+    project_id: int,
+    body: AgentSkillCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> AgentSkillOut:
+    return AgentSkillOut.model_validate(SkillManagerService.create_skill(db, auth, project_id, body.model_dump()))
+
+
+@router.patch("/projects/{project_id}/skills/{skill_id}", response_model=AgentSkillOut)
+def update_skill(
+    project_id: int,
+    skill_id: int,
+    body: AgentSkillUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> AgentSkillOut:
+    return AgentSkillOut.model_validate(
+        SkillManagerService.update_skill(db, auth, project_id, skill_id, body.model_dump(exclude_unset=True))
+    )
 
 
 @router.post("/projects/{project_id}/skills/import-local", response_model=list[AgentSkillOut])
-def import_local_skills(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[AgentSkillOut]:
-    return [AgentSkillOut.model_validate(s) for s in AgentPlatformService.import_local_skills(db, auth, project_id)]
+def import_local_skills(
+    project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> list[AgentSkillOut]:
+    return [AgentSkillOut.model_validate(s) for s in SkillManagerService.import_local_skills(db, auth, project_id)]
+
+
+@router.get("/projects/{project_id}/skills/export")
+def export_skills(
+    project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return SkillManagerService.export_skills_bundle(db, auth, project_id)
+
+
+@router.post("/projects/{project_id}/skills/import", response_model=list[AgentSkillOut])
+def import_skills_bundle(
+    project_id: int,
+    bundle: dict[str, Any],
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[AgentSkillOut]:
+    return [AgentSkillOut.model_validate(s) for s in SkillManagerService.import_skills_bundle(db, auth, project_id, bundle)]
 
 
 @router.get("/projects/{project_id}/mcp-servers", response_model=list[McpServerOut])
-def list_mcp_servers(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[McpServerOut]:
-    return [McpServerOut.model_validate(s) for s in AgentPlatformService.list_mcp_servers(db, auth, project_id)]
+def list_mcp_servers(
+    project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> list[McpServerOut]:
+    return [McpServerOut.model_validate(s) for s in McpManagerService.list_servers(db, auth, project_id)]
 
 
 @router.post("/projects/{project_id}/mcp-servers", response_model=McpServerOut, status_code=status.HTTP_201_CREATED)
-def create_mcp_server(project_id: int, body: McpServerCreate, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> McpServerOut:
-    return McpServerOut.model_validate(AgentPlatformService.create_mcp_server(db, auth, project_id, body.model_dump()))
+def create_mcp_server(
+    project_id: int,
+    body: McpServerCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> McpServerOut:
+    return McpServerOut.model_validate(McpManagerService.create_server(db, auth, project_id, body.model_dump()))
+
+
+@router.patch("/projects/{project_id}/mcp-servers/{server_id}", response_model=McpServerOut)
+def update_mcp_server(
+    project_id: int,
+    server_id: int,
+    body: McpServerUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> McpServerOut:
+    return McpServerOut.model_validate(
+        McpManagerService.update_server(db, auth, project_id, server_id, body.model_dump(exclude_unset=True))
+    )
 
 
 @router.post("/projects/{project_id}/mcp-servers/{server_id}/discover")
-def discover_mcp(project_id: int, server_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> dict[str, Any]:
-    return AgentPlatformService.discover_mcp_tools(db, auth, project_id, server_id)
+async def discover_mcp(
+    project_id: int,
+    server_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return await McpManagerService.discover_tools(db, auth, project_id, server_id)
 
 
-# ─── 会话、SSE 流式对话与审批 ────────────────────────────────────────────────
+@router.post("/projects/{project_id}/mcp-servers/{server_id}/tools/toggle", response_model=McpServerOut)
+def toggle_mcp_tool(
+    project_id: int,
+    server_id: int,
+    body: McpToolToggleRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> McpServerOut:
+    return McpServerOut.model_validate(
+        McpManagerService.toggle_tool(db, auth, project_id, server_id, tool_name=body.tool_name, enabled=body.enabled)
+    )
+
+
+# ─── 会话、分页消息、实时 SSE 流式对话与审批恢复 ─────────────────────────────
+
+
+def _get_user_session(db: Session, project_id: int, session_id: int, user_id: int) -> AgentSession:
+    sess = db.scalar(
+        select(AgentSession).where(
+            AgentSession.id == session_id, AgentSession.project_id == project_id, AgentSession.user_id == user_id
+        )
+    )
+    if sess is None:
+        raise AppError(404, "SESSION_NOT_FOUND", "会话不存在")
+    return sess
+
 
 @router.get("/projects/{project_id}/agent-sessions", response_model=list[SessionOut])
-def list_sessions(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[SessionOut]:
+def list_sessions(
+    project_id: int,
+    include_archived: bool = Query(default=False),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[SessionOut]:
     require_project_role(db, auth, project_id, min_role="viewer")
-    rows = db.scalars(
-        select(AgentSession).where(AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id).order_by(AgentSession.id.desc())
-    ).all()
+    stmt = select(AgentSession).where(AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id)
+    if not include_archived:
+        stmt = stmt.where(AgentSession.status != "archived")
+    rows = db.scalars(stmt.order_by(AgentSession.id.desc())).all()
     return [SessionOut.model_validate(s) for s in rows]
 
 
 @router.post("/projects/{project_id}/agent-sessions", response_model=SessionOut, status_code=status.HTTP_201_CREATED)
-def create_session(project_id: int, body: SessionCreate, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> SessionOut:
+def create_session(
+    project_id: int,
+    body: SessionCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> SessionOut:
     require_project_role(db, auth, project_id, min_role="viewer")
     agents = AgentPlatformService.list_agents(db, auth, project_id)
     agent_id = body.agent_id or (agents[0].id if agents else None)
-    sess = AgentSession(project_id=project_id, user_id=auth.user_id, agent_id=agent_id, title=body.title.strip() or "新对话")
+    sess = AgentSession(
+        project_id=project_id, user_id=auth.user_id, agent_id=agent_id, title=body.title.strip() or "新对话"
+    )
     db.add(sess)
     db.commit()
     db.refresh(sess)
@@ -278,90 +397,292 @@ def create_session(project_id: int, body: SessionCreate, auth: AuthContext = Dep
 
 
 @router.get("/projects/{project_id}/agent-sessions/{session_id}/messages", response_model=list[MessageOut])
-def list_session_messages(project_id: int, session_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[MessageOut]:
+def list_session_messages(
+    project_id: int,
+    session_id: int,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=100, ge=1, le=200),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[MessageOut]:
     require_project_role(db, auth, project_id, min_role="viewer")
-    sess = db.scalar(select(AgentSession).where(AgentSession.id == session_id, AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id))
-    if sess is None:
-        raise AppError(404, "SESSION_NOT_FOUND", "会话不存在")
-    rows = db.scalars(select(AgentMessage).where(AgentMessage.session_id == session_id).order_by(AgentMessage.id.asc())).all()
+    _get_user_session(db, project_id, session_id, auth.user_id)
+    rows = db.scalars(
+        select(AgentMessage)
+        .where(AgentMessage.session_id == session_id)
+        .order_by(AgentMessage.id.asc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
     return [MessageOut.model_validate(m) for m in rows]
 
 
-@router.post("/projects/{project_id}/agent-sessions/{session_id}/cancel", response_model=SessionOut)
-def cancel_session(project_id: int, session_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> SessionOut:
+@router.get("/projects/{project_id}/agent-sessions/{session_id}/messages/page", response_model=PaginatedMessagesOut)
+def list_session_messages_paginated(
+    project_id: int,
+    session_id: int,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=200),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PaginatedMessagesOut:
     require_project_role(db, auth, project_id, min_role="viewer")
-    sess = db.scalar(select(AgentSession).where(AgentSession.id == session_id, AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id))
-    if sess is None:
-        raise AppError(404, "SESSION_NOT_FOUND", "会话不存在")
+    _get_user_session(db, project_id, session_id, auth.user_id)
+    total = db.scalar(select(func.count(AgentMessage.id)).where(AgentMessage.session_id == session_id)) or 0
+    rows = db.scalars(
+        select(AgentMessage)
+        .where(AgentMessage.session_id == session_id)
+        .order_by(AgentMessage.id.asc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    return PaginatedMessagesOut(items=[MessageOut.model_validate(m) for m in rows], total=total, page=page, page_size=page_size)
+
+
+@router.post("/projects/{project_id}/agent-sessions/{session_id}/cancel", response_model=SessionOut)
+def cancel_session(
+    project_id: int,
+    session_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> SessionOut:
+    require_project_role(db, auth, project_id, min_role="viewer")
+    sess = _get_user_session(db, project_id, session_id, auth.user_id)
+    mark_session_cancelled(sess.id)
     sess.status = "cancelled"
     db.commit()
     db.refresh(sess)
     return SessionOut.model_validate(sess)
 
 
+@router.post("/projects/{project_id}/agent-sessions/{session_id}/archive", response_model=SessionOut)
+def archive_session(
+    project_id: int,
+    session_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> SessionOut:
+    require_project_role(db, auth, project_id, min_role="viewer")
+    sess = _get_user_session(db, project_id, session_id, auth.user_id)
+    sess.status = "archived"
+    db.commit()
+    db.refresh(sess)
+    return SessionOut.model_validate(sess)
+
+
+@router.post("/projects/{project_id}/agent-sessions/{session_id}/restore", response_model=SessionOut)
+def restore_session(
+    project_id: int,
+    session_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> SessionOut:
+    require_project_role(db, auth, project_id, min_role="viewer")
+    sess = _get_user_session(db, project_id, session_id, auth.user_id)
+    clear_session_cancelled(sess.id)
+    sess.status = "active"
+    db.commit()
+    db.refresh(sess)
+    return SessionOut.model_validate(sess)
+
+
 @router.post("/projects/{project_id}/agent-sessions/{session_id}/chat")
-async def chat_turn(project_id: int, session_id: int, body: ChatTurnRequest, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> dict[str, Any]:
-    org_id, _ = require_project_role(db, auth, project_id, min_role="viewer")
-    sess = db.scalar(select(AgentSession).where(AgentSession.id == session_id, AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id))
-    if sess is None:
-        raise AppError(404, "SESSION_NOT_FOUND", "会话不存在")
+async def chat_turn(
+    project_id: int,
+    session_id: int,
+    body: ChatTurnRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    org_id, role = require_project_role(db, auth, project_id, min_role="viewer")
+    sess = _get_user_session(db, project_id, session_id, auth.user_id)
     agents = AgentPlatformService.list_agents(db, auth, project_id)
     agent_cfg = next((a for a in agents if a.id == sess.agent_id), agents[0])
-    model_cfg = None
-    mid = body.model_id or agent_cfg.default_model_id
-    if mid:
-        model_cfg = db.scalar(select(ModelConfig).where(ModelConfig.id == mid, ModelConfig.organization_id == org_id))
+    if not agent_cfg.enabled:
+        raise AppError(400, "AGENT_DISABLED", f"Agent {agent_cfg.name} 已停用")
+    model_chain = ModelCenterService.resolve_model_chain(
+        db,
+        org_id,
+        explicit_model_id=body.model_id,
+        agent_default_model_id=agent_cfg.default_model_id,
+        routing_tag=body.routing_tag,
+    )
     return await run_agent_turn(
         db,
         auth=auth,
+        organization_id=org_id,
         project_id=project_id,
+        user_project_role=role,
         session=sess,
         agent_cfg=agent_cfg,
-        model_cfg=model_cfg,
+        model_chain=model_chain,
         user_message=body.message,
         load_skill_slugs=body.load_skill_slugs,
+        structured_output_schema=body.structured_output_schema,
+        submit_as_job=body.submit_as_job,
     )
 
 
 @router.post("/projects/{project_id}/agent-sessions/{session_id}/stream")
-async def stream_chat_turn(project_id: int, session_id: int, body: ChatTurnRequest, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> StreamingResponse:
-    """SSE 流式推送 Agent 对话、工具调用事件与人工审批卡片。"""
-    result = await chat_turn(project_id, session_id, body, auth, db)
+async def stream_chat_turn(
+    project_id: int,
+    session_id: int,
+    body: ChatTurnRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """真正实时 SSE 流式推送（逐 Token / 逐工具事件推送，绝不等待整轮生成完成后再一次性输出）。"""
+    org_id, role = require_project_role(db, auth, project_id, min_role="viewer")
+    sess = _get_user_session(db, project_id, session_id, auth.user_id)
+    agents = AgentPlatformService.list_agents(db, auth, project_id)
+    agent_cfg = next((a for a in agents if a.id == sess.agent_id), agents[0])
+    if not agent_cfg.enabled:
+        raise AppError(400, "AGENT_DISABLED", f"Agent {agent_cfg.name} 已停用")
+    model_chain = ModelCenterService.resolve_model_chain(
+        db,
+        org_id,
+        explicit_model_id=body.model_id,
+        agent_default_model_id=agent_cfg.default_model_id,
+        routing_tag=body.routing_tag,
+    )
+    # 提前在流启动前校验状态与模型能力，保证 HTTP 400 错误正常返回
+    if sess.status in {"cancelled", "archived"}:
+        raise AppError(400, "SESSION_NOT_ACTIVE", f"会话状态为 {sess.status}，无法继续对话")
+    for m_cfg in model_chain:
+        ModelCenterService.validate_model_capabilities(
+            m_cfg,
+            require_tool_calling=bool(agent_cfg.allowed_tools),
+            require_streaming=True,
+            require_structured_output=body.structured_output_schema != "none",
+        )
 
-    async def event_stream():
-        yield f"event: meta\ndata: {json.dumps({'session_id': result['session_id'], 'trace_id': result['trace_id'], 'loaded_skills': result['loaded_skills']}, ensure_ascii=False)}\n\n"
-        for ev in result["tool_events"]:
-            yield f"event: tool_call\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
-        for ap in result["pending_approvals"]:
-            yield f"event: approval_required\ndata: {json.dumps(ap, ensure_ascii=False)}\n\n"
-        yield f"event: delta\ndata: {json.dumps({'text': result['reply']}, ensure_ascii=False)}\n\n"
-        yield "event: done\ndata: [DONE]\n\n"
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    event_gen = stream_agent_turn(
+        db,
+        auth=auth,
+        organization_id=org_id,
+        project_id=project_id,
+        user_project_role=role,
+        session=sess,
+        agent_cfg=agent_cfg,
+        model_chain=model_chain,
+        user_message=body.message,
+        load_skill_slugs=body.load_skill_slugs,
+        structured_output_schema=body.structured_output_schema,
+    )
+    return StreamingResponse(
+        event_gen,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/projects/{project_id}/agent-approvals", response_model=list[ApprovalOut])
-def list_approvals(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[ApprovalOut]:
-    require_project_role(db, auth, project_id, min_role="viewer")
-    rows = db.scalars(select(AgentApproval).where(AgentApproval.project_id == project_id).order_by(AgentApproval.id.desc()).limit(50)).all()
+def list_approvals(
+    project_id: int,
+    session_id: int | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[ApprovalOut]:
+    rows = ApprovalService.list_approvals(db, auth, project_id, session_id=session_id)
     return [ApprovalOut.model_validate(a) for a in rows]
 
 
 @router.post("/projects/{project_id}/agent-approvals/{approval_id}/decide", response_model=ApprovalOut)
-def decide_approval(project_id: int, approval_id: int, body: ApprovalDecisionRequest, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> ApprovalOut:
-    ap = AgentPlatformService.decide_and_execute_approval(
-        db, auth, project_id, approval_id, approve=body.approve, override_args=body.override_args
+async def decide_approval(
+    project_id: int,
+    approval_id: int,
+    body: ApprovalDecisionRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ApprovalOut:
+    if body.resume_session:
+        res = await ApprovalService.decide_and_resume_session(
+            db,
+            auth,
+            project_id,
+            approval_id,
+            approve=body.approve,
+            override_args=body.override_args,
+            decision_note=body.decision_note,
+        )
+        return ApprovalOut.model_validate(res["approval"])
+    ap = ApprovalService.decide_and_execute_approval(
+        db,
+        auth,
+        project_id,
+        approval_id,
+        approve=body.approve,
+        override_args=body.override_args,
+        decision_note=body.decision_note,
+    )
+    return ApprovalOut.model_validate(ap)
+
+
+@router.post("/projects/{project_id}/agent-approvals/{approval_id}/resume")
+async def resume_after_approval(
+    project_id: int,
+    approval_id: int,
+    body: ApprovalDecisionRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """批准/拒绝审批并通过 Pydantic AI DeferredToolResults 恢复原会话继续生成。"""
+    res = await ApprovalService.decide_and_resume_session(
+        db,
+        auth,
+        project_id,
+        approval_id,
+        approve=body.approve,
+        override_args=body.override_args,
+        decision_note=body.decision_note,
+    )
+    return {
+        "approval": ApprovalOut.model_validate(res["approval"]).model_dump(mode="json"),
+        "resumed_turn": res["resumed_turn"],
+    }
+
+
+@router.post("/projects/{project_id}/agent-approvals/{approval_id}/reapply", response_model=ApprovalOut)
+def reapply_approval(
+    project_id: int,
+    approval_id: int,
+    body: ApprovalReapplyRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ApprovalOut:
+    ap = ApprovalService.reapply_approval(
+        db,
+        auth,
+        project_id,
+        approval_id,
+        actual_args=body.actual_args,
+        expires_minutes=body.expires_minutes,
     )
     return ApprovalOut.model_validate(ap)
 
 
 # ─── AI 测试用例生成审核入库闭环 ─────────────────────────────────────────────
 
+
 @router.post("/projects/{project_id}/ai/case-generation/draft")
-def draft_cases(project_id: int, body: CaseGenDraftRequest, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> dict[str, Any]:
-    return AgentPlatformService.generate_case_drafts(db, auth, project_id, requirement_text=body.requirement_text, api_definition_id=body.api_definition_id)
+def draft_cases(
+    project_id: int,
+    body: CaseGenDraftRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return AgentPlatformService.generate_case_drafts(
+        db, auth, project_id, requirement_text=body.requirement_text, api_definition_id=body.api_definition_id
+    )
 
 
 @router.post("/projects/{project_id}/ai/case-generation/commit")
-def commit_cases(project_id: int, body: CaseGenCommitRequest, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    return AgentPlatformService.commit_approved_case_drafts(db, auth, project_id, suite_id=body.suite_id, approved_cases=body.approved_cases)
+def commit_cases(
+    project_id: int,
+    body: CaseGenCommitRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    return AgentPlatformService.commit_approved_case_drafts(
+        db, auth, project_id, suite_id=body.suite_id, approved_cases=body.approved_cases
+    )

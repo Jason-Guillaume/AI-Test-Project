@@ -80,11 +80,11 @@ def test_p4_agent_runtime_sse_approval_skill_mcp_and_casegen(client: TestClient)
         conn_test = client.post(f"/api/v1/organizations/{org_id}/models/{m_no_tool.json()['id']}/test", headers=h)
         assert conn_test.status_code == 200 and conn_test.json()["ok"] is False
 
-        # 2. 预置 6 个 Agent + 14 个平台 Tool + 导入本地文件化 Skills
+        # 2. 预置 8 个测试工程业务 Agent + 统一平台原生 Tool + 导入本地文件化 Skills
         agents = client.get(f"/api/v1/projects/{pid}/agents", headers=h).json()
-        assert len(agents) == 6
+        assert len(agents) == 8
         tools = client.get(f"/api/v1/projects/{pid}/tools", headers=h).json()
-        assert len(tools) == 14
+        assert len(tools) >= 25
         skills = client.post(f"/api/v1/projects/{pid}/skills/import-local", headers=h).json()
         assert len(skills) >= 3
 
