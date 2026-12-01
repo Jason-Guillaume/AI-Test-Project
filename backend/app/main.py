@@ -13,8 +13,18 @@ from app.core.config import settings
 from app.core.database import check_database_ready, get_db
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
+from app.modules.api_testing.router import router as api_testing_router
+from app.modules.automation.router import router as automation_router
+from app.modules.data_factory.router import router as data_factory_router
+from app.modules.defects.router import router as defects_router
+from app.modules.execution.router import router as execution_router
+from app.modules.mocking.router import router as mocking_router
 from app.modules.projects.router import router as projects_router
+from app.modules.reports.router import router as reports_router
+from app.modules.security_testing.router import router as security_testing_router
 from app.modules.system.router import router as system_router
+from app.modules.test_management.router import router as test_management_router
+from app.modules.web_testing.router import router as web_testing_router
 
 logger = logging.getLogger(__name__)
 
@@ -66,8 +76,21 @@ def create_app() -> FastAPI:
         return {"status": "ready"}
 
     # 统一挂载 /api/v1 业务路由
-    application.include_router(system_router, prefix=settings.API_V1_PREFIX)
-    application.include_router(projects_router, prefix=settings.API_V1_PREFIX)
+    for mod_router in (
+        system_router,
+        projects_router,
+        execution_router,
+        api_testing_router,
+        test_management_router,
+        defects_router,
+        reports_router,
+        data_factory_router,
+        web_testing_router,
+        mocking_router,
+        automation_router,
+        security_testing_router,
+    ):
+        application.include_router(mod_router, prefix=settings.API_V1_PREFIX)
     return application
 
 

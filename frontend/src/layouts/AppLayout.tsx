@@ -4,11 +4,17 @@
  */
 import {
   ApartmentOutlined,
+  ApiOutlined,
   AuditOutlined,
+  BarChartOutlined,
+  BugOutlined,
+  CheckSquareOutlined,
   DashboardOutlined,
+  DeploymentUnitOutlined,
   LogoutOutlined,
   ProjectOutlined,
   TeamOutlined,
+  ToolOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import { ProLayout } from '@ant-design/pro-components';
@@ -26,6 +32,12 @@ export function AppLayout() {
     { path: '/dashboard', name: '工作台', icon: <DashboardOutlined /> },
     { path: '/organizations', name: '组织管理', icon: <ApartmentOutlined /> },
     { path: '/projects', name: '项目管理', icon: <ProjectOutlined /> },
+    { path: '/api-testing', name: '接口管理', icon: <ApiOutlined /> },
+    { path: '/test-management', name: '测试管理', icon: <CheckSquareOutlined /> },
+    { path: '/defects', name: '缺陷管理', icon: <BugOutlined /> },
+    { path: '/reports', name: '报告中心', icon: <BarChartOutlined /> },
+    { path: '/automation', name: '自动化中心', icon: <DeploymentUnitOutlined /> },
+    { path: '/toolbox', name: '测试工程能力', icon: <ToolOutlined /> },
     { path: '/audit-logs', name: '操作审计', icon: <AuditOutlined /> },
     ...(user?.is_admin
       ? [{ path: '/admin/users', name: '用户管理', icon: <TeamOutlined /> }]

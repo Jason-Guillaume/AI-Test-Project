@@ -13,7 +13,7 @@ from sqlalchemy import text
 # 强制指向 V2 独立测试库，绝不触碰旧库 testplatform_dev
 TEST_DB_URL = os.getenv(
     "TEST_DATABASE_URL",
-    "postgresql+psycopg://root:root@127.0.0.1:5432/testplatform_v2_test",
+    "postgresql+psycopg://atp_v2:atp_v2_dev_pass@127.0.0.1:5433/testplatform_v2_test",
 )
 os.environ["DATABASE_URL"] = TEST_DB_URL
 os.environ["ENVIRONMENT"] = "test"
@@ -42,14 +42,15 @@ def migrate_test_db() -> None:
 def clean_tables() -> None:
     """每个测试用例前清理全部业务表数据，保证测试相互独立。"""
     with engine.begin() as conn:
-        conn.execute(
+        tables = conn.execute(
             text(
-                "TRUNCATE TABLE authorized_targets, credentials, environments, "
-                "project_members, projects, audit_logs, api_tokens, "
-                "organization_members, organizations, revoked_tokens, users "
-                "RESTART IDENTITY CASCADE;"
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'public' AND table_name != 'alembic_version';"
             )
-        )
+        ).scalars().all()
+        if tables:
+            joined = ", ".join(f'"{t}"' for t in tables)
+            conn.execute(text(f"TRUNCATE TABLE {joined} RESTART IDENTITY CASCADE;"))
 
 
 @pytest.fixture()

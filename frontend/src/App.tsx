@@ -8,11 +8,18 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, RequireAdmin, RequireAuth } from '@/auth/AuthContext';
 import { AppLayout } from '@/layouts/AppLayout';
 import { AdminUsersPage } from '@/pages/AdminUsers';
+import { ApiTestingPage } from '@/pages/ApiTesting';
 import { AuditLogsPage } from '@/pages/AuditLogs';
+import { AutomationPage } from '@/pages/Automation';
 import { DashboardPage } from '@/pages/Dashboard';
+import { DefectsPage } from '@/pages/Defects';
+import { PublicDefectSharePage } from '@/pages/Defects/PublicShare';
 import { LoginPage } from '@/pages/Login';
 import { OrganizationsPage } from '@/pages/Organizations';
 import { ProjectsPage } from '@/pages/Projects';
+import { ReportsPage } from '@/pages/Reports';
+import { TestManagementPage } from '@/pages/TestManagement';
+import { ToolboxPage } from '@/pages/Toolbox';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -40,6 +47,7 @@ export function App() {
             <AuthProvider>
               <Routes>
                 <Route path="/login" element={<LoginPage />} />
+                <Route path="/share/defects/:token" element={<PublicDefectSharePage />} />
                 <Route
                   path="/"
                   element={
@@ -52,6 +60,12 @@ export function App() {
                   <Route path="dashboard" element={<DashboardPage />} />
                   <Route path="organizations" element={<OrganizationsPage />} />
                   <Route path="projects" element={<ProjectsPage />} />
+                  <Route path="api-testing" element={<ApiTestingPage />} />
+                  <Route path="test-management" element={<TestManagementPage />} />
+                  <Route path="defects" element={<DefectsPage />} />
+                  <Route path="reports" element={<ReportsPage />} />
+                  <Route path="automation" element={<AutomationPage />} />
+                  <Route path="toolbox" element={<ToolboxPage />} />
                   <Route path="audit-logs" element={<AuditLogsPage />} />
                   <Route
                     path="admin/users"

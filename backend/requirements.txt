@@ -1,4 +1,4 @@
-# AI-Test-Project V2 后端基础工程依赖（P1，彻底移除 LangGraph 及历史冗余包）
+# AI-Test-Project V2 后端依赖（P1-P3，严禁引入 langgraph）
 fastapi>=0.115.0,<1.0
 uvicorn[standard]>=0.32.0,<1.0
 sqlalchemy>=2.0.36,<2.2
@@ -12,6 +12,15 @@ cryptography>=43.0.0,<51.0
 httpx>=0.28.0,<1.0
 redis>=5.2.0,<6.0
 python-multipart>=0.0.20,<1.0
+# P2-P3 测试业务与自动化依赖
+PyYAML>=6.0,<7.0
+openpyxl>=3.1.0,<4.0
+defusedxml>=0.7.1,<1.0
+Faker>=33.0.0,<50.0
+schemathesis>=4.0.0,<5.0
+jsonpath-ng>=1.6.0,<2.0
+jsonschema>=4.20.0,<5.0
+playwright>=1.50.0,<2.0
 # 测试依赖
 pytest>=8.3.0,<10.0
 pytest-asyncio>=0.25.0,<2.0

@@ -1,0 +1,138 @@
+"""接口管理 REST API 路由。"""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.deps import AuthContext, get_auth_context, require_project_role
+from app.core.errors import AppError
+from app.core.pagination import PaginatedResponse
+from app.modules.api_testing.models import ApiDefinition
+from app.modules.api_testing.schemas import (
+    ApiCollectionCreate,
+    ApiCollectionOut,
+    ApiDebugHistoryOut,
+    ApiDebugRequest,
+    ApiDebugResponse,
+    ApiDefinitionCreate,
+    ApiDefinitionOut,
+    ApiDefinitionUpdate,
+    ApiImportRequest,
+    ApiImportResult,
+)
+from app.modules.api_testing.service import ApiTestingService, export_to_curl
+
+router = APIRouter(tags=["api_testing"])
+
+
+@router.get("/projects/{project_id}/api-collections", response_model=list[ApiCollectionOut])
+def list_collections(
+    project_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[ApiCollectionOut]:
+    return ApiTestingService.list_collections(db, auth, project_id)
+
+
+@router.post("/projects/{project_id}/api-collections", response_model=ApiCollectionOut, status_code=status.HTTP_201_CREATED)
+def create_collection(
+    project_id: int,
+    body: ApiCollectionCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ApiCollectionOut:
+    return ApiTestingService.create_collection(db, auth, project_id, body)
+
+
+@router.get("/projects/{project_id}/apis", response_model=PaginatedResponse[ApiDefinitionOut])
+def list_apis(
+    project_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    collection_id: int | None = Query(default=None),
+    keyword: str | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PaginatedResponse[ApiDefinitionOut]:
+    return ApiTestingService.list_definitions(
+        db, auth, project_id, page=page, page_size=page_size, collection_id=collection_id, keyword=keyword
+    )
+
+
+@router.post("/projects/{project_id}/apis", response_model=ApiDefinitionOut, status_code=status.HTTP_201_CREATED)
+def create_api(
+    project_id: int,
+    body: ApiDefinitionCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ApiDefinitionOut:
+    return ApiTestingService.create_definition(db, auth, project_id, body)
+
+
+@router.patch("/projects/{project_id}/apis/{api_id}", response_model=ApiDefinitionOut)
+def update_api(
+    project_id: int,
+    api_id: int,
+    body: ApiDefinitionUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ApiDefinitionOut:
+    return ApiTestingService.update_definition(db, auth, project_id, api_id, body)
+
+
+@router.delete("/projects/{project_id}/apis/{api_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_api(
+    project_id: int,
+    api_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> None:
+    ApiTestingService.delete_definition(db, auth, project_id, api_id)
+
+
+@router.post("/projects/{project_id}/apis/import", response_model=ApiImportResult)
+def import_apis(
+    project_id: int,
+    body: ApiImportRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ApiImportResult:
+    return ApiTestingService.import_definitions(db, auth, project_id, body)
+
+
+@router.get("/projects/{project_id}/apis/{api_id}/export-curl")
+def export_api_curl(
+    project_id: int,
+    api_id: int,
+    base_url: str = Query(default=""),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    require_project_role(db, auth, project_id, min_role="viewer")
+    api = db.scalar(select(ApiDefinition).where(ApiDefinition.id == api_id, ApiDefinition.project_id == project_id, ApiDefinition.deleted_at.is_(None)))
+    if api is None:
+        raise AppError(404, "API_NOT_FOUND", "接口定义不存在")
+    return {"curl": export_to_curl(api, base_url=base_url)}
+
+
+@router.post("/projects/{project_id}/apis/{api_id}/debug", response_model=ApiDebugResponse)
+def debug_api(
+    project_id: int,
+    api_id: int,
+    body: ApiDebugRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ApiDebugResponse:
+    return ApiTestingService.debug_api(db, auth, project_id, api_id, body)
+
+
+@router.get("/projects/{project_id}/api-debug-histories", response_model=list[ApiDebugHistoryOut])
+def list_debug_histories(
+    project_id: int,
+    api_id: int | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[ApiDebugHistoryOut]:
+    return ApiTestingService.list_debug_history(db, auth, project_id, api_id=api_id)
