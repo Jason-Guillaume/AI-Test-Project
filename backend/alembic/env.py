@@ -18,7 +18,9 @@ from app.modules.defects import models as _defect_models  # noqa: F401
 from app.modules.execution import models as _execution_models  # noqa: F401
 from app.modules.knowledge import models as _knowledge_models  # noqa: F401
 from app.modules.mocking import models as _mock_models  # noqa: F401
+from app.modules.notifications import models as _notification_models  # noqa: F401
 from app.modules.projects import models as _project_models  # noqa: F401
+from app.modules.recycle_bin import models as _recycle_bin_models  # noqa: F401
 from app.modules.reports import models as _report_models  # noqa: F401
 from app.modules.security_testing import models as _security_models  # noqa: F401
 from app.modules.system import models as _system_models  # noqa: F401

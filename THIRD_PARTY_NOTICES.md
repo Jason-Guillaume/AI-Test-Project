@@ -57,6 +57,7 @@
 | --- | --- | --- | --- |
 | WireMock | https://github.com/wiremock/wiremock | Apache-2.0 | 适配器就绪（内置轻量 Mock 已实测） |
 | OWASP ZAP | https://github.com/zaproxy/zaproxy | Apache-2.0 | 适配器就绪（需独立部署 ZAP 实例联调） |
+| Allure Framework (`allure2`) | https://github.com/allure-framework/allure2 | Apache-2.0 | 已对接真实 Allure Results 与静态报告归档托管（严禁伪造 HTML） |
 | Promptfoo | https://github.com/promptfoo/promptfoo | MIT | 预留扩展（V2 已内置 AI 安全探针集评测） |
 
 ---
@@ -70,6 +71,9 @@
 | ARTEX | https://github.com/RuoJi6/ARTEX | `6bbeac588d04e4640ca1655b81666e3c411ac0d6` | **GNU AGPL-3.0** | 强传染性 AGPL 许可 + Go/Next.js 栈 |
 | Thorotest | https://github.com/ecamuto/thorotest | `f388bded8094dae2b93116382f93200b19db01cf` | **Commons Clause v1.0** | 非商业限制条款 |
 | TestHub Platform | https://github.com/chenjigang4167/testhub_platform | `d75025e0cc84a1b4b3a172e57b3627ee7acb3ac6` | **GNU GPL-3.0** | 强传染性 GPL 许可 |
-| MeterSphere | https://github.com/metersphere/metersphere | GitHub 主线 | **GPLv3 / 商业双许可** | 限制性许可 + Java 栈 |
+| MeterSphere | https://github.com/metersphere/metersphere | GitHub 主线 | **GPLv3 / 商业双许可** | 限制性许可 + Java 栈（仅作缺陷/测试管理产品设计参考） |
+| Plane | https://github.com/makeplane/plane | GitHub 主线 | **GNU AGPL-3.0** | 强传染性 AGPL 许可（仅作缺陷视图与工作流设计参考） |
+| OpenProject | https://github.com/opf/openproject | GitHub 主线 | **GNU GPL-3.0** | 强传染性 GPL 许可（仅作缺陷状态机与审批流设计参考） |
+| Tesbo Test Manager | https://github.com/QAbleHQ/Tesbo-Test-Manager | GitHub 主线 | **Apache-2.0** | Next.js / NestJS 技术栈冲突（仅作测试管理与缺陷交互参考） |
 | HttpRunner | https://github.com/httprunner/httprunner | `47996ed22fb19dd911e382002cceb898a2897f06` | Apache-2.0 | 已转向 Go 实现，不选作主接口执行器 |
 | Bruno | https://github.com/usebruno/bruno | `80313f8fea83cbe1dfdfde4a150ec2a4d3760c02` | MIT | 仅参考 Schema 设计，不引入第二套执行器 |

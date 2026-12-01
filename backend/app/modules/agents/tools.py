@@ -19,11 +19,11 @@ from app.modules.api_testing.service import ApiTestingService
 from app.modules.automation.service import AutomationService
 from app.modules.data_factory.service import DataFactoryService
 from app.modules.defects.schemas import DefectCreate
-from app.modules.defects.service import DefectService
+from app.modules.defects.defect_service import DefectService
 from app.modules.execution.service import ExecutionService
 from app.modules.knowledge.service import KnowledgeService
 from app.modules.projects.service import ProjectService
-from app.modules.reports.service import ReportService
+from app.modules.reports.report_service import ReportService
 from app.modules.test_management.schemas import ExecuteRequest, TestCaseCreate
 from app.modules.test_management.service import TestManagementService
 

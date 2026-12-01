@@ -1,14 +1,28 @@
-"""报告中心 REST API 路由。"""
+"""统一测试报告中心、真实 Allure 报告与安全 JUnit XML 导入 REST API 路由。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context
 from app.core.pagination import PaginatedResponse
-from app.modules.reports.schemas import PublicReportCreate, PublicReportOut, ReportOut, ReportTrendPoint
-from app.modules.reports.service import ReportService
+from app.modules.reports.allure_service import AllureReportService
+from app.modules.reports.junit_import_service import JUnitImportService
+from app.modules.reports.report_service import ReportService
+from app.modules.reports.schemas import (
+    AllureCleanupRequest,
+    AllureCleanupResult,
+    AllureVersionOut,
+    JUnitImportResponse,
+    PublicReportCreate,
+    PublicReportOut,
+    ReportCreateFromRunRequest,
+    ReportDetailOut,
+    ReportOut,
+    ReportTrendPoint,
+)
 
 router = APIRouter(tags=["reports"])
 
@@ -25,6 +39,16 @@ def list_reports(
     return ReportService.list_reports(db, auth, project_id, page=page, page_size=page_size, report_type=report_type)
 
 
+@router.post("/projects/{project_id}/reports/from-run", response_model=ReportOut, status_code=status.HTTP_201_CREATED)
+def create_report_from_run(
+    project_id: int,
+    body: ReportCreateFromRunRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ReportOut:
+    return ReportService.create_report_from_run(db, auth, project_id, body)
+
+
 @router.get("/projects/{project_id}/reports/trend", response_model=list[ReportTrendPoint])
 def report_trend(
     project_id: int,
@@ -33,6 +57,27 @@ def report_trend(
     db: Session = Depends(get_db),
 ) -> list[ReportTrendPoint]:
     return ReportService.get_trend(db, auth, project_id, limit=limit)
+
+
+@router.get("/projects/{project_id}/reports/{report_id}", response_model=ReportDetailOut)
+def get_report_detail(
+    project_id: int,
+    report_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ReportDetailOut:
+    return ReportService.get_report_detail(db, auth, project_id, report_id)
+
+
+@router.delete("/projects/{project_id}/reports/{report_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_report(
+    project_id: int,
+    report_id: int,
+    reason: str = Query(default="", max_length=255),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> None:
+    ReportService.delete_report(db, auth, project_id, report_id, reason=reason)
 
 
 @router.post("/projects/{project_id}/reports/{report_id}/share", response_model=PublicReportOut, status_code=status.HTTP_201_CREATED)
@@ -46,6 +91,126 @@ def share_report(
     return ReportService.create_public_share(db, auth, project_id, report_id, body)
 
 
+@router.post("/projects/{project_id}/report-shares/{share_id}/revoke", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_report_share(
+    project_id: int,
+    share_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> None:
+    ReportService.revoke_public_share(db, auth, project_id, share_id)
+
+
 @router.get("/public/reports/{share_token}")
 def view_public_report(share_token: str, db: Session = Depends(get_db)) -> dict:
     return ReportService.get_public_report(db, share_token)
+
+
+# ─── JUnit XML 安全导入端点 ──────────────────────────────────────────────────
+
+
+@router.post("/projects/{project_id}/reports/import-junit", response_model=JUnitImportResponse)
+async def import_junit_xml_report(
+    project_id: int,
+    file: UploadFile = File(...),
+    run_name: str = Form(default="JUnit XML 导入"),
+    report_type: str = Form(default="local_pipeline"),
+    idempotency_key: str | None = Form(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> JUnitImportResponse:
+    xml_bytes = await file.read()
+    return JUnitImportService.import_junit_xml(
+        db,
+        auth,
+        project_id,
+        xml_bytes=xml_bytes,
+        filename=file.filename or "junit.xml",
+        run_name=run_name,
+        report_type=report_type,
+        idempotency_key=idempotency_key,
+    )
+
+
+# ─── 真实 Allure 报告中心端点 ────────────────────────────────────────────────
+
+
+@router.get("/projects/{project_id}/allure-reports", response_model=list[AllureVersionOut])
+def list_allure_versions(
+    project_id: int,
+    report_id: int | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[AllureVersionOut]:
+    return AllureReportService.list_versions(db, auth, project_id, report_id=report_id)
+
+
+@router.post("/projects/{project_id}/allure-reports/upload", response_model=AllureVersionOut, status_code=status.HTTP_201_CREATED)
+async def upload_allure_archive(
+    project_id: int,
+    file: UploadFile = File(...),
+    source_type: str = Form(default="allure_static_bundle"),
+    report_id: int | None = Form(default=None),
+    run_id: int | None = Form(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> AllureVersionOut:
+    content = await file.read()
+    return AllureReportService.upload_allure_archive(
+        db,
+        auth,
+        project_id,
+        source_type=source_type,
+        filename=file.filename or f"{source_type}.zip",
+        content=content,
+        report_id=report_id,
+        run_id=run_id,
+    )
+
+
+@router.get("/projects/{project_id}/allure-reports/{version_id}/view/{asset_path:path}")
+def view_allure_static_asset(
+    project_id: int,
+    version_id: int,
+    asset_path: str = "",
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    path, mime = AllureReportService.resolve_static_asset(
+        db, auth, project_id=project_id, version_id=version_id, asset_path=asset_path
+    )
+    return FileResponse(path=path, media_type=mime)
+
+
+@router.get("/public/reports/{share_token}/allure/{version_id}/view/{asset_path:path}")
+def view_public_allure_static_asset(
+    share_token: str,
+    version_id: int,
+    asset_path: str = "",
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    path, mime = AllureReportService.resolve_static_asset(
+        db, None, version_id=version_id, asset_path=asset_path, public_share_token=share_token
+    )
+    return FileResponse(path=path, media_type=mime)
+
+
+@router.get("/projects/{project_id}/allure-reports/{version_id}/download")
+def download_allure_archive(
+    project_id: int,
+    version_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    art, path = AllureReportService.download_archive(db, auth, project_id, version_id)
+    return FileResponse(path=path, media_type=art.content_type, filename=art.name)
+
+
+@router.post("/projects/{project_id}/allure-reports/cleanup", response_model=AllureCleanupResult)
+def cleanup_allure_storage(
+    project_id: int,
+    body: AllureCleanupRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> AllureCleanupResult:
+    return AllureReportService.cleanup_storage(db, auth, project_id, body)

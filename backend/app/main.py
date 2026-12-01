@@ -22,7 +22,9 @@ from app.modules.defects.router import router as defects_router
 from app.modules.execution.router import router as execution_router
 from app.modules.knowledge.router import router as knowledge_router
 from app.modules.mocking.router import router as mocking_router
+from app.modules.notifications.router import router as notifications_router
 from app.modules.projects.router import router as projects_router
+from app.modules.recycle_bin.router import router as recycle_bin_router
 from app.modules.reports.router import router as reports_router
 from app.modules.security_testing.router import router as security_testing_router
 from app.modules.system.router import router as system_router
@@ -87,6 +89,8 @@ def create_app() -> FastAPI:
         test_management_router,
         defects_router,
         reports_router,
+        notifications_router,
+        recycle_bin_router,
         data_factory_router,
         web_testing_router,
         mocking_router,

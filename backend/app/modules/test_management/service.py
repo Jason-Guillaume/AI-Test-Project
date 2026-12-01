@@ -653,7 +653,7 @@ class TestManagementService:
                 cases_map[c.id] = c
 
         eff_body = body.model_copy(update={"environment_id": body.environment_id or plan.environment_id})
-        return TestManagementService._run_cases_collection(
+        run_out = TestManagementService._run_cases_collection(
             db,
             org_id=org_id,
             project_id=project_id,
@@ -664,6 +664,17 @@ class TestManagementService:
             body=eff_body,
             plan_id=plan.id,
         )
+        from app.modules.notifications.notification_service import NotificationService
+
+        NotificationService.dispatch_event_safe(
+            project_id=project_id,
+            event_type="test_plan_run",
+            title=f"测试计划执行完成：{plan.name}（{run_out.status}）",
+            content=f"总计 {run_out.total_count} 条，通过 {run_out.passed_count}，失败 {run_out.failed_count}，阻塞 {run_out.blocked_count}，跳过 {run_out.skipped_count}。",
+            resource_type="test_run",
+            resource_id=run_out.id,
+        )
+        return run_out
 
     @staticmethod
     def execute_suite(db: Session, auth: AuthContext, project_id: int, suite_id: int, body: ExecuteRequest) -> TestRunOut:

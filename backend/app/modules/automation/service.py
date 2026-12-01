@@ -245,27 +245,23 @@ class AutomationService:
             error_message=err_msg,
             metrics_json={"provider": provider, "branch": branch, "build_number": build_number},
         )
-        # 保存构建日志与 Allure 静态报告索引产物（走受控文件存储，不入 PG）
+        # 保存真实构建日志产物（严禁伪造 Allure HTML；真实 Allure 报告由执行器上传至报告中心）
         log_art = ExecutionService.save_artifact(
             db, project_id=project_id, run_id=run.id, result_id=res.id, kind="log", filename=f"pipeline_{pipe.id}_build.log", content="\n".join(log_lines).encode("utf-8"), content_type="text/plain"
         )
-        allure_html = f"<html><body><h1>Allure Report - {pipe.name}</h1><p>Branch: {branch}, Build: #{build_number}, Status: {'PASSED' if passed else 'FAILED'}</p></body></html>"
-        allure_art = ExecutionService.save_artifact(
-            db, project_id=project_id, run_id=run.id, result_id=res.id, kind="allure", filename=f"allure_report_{run.id}.html", content=allure_html.encode("utf-8"), content_type="text/html"
-        )
 
         ExecutionService.finalize_run(
-            db, run, summary_extra={"provider": provider, "build_number": build_number, "log_artifact_id": log_art.id, "allure_artifact_id": allure_art.id}
+            db, run, summary_extra={"provider": provider, "build_number": build_number, "log_artifact_id": log_art.id}
         )
         ExecutionService.finish_job(db, job, status="succeeded" if passed else "failed", error_message=err_msg)
         db.add(
             Report(
                 project_id=project_id,
                 run_id=run.id,
-                report_type="ci",
-                title=f"CI 报告：{pipe.name} #{build_number or '-'}",
+                report_type="local_pipeline",
+                title=f"本地流水线报告：{pipe.name} #{build_number or '-'}",
                 summary_json=run.summary_json,
-                allure_artifact_id=allure_art.id,
+                allure_artifact_id=None,
                 created_by=auth.user_id,
             )
         )
