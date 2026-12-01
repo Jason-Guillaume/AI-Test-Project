@@ -1,86 +1,123 @@
 """Web UI 自动化 REST API 路由。"""
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
-from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context
 from app.modules.execution.schemas import TestRunOut
+from app.modules.web_testing.schemas import (
+    WebAuthProfileCreate,
+    WebAuthProfileOut,
+    WebBrowserStatusOut,
+    WebDraftReviewRequest,
+    WebExecuteRequest,
+    WebExploreDraftOut,
+    WebExploreRequest,
+    WebPageObjectCreate,
+    WebPageObjectOut,
+    WebPageObjectUpdate,
+)
 from app.modules.web_testing.service import WebTestingService
 
 router = APIRouter(tags=["web_testing"])
 
 
-class WebPageObjectCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=160)
-    url_path: str = "/"
-    locators: dict[str, Any] = Field(default_factory=dict)
-    description: str = ""
-
-
-class WebPageObjectOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    project_id: int
-    name: str
-    url_path: str
-    locators: dict[str, Any]
-    description: str
-    created_at: datetime
-
-
-class WebAuthProfileCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=160)
-    storage_state: dict[str, Any]
-
-
-class WebAuthProfileOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    project_id: int
-    name: str
-    masked_summary: str
-    created_at: datetime
-
-
-class WebExecuteRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=200)
-    start_url: str
-    steps: list[dict[str, Any]] = Field(default_factory=list)
-    auth_profile_id: int | None = None
-    timeout_ms: int = Field(default=10000, ge=1000, le=60000)
+@router.get("/projects/{project_id}/web-testing/runtime", response_model=WebBrowserStatusOut)
+def get_web_runtime_status(
+    project_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebBrowserStatusOut:
+    return WebTestingService.get_runtime_status(db, auth, project_id)
 
 
 @router.get("/projects/{project_id}/web-pages", response_model=list[WebPageObjectOut])
-def list_pages(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[WebPageObjectOut]:
+def list_pages(
+    project_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[WebPageObjectOut]:
     return [WebPageObjectOut.model_validate(p) for p in WebTestingService.list_page_objects(db, auth, project_id)]
 
 
 @router.post("/projects/{project_id}/web-pages", response_model=WebPageObjectOut, status_code=status.HTTP_201_CREATED)
-def create_page(project_id: int, body: WebPageObjectCreate, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> WebPageObjectOut:
+def create_page(
+    project_id: int,
+    body: WebPageObjectCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebPageObjectOut:
     return WebPageObjectOut.model_validate(
-        WebTestingService.create_page_object(db, auth, project_id, name=body.name, url_path=body.url_path, locators=body.locators, description=body.description)
+        WebTestingService.create_page_object(
+            db, auth, project_id, name=body.name, url_path=body.url_path, locators=body.locators, description=body.description
+        )
     )
 
 
+@router.patch("/projects/{project_id}/web-pages/{page_id}", response_model=WebPageObjectOut)
+def update_page(
+    project_id: int,
+    page_id: int,
+    body: WebPageObjectUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebPageObjectOut:
+    return WebPageObjectOut.model_validate(WebTestingService.update_page_object(db, auth, project_id, page_id, body))
+
+
+@router.delete("/projects/{project_id}/web-pages/{page_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_page(
+    project_id: int,
+    page_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> Response:
+    WebTestingService.delete_page_object(db, auth, project_id, page_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/projects/{project_id}/web-auth-profiles", response_model=list[WebAuthProfileOut])
-def list_auth_profiles(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[WebAuthProfileOut]:
+def list_auth_profiles(
+    project_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[WebAuthProfileOut]:
     return [WebAuthProfileOut.model_validate(p) for p in WebTestingService.list_auth_profiles(db, auth, project_id)]
 
 
 @router.post("/projects/{project_id}/web-auth-profiles", response_model=WebAuthProfileOut, status_code=status.HTTP_201_CREATED)
-def create_auth_profile(project_id: int, body: WebAuthProfileCreate, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> WebAuthProfileOut:
+def create_auth_profile(
+    project_id: int,
+    body: WebAuthProfileCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebAuthProfileOut:
     return WebAuthProfileOut.model_validate(
         WebTestingService.create_auth_profile(db, auth, project_id, name=body.name, storage_state=body.storage_state)
     )
 
 
+@router.delete("/projects/{project_id}/web-auth-profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_auth_profile(
+    project_id: int,
+    profile_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> Response:
+    WebTestingService.delete_auth_profile(db, auth, project_id, profile_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/projects/{project_id}/web-testing/execute", response_model=TestRunOut)
-def execute_web_ui(project_id: int, body: WebExecuteRequest, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> TestRunOut:
+def execute_web_ui(
+    project_id: int,
+    body: WebExecuteRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> TestRunOut:
     return WebTestingService.execute_web_steps(
         db,
         auth,
@@ -88,6 +125,48 @@ def execute_web_ui(project_id: int, body: WebExecuteRequest, auth: AuthContext =
         name=body.name,
         start_url=body.start_url,
         steps=body.steps,
+        case_id=body.case_id,
+        browser=body.browser,
+        headless=body.headless,
+        viewport_width=body.viewport_width,
+        viewport_height=body.viewport_height,
+        environment_id=body.environment_id,
         auth_profile_id=body.auth_profile_id,
+        save_auth_profile_name=body.save_auth_profile_name,
+        test_data=body.test_data,
         timeout_ms=body.timeout_ms,
+        max_duration_seconds=body.max_duration_seconds,
+        record_trace=body.record_trace,
+        allow_draft_debug=body.allow_draft_debug,
     )
+
+
+@router.post("/projects/{project_id}/web-testing/runs/{run_id}/cancel")
+def cancel_web_run(
+    project_id: int,
+    run_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return WebTestingService.cancel_run(db, auth, project_id, run_id)
+
+
+@router.post("/projects/{project_id}/web-testing/explore-draft", response_model=WebExploreDraftOut, status_code=status.HTTP_201_CREATED)
+def explore_web_draft(
+    project_id: int,
+    body: WebExploreRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebExploreDraftOut:
+    return WebTestingService.explore_and_generate_draft(db, auth, project_id, body)
+
+
+@router.post("/projects/{project_id}/web-testing/drafts/{case_id}/review")
+def review_web_draft(
+    project_id: int,
+    case_id: int,
+    body: WebDraftReviewRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return WebTestingService.review_draft_case(db, auth, project_id, case_id, body)
