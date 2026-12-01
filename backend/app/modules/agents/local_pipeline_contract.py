@@ -157,8 +157,6 @@ class DefaultLocalPipelineAdapter:
         pipe = Pipeline(
             project_id=project_id,
             name=name.strip(),
-            connection_id=None,  # 强制本地流水线，绝不绑定 Jenkins/Dagu/云效等外部 CI
-            external_pipeline_id="local",
             default_params={
                 "lifecycle_status": "draft",
                 "workspace_path": workspace_path or ".",
@@ -195,8 +193,6 @@ class DefaultLocalPipelineAdapter:
         pipe = db.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.project_id == project_id))
         if pipe is None:
             raise AppError(404, "PIPELINE_NOT_FOUND", "本地流水线不存在")
-        if pipe.connection_id is not None:
-            raise AppError(400, "EXTERNAL_CI_FORBIDDEN", "本地流水线 Agent 禁止操作外部 CI 连接")
         params = dict(pipe.default_params or {})
         stages = params.get("stages") or []
         errors = _validate_stage_commands(stages)
@@ -212,8 +208,6 @@ class DefaultLocalPipelineAdapter:
         pipe = db.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.project_id == project_id))
         if pipe is None:
             raise AppError(404, "PIPELINE_NOT_FOUND", "本地流水线不存在")
-        if pipe.connection_id is not None:
-            raise AppError(400, "EXTERNAL_CI_FORBIDDEN", "禁止发布外部 CI 流水线")
         params = dict(pipe.default_params or {})
         errors = _validate_stage_commands(params.get("stages") or [])
         if errors:
@@ -244,8 +238,6 @@ class DefaultLocalPipelineAdapter:
         pipe = db.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.project_id == project_id))
         if pipe is None:
             raise AppError(404, "PIPELINE_NOT_FOUND", "本地流水线不存在")
-        if pipe.connection_id is not None:
-            raise AppError(400, "EXTERNAL_CI_FORBIDDEN", "本地流水线 Agent 严禁触发外部 CI")
         params = dict(pipe.default_params or {})
         if params.get("lifecycle_status") != "published":
             raise AppError(400, "PIPELINE_NOT_PUBLISHED", "流水线尚未发布，必须先校验并发布后再执行")

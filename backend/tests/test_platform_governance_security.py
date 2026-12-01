@@ -15,11 +15,7 @@ from tests.conftest import register_and_login
 
 
 def test_database_governance_physical_vs_orm_exact_match() -> None:
-<<<<<<< HEAD:backend/tests/test_05_p6_p7_governance_and_security.py
-    """数据库治理硬校验：PostgreSQL 物理表集合与 ORM Base.metadata 声明表集合必须 100% 一致（55 张表，在 40-60 预算内）。"""
-=======
-    """数据库治理硬校验：PostgreSQL 物理表集合与 ORM Base.metadata 声明表集合必须 100% 一致（50 张表）。"""
->>>>>>> refactor/platform-foundation:backend/tests/test_platform_governance_security.py
+    """数据库治理硬校验：PostgreSQL 物理表集合与 ORM Base.metadata 声明表集合必须 100% 一致（75 张表）。"""
     with engine.connect() as conn:
         physical_tables = set(
             conn.execute(

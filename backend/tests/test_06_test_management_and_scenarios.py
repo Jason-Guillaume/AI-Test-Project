@@ -590,10 +590,10 @@ def test_version_consistency_batch_ops_recycle_bin_and_multi_format_import_expor
     assert bd.status_code == 200 and bd.json()["deleted"] == 1
 
     # 回收站应能查到被删用例并恢复
-    rb = client.get(f"/api/v1/projects/{pid}/recycle-bin?resource_type=test_case", headers=h).json()
+    rb = client.get(f"/api/v1/projects/{pid}/test-recycle-bin?resource_type=test_case", headers=h).json()
     assert any(it["resource_id"] == c2["id"] for it in rb)
     restored = client.post(
-        f"/api/v1/projects/{pid}/recycle-bin/restore",
+        f"/api/v1/projects/{pid}/test-recycle-bin/restore",
         headers=h,
         json={"resource_type": "test_case", "resource_ids": [c2["id"]]},
     )
@@ -676,7 +676,7 @@ def test_project_isolation_and_rbac_permissions(client: TestClient) -> None:
     assert client.get(f"/api/v1/projects/{pid_a}/test-requirements", headers=h_b).status_code in {403, 404}
     assert client.get(f"/api/v1/projects/{pid_a}/test-cases/{case_a['id']}", headers=h_b).status_code in {403, 404}
     assert client.get(f"/api/v1/projects/{pid_a}/test-coverage", headers=h_b).status_code in {403, 404}
-    assert client.get(f"/api/v1/projects/{pid_a}/recycle-bin", headers=h_b).status_code in {403, 404}
+    assert client.get(f"/api/v1/projects/{pid_a}/test-recycle-bin", headers=h_b).status_code in {403, 404}
 
     # 为项目 A 添加 viewer 与 tester 成员
     viewer_id, viewer_tok = register_and_login(client, "iso_viewer", "iso_viewer@example.com")
@@ -701,7 +701,7 @@ def test_project_isolation_and_rbac_permissions(client: TestClient) -> None:
     assert client.delete(f"/api/v1/projects/{pid_a}/test-requirements/{req_a['id']}", headers=h_tester).status_code == 200
     assert (
         client.post(
-            f"/api/v1/projects/{pid_a}/recycle-bin/purge",
+            f"/api/v1/projects/{pid_a}/test-recycle-bin/purge",
             headers=h_tester,
             json={"resource_type": "requirement", "resource_ids": [req_a["id"]]},
         ).status_code
@@ -709,7 +709,7 @@ def test_project_isolation_and_rbac_permissions(client: TestClient) -> None:
     )
     # owner 可以执行彻底清理
     purge_ok = client.post(
-        f"/api/v1/projects/{pid_a}/recycle-bin/purge",
+        f"/api/v1/projects/{pid_a}/test-recycle-bin/purge",
         headers=h_a,
         json={"resource_type": "requirement", "resource_ids": [req_a["id"]]},
     )

@@ -158,7 +158,15 @@ class ProjectService:
             created_by=auth.user_id,
         )
         db.add(project)
-        db.flush()
+        try:
+            db.flush()
+        except Exception as exc:
+            from sqlalchemy.exc import IntegrityError
+
+            if isinstance(exc, IntegrityError):
+                db.rollback()
+                raise AppError(409, "PROJECT_KEY_EXISTS", "该组织下已存在相同项目标识（key）") from exc
+            raise
         db.add(ProjectMember(project_id=project.id, user_id=auth.user_id, role="owner"))
         record_audit(
             db,

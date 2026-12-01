@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.api_testing.service import ApiTestingService
-from app.modules.defects.service import DefectService
+from app.modules.defects.defect_service import DefectService
 from app.modules.execution.service import ExecutionService
 from app.modules.knowledge.chunking import compute_content_hash
 from app.modules.knowledge.embedding import resolve_embedding_model_config

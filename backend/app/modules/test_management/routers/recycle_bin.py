@@ -17,7 +17,7 @@ from app.modules.test_management.services.recycle_bin_service import RecycleBinS
 router = APIRouter(tags=["test_management"])
 
 
-@router.get("/projects/{project_id}/recycle-bin", response_model=list[RecycleBinItemOut])
+@router.get("/projects/{project_id}/test-recycle-bin", response_model=list[RecycleBinItemOut])
 def list_recycle_bin(
     project_id: int,
     resource_type: RecycleResourceType | None = Query(default=None),
@@ -27,7 +27,7 @@ def list_recycle_bin(
     return RecycleBinService.list_deleted(db, auth, project_id, resource_type=resource_type)
 
 
-@router.post("/projects/{project_id}/recycle-bin/restore", response_model=RecycleBinActionOut)
+@router.post("/projects/{project_id}/test-recycle-bin/restore", response_model=RecycleBinActionOut)
 def restore_recycle_bin(
     project_id: int,
     body: RecycleBinActionRequest,
@@ -37,7 +37,7 @@ def restore_recycle_bin(
     return RecycleBinService.restore(db, auth, project_id, body)
 
 
-@router.post("/projects/{project_id}/recycle-bin/purge", response_model=RecycleBinActionOut)
+@router.post("/projects/{project_id}/test-recycle-bin/purge", response_model=RecycleBinActionOut)
 def purge_recycle_bin(
     project_id: int,
     body: RecycleBinActionRequest,
