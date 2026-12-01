@@ -11,8 +11,11 @@ import {
   CheckSquareOutlined,
   DashboardOutlined,
   DeploymentUnitOutlined,
+  ExperimentOutlined,
   LogoutOutlined,
   ProjectOutlined,
+  RobotOutlined,
+  SettingOutlined,
   TeamOutlined,
   ToolOutlined,
   UserOutlined,
@@ -38,6 +41,9 @@ export function AppLayout() {
     { path: '/reports', name: '报告中心', icon: <BarChartOutlined /> },
     { path: '/automation', name: '自动化中心', icon: <DeploymentUnitOutlined /> },
     { path: '/toolbox', name: '测试工程能力', icon: <ToolOutlined /> },
+    { path: '/agent-workbench', name: 'Agent 工作台', icon: <RobotOutlined /> },
+    { path: '/ai-center', name: 'AI 治理中心', icon: <SettingOutlined /> },
+    { path: '/ai-evaluation', name: 'AI 评测中心', icon: <ExperimentOutlined /> },
     { path: '/audit-logs', name: '操作审计', icon: <AuditOutlined /> },
     ...(user?.is_admin
       ? [{ path: '/admin/users', name: '用户管理', icon: <TeamOutlined /> }]

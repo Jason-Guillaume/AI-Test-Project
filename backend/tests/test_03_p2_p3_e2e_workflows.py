@@ -51,6 +51,9 @@ class _ControlledTargetHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b"ok")
 
     def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length > 0:
+            self.rfile.read(length)
         if self.path == "/api/login":
             self.send_response(200)
             self.send_header("Content-Type", "application/json")

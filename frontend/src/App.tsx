@@ -8,6 +8,9 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, RequireAdmin, RequireAuth } from '@/auth/AuthContext';
 import { AppLayout } from '@/layouts/AppLayout';
 import { AdminUsersPage } from '@/pages/AdminUsers';
+import { AgentWorkbenchPage } from '@/pages/AgentWorkbench';
+import { AiCenterPage } from '@/pages/AiCenter';
+import { AiEvaluationPage } from '@/pages/AiEvaluation';
 import { ApiTestingPage } from '@/pages/ApiTesting';
 import { AuditLogsPage } from '@/pages/AuditLogs';
 import { AutomationPage } from '@/pages/Automation';
@@ -66,6 +69,9 @@ export function App() {
                   <Route path="reports" element={<ReportsPage />} />
                   <Route path="automation" element={<AutomationPage />} />
                   <Route path="toolbox" element={<ToolboxPage />} />
+                  <Route path="agent-workbench" element={<AgentWorkbenchPage />} />
+                  <Route path="ai-center" element={<AiCenterPage />} />
+                  <Route path="ai-evaluation" element={<AiEvaluationPage />} />
                   <Route path="audit-logs" element={<AuditLogsPage />} />
                   <Route
                     path="admin/users"

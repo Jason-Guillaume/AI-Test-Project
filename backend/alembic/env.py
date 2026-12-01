@@ -9,11 +9,14 @@ from sqlalchemy import engine_from_config, pool
 from app.core.config import settings
 from app.core.database import Base
 # 导入全部 V2 ORM 模型确保 Base.metadata 完整可见
+from app.modules.agents import models as _agent_models  # noqa: F401
+from app.modules.ai_evaluation import models as _ai_eval_models  # noqa: F401
 from app.modules.api_testing import models as _api_models  # noqa: F401
 from app.modules.automation import models as _automation_models  # noqa: F401
 from app.modules.data_factory import models as _data_factory_models  # noqa: F401
 from app.modules.defects import models as _defect_models  # noqa: F401
 from app.modules.execution import models as _execution_models  # noqa: F401
+from app.modules.knowledge import models as _knowledge_models  # noqa: F401
 from app.modules.mocking import models as _mock_models  # noqa: F401
 from app.modules.projects import models as _project_models  # noqa: F401
 from app.modules.reports import models as _report_models  # noqa: F401
