@@ -1,13 +1,15 @@
 /**
  * 缺陷管理主页面：列表筛选、状态流转、批量删除、Excel 导出、公开分享批次创建与详情抽屉。
  */
-import { CopyOutlined, DownloadOutlined, PlusOutlined, ShareAltOutlined } from '@ant-design/icons';
+import { DownloadOutlined, PlusOutlined, ShareAltOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from 'antd';
+import { App, Button, Card, Input, Popconfirm, Select, Space, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { defectsApi } from '@/domains/defects/api/defectsApi';
+import { DefectCreateModal } from '@/domains/defects/components/DefectCreateModal';
 import { DefectDetailDrawer } from '@/domains/defects/components/DefectDetailDrawer';
+import { DefectSharesTable } from '@/domains/defects/components/DefectSharesTable';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { DefectOut } from '@/shared/api/types';
@@ -28,7 +30,6 @@ export function DefectsPage() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [activeDefect, setActiveDefect] = useState<DefectOut | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [form] = Form.useForm();
 
   const listQuery = useQuery({
     queryKey: queryKeys.defects.list(projectId ?? 0, { keyword, status: statusFilter }),
@@ -46,33 +47,6 @@ export function DefectsPage() {
     queryKey: queryKeys.defects.shares(projectId ?? 0),
     queryFn: () => defectsApi.listShares(projectId!),
     enabled: Boolean(projectId),
-  });
-
-  const createMutation = useMutation({
-    mutationFn: (v: {
-      title: string;
-      severity: 'critical' | 'high' | 'medium' | 'low';
-      priority: 'P0' | 'P1' | 'P2' | 'P3';
-      category?: 'functional' | 'api' | 'ui' | 'security' | 'performance';
-      reproduction_steps?: string;
-    }) =>
-      defectsApi.create(projectId!, {
-        title: v.title,
-        module_name: '',
-        severity: v.severity,
-        priority: v.priority,
-        category: v.category ?? 'functional',
-        reproduction_steps: v.reproduction_steps ?? '',
-        actual_result: '',
-        expected_result: '',
-      }),
-    onSuccess: () => {
-      message.success('缺陷已提交');
-      setCreateOpen(false);
-      form.resetFields();
-      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'defects'] });
-    },
-    onError: (e) => message.error(getErrorMessage(e)),
   });
 
   const batchDeleteMutation = useMutation({
@@ -215,55 +189,10 @@ export function DefectsPage() {
               key: 'shares',
               label: `公开分享批次 (${sharesQuery.data?.length ?? 0})`,
               children: (
-                <Table
-                  size="small"
-                  rowKey="id"
+                <DefectSharesTable
+                  projectId={projectId}
+                  items={sharesQuery.data ?? []}
                   loading={sharesQuery.isFetching}
-                  dataSource={sharesQuery.data ?? []}
-                  columns={[
-                    { title: '分享标题', dataIndex: 'title' },
-                    { title: '过期时间', dataIndex: 'expires_at', width: 165, render: (v: string) => formatDateTime(v) },
-                    {
-                      title: '状态',
-                      width: 90,
-                      render: (_, r) => (r.revoked_at ? <Tag color="default">已撤销</Tag> : <Tag color="success">有效</Tag>),
-                    },
-                    {
-                      title: '操作',
-                      width: 180,
-                      render: (_, r) => (
-                        <Space>
-                          <Button
-                            size="small"
-                            type="link"
-                            icon={<CopyOutlined />}
-                            onClick={() => {
-                              const url = `${window.location.origin}/share/defects/${r.share_token}`;
-                              void navigator.clipboard.writeText(url);
-                              message.success('分享链接已复制');
-                            }}
-                          >
-                            复制链接
-                          </Button>
-                          {!r.revoked_at ? (
-                            <Button
-                              size="small"
-                              type="link"
-                              danger
-                              onClick={() =>
-                                void defectsApi.revokeShare(projectId, r.id).then(() => {
-                                  message.success('已撤销分享');
-                                  void queryClient.invalidateQueries({ queryKey: queryKeys.defects.shares(projectId) });
-                                })
-                              }
-                            >
-                              撤销
-                            </Button>
-                          ) : null}
-                        </Space>
-                      ),
-                    },
-                  ]}
                 />
               ),
             },
@@ -271,42 +200,7 @@ export function DefectsPage() {
         />
       </Card>
 
-      <Modal
-        title="新建缺陷"
-        open={createOpen}
-        onCancel={() => setCreateOpen(false)}
-        onOk={() => form.submit()}
-        confirmLoading={createMutation.isPending}
-        destroyOnClose
-      >
-        <Form form={form} layout="vertical" onFinish={(v) => createMutation.mutate(v)}>
-          <Form.Item name="title" label="缺陷标题" rules={[{ required: true, message: '请输入缺陷标题' }]}>
-            <Input placeholder="简要描述问题现象" />
-          </Form.Item>
-          <Space size={12}>
-            <Form.Item name="severity" label="严重程度" initialValue="medium" style={{ width: 150 }}>
-              <Select options={[{ value: 'critical', label: '致命' }, { value: 'high', label: '高' }, { value: 'medium', label: '中' }, { value: 'low', label: '低' }]} />
-            </Form.Item>
-            <Form.Item name="priority" label="优先级" initialValue="P1" style={{ width: 120 }}>
-              <Select options={['P0', 'P1', 'P2', 'P3'].map((v) => ({ value: v, label: v }))} />
-            </Form.Item>
-            <Form.Item name="category" label="缺陷归类" initialValue="functional" style={{ width: 150 }}>
-              <Select
-                options={[
-                  { value: 'functional', label: '功能' },
-                  { value: 'api', label: '接口' },
-                  { value: 'ui', label: 'UI' },
-                  { value: 'security', label: '安全' },
-                  { value: 'performance', label: '性能' },
-                ]}
-              />
-            </Form.Item>
-          </Space>
-          <Form.Item name="reproduction_steps" label="复现步骤">
-            <Input.TextArea rows={4} placeholder="1. 前置条件&#10;2. 操作步骤&#10;3. 实际现象与预期对比" />
-          </Form.Item>
-        </Form>
-      </Modal>
+      <DefectCreateModal projectId={projectId} open={createOpen} onClose={() => setCreateOpen(false)} />
 
       <DefectDetailDrawer projectId={projectId} defect={activeDefect} onClose={() => setActiveDefect(null)} />
     </div>

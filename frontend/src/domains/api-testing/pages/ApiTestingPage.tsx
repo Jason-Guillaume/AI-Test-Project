@@ -85,7 +85,11 @@ export function ApiTestingPage() {
 
   const importMutation = useMutation({
     mutationFn: (v: { source_type: 'openapi' | 'curl' | 'postman' | 'bruno'; content: string }) =>
-      apiTestingApi.importApis(projectId!, { source_type: v.source_type, content: v.content }),
+      apiTestingApi.importApis(projectId!, {
+        source_type: v.source_type,
+        content: v.content,
+        conflict_strategy: 'overwrite',
+      }),
     onSuccess: (res) => {
       message.success(`导入完成：新增 ${res.created}，更新 ${res.updated}`);
       setModalMode(null);

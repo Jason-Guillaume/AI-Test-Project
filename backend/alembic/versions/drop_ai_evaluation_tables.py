@@ -19,22 +19,48 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """删除违禁 AI/ASR/FunASR 评测相关表，使物理库表与 ORM 元数据严格一致。"""
-    op.drop_index(op.f("ix_eval_samples_project_id"), table_name="eval_samples")
-    op.drop_index(op.f("ix_eval_samples_dataset_id"), table_name="eval_samples")
-    op.drop_table("eval_samples")
+    """删除违禁 AI/ASR/FunASR 评测相关表，使物理库表与 ORM 元数据严格一致。
 
-    op.drop_index(op.f("ix_asr_param_experiments_project_id"), table_name="asr_param_experiments")
-    op.drop_index(op.f("ix_asr_param_experiments_dataset_id"), table_name="asr_param_experiments")
-    op.drop_table("asr_param_experiments")
+    数据保护门禁：若目标表存在非空历史数据，必须先完成备份/归档并显式设置
+    环境变量 ALLOW_DROP_AI_EVAL_DATA=true 后才允许执行删除。
+    """
+    import os
 
-    op.drop_index(op.f("ix_eval_datasets_project_id"), table_name="eval_datasets")
-    op.drop_index(op.f("ix_eval_datasets_dataset_type"), table_name="eval_datasets")
-    op.drop_table("eval_datasets")
+    conn = op.get_bind()
+    inspector = sa.inspect(conn)
+    existing = set(inspector.get_table_names())
+    target_tables = ("eval_samples", "asr_param_experiments", "eval_datasets")
+    non_empty: list[str] = []
+    for table_name in target_tables:
+        if table_name in existing:
+            cnt = conn.execute(sa.text(f"SELECT COUNT(1) FROM {table_name}")).scalar() or 0
+            if cnt > 0:
+                non_empty.append(f"{table_name}({cnt}行)")
+    if non_empty and os.getenv("ALLOW_DROP_AI_EVAL_DATA", "").lower() != "true":
+        raise RuntimeError(
+            "检测到历史 AI/ASR 评测表存在非空数据："
+            + ", ".join(non_empty)
+            + "。请先完成备份与归档，并在获得授权后设置 ALLOW_DROP_AI_EVAL_DATA=true 再执行迁移。"
+        )
+
+    if "eval_samples" in existing:
+        op.drop_index(op.f("ix_eval_samples_project_id"), table_name="eval_samples")
+        op.drop_index(op.f("ix_eval_samples_dataset_id"), table_name="eval_samples")
+        op.drop_table("eval_samples")
+
+    if "asr_param_experiments" in existing:
+        op.drop_index(op.f("ix_asr_param_experiments_project_id"), table_name="asr_param_experiments")
+        op.drop_index(op.f("ix_asr_param_experiments_dataset_id"), table_name="asr_param_experiments")
+        op.drop_table("asr_param_experiments")
+
+    if "eval_datasets" in existing:
+        op.drop_index(op.f("ix_eval_datasets_project_id"), table_name="eval_datasets")
+        op.drop_index(op.f("ix_eval_datasets_dataset_type"), table_name="eval_datasets")
+        op.drop_table("eval_datasets")
 
 
 def downgrade() -> None:
-    """可逆回滚：重建原 0003 迁移中定义的 3 张评测表。"""
+    """仅重建空表结构（DDL 回滚）；无法恢复已删除的历史评测业务数据。"""
     op.create_table(
         "eval_datasets",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),

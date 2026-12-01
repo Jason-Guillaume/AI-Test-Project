@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Literal
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 BrowserEngine = Literal["chromium", "firefox", "webkit"]
@@ -156,7 +157,7 @@ class WebExecuteRequest(BaseModel):
     allow_draft_debug: bool = False
 
     @model_validator(mode="after")
-    def _check_target_or_case(self) -> "WebExecuteRequest":
+    def _check_target_or_case(self) -> WebExecuteRequest:
         if self.case_id is None and not self.start_url:
             raise ValueError("未指定 case_id 时必须提供 start_url")
         return self

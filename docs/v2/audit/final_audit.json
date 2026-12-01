@@ -1,0 +1,173 @@
+{
+  "generated_at": "2026-12-01T08:07:14.391917+00:00",
+  "git_commit": "198b7e30ae722eaee2cfaf941a2b5b59c2ac1610",
+  "git_branch": "rebuild/v2",
+  "summary": {
+    "total_files": 891,
+    "oversize_python_app_count": 0,
+    "oversize_python_scripts_count": 0,
+    "oversize_python_tests_count": 0,
+    "oversize_frontend_count": 0,
+    "oversize_functions_count": 0,
+    "high_complexity_count": 0,
+    "naming_violation_files_count": 0,
+    "naming_violation_dirs_count": 0,
+    "ruff_total_errors": 0,
+    "backend_cycles_count": 0,
+    "stale_exceptions_count": 0
+  },
+  "file_stats": {
+    "total_files": 891,
+    "files_by_extension": {
+      ".py": 307,
+      ".json": 193,
+      ".md": 170,
+      ".png": 89,
+      ".tsx": 63,
+      ".ts": 29,
+      ".txt": 10,
+      "(no_ext)": 5,
+      ".ini": 3,
+      ".yml": 2,
+      ".yaml": 2,
+      ".gz": 2,
+      ".html": 2,
+      ".example": 1,
+      ".mako": 1,
+      ".sh": 1,
+      ".toml": 1,
+      ".development": 1,
+      ".js": 1,
+      ".conf": 1,
+      ".svg": 1,
+      ".mjs": 1,
+      ".css": 1
+    },
+    "oversize_python_app": [],
+    "oversize_python_scripts": [],
+    "oversize_python_tests": [],
+    "oversize_frontend": [],
+    "oversize_functions": [],
+    "naming_violation_files": [],
+    "naming_violation_dirs": [],
+    "syntax_errors": []
+  },
+  "ruff_stats": {
+    "ruff_total_errors": 0,
+    "ruff_by_code": {},
+    "high_complexity_functions": []
+  },
+  "exceptions_stats": {
+    "naming_exception_count": 0,
+    "loc_exception_count": 1,
+    "function_length_exception_count": 0,
+    "stale_exceptions": []
+  },
+  "cycles_stats": {
+    "backend_module_cycles": [],
+    "backend_module_edges": {
+      "agents": [
+        "api_testing",
+        "automation",
+        "data_factory",
+        "defects",
+        "execution",
+        "knowledge",
+        "projects",
+        "reports",
+        "system",
+        "test_management"
+      ],
+      "api_testing": [
+        "execution",
+        "projects",
+        "reports",
+        "system"
+      ],
+      "automation": [
+        "execution",
+        "reports",
+        "system"
+      ],
+      "data_factory": [
+        "api_testing",
+        "projects",
+        "system"
+      ],
+      "defects": [
+        "execution",
+        "notifications",
+        "projects",
+        "recycle_bin",
+        "system",
+        "test_management"
+      ],
+      "execution": [
+        "notifications",
+        "system"
+      ],
+      "knowledge": [
+        "api_testing",
+        "defects",
+        "execution",
+        "projects",
+        "system",
+        "test_management"
+      ],
+      "mocking": [
+        "data_factory",
+        "system"
+      ],
+      "notifications": [
+        "projects",
+        "system"
+      ],
+      "projects": [
+        "system"
+      ],
+      "recycle_bin": [
+        "notifications",
+        "system"
+      ],
+      "reports": [
+        "execution",
+        "recycle_bin",
+        "system"
+      ],
+      "security_testing": [
+        "api_testing",
+        "defects",
+        "execution",
+        "projects",
+        "reports",
+        "system"
+      ],
+      "test_management": [
+        "api_testing",
+        "execution",
+        "projects",
+        "reports",
+        "system"
+      ],
+      "web_testing": [
+        "api_testing",
+        "execution",
+        "projects",
+        "reports",
+        "system",
+        "test_management"
+      ]
+    }
+  },
+  "alembic_migrations": [
+    "backend/alembic/versions/add_agent_runtime_governance_tables.py",
+    "backend/alembic/versions/add_knowledge_pgvector_and_hybrid_indexes.py",
+    "backend/alembic/versions/add_quality_management_closed_loop_tables.py",
+    "backend/alembic/versions/add_test_management_and_scenario_tables.py",
+    "backend/alembic/versions/create_agent_and_knowledge_tables.py",
+    "backend/alembic/versions/create_local_execution_and_pipeline_tables.py",
+    "backend/alembic/versions/create_platform_foundation_tables.py",
+    "backend/alembic/versions/create_testing_and_automation_tables.py",
+    "backend/alembic/versions/drop_ai_evaluation_tables.py"
+  ]
+}

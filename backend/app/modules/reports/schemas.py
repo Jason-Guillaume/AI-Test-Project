@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 UnifiedReportType = Literal[
@@ -73,7 +74,7 @@ class ReportDetailOut(BaseModel):
     failure_reasons: list[dict[str, Any]]
     results: list[ReportResultItem]
     evidences: list[ReportEvidenceItem]
-    allure_versions: list["AllureVersionOut"] = Field(default_factory=list)
+    allure_versions: list[AllureVersionOut] = Field(default_factory=list)
 
 
 class PublicReportCreate(BaseModel):

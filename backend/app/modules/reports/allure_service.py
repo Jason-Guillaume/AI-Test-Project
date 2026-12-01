@@ -141,6 +141,20 @@ class AllureReportService:
         return rel_dir, entry_file, summary_json
 
     @staticmethod
+    def _process_allure_zip(content: bytes, source_type: str, project_id: int) -> tuple[str, str, dict]:
+        """校验并解析/解压 Allure zip 归档，返回解压相对目录、入口文件与摘要。"""
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(content))
+        except zipfile.BadZipFile as exc:
+            raise AppError(400, "INVALID_ZIP_ARCHIVE", f"无效的 zip 归档文件：{exc}") from exc
+
+        with zf:
+            infos = AllureReportService._validate_zip_members(zf)
+            if source_type == "allure_results":
+                return "", "index.html", AllureReportService._parse_allure_results_zip(zf, infos)
+            return AllureReportService._extract_static_bundle(zf, infos, project_id)
+
+    @staticmethod
     def upload_allure_archive(
         db: Session,
         auth: AuthContext,
@@ -168,20 +182,9 @@ class AllureReportService:
                 raise AppError(404, "REPORT_NOT_FOUND", "关联报告不存在")
             run_id = run_id or report.run_id
 
-        try:
-            zf = zipfile.ZipFile(io.BytesIO(content))
-        except zipfile.BadZipFile as exc:
-            raise AppError(400, "INVALID_ZIP_ARCHIVE", f"无效的 zip 归档文件：{exc}") from exc
-
-        with zf:
-            infos = AllureReportService._validate_zip_members(zf)
-            extracted_rel_dir = ""
-            entry_file = "index.html"
-            if source_type == "allure_results":
-                summary_json = AllureReportService._parse_allure_results_zip(zf, infos)
-            else:
-                extracted_rel_dir, entry_file, summary_json = AllureReportService._extract_static_bundle(zf, infos, project_id)
-
+        extracted_rel_dir, entry_file, summary_json = AllureReportService._process_allure_zip(
+            content, source_type, project_id
+        )
         artifact = ExecutionService.save_artifact(
             db,
             project_id=project_id,

@@ -53,6 +53,8 @@ export function TestPlansPage() {
         version_name: v.version_name ?? 'v1.0',
         suite_ids: v.suite_ids ?? [],
         description: v.description ?? '',
+        execution_mode: 'serial',
+        max_concurrency: 4,
       }),
     onSuccess: () => {
       message.success('测试计划已创建');

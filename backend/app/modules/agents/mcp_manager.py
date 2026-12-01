@@ -25,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.crypto import decrypt_secret
-from app.core.deps import AuthContext, PROJECT_ROLE_RANK, require_project_role
+from app.core.deps import PROJECT_ROLE_RANK, AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.agents.models import McpServer
 from app.modules.agents.tool_registry import record_tool_execution_log
@@ -259,18 +259,9 @@ class McpManagerService:
             return {"ok": False, "transport": srv.transport, "detail": f"MCP 连接失败：{exc}", "tools": []}
 
     @staticmethod
-    async def call_mcp_tool(
-        db: Session,
-        auth: AuthContext,
-        project_id: int,
-        server_id: int,
-        tool_name: str,
-        arguments: dict[str, Any],
-        *,
-        session_id: int | None = None,
-        trace_id: str = "",
-    ) -> dict[str, Any]:
-        """受控调用 MCP 工具：校验角色权限、白名单/启停状态、JSON Schema 参数、超时与审计落库。"""
+    def _validate_mcp_tool_call(
+        db: Session, auth: AuthContext, project_id: int, server_id: int, tool_name: str, arguments: dict[str, Any]
+    ) -> McpServer:
         _, role = require_project_role(db, auth, project_id, min_role="viewer")
         srv = db.scalar(select(McpServer).where(McpServer.id == server_id, McpServer.project_id == project_id))
         if srv is None:
@@ -283,74 +274,57 @@ class McpManagerService:
             raise AppError(403, "MCP_TOOL_DISABLED", f"MCP 工具 {tool_name} 已被管理员禁用")
         if srv.allowed_tools and tool_name not in srv.allowed_tools:
             raise AppError(403, "MCP_TOOL_NOT_ALLOWED", f"MCP 工具 {tool_name} 不在允许白名单内")
-
-        # 基于已发现工具的 inputSchema 做参数校验
         tool_meta = next((t for t in (srv.discovered_tools or []) if isinstance(t, dict) and t.get("name") == tool_name), None)
         if tool_meta and isinstance(tool_meta.get("inputSchema"), dict):
             try:
                 jsonschema.validate(instance=arguments, schema=tool_meta["inputSchema"])
             except jsonschema.ValidationError as exc:
                 raise AppError(422, "MCP_INVALID_ARGS", f"MCP 工具参数校验失败：{exc.message}") from exc
+        return srv
 
+    @staticmethod
+    async def call_mcp_tool(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        server_id: int,
+        tool_name: str,
+        arguments: dict[str, Any],
+        *,
+        session_id: int | None = None,
+        trace_id: str = "",
+    ) -> dict[str, Any]:
+        """受控调用 MCP 工具：校验角色权限、白名单/启停状态、JSON Schema 参数、超时与审计落库。"""
+        srv = McpManagerService._validate_mcp_tool_call(db, auth, project_id, server_id, tool_name, arguments)
         start = time.perf_counter()
         timeout = float(min(max(srv.timeout_seconds, 3), 120))
+        log_common = dict(
+            project_id=project_id,
+            user_id=auth.user_id,
+            tool_name=tool_name,
+            args=arguments,
+            session_id=session_id,
+            tool_source="mcp",
+            mcp_server_id=srv.id,
+            trace_id=trace_id,
+        )
         try:
             result_payload = await McpManagerService._invoke_via_sdk(db, srv, tool_name, arguments, timeout)
-            elapsed_ms = int((time.perf_counter() - start) * 1000)
             record_tool_execution_log(
-                db,
-                project_id=project_id,
-                user_id=auth.user_id,
-                tool_name=tool_name,
-                args=arguments,
-                status="succeeded",
-                duration_ms=elapsed_ms,
-                session_id=session_id,
-                tool_source="mcp",
-                mcp_server_id=srv.id,
-                trace_id=trace_id,
+                db, status="succeeded", duration_ms=int((time.perf_counter() - start) * 1000), **log_common
             )
             db.commit()
-            return {
-                "server_id": srv.id,
-                "tool_name": tool_name,
-                "trust_level": "UNTRUSTED_MCP_DATA",
-                "result": result_payload,
-            }
+            return {"server_id": srv.id, "tool_name": tool_name, "trust_level": "UNTRUSTED_MCP_DATA", "result": result_payload}
         except TimeoutError as exc:
-            elapsed_ms = int((time.perf_counter() - start) * 1000)
             record_tool_execution_log(
-                db,
-                project_id=project_id,
-                user_id=auth.user_id,
-                tool_name=tool_name,
-                args=arguments,
-                status="timeout",
-                duration_ms=elapsed_ms,
-                error_message="MCP 调用超时",
-                session_id=session_id,
-                tool_source="mcp",
-                mcp_server_id=srv.id,
-                trace_id=trace_id,
+                db, status="timeout", duration_ms=int((time.perf_counter() - start) * 1000), error_message="MCP 调用超时", **log_common
             )
             db.commit()
             raise AppError(504, "MCP_TIMEOUT", f"MCP 工具 {tool_name} 调用超时（>{int(timeout)}s）") from exc
         except Exception as exc:  # noqa: BLE001
-            elapsed_ms = int((time.perf_counter() - start) * 1000)
             srv.last_error = str(exc)[:1000]
             record_tool_execution_log(
-                db,
-                project_id=project_id,
-                user_id=auth.user_id,
-                tool_name=tool_name,
-                args=arguments,
-                status="failed",
-                duration_ms=elapsed_ms,
-                error_message=str(exc),
-                session_id=session_id,
-                tool_source="mcp",
-                mcp_server_id=srv.id,
-                trace_id=trace_id,
+                db, status="failed", duration_ms=int((time.perf_counter() - start) * 1000), error_message=str(exc), **log_common
             )
             db.commit()
             raise AppError(502, "MCP_CALL_FAILED", f"MCP 工具调用失败：{exc}") from exc

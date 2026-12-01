@@ -262,6 +262,8 @@ class AgentKnowledgeSearchResponse(BaseModel):
     retrieval_mode: str
     embedding_model: str
     rerank_model: str | None = None
+    vector_available: bool = True
+    degraded_reason: str | None = None
     latency_ms: float
     hits: list[KnowledgeHitOut]
     trust_boundary_notice: str = (

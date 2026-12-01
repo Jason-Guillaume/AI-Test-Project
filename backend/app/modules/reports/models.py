@@ -6,6 +6,7 @@ Allure 静态报告托管对接 allure-framework/allure2 (Apache-2.0) 真实产�
 from __future__ import annotations
 
 from datetime import UTC, datetime
+
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column

@@ -96,7 +96,7 @@ class TestScopeOut(BaseModel):
 
 
 class TestScopeTreeNode(TestScopeOut):
-    children: list["TestScopeTreeNode"] = Field(default_factory=list)
+    children: list[TestScopeTreeNode] = Field(default_factory=list)
 
 
 class TestStrategyCreate(BaseModel):

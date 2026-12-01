@@ -107,16 +107,16 @@ def _build_element_key(item: dict[str, Any], idx: int) -> str:
     return f"{safe or 'el'}_{idx}"
 
 
-def explore_authorized_page(
+def _capture_page_snapshot(
     *,
     target_url: str,
     authorized_endpoints: set[tuple[str, str, int]],
-    browser_name: str = "chromium",
-    storage_state: dict[str, Any] | None = None,
-    max_elements: int = 12,
-    timeout_ms: int = 15000,
-) -> ExploreResult:
-    """使用隔离 Playwright 实例探索已授权页面，输出语义化元素与可审核草稿步骤。"""
+    browser_name: str,
+    storage_state: dict[str, Any] | None,
+    max_elements: int,
+    timeout_ms: int,
+) -> tuple[dict[str, Any], bytes, list[str]]:
+    """启动隔离 Playwright 实例抓取页面语义化元素快照与全页截图。"""
     blocked: list[str] = []
     with sync_playwright() as p:
         browser_type = getattr(p, browser_name, None)
@@ -149,6 +149,56 @@ def explore_authorized_page(
             context.close()
         finally:
             browser.close()
+    return snapshot, shot, blocked
+
+
+def _build_draft_step(item: dict[str, Any], el_key: str, loc: dict[str, Any]) -> dict[str, Any] | None:
+    """根据元素标签与角色生成单条草稿测试步骤。"""
+    tag = item["tag"]
+    input_type = item.get("input_type", "")
+    if tag in {"input", "textarea"} and input_type not in {"submit", "button", "checkbox", "radio", "file"}:
+        is_pwd = input_type == "password"
+        return {
+            "action": "fill",
+            "locator": loc,
+            "value": "${data.password}" if is_pwd else f"${{data.{el_key}}}",
+            "sensitive": is_pwd,
+            "description": f"填写输入框 {el_key}",
+        }
+    if tag == "select":
+        return {
+            "action": "select",
+            "locator": loc,
+            "value": item.get("first_option") or f"${{data.{el_key}}}",
+            "description": f"选择下拉选项 {el_key}",
+        }
+    if item["role"] in {"button", "link"}:
+        return {
+            "action": "assert_visible",
+            "locator": loc,
+            "description": f"验证交互控件 {el_key} 可见",
+        }
+    return None
+
+
+def explore_authorized_page(
+    *,
+    target_url: str,
+    authorized_endpoints: set[tuple[str, str, int]],
+    browser_name: str = "chromium",
+    storage_state: dict[str, Any] | None = None,
+    max_elements: int = 12,
+    timeout_ms: int = 15000,
+) -> ExploreResult:
+    """使用隔离 Playwright 实例探索已授权页面，输出语义化元素与可审核草稿步骤。"""
+    snapshot, shot, blocked = _capture_page_snapshot(
+        target_url=target_url,
+        authorized_endpoints=authorized_endpoints,
+        browser_name=browser_name,
+        storage_state=storage_state,
+        max_elements=max_elements,
+        timeout_ms=timeout_ms,
+    )
 
     elements_out: list[dict[str, Any]] = []
     page_locators: dict[str, dict[str, Any]] = {}
@@ -167,37 +217,9 @@ def explore_authorized_page(
         el_key = _build_element_key(item, idx)
         page_locators[el_key] = loc
         elements_out.append({"key": el_key, "tag": item["tag"], "role": item["role"], "locator": loc})
-
-        tag = item["tag"]
-        input_type = item.get("input_type", "")
-        if tag in {"input", "textarea"} and input_type not in {"submit", "button", "checkbox", "radio", "file"}:
-            is_pwd = input_type == "password"
-            draft_steps.append(
-                {
-                    "action": "fill",
-                    "locator": loc,
-                    "value": "${data.password}" if is_pwd else f"${{data.{el_key}}}",
-                    "sensitive": is_pwd,
-                    "description": f"填写输入框 {el_key}",
-                }
-            )
-        elif tag == "select":
-            draft_steps.append(
-                {
-                    "action": "select",
-                    "locator": loc,
-                    "value": item.get("first_option") or f"${{data.{el_key}}}",
-                    "description": f"选择下拉选项 {el_key}",
-                }
-            )
-        elif item["role"] in {"button", "link"}:
-            draft_steps.append(
-                {
-                    "action": "assert_visible",
-                    "locator": loc,
-                    "description": f"验证交互控件 {el_key} 可见",
-                }
-            )
+        step = _build_draft_step(item, el_key, loc)
+        if step is not None:
+            draft_steps.append(step)
 
     return ExploreResult(
         page_title=str(snapshot.get("title") or ""),

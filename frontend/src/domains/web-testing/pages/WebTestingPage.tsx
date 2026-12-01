@@ -75,7 +75,14 @@ export function WebTestingPage() {
         start_url: v.start_url,
         auth_profile_id: v.auth_profile_id ?? null,
         steps: parsed.data,
+        browser: 'chromium',
+        headless: true,
+        viewport_width: 1280,
+        viewport_height: 720,
         timeout_ms: 30_000,
+        max_duration_seconds: 120,
+        record_trace: true,
+        allow_draft_debug: false,
       });
     },
     onSuccess: (res) => {

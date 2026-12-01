@@ -1,0 +1,178 @@
+"""模型连通性探测、错误分类、能力校验、Pydantic AI 模型构建与 Token 成本记账。"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+from pydantic_ai.models.anthropic import AnthropicModel
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.providers.anthropic import AnthropicProvider
+from pydantic_ai.providers.openai import OpenAIProvider
+from sqlalchemy.orm import Session
+
+from app.core.crypto import decrypt_secret
+from app.core.errors import AppError
+from app.modules.agents.models import ModelConfig, ModelProvider
+
+
+@dataclass(frozen=True)
+class ModelErrorClassification:
+    """标准化模型调用错误分类（用于路由降级与运维诊断）。"""
+
+    category: str  # auth_error / rate_limit / timeout / context_overflow / capability_mismatch / upstream_5xx / network_error / unknown_error
+    retryable: bool
+    fallback_eligible: bool
+    message: str
+
+
+def classify_model_error(exc: Exception) -> ModelErrorClassification:
+    """将模型调用异常归类为标准错误类型并判定是否可重试或触发降级。"""
+    msg = str(exc)
+    lower = msg.lower()
+    if any(k in lower for k in ("401", "403", "invalid_api_key", "authentication", "unauthorized")):
+        return ModelErrorClassification("auth_error", retryable=False, fallback_eligible=True, message=msg)
+    if any(k in lower for k in ("429", "rate limit", "too many requests", "quota")):
+        return ModelErrorClassification("rate_limit", retryable=True, fallback_eligible=True, message=msg)
+    if any(k in lower for k in ("timeout", "timed out", "readtimeout", "connecttimeout")):
+        return ModelErrorClassification("timeout", retryable=True, fallback_eligible=True, message=msg)
+    if any(k in lower for k in ("context_length", "maximum context", "too many tokens", "context window")):
+        return ModelErrorClassification("context_overflow", retryable=False, fallback_eligible=True, message=msg)
+    if any(k in lower for k in ("tool", "function calling", "does not support tools")):
+        return ModelErrorClassification("capability_mismatch", retryable=False, fallback_eligible=True, message=msg)
+    if any(k in lower for k in ("500", "502", "503", "504", "overloaded", "internal server error")):
+        return ModelErrorClassification("upstream_5xx", retryable=True, fallback_eligible=True, message=msg)
+    if any(k in lower for k in ("connect", "dns", "network", "connection refused")):
+        return ModelErrorClassification("network_error", retryable=True, fallback_eligible=True, message=msg)
+    return ModelErrorClassification("unknown_error", retryable=False, fallback_eligible=True, message=msg)
+
+
+def resolve_effective_credentials(db: Session, cfg: ModelConfig) -> tuple[str, str, dict[str, str]]:
+    """解析模型实际生效的 (base_url, api_key, extra_headers)，优先模型自身，其次继承供应商。"""
+    base_url = cfg.base_url
+    enc_key = cfg.encrypted_api_key
+    extra_headers: dict[str, str] = {}
+    if cfg.provider_id:
+        provider = db.get(ModelProvider, cfg.provider_id)
+        if provider:
+            base_url = base_url or provider.base_url
+            enc_key = enc_key or provider.encrypted_api_key
+            extra_headers = dict(provider.extra_headers or {})
+    api_key = decrypt_secret(enc_key) if enc_key else ""
+    return base_url, api_key, extra_headers
+
+
+def probe_models_endpoint(
+    *,
+    provider_type: str,
+    base_url: str,
+    api_key: str,
+    extra_headers: dict[str, str],
+    timeout_seconds: int,
+) -> dict[str, Any]:
+    """真实调用供应商 /models 接口进行连通性校验与模型发现。"""
+    base = base_url.rstrip("/")
+    headers = dict(extra_headers)
+    if provider_type == "anthropic":
+        url = f"{base}/models" if base.endswith("/v1") else f"{base}/v1/models"
+        headers["x-api-key"] = api_key
+        headers.setdefault("anthropic-version", "2023-06-01")
+    else:
+        url = f"{base}/models"
+        headers["Authorization"] = f"Bearer {api_key}"
+    try:
+        with httpx.Client(timeout=min(timeout_seconds, 10), trust_env=False) as client:
+            resp = client.get(url, headers=headers)
+        if resp.status_code < 400:
+            models: list[dict[str, Any]] = []
+            try:
+                payload = resp.json()
+                raw_list = payload.get("data") if isinstance(payload, dict) else payload
+                if isinstance(raw_list, list):
+                    for item in raw_list[:200]:
+                        if isinstance(item, dict) and item.get("id"):
+                            models.append({"id": str(item["id"]), "owned_by": item.get("owned_by", "")})
+            except Exception:  # noqa: BLE001
+                models = []
+            return {
+                "ok": True,
+                "status_code": resp.status_code,
+                "models": models,
+                "detail": f"连通性校验通过（发现 {len(models)} 个模型）",
+            }
+        cls = classify_model_error(RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}"))
+        return {
+            "ok": False,
+            "status_code": resp.status_code,
+            "models": [],
+            "error_category": cls.category,
+            "detail": f"模型端点返回 HTTP {resp.status_code}",
+        }
+    except Exception as exc:  # noqa: BLE001
+        cls = classify_model_error(exc)
+        return {
+            "ok": False,
+            "models": [],
+            "error_category": cls.category,
+            "detail": f"连通性测试失败：{exc}",
+        }
+
+
+def validate_model_capabilities(
+    cfg: ModelConfig,
+    *,
+    require_tool_calling: bool = False,
+    require_streaming: bool = False,
+    require_structured_output: bool = False,
+) -> None:
+    """强制校验模型真实声明的能力，拒绝不满足运行要求的调用。"""
+    if not cfg.is_active:
+        raise AppError(400, "MODEL_DISABLED", f"模型 {cfg.name} 已停用")
+    if cfg.model_kind != "chat":
+        raise AppError(400, "MODEL_KIND_MISMATCH", f"模型 {cfg.name} 类型为 {cfg.model_kind}，不能用于对话执行")
+    if require_tool_calling and not cfg.supports_tool_calling:
+        raise AppError(
+            400, "MODEL_NO_TOOL_CALLING", f"模型 {cfg.name} 未标记支持 Tool Calling，禁止用于需要工具的 Agent"
+        )
+    if require_streaming and not cfg.supports_streaming:
+        raise AppError(400, "MODEL_NO_STREAMING", f"模型 {cfg.name} 未标记支持 Streaming 流式输出")
+    if require_structured_output and not cfg.supports_structured_output:
+        raise AppError(400, "MODEL_NO_STRUCTURED_OUTPUT", f"模型 {cfg.name} 未标记支持结构化输出")
+
+
+def build_real_pydantic_model(db: Session, cfg: ModelConfig):
+    """构建真实供应商对应的 Pydantic AI Model 实例（OpenAI Compatible / Anthropic）。"""
+    base_url, api_key, _ = resolve_effective_credentials(db, cfg)
+    if not api_key:
+        raise AppError(400, "MODEL_API_KEY_MISSING", f"模型 {cfg.name} 未配置有效 API Key")
+    if cfg.provider == "anthropic":
+        provider = AnthropicProvider(api_key=api_key, base_url=base_url or None)
+        return AnthropicModel(cfg.model_id, provider=provider)
+    provider = OpenAIProvider(base_url=base_url or None, api_key=api_key)
+    return OpenAIChatModel(cfg.model_id, provider=provider)
+
+
+def record_model_usage(
+    cfg: ModelConfig | None,
+    *,
+    input_tokens: int,
+    output_tokens: int,
+    usage_source: str,
+) -> float:
+    """记录真实或估算 Token 消耗并计算成本；估算值单独统计，绝不冒充供应商真实消耗。"""
+    if cfg is None:
+        return 0.0
+    total = max(input_tokens, 0) + max(output_tokens, 0)
+    cost = round(
+        (max(input_tokens, 0) / 1000.0) * cfg.input_price_per_1k
+        + (max(output_tokens, 0) / 1000.0) * cfg.output_price_per_1k,
+        6,
+    )
+    if usage_source == "provider":
+        cfg.total_input_tokens += max(input_tokens, 0)
+        cfg.total_output_tokens += max(output_tokens, 0)
+        cfg.total_tokens_used += total
+    else:
+        cfg.estimated_tokens_used += total
+    cfg.total_cost_usd = round(cfg.total_cost_usd + cost, 6)
+    return cost

@@ -54,7 +54,7 @@ export function DataFactoryPage() {
 
   const generatePoolMutation = useMutation({
     mutationFn: (v: { name: string; count: number }) =>
-      dataFactoryApi.generatePool(projectId!, { name: v.name, count: v.count }),
+      dataFactoryApi.generatePool(projectId!, { name: v.name, count: v.count, mode: 'normal' }),
     onSuccess: () => {
       message.success('测试数据池已生成');
       setPoolModalOpen(false);

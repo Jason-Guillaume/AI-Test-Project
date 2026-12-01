@@ -25,7 +25,7 @@ class FeishuDeliveryResult:
 
 def build_feishu_signature(timestamp: str, secret: str) -> str:
     """按飞书自定义机器人规范计算 HMAC-SHA256 签名。"""
-    string_to_sign = f"{timestamp}\n{secret}".encode("utf-8")
+    string_to_sign = f"{timestamp}\n{secret}".encode()
     digest = hmac.new(string_to_sign, b"", digestmod=hashlib.sha256).digest()
     return base64.b64encode(digest).decode("utf-8")
 

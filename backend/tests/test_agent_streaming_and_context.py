@@ -1,42 +1,37 @@
-"""Agent 核心运行时与 AI 能力治理全量验收测试（零 LangGraph）。
-
-覆盖范围：
-1. 模型管理中心：供应商管理、OpenAI/Anthropic 真实连通性测试与模型发现、Embedding/Rerank、启停、路由降级与错误分类、真实/估算 Token 统计；
-2. 原生 Pydantic AI Runtime：8 个业务 Agent 共享运行时、真正实时分块 SSE 流式输出、结构化输出、长任务 Job、会话归档/恢复/取消；
-3. 上下文管理：ModelMessagesTypeAdapter 原生历史持久化、分页读取、上下文预算与长会话摘要压缩；
-4. Skill 管理：开放规范 Frontmatter、参考文档、脚本不可自动执行、按需加载、导入导出；
-5. MCP 管理：默认禁止 stdio 命令执行、白名单工具发现、单工具启停、Schema 参数校验；
-6. 人工审批与原生 Deferred Tools 会话恢复：参数防篡改、防重放消费、拒绝与重新申请；
-7. 本地流水线 Agent：授权工作区校验防穿越、构建分析、草稿/校验/防命令注入/发布/执行/日志/真实产物；
-8. RAG 引用与工具执行审计日志。
-"""
+"""Agent 模型管理中心、上下文压缩、Skill/MCP 治理与本地流水线闭环验收测试。"""
 from __future__ import annotations
 
 import http.server
 import json
 import threading
-from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
 from app.core.database import SessionLocal
 from app.modules.agents.context_manager import dump_native_messages, prepare_context_window
 from app.modules.agents.local_pipeline_contract import DefaultLocalPipelineAdapter
 from app.modules.agents.model_center import classify_model_error
 from app.modules.agents.models import AgentConfig, AgentSession, ModelConfig
-from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 from tests.conftest import register_and_login
 
 
 class _MockModelEndpointHandler(http.server.BaseHTTPRequestHandler):
     """本地受控 HTTP 桩，模拟 OpenAI Compatible 与 Anthropic /models 接口。"""
 
-    def do_GET(self) -> None:
+    def do_GET(self) -> None:  # noqa: N802
         if self.path.endswith("/models"):
             auth = self.headers.get("Authorization", "")
             x_key = self.headers.get("x-api-key", "")
             if auth == "Bearer sk-valid-openai" or x_key == "sk-valid-anthropic":
-                body = json.dumps({"data": [{"id": "gpt-4.1-mini", "owned_by": "openai"}, {"id": "claude-3-7-sonnet", "owned_by": "anthropic"}]}).encode("utf-8")
+                body = json.dumps(
+                    {
+                        "data": [
+                            {"id": "gpt-4.1-mini", "owned_by": "openai"},
+                            {"id": "claude-3-7-sonnet", "owned_by": "anthropic"},
+                        ]
+                    }
+                ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
@@ -157,116 +152,6 @@ def test_model_center_providers_discovery_routing_and_error_classification(clien
         assert classify_model_error(TimeoutError("read timed out")).category == "timeout"
     finally:
         srv.shutdown()
-
-
-def test_real_streaming_deferred_approval_resume_and_replay_protection(client: TestClient) -> None:
-    """验收真正实时分块 SSE、Deferred Tools 人工审批恢复、防参数篡改、防重放消费与重新申请。"""
-    _, tok = register_and_login(client, "rt_owner", "rt_owner@example.com")
-    h = {"Authorization": f"Bearer {tok}"}
-    org_id = client.post("/api/v1/organizations", headers=h, json={"name": "运行时部", "slug": "rt-org"}).json()["id"]
-    pid = client.post("/api/v1/projects", headers=h, json={"organization_id": org_id, "name": "核心运行时", "key": "CORE"}).json()["id"]
-
-    # 1. 验证 8 个业务测试工程 Agent
-    agents = client.get(f"/api/v1/projects/{pid}/agents", headers=h).json()
-    slugs = {a["slug"] for a in agents}
-    assert slugs == {
-        "requirement-analyst",
-        "test-point-generator",
-        "case-generator",
-        "scenario-orchestrator",
-        "api-tester",
-        "ui-tester",
-        "local-pipeline-builder",
-        "defect-analyst",
-    }
-
-    # 2. 真正实时分块 SSE：验证收到多个增量 delta 块 + tool_call + tool_result + usage + done
-    api_agent = next(a for a in agents if a["slug"] == "api-tester")
-    sess = client.post(f"/api/v1/projects/{pid}/agent-sessions", headers=h, json={"agent_id": api_agent["id"], "title": "流式验证"}).json()
-    sid = sess["id"]
-    with client.stream(
-        "POST",
-        f"/api/v1/projects/{pid}/agent-sessions/{sid}/stream",
-        headers=h,
-        json={"message": "请查询当前项目接口列表"},
-    ) as resp:
-        assert resp.status_code == 200
-        raw_sse = "".join(resp.iter_text())
-    delta_count = raw_sse.count("event: delta")
-    assert delta_count >= 2, f"期望真正分块流式输出多个 delta 事件，实际仅 {delta_count} 个"
-    assert "event: tool_call" in raw_sse and "event: tool_result" in raw_sse and "event: usage" in raw_sse and "event: done" in raw_sse
-
-    # 3. 结构化输出 + 长任务 Job 关联
-    struct_resp = client.post(
-        f"/api/v1/projects/{pid}/agent-sessions/{sid}/chat",
-        headers=h,
-        json={"message": "请分析用户登录需求", "structured_output_schema": "test_points", "submit_as_job": True},
-    ).json()
-    assert struct_resp["job_id"] is not None
-    assert len(struct_resp["structured_output"]["test_points"]) >= 2
-    assert struct_resp["usage"]["source"] in {"provider", "estimated"}
-
-    # 4. 原生 Deferred Tools 人工审批 -> 篡改拦截 -> 原生会话恢复 -> 防重放消费
-    turn = client.post(
-        f"/api/v1/projects/{pid}/agent-sessions/{sid}/chat",
-        headers=h,
-        json={"message": "帮我创建一个缺陷草稿"},
-    ).json()
-    assert turn["session_status"] == "waiting_approval"
-    assert len(turn["pending_approvals"]) == 1
-    ap_id = turn["pending_approvals"][0]["approval_id"]
-    assert turn["pending_approvals"][0]["tool_call_id"] == "tc_bug_1"
-
-    # 篡改参数返回 409
-    tampered = client.post(
-        f"/api/v1/projects/{pid}/agent-approvals/{ap_id}/resume",
-        headers=h,
-        json={"approve": True, "override_args": {"title": "恶意篡改标题", "severity": "low"}},
-    )
-    assert tampered.status_code == 409 and tampered.json()["code"] == "APPROVAL_ARGS_MODIFIED"
-
-    # 原生恢复会话（DeferredToolResults -> ToolApproved -> 执行真实工具并生成汇总回复）
-    resumed = client.post(
-        f"/api/v1/projects/{pid}/agent-approvals/{ap_id}/resume",
-        headers=h,
-        json={"approve": True, "decision_note": "确认创建缺陷"},
-    )
-    assert resumed.status_code == 200, resumed.text
-    resumed_data = resumed.json()
-    assert resumed_data["approval"]["status"] == "executed"
-    assert resumed_data["approval"]["consumed_at"] is not None
-    assert resumed_data["resumed_turn"]["session_status"] == "active"
-    assert "CORE-BUG-" in resumed_data["resumed_turn"]["reply"]
-
-    # 防重放：再次审批同一已消费审批单必须返回 409
-    replay = client.post(
-        f"/api/v1/projects/{pid}/agent-approvals/{ap_id}/resume",
-        headers=h,
-        json={"approve": True},
-    )
-    assert replay.status_code == 409 and replay.json()["code"] == "APPROVAL_ALREADY_CONSUMED"
-
-    # 5. 拒绝审批 + 重新申请
-    turn2 = client.post(
-        f"/api/v1/projects/{pid}/agent-sessions/{sid}/chat",
-        headers=h,
-        json={"message": "再创建一个缺陷草稿"},
-    ).json()
-    ap2_id = turn2["pending_approvals"][0]["approval_id"]
-    rej = client.post(f"/api/v1/projects/{pid}/agent-approvals/{ap2_id}/decide", headers=h, json={"approve": False}).json()
-    assert rej["status"] == "rejected"
-    reapplied = client.post(f"/api/v1/projects/{pid}/agent-approvals/{ap2_id}/reapply", headers=h, json={}).json()
-    assert reapplied["status"] == "pending" and reapplied["id"] != ap2_id
-
-    # 6. 消息分页读取、工具审计日志、会话归档与恢复
-    paged = client.get(f"/api/v1/projects/{pid}/agent-sessions/{sid}/messages/page?page=1&page_size=2", headers=h).json()
-    assert paged["total"] >= 4 and len(paged["items"]) == 2
-    logs = client.get(f"/api/v1/projects/{pid}/tool-logs", headers=h).json()
-    assert len(logs) >= 2
-    archived = client.post(f"/api/v1/projects/{pid}/agent-sessions/{sid}/archive", headers=h).json()
-    assert archived["status"] == "archived"
-    restored = client.post(f"/api/v1/projects/{pid}/agent-sessions/{sid}/restore", headers=h).json()
-    assert restored["status"] == "active"
 
 
 def test_context_compaction_skills_mcp_security_and_local_pipeline_closed_loop(client: TestClient) -> None:

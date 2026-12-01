@@ -125,7 +125,7 @@ def apply_auth_config(
     elif auth_type == "basic":
         username = str(render_template(auth_config.get("username", ""), variables))
         password = cred_secret or str(render_template(auth_config.get("password", ""), variables))
-        encoded = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+        encoded = base64.b64encode(f"{username}:{password}".encode()).decode("ascii")
         headers.setdefault("Authorization", f"Basic {encoded}")
         if password:
             secrets_plain.append(password)

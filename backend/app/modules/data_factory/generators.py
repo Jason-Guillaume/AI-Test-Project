@@ -12,11 +12,15 @@ from __future__ import annotations
 import random
 import string
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from faker import Faker
-from hypothesis import given, seed as h_seed, settings as h_settings, strategies as st
+from hypothesis import given
+from hypothesis import seed as h_seed
+from hypothesis import settings as h_settings
+from hypothesis import strategies as st
 from polyfactory.factories.pydantic_factory import ModelFactory
 from pydantic import create_model
 
@@ -66,6 +70,12 @@ def _build_uuid(rng: random.Random) -> str:
     return str(uuid.UUID(int=rng.getrandbits(128), version=4))
 
 
+def _random_alnum(rng: random.Random, length: int, prefix: str = "") -> str:
+    safe_len = min(max(length, 1), 512)
+    chars = string.ascii_letters + string.digits
+    return prefix + "".join(rng.choice(chars) for _ in range(safe_len))
+
+
 def _create_context(seed: int | None) -> tuple[Faker, random.Random]:
     faker = Faker("zh_CN")
     if seed is not None:
@@ -76,90 +86,92 @@ def _create_context(seed: int | None) -> tuple[Faker, random.Random]:
     return faker, rng
 
 
+def _gen_dict_float(rule: dict[str, Any], rng: random.Random) -> float:
+    return round(rng.uniform(float(rule.get("min", 0.0)), float(rule.get("max", 1000.0))), int(rule.get("precision", 2)))
+
+
+_DICT_RULE_STRATEGIES: dict[str, Callable[[dict[str, Any], random.Random], Any]] = {
+    "const": lambda r, _rng: r.get("value"),
+    "enum": lambda r, rng: rng.choice(r.get("values") or ["A", "B"]),
+    "int": lambda r, rng: rng.randint(int(r.get("min", 1)), int(r.get("max", 99999))),
+    "float": _gen_dict_float,
+    "string": lambda r, rng: _random_alnum(rng, int(r.get("length", 12)), str(r.get("prefix") or "")),
+}
+
+_SIMPLE_RULE_STRATEGIES: dict[str, Callable[[Faker, random.Random], Any]] = {
+    "uuid": lambda _f, rng: _build_uuid(rng),
+    "name": lambda f, _rng: f.name(),
+    "phone": lambda f, _rng: f.phone_number(),
+    "email": lambda f, _rng: f.email(),
+    "address": lambda f, _rng: f.address(),
+    "company": lambda f, _rng: f.company(),
+    "cn_id_card": lambda _f, rng: _build_cn_id_card(rng),
+    "cn_bank_card": lambda _f, rng: _build_cn_bank_card(rng),
+    "cn_uscc": lambda _f, rng: _build_cn_uscc(rng),
+    "cn_plate": lambda _f, rng: _build_cn_plate(rng),
+    "date": lambda f, _rng: f.date(),
+    "datetime": lambda _f, rng: (datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=rng.randint(0, 31_536_000))).isoformat(),
+    "timestamp": lambda _f, rng: int(datetime(2026, 1, 1, tzinfo=UTC).timestamp()) + rng.randint(0, 31_536_000),
+    "int": lambda _f, rng: rng.randint(1, 99999),
+    "float": lambda _f, rng: round(rng.uniform(0.01, 9999.99), 2),
+    "bool": lambda _f, rng: rng.choice([True, False]),
+    "ipv4": lambda f, _rng: f.ipv4(),
+    "url": lambda f, _rng: f.url(),
+    "text": lambda f, _rng: f.sentence(),
+}
+
+
+def _gen_prefix_enum(rest: str, rng: random.Random) -> str:
+    choices = [c.strip() for c in rest.split(",") if c.strip()]
+    return rng.choice(choices) if choices else ""
+
+
+def _gen_prefix_int(rest: str, rng: random.Random) -> int:
+    parts = rest.split(":")
+    lo = int(parts[0]) if parts and parts[0] else 0
+    hi = int(parts[1]) if len(parts) > 1 and parts[1] else 100
+    return rng.randint(min(lo, hi), max(lo, hi))
+
+
+def _gen_prefix_float(rest: str, rng: random.Random) -> float:
+    parts = rest.split(":")
+    lo = float(parts[0]) if parts and parts[0] else 0.0
+    hi = float(parts[1]) if len(parts) > 1 and parts[1] else 100.0
+    prec = int(parts[2]) if len(parts) > 2 and parts[2] else 2
+    return round(rng.uniform(min(lo, hi), max(lo, hi)), prec)
+
+
+_PREFIX_RULE_STRATEGIES: dict[str, Callable[[str, random.Random], Any]] = {
+    "const": lambda rest, _rng: rest,
+    "enum": _gen_prefix_enum,
+    "int": _gen_prefix_int,
+    "float": _gen_prefix_float,
+    "string": lambda rest, rng: _random_alnum(rng, int(rest)),
+    "base64": lambda rest, _rng: base64_encode(rest)["result"],
+    "sha256": lambda rest, _rng: hash_text(rest, "sha256")["result"],
+}
+
+
 def _generate_normal_value(rule: Any, faker: Faker, rng: random.Random) -> Any:
+    """按策略映射表解析字典规则、内置规则名与带参前缀规则并生成正常值。"""
     if isinstance(rule, dict):
         rtype = str(rule.get("type") or "string").lower()
-        if rtype == "const":
-            return rule.get("value")
-        if rtype == "enum":
-            choices = rule.get("values") or ["A", "B"]
-            return rng.choice(choices)
-        if rtype == "int":
-            return rng.randint(int(rule.get("min", 1)), int(rule.get("max", 99999)))
-        if rtype == "float":
-            lo = float(rule.get("min", 0.0))
-            hi = float(rule.get("max", 1000.0))
-            prec = int(rule.get("precision", 2))
-            return round(rng.uniform(lo, hi), prec)
-        if rtype == "string":
-            length = min(max(int(rule.get("length", 12)), 1), 512)
-            prefix = str(rule.get("prefix") or "")
-            chars = string.ascii_letters + string.digits
-            return prefix + "".join(rng.choice(chars) for _ in range(length))
+        handler = _DICT_RULE_STRATEGIES.get(rtype)
+        if handler is not None:
+            return handler(rule, rng)
         rule = rtype
 
     rule_str = str(rule).strip()
-    if rule_str == "uuid":
-        return _build_uuid(rng)
-    if rule_str == "name":
-        return faker.name()
-    if rule_str == "phone":
-        return faker.phone_number()
-    if rule_str == "email":
-        return faker.email()
-    if rule_str == "address":
-        return faker.address()
-    if rule_str == "company":
-        return faker.company()
-    if rule_str == "cn_id_card":
-        return _build_cn_id_card(rng)
-    if rule_str == "cn_bank_card":
-        return _build_cn_bank_card(rng)
-    if rule_str == "cn_uscc":
-        return _build_cn_uscc(rng)
-    if rule_str == "cn_plate":
-        return _build_cn_plate(rng)
-    if rule_str == "date":
-        return faker.date()
-    if rule_str == "datetime":
-        return (datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=rng.randint(0, 31_536_000))).isoformat()
-    if rule_str == "timestamp":
-        return int(datetime(2026, 1, 1, tzinfo=UTC).timestamp()) + rng.randint(0, 31_536_000)
-    if rule_str == "int":
-        return rng.randint(1, 99999)
-    if rule_str == "float":
-        return round(rng.uniform(0.01, 9999.99), 2)
-    if rule_str == "bool":
-        return rng.choice([True, False])
-    if rule_str == "ipv4":
-        return faker.ipv4()
-    if rule_str == "url":
-        return faker.url()
-    if rule_str == "text":
-        return faker.sentence()
-    if rule_str.startswith("const:"):
-        return rule_str[6:]
-    if rule_str.startswith("enum:"):
-        choices = [c.strip() for c in rule_str[5:].split(",") if c.strip()]
-        return rng.choice(choices) if choices else ""
-    if rule_str.startswith("int:"):
-        parts = rule_str.split(":")
-        lo = int(parts[1]) if len(parts) > 1 else 0
-        hi = int(parts[2]) if len(parts) > 2 else 100
-        return rng.randint(min(lo, hi), max(lo, hi))
-    if rule_str.startswith("float:"):
-        parts = rule_str.split(":")
-        lo = float(parts[1]) if len(parts) > 1 else 0.0
-        hi = float(parts[2]) if len(parts) > 2 else 100.0
-        prec = int(parts[3]) if len(parts) > 3 else 2
-        return round(rng.uniform(min(lo, hi), max(lo, hi)), prec)
-    if rule_str.startswith("string:"):
-        length = min(max(int(rule_str.split(":")[1]), 1), 512)
-        return "".join(rng.choice(string.ascii_letters + string.digits) for _ in range(length))
-    if rule_str.startswith("base64:"):
-        return base64_encode(rule_str[7:])["result"]
-    if rule_str.startswith("sha256:"):
-        return hash_text(rule_str[7:], "sha256")["result"]
+    simple_handler = _SIMPLE_RULE_STRATEGIES.get(rule_str)
+    if simple_handler is not None:
+        return simple_handler(faker, rng)
+
+    if ":" in rule_str:
+        prefix, rest = rule_str.split(":", 1)
+        prefix_handler = _PREFIX_RULE_STRATEGIES.get(prefix)
+        if prefix_handler is not None:
+            return prefix_handler(rest, rng)
+
     return faker.word()
 
 

@@ -1,27 +1,8 @@
 {
-  "description": "工程质量门禁显式例外登记表（自动生成物、已发布历史迁移、第三方原样源码、待领域 Agent 拆分的过渡文件）",
-  "naming_exceptions": [
-    "backend/alembic/versions/0001_v2_baseline.py",
-    "backend/alembic/versions/0002_p2_p3_testing_p2_p3_测试业务与自动化核心表.py",
-    "backend/alembic/versions/0003_p4_p5_ai_p4_p5_agent_知识库与_ai_评测表.py"
-  ],
+  "description": "工程质量门禁显式例外登记表（仅允许自动生成产物；严禁为正式手写业务代码登记长期豁免）",
+  "naming_exceptions": [],
   "loc_exceptions": {
-    "frontend/src/api/schema.d.ts": "OpenAPI 自动生成类型文件",
-    "backend/app/modules/data_factory/tools/random_tools.py": "第三方原样复用源码（GeniusQA MIT）",
-    "backend/app/modules/data_factory/tools/test_data_tools.py": "第三方原样复用源码（GeniusQA MIT）",
-    "backend/app/modules/data_factory/tools/json_tools.py": "第三方原样复用源码（GeniusQA MIT）",
-    "backend/app/modules/data_factory/tools/encoding_tools.py": "第三方原样复用源码（GeniusQA MIT）",
-    "backend/app/modules/data_factory/tools/encryption_tools.py": "第三方原样复用源码（GeniusQA MIT）",
-    "backend/app/modules/data_factory/tools/crontab_tools.py": "第三方原样复用源码（GeniusQA MIT）",
-    "backend/app/modules/test_management/service.py": "待测试业务领域 Agent 按子域拆分",
-    "backend/app/modules/api_testing/service.py": "待测试业务领域 Agent 按子域拆分",
-    "backend/app/modules/defects/service.py": "待测试业务领域 Agent 按子域拆分"
+    "frontend/src/api/schema.d.ts": "由 openapi-typescript 根据后端 OpenAPI 自动生成，禁止手工修改"
   },
-  "function_length_exceptions": {
-    "backend/app/modules/data_factory/tools/": "第三方原样复用源码（GeniusQA MIT）",
-    "backend/app/modules/api_testing/service.py": "待测试业务领域 Agent 拆分",
-    "backend/app/modules/test_management/service.py": "待测试业务领域 Agent 拆分",
-    "backend/app/modules/web_testing/service.py": "待测试业务领域 Agent 拆分",
-    "backend/app/modules/agents/runtime.py": "待 Agent 领域 Agent 拆分"
-  }
+  "function_length_exceptions": {}
 }

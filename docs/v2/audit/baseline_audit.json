@@ -1,0 +1,967 @@
+{
+  "generated_at": "2026-12-01T07:19:24.225907+00:00",
+  "git_commit": "198b7e30ae722eaee2cfaf941a2b5b59c2ac1610",
+  "git_branch": "rebuild/v2",
+  "summary": {
+    "total_files": 794,
+    "oversize_python_app_count": 29,
+    "oversize_python_scripts_count": 0,
+    "oversize_python_tests_count": 6,
+    "oversize_frontend_count": 5,
+    "oversize_functions_count": 57,
+    "high_complexity_count": 22,
+    "naming_violation_files_count": 13,
+    "naming_violation_dirs_count": 0,
+    "ruff_total_errors": 79,
+    "backend_cycles_count": 2,
+    "stale_exceptions_count": 7
+  },
+  "file_stats": {
+    "total_files": 794,
+    "files_by_extension": {
+      ".py": 222,
+      ".json": 192,
+      ".md": 171,
+      ".png": 89,
+      ".tsx": 52,
+      ".ts": 29,
+      ".txt": 10,
+      "(no_ext)": 5,
+      ".js": 4,
+      ".ini": 3,
+      ".yml": 2,
+      ".yaml": 2,
+      ".gz": 2,
+      ".html": 2,
+      ".example": 1,
+      ".mako": 1,
+      ".sh": 1,
+      ".toml": 1,
+      ".development": 1,
+      ".conf": 1,
+      ".svg": 1,
+      ".mjs": 1,
+      ".css": 1
+    },
+    "oversize_python_app": [
+      {
+        "path": "backend/app/modules/agents/runtime.py",
+        "lines": 1033,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/knowledge/documents.py",
+        "lines": 909,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/automation/service.py",
+        "lines": 904,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/security_testing/service.py",
+        "lines": 856,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/test_management/services/import_export_service.py",
+        "lines": 803,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/api_testing/service.py",
+        "lines": 743,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/web_testing/service.py",
+        "lines": 735,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/execution/engine.py",
+        "lines": 730,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/agents/router.py",
+        "lines": 688,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/test_management/services/plan_service.py",
+        "lines": 634,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/test_management/services/requirement_service.py",
+        "lines": 605,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/execution/service.py",
+        "lines": 597,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/defects/defect_service.py",
+        "lines": 577,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/test_management/services/case_service.py",
+        "lines": 547,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/web_testing/browser_runtime.py",
+        "lines": 543,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/api_testing/parsers.py",
+        "lines": 535,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/test_management/services/scenario_service.py",
+        "lines": 532,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/automation/executor.py",
+        "lines": 526,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/agents/model_center.py",
+        "lines": 513,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/reports/report_service.py",
+        "lines": 470,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/recycle_bin/recycle_service.py",
+        "lines": 464,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/knowledge/parsers.py",
+        "lines": 463,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/knowledge/retrieval.py",
+        "lines": 436,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/security_testing/web_checks.py",
+        "lines": 430,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/data_factory/service.py",
+        "lines": 426,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/agents/tool_registry.py",
+        "lines": 425,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/test_management/services/generation_service.py",
+        "lines": 423,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/defects/share_service.py",
+        "lines": 420,
+        "limit": 400
+      },
+      {
+        "path": "backend/app/modules/agents/schemas.py",
+        "lines": 412,
+        "limit": 400
+      }
+    ],
+    "oversize_python_scripts": [],
+    "oversize_python_tests": [
+      {
+        "path": "backend/tests/test_06_test_management_and_scenarios.py",
+        "lines": 716,
+        "limit": 500
+      },
+      {
+        "path": "backend/tests/test_06_knowledge_rag_hybrid_retrieval.py",
+        "lines": 677,
+        "limit": 500
+      },
+      {
+        "path": "backend/tests/test_06_web_and_security_testing.py",
+        "lines": 625,
+        "limit": 500
+      },
+      {
+        "path": "backend/tests/test_api_mock_datafactory_refactor.py",
+        "lines": 616,
+        "limit": 500
+      },
+      {
+        "path": "backend/tests/test_local_execution_and_pipelines.py",
+        "lines": 586,
+        "limit": 500
+      },
+      {
+        "path": "backend/tests/test_quality_management_closed_loop.py",
+        "lines": 565,
+        "limit": 500
+      }
+    ],
+    "oversize_frontend": [
+      {
+        "path": "frontend/src/domains/test-management/pages/TestAssetsPage.tsx",
+        "kind": "react_page",
+        "lines": 419,
+        "limit": 300
+      },
+      {
+        "path": "frontend/src/domains/pipelines/pages/LocalPipelinesPage.tsx",
+        "kind": "react_page",
+        "lines": 362,
+        "limit": 300
+      },
+      {
+        "path": "frontend/src/domains/defects/pages/DefectsPage.tsx",
+        "kind": "react_page",
+        "lines": 314,
+        "limit": 300
+      },
+      {
+        "path": "frontend/src/domains/projects/components/ProjectConfigDrawer.tsx",
+        "kind": "react_component",
+        "lines": 278,
+        "limit": 250
+      },
+      {
+        "path": "frontend/src/domains/scenarios/components/ScenarioFlowCanvas.tsx",
+        "kind": "react_component",
+        "lines": 266,
+        "limit": 250
+      }
+    ],
+    "oversize_functions": [
+      {
+        "path": "backend/app/modules/automation/executor.py",
+        "line": 63,
+        "name": "execute_pipeline_job",
+        "lines": 443,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/security_testing/service.py",
+        "line": 328,
+        "name": "execute_scan",
+        "lines": 391,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/web_testing/browser_runtime.py",
+        "line": 223,
+        "name": "run_browser_session",
+        "lines": 321,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/api_testing/contract_runner.py",
+        "line": 107,
+        "name": "run_contract_tests",
+        "lines": 239,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/web_testing/service.py",
+        "line": 289,
+        "name": "execute_web_steps",
+        "lines": 236,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/knowledge/indexing.py",
+        "line": 45,
+        "name": "index_document_pipeline",
+        "lines": 222,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/knowledge/retrieval.py",
+        "line": 218,
+        "name": "hybrid_search",
+        "lines": 219,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/agents/runtime.py",
+        "line": 691,
+        "name": "run_agent_turn",
+        "lines": 185,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/test_management/services/plan_service.py",
+        "line": 291,
+        "name": "run_collection",
+        "lines": 182,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/automation/runner.py",
+        "line": 154,
+        "name": "run_local_command",
+        "lines": 180,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/reports/junit_import_service.py",
+        "line": 67,
+        "name": "import_junit_xml",
+        "lines": 162,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/agents/runtime.py",
+        "line": 878,
+        "name": "stream_agent_turn",
+        "lines": 156,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/test_management/services/generation_service.py",
+        "line": 279,
+        "name": "commit_batch",
+        "lines": 145,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/web_testing/service.py",
+        "line": 553,
+        "name": "explore_and_generate_draft",
+        "lines": 142,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/api_testing/service.py",
+        "line": 595,
+        "name": "debug_api",
+        "lines": 140,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/test_management/services/import_export_service.py",
+        "line": 496,
+        "name": "confirm_import",
+        "lines": 140,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/knowledge/documents.py",
+        "line": 777,
+        "name": "sync_business_assets",
+        "lines": 133,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/test_management/services/scenario_service.py",
+        "line": 190,
+        "name": "_run_step_list",
+        "lines": 130,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/agents/runtime.py",
+        "line": 317,
+        "name": "build_agent_toolset",
+        "lines": 124,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/test_management/services/import_export_service.py",
+        "line": 219,
+        "name": "_extract_raw_rows_xmind",
+        "lines": 123,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/test_management/services/scenario_service.py",
+        "line": 322,
+        "name": "run_scenario_into_run",
+        "lines": 121,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/automation/service.py",
+        "line": 564,
+        "name": "trigger_pipeline_run",
+        "lines": 119,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/automation/service.py",
+        "line": 705,
+        "name": "rerun_from_failed",
+        "lines": 116,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/api_testing/http_executor.py",
+        "line": 225,
+        "name": "execute",
+        "lines": 115,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/automation/executor.py",
+        "line": 190,
+        "name": "_exec_single_step",
+        "lines": 114,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/api_testing/parsers.py",
+        "line": 197,
+        "name": "parse_openapi_spec",
+        "lines": 113,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/test_management/services/import_export_service.py",
+        "line": 360,
+        "name": "_parse_and_validate",
+        "lines": 113,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/api_testing/parsers.py",
+        "line": 44,
+        "name": "parse_curl_command",
+        "lines": 111,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/security_testing/zap_client.py",
+        "line": 75,
+        "name": "run_controlled_scan",
+        "lines": 111,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/recycle_bin/recycle_service.py",
+        "line": 148,
+        "name": "batch_restore",
+        "lines": 110,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/reports/report_service.py",
+        "line": 142,
+        "name": "get_report_detail",
+        "lines": 108,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/test_management/services/import_export_service.py",
+        "line": 656,
+        "name": "export_cases",
+        "lines": 108,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/defects/share_service.py",
+        "line": 240,
+        "name": "submit_public_feedback",
+        "lines": 107,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/mocking/service.py",
+        "line": 233,
+        "name": "dispatch_mock_request",
+        "lines": 107,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/notifications/notification_service.py",
+        "line": 278,
+        "name": "dispatch_event_safe",
+        "lines": 106,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/web_testing/explorer.py",
+        "line": 110,
+        "name": "explore_authorized_page",
+        "lines": 101,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/knowledge/documents.py",
+        "line": 675,
+        "name": "_collect_authorized_business_items",
+        "lines": 100,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/security_testing/code_checks.py",
+        "line": 136,
+        "name": "run_source_code_audit",
+        "lines": 100,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/execution/engine.py",
+        "line": 495,
+        "name": "dispatch_pending_jobs",
+        "lines": 96,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/test_management/services/generation_service.py",
+        "line": 128,
+        "name": "create_batch",
+        "lines": 96,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/agents/mcp_manager.py",
+        "line": 262,
+        "name": "call_mcp_tool",
+        "lines": 95,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/api_testing/parsers.py",
+        "line": 353,
+        "name": "parse_postman_collection",
+        "lines": 94,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/api_testing/service.py",
+        "line": 500,
+        "name": "import_definitions",
+        "lines": 91,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/knowledge/documents.py",
+        "line": 350,
+        "name": "upload_document",
+        "lines": 90,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/execution/engine.py",
+        "line": 186,
+        "name": "submit_job",
+        "lines": 89,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/agents/local_pipeline_contract.py",
+        "line": 234,
+        "name": "execute_pipeline",
+        "lines": 88,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/test_management/services/scenario_service.py",
+        "line": 445,
+        "name": "execute_scenario",
+        "lines": 88,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/data_factory/generators.py",
+        "line": 79,
+        "name": "_generate_normal_value",
+        "lines": 85,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/test_management/services/requirement_service.py",
+        "line": 521,
+        "name": "get_coverage",
+        "lines": 85,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/agents/approval_service.py",
+        "line": 183,
+        "name": "decide_and_resume_session",
+        "lines": 84,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/defects/defect_service.py",
+        "line": 279,
+        "name": "transition_defect",
+        "lines": 84,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/reports/allure_service.py",
+        "line": 144,
+        "name": "upload_allure_archive",
+        "lines": 84,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/security_testing/web_checks.py",
+        "line": 144,
+        "name": "run_tls_check",
+        "lines": 84,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/test_management/services/plan_service.py",
+        "line": 475,
+        "name": "execute_plan",
+        "lines": 84,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/knowledge/chunking.py",
+        "line": 189,
+        "name": "chunk_parsed_document",
+        "lines": 83,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/api_testing/parsers.py",
+        "line": 362,
+        "name": "_walk",
+        "lines": 82,
+        "limit": 80
+      },
+      {
+        "path": "backend/app/modules/data_factory/service.py",
+        "line": 186,
+        "name": "generate_pool",
+        "lines": 81,
+        "limit": 80
+      }
+    ],
+    "naming_violation_files": [
+      {
+        "path": "backend/alembic/versions/0001_v2_baseline.py",
+        "reasons": "forbidden_token"
+      },
+      {
+        "path": "backend/alembic/versions/0002_p2_p3_testing_p2_p3_测试业务与自动化核心表.py",
+        "reasons": "forbidden_token,cjk_filename"
+      },
+      {
+        "path": "backend/alembic/versions/0003_p4_p5_ai_p4_p5_agent_知识库与_ai_评测表.py",
+        "reasons": "forbidden_token,cjk_filename"
+      },
+      {
+        "path": "backend/alembic/versions/0004_agent_runtime_governance.py",
+        "reasons": "forbidden_token"
+      },
+      {
+        "path": "backend/alembic/versions/0004_knowledge_pgvector_hybrid.py",
+        "reasons": "forbidden_token"
+      },
+      {
+        "path": "backend/alembic/versions/0004_quality_mgmt_quality_management_closed_loop.py",
+        "reasons": "forbidden_token"
+      },
+      {
+        "path": "backend/alembic/versions/0004_test_mgmt_domain.py",
+        "reasons": "forbidden_token"
+      },
+      {
+        "path": "backend/alembic/versions/0005_native_local_execution.py",
+        "reasons": "forbidden_token"
+      },
+      {
+        "path": "backend/tests/test_06_agent_runtime_governance.py",
+        "reasons": "forbidden_token"
+      },
+      {
+        "path": "backend/tests/test_06_knowledge_rag_hybrid_retrieval.py",
+        "reasons": "forbidden_token"
+      },
+      {
+        "path": "backend/tests/test_06_test_management_and_scenarios.py",
+        "reasons": "forbidden_token"
+      },
+      {
+        "path": "backend/tests/test_06_web_and_security_testing.py",
+        "reasons": "forbidden_token"
+      },
+      {
+        "path": "backend/tests/test_api_mock_datafactory_refactor.py",
+        "reasons": "forbidden_token"
+      }
+    ],
+    "naming_violation_dirs": [],
+    "syntax_errors": []
+  },
+  "ruff_stats": {
+    "ruff_total_errors": 79,
+    "ruff_by_code": {
+      "I001": 27,
+      "C901": 19,
+      "F401": 10,
+      "UP035": 9,
+      "UP012": 7,
+      "UP037": 6,
+      "F821": 1
+    },
+    "high_complexity_functions": [
+      {
+        "path": "backend/app/modules/agents/runtime.py",
+        "line": 151,
+        "message": "`_decide_test_double_action` is too complex (17 > 15)"
+      },
+      {
+        "path": "backend/app/modules/agents/runtime.py",
+        "line": 317,
+        "message": "`build_agent_toolset` is too complex (17 > 15)"
+      },
+      {
+        "path": "backend/app/modules/agents/runtime.py",
+        "line": 878,
+        "message": "`stream_agent_turn` is too complex (19 > 15)"
+      },
+      {
+        "path": "backend/app/modules/api_testing/contract_runner.py",
+        "line": 107,
+        "message": "`run_contract_tests` is too complex (28 > 15)"
+      },
+      {
+        "path": "backend/app/modules/api_testing/parsers.py",
+        "line": 44,
+        "message": "`parse_curl_command` is too complex (26 > 15)"
+      },
+      {
+        "path": "backend/app/modules/api_testing/parsers.py",
+        "line": 197,
+        "message": "`parse_openapi_spec` is too complex (25 > 15)"
+      },
+      {
+        "path": "backend/app/modules/api_testing/parsers.py",
+        "line": 353,
+        "message": "`parse_postman_collection` is too complex (17 > 15)"
+      },
+      {
+        "path": "backend/app/modules/automation/executor.py",
+        "line": 63,
+        "message": "`execute_pipeline_job` is too complex (43 > 15)"
+      },
+      {
+        "path": "backend/app/modules/automation/runner.py",
+        "line": 154,
+        "message": "`run_local_command` is too complex (24 > 15)"
+      },
+      {
+        "path": "backend/app/modules/data_factory/generators.py",
+        "line": 79,
+        "message": "`_generate_normal_value` is too complex (33 > 15)"
+      },
+      {
+        "path": "backend/app/modules/knowledge/indexing.py",
+        "line": 45,
+        "message": "`index_document_pipeline` is too complex (19 > 15)"
+      },
+      {
+        "path": "backend/app/modules/knowledge/parsers.py",
+        "line": 123,
+        "message": "`parse_markdown_or_text` is too complex (19 > 15)"
+      },
+      {
+        "path": "backend/app/modules/knowledge/retrieval.py",
+        "line": 218,
+        "message": "`hybrid_search` is too complex (21 > 15)"
+      },
+      {
+        "path": "backend/app/modules/mocking/service.py",
+        "line": 233,
+        "message": "`dispatch_mock_request` is too complex (17 > 15)"
+      },
+      {
+        "path": "backend/app/modules/security_testing/service.py",
+        "line": 328,
+        "message": "`execute_scan` is too complex (22 > 15)"
+      },
+      {
+        "path": "backend/app/modules/security_testing/zap_client.py",
+        "line": 75,
+        "message": "`run_controlled_scan` is too complex (17 > 15)"
+      },
+      {
+        "path": "backend/app/modules/test_management/services/import_export_service.py",
+        "line": 219,
+        "message": "`_extract_raw_rows_xmind` is too complex (24 > 15)"
+      },
+      {
+        "path": "backend/app/modules/test_management/services/import_export_service.py",
+        "line": 360,
+        "message": "`_parse_and_validate` is too complex (17 > 15)"
+      },
+      {
+        "path": "backend/app/modules/test_management/services/scenario_service.py",
+        "line": 190,
+        "message": "`_run_step_list` is too complex (16 > 15)"
+      },
+      {
+        "path": "backend/app/modules/web_testing/browser_runtime.py",
+        "line": 151,
+        "message": "`_resolve_locator` is too complex (19 > 15)"
+      },
+      {
+        "path": "backend/app/modules/web_testing/browser_runtime.py",
+        "line": 223,
+        "message": "`run_browser_session` is too complex (69 > 15)"
+      },
+      {
+        "path": "backend/app/modules/web_testing/service.py",
+        "line": 289,
+        "message": "`execute_web_steps` is too complex (25 > 15)"
+      }
+    ]
+  },
+  "exceptions_stats": {
+    "naming_exception_count": 3,
+    "loc_exception_count": 10,
+    "function_length_exception_count": 5,
+    "stale_exceptions": [
+      "backend/app/modules/data_factory/tools/crontab_tools.py",
+      "backend/app/modules/data_factory/tools/encoding_tools.py",
+      "backend/app/modules/data_factory/tools/encryption_tools.py",
+      "backend/app/modules/data_factory/tools/json_tools.py",
+      "backend/app/modules/data_factory/tools/random_tools.py",
+      "backend/app/modules/data_factory/tools/test_data_tools.py",
+      "backend/app/modules/defects/service.py"
+    ]
+  },
+  "cycles_stats": {
+    "backend_module_cycles": [
+      "api_testing -> test_management -> api_testing",
+      "agents -> knowledge -> agents"
+    ],
+    "backend_module_edges": {
+      "agents": [
+        "api_testing",
+        "automation",
+        "data_factory",
+        "defects",
+        "execution",
+        "knowledge",
+        "local_execution",
+        "projects",
+        "reports",
+        "system",
+        "test_management"
+      ],
+      "api_testing": [
+        "execution",
+        "projects",
+        "reports",
+        "system",
+        "test_management"
+      ],
+      "automation": [
+        "execution",
+        "reports",
+        "system"
+      ],
+      "data_factory": [
+        "api_testing",
+        "projects",
+        "system"
+      ],
+      "defects": [
+        "execution",
+        "notifications",
+        "projects",
+        "recycle_bin",
+        "system",
+        "test_management"
+      ],
+      "execution": [
+        "notifications",
+        "system"
+      ],
+      "knowledge": [
+        "agents",
+        "api_testing",
+        "defects",
+        "execution",
+        "projects",
+        "system",
+        "test_management"
+      ],
+      "mocking": [
+        "data_factory",
+        "system"
+      ],
+      "notifications": [
+        "projects",
+        "system"
+      ],
+      "projects": [
+        "system"
+      ],
+      "recycle_bin": [
+        "notifications",
+        "system"
+      ],
+      "reports": [
+        "execution",
+        "recycle_bin",
+        "system"
+      ],
+      "security_testing": [
+        "api_testing",
+        "defects",
+        "execution",
+        "projects",
+        "reports",
+        "system"
+      ],
+      "test_management": [
+        "api_testing",
+        "execution",
+        "projects",
+        "reports",
+        "system"
+      ],
+      "web_testing": [
+        "api_testing",
+        "execution",
+        "projects",
+        "reports",
+        "system",
+        "test_management"
+      ]
+    }
+  },
+  "alembic_migrations": [
+    "backend/alembic/versions/0001_v2_baseline.py",
+    "backend/alembic/versions/0002_p2_p3_testing_p2_p3_测试业务与自动化核心表.py",
+    "backend/alembic/versions/0003_p4_p5_ai_p4_p5_agent_知识库与_ai_评测表.py",
+    "backend/alembic/versions/0004_agent_runtime_governance.py",
+    "backend/alembic/versions/0004_knowledge_pgvector_hybrid.py",
+    "backend/alembic/versions/0004_quality_mgmt_quality_management_closed_loop.py",
+    "backend/alembic/versions/0004_test_mgmt_domain.py",
+    "backend/alembic/versions/0005_native_local_execution.py",
+    "backend/alembic/versions/drop_ai_evaluation_tables.py"
+  ]
+}

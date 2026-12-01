@@ -133,6 +133,18 @@ class _HttpPoolManager:
 _POOL_MANAGER = _HttpPoolManager()
 
 
+def _make_upload_tuple(spec: dict[str, Any], field_name: str) -> tuple[str, tuple[str, bytes, str]]:
+    """构造 httpx multipart 文件上传元组。"""
+    return (
+        field_name,
+        (
+            str(spec.get("filename") or "upload.bin"),
+            _decode_upload_bytes(spec),
+            str(spec.get("content_type") or "application/octet-stream"),
+        ),
+    )
+
+
 def _prepare_body_kwargs(
     body_type: str,
     body_content: Any,
@@ -147,48 +159,24 @@ def _prepare_body_kwargs(
     elif btype == "form" and isinstance(body_content, dict):
         kwargs["data"] = body_content
     elif btype == "raw" and body_content is not None:
-        kwargs["content"] = body_content if isinstance(body_content, bytes) else str(body_content).encode("utf-8")
+        kwargs["content"] = body_content if isinstance(body_content, bytes) else str(body_content).encode()
     elif btype == "multipart" or files_spec:
         form_data: dict[str, str] = {}
         multipart_files: list[tuple[str, tuple[str, bytes, str]]] = []
-
         if isinstance(body_content, dict):
-            for k, v in body_content.items():
-                form_data[str(k)] = str(v)
+            form_data.update({str(k): str(v) for k, v in body_content.items()})
         elif isinstance(body_content, list):
             for item in body_content:
                 if not isinstance(item, dict):
                     continue
                 fname = str(item.get("name") or "file")
                 if item.get("type") == "file":
-                    raw_bytes = _decode_upload_bytes(item)
-                    multipart_files.append(
-                        (
-                            fname,
-                            (
-                                str(item.get("filename") or "upload.bin"),
-                                raw_bytes,
-                                str(item.get("content_type") or "application/octet-stream"),
-                            ),
-                        )
-                    )
+                    multipart_files.append(_make_upload_tuple(item, fname))
                 else:
                     form_data[fname] = str(item.get("value", ""))
-
         for fitem in files_spec:
             fname = str(fitem.get("field_name") or fitem.get("name") or "file")
-            raw_bytes = _decode_upload_bytes(fitem)
-            multipart_files.append(
-                (
-                    fname,
-                    (
-                        str(fitem.get("filename") or "upload.bin"),
-                        raw_bytes,
-                        str(fitem.get("content_type") or "application/octet-stream"),
-                    ),
-                )
-            )
-
+            multipart_files.append(_make_upload_tuple(fitem, fname))
         if form_data:
             kwargs["data"] = form_data
         if multipart_files:
@@ -200,9 +188,7 @@ def _decode_upload_bytes(spec: dict[str, Any]) -> bytes:
     if spec.get("content_base64"):
         return base64.b64decode(str(spec["content_base64"]))
     content = spec.get("content", "")
-    if isinstance(content, bytes):
-        return content
-    return str(content).encode("utf-8")
+    return content if isinstance(content, bytes) else str(content).encode()
 
 
 def _normalize_http_error(exc: Exception) -> AppError:
@@ -218,59 +204,108 @@ def _normalize_http_error(exc: Exception) -> AppError:
     return AppError(502, "OUTBOUND_HTTP_ERROR", f"请求执行失败：{exc}")
 
 
+def _prepare_execution_context(
+    db: Session,
+    req: HttpExecutionRequest,
+) -> tuple[str, str, dict[str, str], dict[str, Any], Any, dict[str, Any], list[str], bool, int]:
+    """解析凭据、渲染请求模板、注入鉴权并生成 httpx 请求参数与重试策略。"""
+    method = req.method.upper()
+    cred_vars, secrets_plain = load_project_credentials(
+        db,
+        req.project_id,
+        referenced_objects=[req.url, req.headers, req.query_params, req.path_params, req.cookies, req.body_content, req.auth_config],
+    )
+    merged_vars = {**req.variables, **cred_vars}
+
+    rendered_url = str(render_template(req.url, merged_vars))
+    resolved_url = resolve_path_params(rendered_url, req.path_params, merged_vars)
+    resolved_headers = {str(k): str(v) for k, v in (render_template(req.headers, merged_vars) or {}).items()}
+    resolved_query: dict[str, Any] = render_template(req.query_params, merged_vars) or {}
+    resolved_cookies = {str(k): str(v) for k, v in (render_template(req.cookies, merged_vars) or {}).items()}
+    resolved_body = render_template(req.body_content, merged_vars)
+
+    apply_auth_config(
+        req.auth_config,
+        headers=resolved_headers,
+        query_params=resolved_query,
+        variables=merged_vars,
+        secrets_plain=secrets_plain,
+        db=db,
+        project_id=req.project_id,
+    )
+
+    authorized = is_url_authorized(db, req.project_id, resolved_url)
+    safe_retries = req.max_retries if (req.is_idempotent and method in IDEMPOTENT_METHODS) else 0
+    safe_retries = min(max(safe_retries, 0), 3)
+
+    body_kwargs = _prepare_body_kwargs(req.body_type, resolved_body, req.files)
+    req_kwargs: dict[str, Any] = {
+        "headers": resolved_headers,
+        "params": resolved_query,
+        "timeout": req.timeout_seconds,
+        **body_kwargs,
+    }
+    if resolved_cookies:
+        req_kwargs["cookies"] = resolved_cookies
+    return method, resolved_url, resolved_headers, resolved_query, resolved_body, req_kwargs, secrets_plain, authorized, safe_retries
+
+
+def _build_execution_result(
+    req: HttpExecutionRequest,
+    *,
+    method: str,
+    resolved_url: str,
+    resolved_headers: dict[str, str],
+    resolved_query: dict[str, Any],
+    resolved_body: Any,
+    resp: httpx.Response,
+    elapsed_ms: int,
+    attempt: int,
+    authorized: bool,
+    secrets_plain: list[str],
+    execution_logs: list[dict[str, Any]],
+) -> HttpExecutionResult:
+    """将 httpx 响应封装为脱敏后的统一 HttpExecutionResult。"""
+    resp_json: Any = None
+    try:
+        resp_json = resp.json()
+    except ValueError:
+        pass
+
+    snapshot = redact_secrets(
+        {
+            "method": method,
+            "url": resolved_url,
+            "headers": resolved_headers,
+            "query": resolved_query,
+            "body_type": req.body_type,
+            "body": resolved_body if req.body_type != "multipart" else f"<multipart:{len(req.files)} files>",
+        },
+        secrets_plain,
+    )
+    return HttpExecutionResult(
+        method=method,
+        resolved_url=str(redact_secrets(resolved_url, secrets_plain)),
+        status_code=resp.status_code,
+        headers=dict(resp.headers),
+        text=resp.text,
+        json_body=resp_json,
+        duration_ms=elapsed_ms,
+        attempts=attempt,
+        authorized_target=authorized,
+        request_snapshot=snapshot,
+        execution_logs=execution_logs,
+    )
+
+
 class HttpExecutionKernel:
     """平台唯一 HTTP 执行内核（统一入口）。"""
 
     @staticmethod
     def execute(db: Session, req: HttpExecutionRequest, *, client_override: httpx.Client | None = None) -> HttpExecutionResult:
-        method = req.method.upper()
-        # 1. 加载项目加密凭据并合并变量
-        cred_vars, secrets_plain = load_project_credentials(
-            db,
-            req.project_id,
-            referenced_objects=[req.url, req.headers, req.query_params, req.path_params, req.cookies, req.body_content, req.auth_config],
+        method, resolved_url, resolved_headers, resolved_query, resolved_body, req_kwargs, secrets_plain, authorized, safe_retries = (
+            _prepare_execution_context(db, req)
         )
-        merged_vars = {**req.variables, **cred_vars}
-
-        # 2. 模板渲染与路径参数替换
-        rendered_url = str(render_template(req.url, merged_vars))
-        resolved_url = resolve_path_params(rendered_url, req.path_params, merged_vars)
-        resolved_headers: dict[str, str] = {
-            str(k): str(v) for k, v in (render_template(req.headers, merged_vars) or {}).items()
-        }
-        resolved_query: dict[str, Any] = render_template(req.query_params, merged_vars) or {}
-        resolved_cookies: dict[str, str] = {
-            str(k): str(v) for k, v in (render_template(req.cookies, merged_vars) or {}).items()
-        }
-        resolved_body = render_template(req.body_content, merged_vars)
-
-        # 3. 安全注入鉴权配置
-        apply_auth_config(
-            req.auth_config,
-            headers=resolved_headers,
-            query_params=resolved_query,
-            variables=merged_vars,
-            secrets_plain=secrets_plain,
-            db=db,
-            project_id=req.project_id,
-        )
-
-        # 4. 校验项目授权目标与幂等重试策略
-        authorized = is_url_authorized(db, req.project_id, resolved_url)
-        safe_retries = req.max_retries if (req.is_idempotent and method in IDEMPOTENT_METHODS) else 0
-        safe_retries = min(max(safe_retries, 0), 3)
-
-        body_kwargs = _prepare_body_kwargs(req.body_type, resolved_body, req.files)
-        req_kwargs: dict[str, Any] = {
-            "headers": resolved_headers,
-            "params": resolved_query,
-            "cookies": resolved_cookies or None,
-            "timeout": req.timeout_seconds,
-            **body_kwargs,
-        }
-        if req_kwargs["cookies"] is None:
-            req_kwargs.pop("cookies")
-
         client = client_override or _POOL_MANAGER.get_client(authorized=authorized)
         execution_logs: list[dict[str, Any]] = []
         last_exc: Exception | None = None
@@ -292,35 +327,18 @@ class HttpExecutionKernel:
                 )
                 if resp.status_code in RETRYABLE_STATUS_CODES and attempt <= safe_retries:
                     continue
-
-                resp_json: Any = None
-                try:
-                    resp_json = resp.json()
-                except ValueError:
-                    pass
-
-                snapshot = redact_secrets(
-                    {
-                        "method": method,
-                        "url": resolved_url,
-                        "headers": resolved_headers,
-                        "query": resolved_query,
-                        "body_type": req.body_type,
-                        "body": resolved_body if req.body_type != "multipart" else f"<multipart:{len(req.files)} files>",
-                    },
-                    secrets_plain,
-                )
-                return HttpExecutionResult(
+                return _build_execution_result(
+                    req,
                     method=method,
-                    resolved_url=str(redact_secrets(resolved_url, secrets_plain)),
-                    status_code=resp.status_code,
-                    headers=dict(resp.headers),
-                    text=resp.text,
-                    json_body=resp_json,
-                    duration_ms=elapsed_ms,
-                    attempts=attempt,
-                    authorized_target=authorized,
-                    request_snapshot=snapshot,
+                    resolved_url=resolved_url,
+                    resolved_headers=resolved_headers,
+                    resolved_query=resolved_query,
+                    resolved_body=resolved_body,
+                    resp=resp,
+                    elapsed_ms=elapsed_ms,
+                    attempt=attempt,
+                    authorized=authorized,
+                    secrets_plain=secrets_plain,
                     execution_logs=execution_logs,
                 )
             except BlockedDestinationError as exc:

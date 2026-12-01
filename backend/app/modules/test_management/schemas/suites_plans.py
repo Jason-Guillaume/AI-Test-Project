@@ -49,7 +49,7 @@ class TestSuiteOut(BaseModel):
 
 class TestSuiteTreeNode(TestSuiteOut):
     case_count: int = 0
-    children: list["TestSuiteTreeNode"] = Field(default_factory=list)
+    children: list[TestSuiteTreeNode] = Field(default_factory=list)
 
 
 class TestPlanCreate(BaseModel):

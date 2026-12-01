@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:0.8.0-pg16
     container_name: atp-v2-postgres
     environment:
       POSTGRES_USER: ${V2_POSTGRES_USER:-atp_v2}
@@ -17,10 +17,12 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4-alpine
     container_name: atp-v2-redis
     ports:
       - "${V2_REDIS_PORT:-6380}:6379"
+    volumes:
+      - atp_v2_redisdata:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -43,7 +45,12 @@ services:
       REDIS_URL: redis://redis:6379/0
       SECRET_KEY: ${V2_SECRET_KEY:-v2-compose-dev-secret-key-at-least-32-chars}
       CORS_ORIGINS: ${V2_CORS_ORIGINS:-http://localhost:5180,http://127.0.0.1:5180,http://localhost:5173}
+      STORAGE_ROOT: /data/storage
+      WORKSPACE_ROOT: /data/workspaces
       RUN_MIGRATIONS: "true"
+    volumes:
+      - atp_v2_storage:/data/storage
+      - atp_v2_workspaces:/data/workspaces
     ports:
       - "${V2_BACKEND_PORT:-8010}:8001"
     healthcheck:
@@ -51,6 +58,52 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+
+  rq-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: atp-v2-rq-worker
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: ${V2_ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+psycopg://${V2_POSTGRES_USER:-atp_v2}:${V2_POSTGRES_PASSWORD:-atp_v2_dev_pass}@postgres:5432/${V2_POSTGRES_DB:-testplatform_v2}
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${V2_SECRET_KEY:-v2-compose-dev-secret-key-at-least-32-chars}
+      STORAGE_ROOT: /data/storage
+      WORKSPACE_ROOT: /data/workspaces
+      RUN_MIGRATIONS: "false"
+    volumes:
+      - atp_v2_storage:/data/storage
+      - atp_v2_workspaces:/data/workspaces
+    command: ["python", "-m", "app.workers.rq_worker"]
+
+  scheduler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: atp-v2-scheduler
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: ${V2_ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+psycopg://${V2_POSTGRES_USER:-atp_v2}:${V2_POSTGRES_PASSWORD:-atp_v2_dev_pass}@postgres:5432/${V2_POSTGRES_DB:-testplatform_v2}
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${V2_SECRET_KEY:-v2-compose-dev-secret-key-at-least-32-chars}
+      STORAGE_ROOT: /data/storage
+      WORKSPACE_ROOT: /data/workspaces
+      RUN_MIGRATIONS: "false"
+    volumes:
+      - atp_v2_storage:/data/storage
+      - atp_v2_workspaces:/data/workspaces
+    command: ["python", "-m", "app.workers.scheduler_entry"]
 
   frontend:
     build:
@@ -63,5 +116,23 @@ services:
     ports:
       - "${V2_FRONTEND_PORT:-5180}:80"
 
+  wiremock:
+    image: wiremock/wiremock:3.10.0-alpine
+    container_name: atp-v2-wiremock
+    profiles: ["mock"]
+    ports:
+      - "${V2_WIREMOCK_PORT:-8089}:8080"
+
+  zap:
+    image: ghcr.io/zaproxy/zaproxy:stable
+    container_name: atp-v2-zap
+    profiles: ["security"]
+    command: ["zap.sh", "-daemon", "-host", "0.0.0.0", "-port", "8080", "-config", "api.addrs.addr.name=.*", "-config", "api.addrs.addr.regex=true"]
+    ports:
+      - "${V2_ZAP_PORT:-8090}:8080"
+
 volumes:
   atp_v2_pgdata:
+  atp_v2_redisdata:
+  atp_v2_storage:
+  atp_v2_workspaces:

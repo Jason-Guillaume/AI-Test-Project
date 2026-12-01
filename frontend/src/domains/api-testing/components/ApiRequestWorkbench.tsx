@@ -86,6 +86,8 @@ export function ApiRequestWorkbench({
         query_override: q.ok ? q.data : {},
         body_override: b.ok ? b.data : bodyText || undefined,
         timeout_seconds: 15,
+        is_idempotent: true,
+        max_retries: 0,
       });
     },
     onSuccess: (res) => {

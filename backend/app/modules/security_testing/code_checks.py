@@ -133,6 +133,83 @@ def run_dependency_audit(
     return findings, "builtin_manifest_check"
 
 
+def _run_bandit_cli(bandit_bin: str, target: Path, timeout_seconds: int) -> list[ScanFindingCandidate] | None:
+    proc = subprocess.run(
+        [bandit_bin, "-r", str(target), "-f", "json", "-q"],
+        capture_output=True,
+        text=True,
+        timeout=min(60, timeout_seconds),
+        check=False,
+    )
+    if not proc.stdout.strip().startswith("{"):
+        return None
+    data = json.loads(proc.stdout)
+    findings: list[ScanFindingCandidate] = []
+    for item in data.get("results", []):
+        cwe_info = item.get("issue_cwe") or {}
+        cwe_id = f"CWE-{cwe_info['id']}" if cwe_info.get("id") else "CWE-703"
+        findings.append(
+            ScanFindingCandidate(
+                rule_id=f"bandit-{item.get('test_id', 'B000')}",
+                title=f"[{item.get('test_id')}] {item.get('issue_text', 'Bandit 安全告警')}",
+                risk_level=_BANDIT_SEVERITY_MAP.get(str(item.get("issue_severity", "MEDIUM")).upper(), "medium"),
+                cwe_id=cwe_id,
+                url=f"{Path(item.get('filename', '')).name}:{item.get('line_number', 0)}",
+                evidence=redact_sensitive_text(item.get("code", ""), 260),
+                remediation="参考 Bandit 规则修复不安全函数调用或配置",
+                engine="bandit",
+            )
+        )
+    return findings
+
+
+def _inspect_ast_call(py_file: Path, node: ast.Call) -> ScanFindingCandidate | None:
+    func_name = _extract_call_name(node.func)
+    lineno = getattr(node, "lineno", 0)
+    if func_name in {"eval", "exec"}:
+        return ScanFindingCandidate(
+            rule_id="ast-B307-eval-exec",
+            title=f"禁止动态代码执行调用：{func_name}()",
+            risk_level="high",
+            cwe_id="CWE-95",
+            url=f"{py_file.name}:{lineno}",
+            evidence=f"文件 {py_file.name} 第 {lineno} 行调用了高危函数 {func_name}()",
+            remediation="移除 eval/exec，改用结构化解析或白名单分发",
+            engine="builtin_python_ast",
+        )
+    if func_name.startswith("subprocess.") and any(
+        kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+        for kw in node.keywords
+    ):
+        return ScanFindingCandidate(
+            rule_id="ast-B602-subprocess-shell",
+            title="subprocess 启用了 shell=True（命令注入风险）",
+            risk_level="high",
+            cwe_id="CWE-78",
+            url=f"{py_file.name}:{lineno}",
+            evidence=f"文件 {py_file.name} 第 {lineno} 行调用 {func_name}(..., shell=True)",
+            remediation="改为列表参数调用且保持 shell=False",
+            engine="builtin_python_ast",
+        )
+    if func_name in {"yaml.load", "pickle.loads", "pickle.load"}:
+        has_safe_loader = any(
+            kw.arg == "Loader" and _extract_call_name(kw.value).endswith("SafeLoader")
+            for kw in node.keywords
+        )
+        if func_name != "yaml.load" or not has_safe_loader:
+            return ScanFindingCandidate(
+                rule_id="ast-B506-unsafe-deserialize",
+                title=f"不安全反序列化调用：{func_name}()",
+                risk_level="high",
+                cwe_id="CWE-502",
+                url=f"{py_file.name}:{lineno}",
+                evidence=f"文件 {py_file.name} 第 {lineno} 行调用 {func_name}()",
+                remediation="改用 yaml.safe_load 或 JSON 结构化反序列化",
+                engine="builtin_python_ast",
+            )
+    return None
+
+
 def run_source_code_audit(
     *,
     source_path: str,
@@ -142,96 +219,24 @@ def run_source_code_audit(
     guard.check_alive()
     target = resolve_safe_scan_path(source_path)
     bandit_bin = shutil.which("bandit")
-    findings: list[ScanFindingCandidate] = []
-
     if bandit_bin:
-        proc = subprocess.run(
-            [bandit_bin, "-r", str(target), "-f", "json", "-q"],
-            capture_output=True,
-            text=True,
-            timeout=min(60, guard.timeout_seconds),
-            check=False,
-        )
-        if proc.stdout.strip().startswith("{"):
-            data = json.loads(proc.stdout)
-            for item in data.get("results", []):
-                cwe_info = item.get("issue_cwe") or {}
-                cwe_id = f"CWE-{cwe_info['id']}" if cwe_info.get("id") else "CWE-703"
-                findings.append(
-                    ScanFindingCandidate(
-                        rule_id=f"bandit-{item.get('test_id', 'B000')}",
-                        title=f"[{item.get('test_id')}] {item.get('issue_text', 'Bandit 安全告警')}",
-                        risk_level=_BANDIT_SEVERITY_MAP.get(str(item.get("issue_severity", "MEDIUM")).upper(), "medium"),
-                        cwe_id=cwe_id,
-                        url=f"{Path(item.get('filename', '')).name}:{item.get('line_number', 0)}",
-                        evidence=redact_sensitive_text(item.get("code", ""), 260),
-                        remediation="参考 Bandit 规则修复不安全函数调用或配置",
-                        engine="bandit",
-                    )
-                )
-            return findings, "bandit"
+        bandit_findings = _run_bandit_cli(bandit_bin, target, guard.timeout_seconds)
+        if bandit_findings is not None:
+            return bandit_findings, "bandit"
 
-    # 透明回退：基于 Python 标准库 ast 的确定性高危调用检查
+    findings: list[ScanFindingCandidate] = []
     py_files = [target] if target.is_file() else list(target.rglob("*.py"))[:200]
     for py_file in py_files:
         guard.check_alive()
         try:
-            source_text = py_file.read_text(encoding="utf-8", errors="ignore")
-            tree = ast.parse(source_text, filename=str(py_file))
+            tree = ast.parse(py_file.read_text(encoding="utf-8", errors="ignore"), filename=str(py_file))
         except SyntaxError:
             continue
         for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func_name = _extract_call_name(node.func)
-            lineno = getattr(node, "lineno", 0)
-            if func_name in {"eval", "exec"}:
-                findings.append(
-                    ScanFindingCandidate(
-                        rule_id="ast-B307-eval-exec",
-                        title=f"禁止动态代码执行调用：{func_name}()",
-                        risk_level="high",
-                        cwe_id="CWE-95",
-                        url=f"{py_file.name}:{lineno}",
-                        evidence=f"文件 {py_file.name} 第 {lineno} 行调用了高危函数 {func_name}()",
-                        remediation="移除 eval/exec，改用结构化解析或白名单分发",
-                        engine="builtin_python_ast",
-                    )
-                )
-            elif func_name.startswith("subprocess.") and any(
-                kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True
-                for kw in node.keywords
-            ):
-                findings.append(
-                    ScanFindingCandidate(
-                        rule_id="ast-B602-subprocess-shell",
-                        title="subprocess 启用了 shell=True（命令注入风险）",
-                        risk_level="high",
-                        cwe_id="CWE-78",
-                        url=f"{py_file.name}:{lineno}",
-                        evidence=f"文件 {py_file.name} 第 {lineno} 行调用 {func_name}(..., shell=True)",
-                        remediation="改为列表参数调用且保持 shell=False",
-                        engine="builtin_python_ast",
-                    )
-                )
-            elif func_name in {"yaml.load", "pickle.loads", "pickle.load"}:
-                has_safe_loader = any(
-                    kw.arg == "Loader" and _extract_call_name(kw.value).endswith("SafeLoader")
-                    for kw in node.keywords
-                )
-                if func_name != "yaml.load" or not has_safe_loader:
-                    findings.append(
-                        ScanFindingCandidate(
-                            rule_id="ast-B506-unsafe-deserialize",
-                            title=f"不安全反序列化调用：{func_name}()",
-                            risk_level="high",
-                            cwe_id="CWE-502",
-                            url=f"{py_file.name}:{lineno}",
-                            evidence=f"文件 {py_file.name} 第 {lineno} 行调用 {func_name}()",
-                            remediation="改用 yaml.safe_load 或 JSON 结构化反序列化",
-                            engine="builtin_python_ast",
-                        )
-                    )
+            if isinstance(node, ast.Call):
+                finding = _inspect_ast_call(py_file, node)
+                if finding is not None:
+                    findings.append(finding)
     return findings, "builtin_python_ast"
 
 

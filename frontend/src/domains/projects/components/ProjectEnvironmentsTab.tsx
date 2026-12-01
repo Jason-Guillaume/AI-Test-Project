@@ -1,0 +1,84 @@
+/**
+ * 项目环境配置标签页：管理项目的运行环境与 Base URL。
+ */
+import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { App, Button, Form, Input, Popconfirm, Space, Switch, Table, Tag } from 'antd';
+import { projectsApi } from '@/domains/projects/api/projectsApi';
+import { getErrorMessage } from '@/shared/api/httpClient';
+import { queryKeys } from '@/shared/api/queryKeys';
+import type { EnvironmentOut } from '@/shared/api/types';
+
+interface ProjectEnvironmentsTabProps {
+  projectId: number;
+  items: EnvironmentOut[];
+}
+
+export function ProjectEnvironmentsTab({ projectId, items }: ProjectEnvironmentsTabProps) {
+  const { message } = App.useApp();
+  const queryClient = useQueryClient();
+  const [form] = Form.useForm();
+
+  const createEnv = useMutation({
+    mutationFn: (v: { name: string; base_url: string; is_default?: boolean }) =>
+      projectsApi.createEnvironment(projectId, {
+        name: v.name,
+        base_url: v.base_url,
+        is_default: Boolean(v.is_default),
+        is_production: false,
+      }),
+    onSuccess: () => {
+      message.success('环境已新增');
+      form.resetFields();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.environments(projectId) });
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  return (
+    <Space direction="vertical" style={{ width: '100%' }} size={14}>
+      <Form form={form} layout="inline" onFinish={(v) => createEnv.mutate(v)}>
+        <Form.Item name="name" rules={[{ required: true, message: '环境名' }]}>
+          <Input placeholder="环境名称（如 staging）" style={{ width: 150 }} />
+        </Form.Item>
+        <Form.Item name="base_url" rules={[{ required: true, message: 'Base URL' }]}>
+          <Input placeholder="https://api.example.com" style={{ width: 240 }} />
+        </Form.Item>
+        <Form.Item name="is_default" valuePropName="checked">
+          <Switch checkedChildren="默认" unCheckedChildren="普通" />
+        </Form.Item>
+        <Button type="primary" htmlType="submit" icon={<PlusOutlined />} loading={createEnv.isPending}>
+          添加
+        </Button>
+      </Form>
+      <Table
+        size="small"
+        rowKey="id"
+        pagination={false}
+        dataSource={items}
+        columns={[
+          { title: '名称', dataIndex: 'name', width: 130 },
+          { title: 'Base URL', dataIndex: 'base_url', ellipsis: true },
+          { title: '默认', dataIndex: 'is_default', width: 70, render: (v: boolean) => (v ? <Tag color="blue">默认</Tag> : '-') },
+          {
+            title: '操作',
+            width: 70,
+            render: (_, r) => (
+              <Popconfirm
+                title="确认删除该环境？"
+                onConfirm={() =>
+                  void projectsApi.deleteEnvironment(projectId, r.id).then(() => {
+                    message.success('已删除');
+                    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.environments(projectId) });
+                  })
+                }
+              >
+                <Button type="text" danger size="small" icon={<DeleteOutlined />} />
+              </Popconfirm>
+            ),
+          },
+        ]}
+      />
+    </Space>
+  );
+}

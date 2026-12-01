@@ -186,6 +186,54 @@ def _split_large_table(table_md: str, max_chars: int) -> list[str]:
     return chunks
 
 
+def _build_chunk_draft(
+    *,
+    chunk_index: int,
+    title: str,
+    body: str,
+    section_path: str,
+    page_number: int | None,
+    chunk_type: str,
+    extra_meta: dict[str, Any] | None = None,
+) -> ChunkDraft | None:
+    cleaned = clean_text(body)
+    if not cleaned:
+        return None
+    contextual = (
+        f"[{section_path}]\n{cleaned}"
+        if section_path and not cleaned.startswith(f"[{section_path}]")
+        else cleaned
+    )
+    search_tokens = build_search_tokens_text(title, section_path, cleaned)
+    tok_count = len(search_tokens.split()) if search_tokens else max(1, len(cleaned) // 2)
+    return ChunkDraft(
+        chunk_index=chunk_index,
+        content=contextual,
+        content_hash=compute_content_hash(contextual),
+        section_path=section_path,
+        page_number=page_number,
+        chunk_type=chunk_type,
+        token_count=tok_count,
+        search_tokens=search_tokens,
+        metadata={
+            "title": title,
+            "section_path": section_path,
+            "page_number": page_number,
+            "chunk_type": chunk_type,
+            **(extra_meta or {}),
+        },
+    )
+
+
+def _split_structured_block(
+    blk: ParsedBlock, cleaned: str, *, chunk_size: int, chunk_overlap: int
+) -> list[str]:
+    limit = max(chunk_size, 900)
+    if blk.block_type == "table":
+        return _split_large_table(cleaned, limit)
+    return _split_long_paragraph(cleaned, limit, chunk_overlap)
+
+
 def chunk_parsed_document(
     parsed: ParsedDocument,
     *,
@@ -203,66 +251,55 @@ def chunk_parsed_document(
     pending_section = ""
     pending_page: int | None = None
 
-    def emit_chunk(body: str, *, section_path: str, page_number: int | None, chunk_type: str, extra_meta: dict | None = None) -> None:
-        cleaned = clean_text(body)
-        if not cleaned:
-            return
-        # 若存在章节路径且正文未包含，则前置轻量上下文标记，提升向量语义准确度
-        contextual = f"[{section_path}]\n{cleaned}" if section_path and not cleaned.startswith(f"[{section_path}]") else cleaned
-        search_tokens = build_search_tokens_text(title, section_path, cleaned)
-        tok_count = len(search_tokens.split()) if search_tokens else max(1, len(cleaned) // 2)
-        drafts.append(
-            ChunkDraft(
-                chunk_index=len(drafts),
-                content=contextual,
-                content_hash=compute_content_hash(contextual),
-                section_path=section_path,
-                page_number=page_number,
-                chunk_type=chunk_type,
-                token_count=tok_count,
-                search_tokens=search_tokens,
-                metadata={
-                    "title": title,
-                    "section_path": section_path,
-                    "page_number": page_number,
-                    "chunk_type": chunk_type,
-                    **(extra_meta or {}),
-                },
-            )
+    def append_chunk(
+        body: str,
+        *,
+        section_path: str,
+        page_number: int | None,
+        chunk_type: str,
+        extra_meta: dict[str, Any] | None = None,
+    ) -> None:
+        draft = _build_chunk_draft(
+            chunk_index=len(drafts),
+            title=title,
+            body=body,
+            section_path=section_path,
+            page_number=page_number,
+            chunk_type=chunk_type,
+            extra_meta=extra_meta,
         )
+        if draft is not None:
+            drafts.append(draft)
 
     def flush_pending() -> None:
         if not pending_text:
             return
         merged = "\n\n".join(pending_text)
         for piece in _split_long_paragraph(merged, chunk_size, chunk_overlap):
-            emit_chunk(piece, section_path=pending_section, page_number=pending_page, chunk_type="text")
+            append_chunk(piece, section_path=pending_section, page_number=pending_page, chunk_type="text")
         pending_text.clear()
 
     for blk in blocks:
         cleaned = clean_text(blk.text)
         if not cleaned:
             continue
-
-        # 表格、代码块、OpenAPI 接口块独立成块，避免破坏结构
         if blk.block_type in {"table", "code", "endpoint"}:
             flush_pending()
-            if blk.block_type == "table":
-                for sub_tbl in _split_large_table(cleaned, max(chunk_size, 900)):
-                    emit_chunk(sub_tbl, section_path=blk.section_path, page_number=blk.page_number, chunk_type="table", extra_meta=blk.metadata)
-            else:
-                for piece in _split_long_paragraph(cleaned, max(chunk_size, 900), chunk_overlap):
-                    emit_chunk(piece, section_path=blk.section_path, page_number=blk.page_number, chunk_type=blk.block_type, extra_meta=blk.metadata)
+            for piece in _split_structured_block(blk, cleaned, chunk_size=chunk_size, chunk_overlap=chunk_overlap):
+                append_chunk(
+                    piece,
+                    section_path=blk.section_path,
+                    page_number=blk.page_number,
+                    chunk_type=blk.block_type,
+                    extra_meta=blk.metadata,
+                )
             continue
 
-        # 章节或页码切换时立刻切块，确保切片归属单一章节/页码
         if pending_text and (blk.section_path != pending_section or blk.page_number != pending_page):
             flush_pending()
-
         cur_len = sum(len(t) for t in pending_text) + 2 * len(pending_text)
         if pending_text and cur_len + len(cleaned) > chunk_size:
             flush_pending()
-
         pending_section = blk.section_path
         pending_page = blk.page_number
         pending_text.append(cleaned)

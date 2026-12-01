@@ -1,4 +1,4 @@
-"""Rerank 重排序模型适配器（接入统一 ModelConfig 契约，支持 API 与可选本地模型）。
+"""Rerank 重排序模型适配器（通过只读表视图接入统一模型配置，支持 API 与可选本地模型）。
 
 协议兼容：Cohere / Jina / SiliconFlow / Xinference / vLLM / TEI 标准 `/rerank` HTTP 接口，
 以及可选本地 `FlagEmbedding.FlagReranker`（按需动态加载）。
@@ -7,17 +7,16 @@ from __future__ import annotations
 
 import importlib
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 import httpx
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.crypto import decrypt_secret
 from app.core.errors import AppError
-from app.modules.agents.models import ModelConfig
 from app.modules.knowledge.chunking import tokenize_chinese_and_code
+from app.modules.knowledge.model_lookup import ModelConfigRecord, get_active_model_config
 
 logger = logging.getLogger(__name__)
 
@@ -41,23 +40,19 @@ class RerankOutput:
 
 def resolve_rerank_model_config(
     db: Session, *, organization_id: int, model_config_id: int | None
-) -> ModelConfig | None:
+) -> ModelConfigRecord | None:
     """按组织隔离解析 Rerank 模型配置。"""
     if model_config_id is None:
         return None
-    cfg = db.scalar(
-        select(ModelConfig).where(
-            ModelConfig.id == model_config_id,
-            ModelConfig.organization_id == organization_id,
-            ModelConfig.is_active.is_(True),
-        )
-    )
+    cfg = get_active_model_config(db, organization_id=organization_id, model_config_id=model_config_id)
     if cfg is None:
         raise AppError(404, "RERANK_MODEL_NOT_FOUND", f"未找到可用的 Rerank 模型配置 #{model_config_id}")
     return cfg
 
 
-def _call_rerank_http_api(cfg: ModelConfig, query: str, documents: Sequence[str], top_n: int) -> dict[int, float]:
+def _call_rerank_http_api(
+    cfg: ModelConfigRecord, query: str, documents: Sequence[str], top_n: int
+) -> dict[int, float]:
     """调用标准 `/rerank` HTTP 接口。"""
     if not cfg.base_url:
         raise RerankServiceError(f"Rerank 模型 [{cfg.name}] 缺少 base_url 配置", status_code=400)
@@ -109,7 +104,9 @@ def _call_rerank_http_api(cfg: ModelConfig, query: str, documents: Sequence[str]
         raise RerankServiceError(f"Rerank 模型 [{cfg.name}] 响应格式无效：{exc}") from exc
 
 
-def _call_local_flag_reranker(cfg: ModelConfig, query: str, documents: Sequence[str]) -> dict[int, float]:
+def _call_local_flag_reranker(
+    cfg: ModelConfigRecord, query: str, documents: Sequence[str]
+) -> dict[int, float]:
     """可选本地 FlagEmbedding Reranker 适配。"""
     try:
         mod = importlib.import_module("FlagEmbedding")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Any
+
 from fastapi import APIRouter, Body, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 

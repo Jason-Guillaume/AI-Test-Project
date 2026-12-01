@@ -25,7 +25,7 @@ export function PublicDefectSharePage() {
   });
 
   const feedbackMutation = useMutation({
-    mutationFn: (v: { proposed_status: '处理中' | '已修复' | '已拒绝'; fix_note: string; operator_name: string }) =>
+    mutationFn: (v: { proposed_status: '已解决' | '待复测' | '已修复'; fix_note: string; operator_name: string }) =>
       defectsApi.submitPublicFeedback(token, feedbackDefectId!, { ...v, source: 'public_web' }),
     onSuccess: () => {
       message.success('修复反馈已提交，等待测试人员审核回写');
@@ -95,7 +95,13 @@ export function PublicDefectSharePage() {
             <Input placeholder="例如：张三" />
           </Form.Item>
           <Form.Item name="proposed_status" label="建议状态" initialValue="已修复">
-            <Select options={[{ value: '已修复', label: '已修复' }, { value: '处理中', label: '处理中' }, { value: '已拒绝', label: '非缺陷/拒绝' }]} />
+            <Select
+              options={[
+                { value: '已修复', label: '已修复' },
+                { value: '待复测', label: '待复测' },
+                { value: '已解决', label: '已解决' },
+              ]}
+            />
           </Form.Item>
           <Form.Item name="fix_note" label="修复说明" rules={[{ required: true, message: '请输入修复说明' }]}>
             <Input.TextArea rows={3} placeholder="说明根因、修复提交记录及自测结论" />

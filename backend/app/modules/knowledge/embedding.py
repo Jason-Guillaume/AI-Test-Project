@@ -1,27 +1,30 @@
-"""Embedding 模型适配器（接入统一 ModelConfig 契约，支持 API 与可选本地模型）。
+"""Embedding 模型适配器（通过只读表视图接入统一模型配置，支持 API 与可选本地模型）。
 
 设计原则：
 - 优先使用 OpenAI-Compatible `/embeddings` HTTP API，不强制在主服务安装 PyTorch；
 - 可选支持本地 `FlagEmbedding`（按需动态加载）；
 - 严禁将外部模型调用失败伪装为成功：配置了外部模型时，网络/鉴权/超时/维度异常一律抛出明确错误；
-- 仅在未绑定外部模型或显式指定 `test_double` 时，提供确定性轻量语义特征向量用于离线开发与测试。
+- 正式环境（`ENVIRONMENT != "test"`）严禁使用哈希特征向量冒充语义 Embedding：未配置真实模型时明确返回
+  `vector_available=False` 与 `degraded_reason="embedding_model_not_configured"`，由检索层降级为中文关键词检索；
+- 仅在隔离测试环境（`ENVIRONMENT == "test"`）或显式指定 `provider == "test_double"` 时，允许使用确定性测试向量。
 """
 from __future__ import annotations
 
 import hashlib
 import importlib
 import math
+import os
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 import httpx
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.crypto import decrypt_secret
 from app.core.errors import AppError
-from app.modules.agents.models import ModelConfig
 from app.modules.knowledge.chunking import tokenize_chinese_and_code
+from app.modules.knowledge.model_lookup import ModelConfigRecord, get_active_model_config
 
 
 class EmbeddingServiceError(AppError):
@@ -39,6 +42,14 @@ class EmbeddingResult:
     dimension: int
     model_name: str
     provider: str
+    vector_available: bool = True
+    degraded_reason: str = ""
+
+
+def _is_test_environment() -> bool:
+    """判断当前是否运行在隔离测试环境（ENVIRONMENT == 'test'）。"""
+    env = os.getenv("ENVIRONMENT", settings.ENVIRONMENT).strip().lower()
+    return env == "test"
 
 
 def _l2_normalize(vec: list[float]) -> list[float]:
@@ -48,11 +59,8 @@ def _l2_normalize(vec: list[float]) -> list[float]:
     return [v / norm for v in vec]
 
 
-def _deterministic_feature_vector(text: str, dim: int = 256) -> list[float]:
-    """生成确定性稠密语义特征向量（基于 jieba 词元 + 中文双字 n-gram 签名投影并 L2 归一化）。
-
-    仅用于 `test_double` 或未配置外部 Embedding 模型时的离线默认模式。
-    """
+def _deterministic_test_vector(text: str, dim: int = 256) -> list[float]:
+    """生成确定性测试向量（仅用于隔离测试环境或显式 test_double 模式）。"""
     vec = [0.0] * dim
     tokens = tokenize_chinese_and_code(text)
     features: list[tuple[str, float]] = [(tok, 1.5) for tok in tokens]
@@ -74,24 +82,18 @@ def _deterministic_feature_vector(text: str, dim: int = 256) -> list[float]:
 
 def resolve_embedding_model_config(
     db: Session, *, organization_id: int, model_config_id: int | None
-) -> ModelConfig | None:
+) -> ModelConfigRecord | None:
     """按组织边界解析 Embedding 模型配置（防跨组织越权引用模型）。"""
     if model_config_id is None:
         return None
-    cfg = db.scalar(
-        select(ModelConfig).where(
-            ModelConfig.id == model_config_id,
-            ModelConfig.organization_id == organization_id,
-            ModelConfig.is_active.is_(True),
-        )
-    )
+    cfg = get_active_model_config(db, organization_id=organization_id, model_config_id=model_config_id)
     if cfg is None:
         raise AppError(404, "EMBEDDING_MODEL_NOT_FOUND", f"未找到可用的 Embedding 模型配置 #{model_config_id}")
     return cfg
 
 
 def _call_openai_compatible_embeddings(
-    cfg: ModelConfig, texts: Sequence[str], *, batch_size: int = 32
+    cfg: ModelConfigRecord, texts: Sequence[str], *, batch_size: int = 32
 ) -> EmbeddingResult:
     """调用 OpenAI-Compatible `/embeddings` 协议接口（支持 OpenAI/DashScope/SiliconFlow/Ollama/vLLM/TEI）。"""
     if not cfg.base_url:
@@ -109,34 +111,7 @@ def _call_openai_compatible_embeddings(
     with httpx.Client(timeout=timeout, trust_env=False) as client:
         for start in range(0, len(texts), batch_size):
             batch = list(texts[start : start + batch_size])
-            payload = {"model": cfg.model_id, "input": batch}
-            last_err: Exception | None = None
-            resp: httpx.Response | None = None
-            for _ in range(retries + 1):
-                try:
-                    resp = client.post(endpoint, headers=headers, json=payload)
-                    if resp.status_code < 500:
-                        break
-                    last_err = RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
-                except httpx.HTTPError as exc:
-                    last_err = exc
-                    resp = None
-            if resp is None:
-                raise EmbeddingServiceError(f"Embedding 模型 [{cfg.name}] 请求失败：{last_err}")
-            if resp.status_code >= 400:
-                raise EmbeddingServiceError(
-                    f"Embedding 模型 [{cfg.name}] 返回异常 HTTP {resp.status_code}：{resp.text[:200]}"
-                )
-            try:
-                body = resp.json()
-                data_items = sorted(body["data"], key=lambda x: x.get("index", 0))
-                batch_vecs = [[float(v) for v in item["embedding"]] for item in data_items]
-            except Exception as exc:  # noqa: BLE001
-                raise EmbeddingServiceError(f"Embedding 模型 [{cfg.name}] 响应格式无效：{exc}") from exc
-            if len(batch_vecs) != len(batch):
-                raise EmbeddingServiceError(
-                    f"Embedding 模型 [{cfg.name}] 返回向量数量不匹配（期望 {len(batch)}，实际 {len(batch_vecs)}）"
-                )
+            batch_vecs = _post_embedding_batch(client, cfg, endpoint, headers, batch, retries)
             all_vectors.extend(batch_vecs)
 
     dim = len(all_vectors[0]) if all_vectors else 0
@@ -145,7 +120,46 @@ def _call_openai_compatible_embeddings(
     return EmbeddingResult(vectors=all_vectors, dimension=dim, model_name=cfg.model_id, provider=cfg.provider)
 
 
-def _call_local_flagembedding(cfg: ModelConfig, texts: Sequence[str]) -> EmbeddingResult:
+def _post_embedding_batch(
+    client: httpx.Client,
+    cfg: ModelConfigRecord,
+    endpoint: str,
+    headers: dict[str, str],
+    batch: list[str],
+    retries: int,
+) -> list[list[float]]:
+    payload = {"model": cfg.model_id, "input": batch}
+    last_err: Exception | None = None
+    resp: httpx.Response | None = None
+    for _ in range(retries + 1):
+        try:
+            resp = client.post(endpoint, headers=headers, json=payload)
+            if resp.status_code < 500:
+                break
+            last_err = RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+        except httpx.HTTPError as exc:
+            last_err = exc
+            resp = None
+    if resp is None:
+        raise EmbeddingServiceError(f"Embedding 模型 [{cfg.name}] 请求失败：{last_err}")
+    if resp.status_code >= 400:
+        raise EmbeddingServiceError(
+            f"Embedding 模型 [{cfg.name}] 返回异常 HTTP {resp.status_code}：{resp.text[:200]}"
+        )
+    try:
+        body = resp.json()
+        data_items = sorted(body["data"], key=lambda x: x.get("index", 0))
+        batch_vecs = [[float(v) for v in item["embedding"]] for item in data_items]
+    except Exception as exc:  # noqa: BLE001
+        raise EmbeddingServiceError(f"Embedding 模型 [{cfg.name}] 响应格式无效：{exc}") from exc
+    if len(batch_vecs) != len(batch):
+        raise EmbeddingServiceError(
+            f"Embedding 模型 [{cfg.name}] 返回向量数量不匹配（期望 {len(batch)}，实际 {len(batch_vecs)}）"
+        )
+    return batch_vecs
+
+
+def _call_local_flagembedding(cfg: ModelConfigRecord, texts: Sequence[str]) -> EmbeddingResult:
     """可选本地 FlagEmbedding 模型适配（未安装重型依赖时给出明确提示）。"""
     try:
         mod = importlib.import_module("FlagEmbedding")
@@ -179,10 +193,36 @@ def embed_texts(
         return EmbeddingResult(vectors=[], dimension=default_dim, model_name="none", provider="none")
 
     cfg = resolve_embedding_model_config(db, organization_id=organization_id, model_config_id=model_config_id)
-    if cfg is None or cfg.provider in {"test_double", "local_hash"}:
-        model_label = cfg.model_id if cfg is not None else f"builtin-hash-{default_dim}d"
-        vectors = [_deterministic_feature_vector(t, dim=default_dim) for t in texts]
-        return EmbeddingResult(vectors=vectors, dimension=default_dim, model_name=model_label, provider="local_hash")
+    if cfg is not None and cfg.provider == "test_double":
+        vectors = [_deterministic_test_vector(t, dim=default_dim) for t in texts]
+        return EmbeddingResult(vectors=vectors, dimension=default_dim, model_name=cfg.model_id, provider="test_double")
+
+    if cfg is None:
+        if _is_test_environment():
+            vectors = [_deterministic_test_vector(t, dim=default_dim) for t in texts]
+            return EmbeddingResult(
+                vectors=vectors,
+                dimension=default_dim,
+                model_name=f"test-double-{default_dim}d",
+                provider="test_double",
+            )
+        return EmbeddingResult(
+            vectors=[],
+            dimension=0,
+            model_name="unconfigured",
+            provider="none",
+            vector_available=False,
+            degraded_reason="embedding_model_not_configured",
+        )
+
+    if cfg.provider == "local_hash":
+        if _is_test_environment():
+            vectors = [_deterministic_test_vector(t, dim=default_dim) for t in texts]
+            return EmbeddingResult(vectors=vectors, dimension=default_dim, model_name=cfg.model_id, provider="test_double")
+        raise EmbeddingServiceError(
+            "正式环境禁止使用 local_hash 伪语义 Embedding，请配置真实的 Embedding 模型",
+            status_code=400,
+        )
 
     if cfg.provider == "local_flagembedding":
         return _call_local_flagembedding(cfg, texts)

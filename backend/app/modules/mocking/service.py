@@ -70,6 +70,83 @@ def to_rule_out(rule: MockRule) -> MockRuleOut:
     )
 
 
+def _find_matching_rule(
+    rules: list[MockRule],
+    *,
+    project_id: int,
+    norm_path: str,
+    headers: dict[str, str],
+    query: dict[str, str],
+    raw_body: str,
+) -> tuple[MockRule | None, dict[str, str], dict[str, Any] | None]:
+    """按顺序匹配启用中的 Mock 规则，返回命中的规则、路径参数与故障配置。"""
+    for rule in rules:
+        ok_path, path_params = match_path_pattern(rule.path_pattern, norm_path)
+        if not ok_path:
+            continue
+        if rule.scenario_name and rule.required_state:
+            cur_state = _SCENARIO_STATES.get((project_id, rule.scenario_name), "Started")
+            if cur_state != rule.required_state:
+                continue
+        clean_headers, m_body, fault_cfg = _unpack_match_meta(rule.match_headers)
+        if not match_headers(clean_headers, headers):
+            continue
+        if not match_query(rule.match_query or {}, query):
+            continue
+        if not match_body(m_body, raw_body):
+            continue
+        return rule, path_params, fault_cfg
+    return None, {}, None
+
+
+def _apply_fault_injection(
+    fault_cfg: dict[str, Any] | None,
+    resp_status: int,
+    resp_headers: dict[str, str],
+    rendered: Any,
+) -> tuple[int, dict[str, str], Any]:
+    """按故障注入配置改写响应状态码、响应头或响应体。"""
+    if not fault_cfg:
+        return resp_status, resp_headers, rendered
+    ftype = fault_cfg.get("type")
+    if fault_cfg.get("status_code"):
+        resp_status = int(fault_cfg["status_code"])
+    if ftype == "malformed_json":
+        resp_headers["Content-Type"] = "application/json"
+        return resp_status, resp_headers, '{"broken": true,'
+    if ftype == "empty_body":
+        return resp_status, resp_headers, ""
+    if ftype == "timeout_simulation":
+        return int(fault_cfg.get("status_code") or 504), resp_headers, {"code": "MOCK_TIMEOUT", "message": "Mock 规则模拟上游超时"}
+    return resp_status, resp_headers, rendered
+
+
+def _record_mock_log(
+    db: Session,
+    *,
+    project_id: int,
+    rule_id: int | None,
+    method: str,
+    path: str,
+    headers: dict[str, str],
+    raw_body: str,
+    response_status: int,
+) -> None:
+    """持久化单次 Mock 请求命中/未命中日志。"""
+    db.add(
+        MockRequestLog(
+            project_id=project_id,
+            rule_id=rule_id,
+            method=method.upper(),
+            path=path,
+            request_headers=headers,
+            request_body=raw_body[:2000],
+            response_status=response_status,
+        )
+    )
+    db.commit()
+
+
 class MockingService:
     """Mock 规则 CRUD、启停、场景状态管理、运行期分发与请求日志服务。"""
 
@@ -242,56 +319,25 @@ class MockingService:
     ) -> tuple[int, dict[str, str], Any]:
         """运行期项目级隔离 Mock 请求匹配与动态/延迟/异常响应分发。"""
         norm_path = "/" + path.lstrip("/")
-        rules = db.scalars(
-            select(MockRule)
-            .where(MockRule.project_id == project_id, MockRule.enabled.is_(True), MockRule.method == method.upper())
-            .order_by(MockRule.id.asc())
-        ).all()
-
-        matched: MockRule | None = None
-        matched_path_params: dict[str, str] = {}
-        matched_fault: dict[str, Any] | None = None
-
-        for r in rules:
-            ok_path, p_params = match_path_pattern(r.path_pattern, norm_path)
-            if not ok_path:
-                continue
-            if r.scenario_name and r.required_state:
-                cur_state = _SCENARIO_STATES.get((project_id, r.scenario_name), "Started")
-                if cur_state != r.required_state:
-                    continue
-            clean_headers, m_body, fault_cfg = _unpack_match_meta(r.match_headers)
-            if not match_headers(clean_headers, headers):
-                continue
-            if not match_query(r.match_query or {}, query):
-                continue
-            if not match_body(m_body, raw_body):
-                continue
-            matched = r
-            matched_path_params = p_params
-            matched_fault = fault_cfg
-            break
-
+        rules = list(
+            db.scalars(
+                select(MockRule)
+                .where(MockRule.project_id == project_id, MockRule.enabled.is_(True), MockRule.method == method.upper())
+                .order_by(MockRule.id.asc())
+            ).all()
+        )
+        matched, matched_path_params, matched_fault = _find_matching_rule(
+            rules, project_id=project_id, norm_path=norm_path, headers=headers, query=query, raw_body=raw_body
+        )
         if matched is None:
-            db.add(
-                MockRequestLog(
-                    project_id=project_id,
-                    method=method.upper(),
-                    path=norm_path,
-                    request_headers=headers,
-                    request_body=raw_body[:2000],
-                    response_status=404,
-                )
+            _record_mock_log(
+                db, project_id=project_id, rule_id=None, method=method, path=norm_path, headers=headers, raw_body=raw_body, response_status=404
             )
-            db.commit()
             return 404, {"Content-Type": "application/json"}, {"code": "MOCK_NOT_MATCHED", "message": f"未匹配 Mock 规则：{method} {norm_path}"}
 
-        # 响应延迟与故障延迟
         total_delay = int(matched.delay_ms or 0) + int((matched_fault or {}).get("extra_delay_ms") or 0)
         if total_delay > 0:
             await asyncio.sleep(min(total_delay, 5000) / 1000.0)
-
-        # 场景状态流转
         if matched.scenario_name and matched.next_state:
             _SCENARIO_STATES[(project_id, matched.scenario_name)] = matched.next_state
 
@@ -300,40 +346,17 @@ class MockingService:
         except json.JSONDecodeError:
             body_json = None
 
-        resp_status = matched.response_status
-        resp_headers = dict(matched.response_headers or {})
-        rendered: Any = render_dynamic_response(
+        rendered = render_dynamic_response(
             matched.response_body,
             path_params=matched_path_params,
             query=query,
             headers=headers,
             body_json=body_json,
         )
-
-        # 故障/异常响应注入
-        if matched_fault:
-            ftype = matched_fault.get("type")
-            if matched_fault.get("status_code"):
-                resp_status = int(matched_fault["status_code"])
-            if ftype == "malformed_json":
-                resp_headers["Content-Type"] = "application/json"
-                rendered = '{"broken": true,'
-            elif ftype == "empty_body":
-                rendered = ""
-            elif ftype == "timeout_simulation":
-                resp_status = int(matched_fault.get("status_code") or 504)
-                rendered = {"code": "MOCK_TIMEOUT", "message": "Mock 规则模拟上游超时"}
-
-        db.add(
-            MockRequestLog(
-                project_id=project_id,
-                rule_id=matched.id,
-                method=method.upper(),
-                path=norm_path,
-                request_headers=headers,
-                request_body=raw_body[:2000],
-                response_status=resp_status,
-            )
+        resp_status, resp_headers, rendered = _apply_fault_injection(
+            matched_fault, matched.response_status, dict(matched.response_headers or {}), rendered
         )
-        db.commit()
+        _record_mock_log(
+            db, project_id=project_id, rule_id=matched.id, method=method, path=norm_path, headers=headers, raw_body=raw_body, response_status=resp_status
+        )
         return resp_status, resp_headers, rendered

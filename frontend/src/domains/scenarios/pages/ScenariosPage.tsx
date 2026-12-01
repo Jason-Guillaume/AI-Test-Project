@@ -40,6 +40,7 @@ export function ScenariosPage() {
       scenariosApi.create(projectId!, {
         name: newName.trim(),
         description: newDesc.trim(),
+        preconditions: '',
         steps: draftSteps.length > 0 ? draftSteps : [{ id: 'step-1', name: '初始化步骤', type: 'api' }],
         stop_on_failure: true,
       }),

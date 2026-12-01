@@ -15,7 +15,7 @@ from pydantic_ai import DeferredToolResults, ToolApproved, ToolDenied
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.deps import AuthContext, PROJECT_ROLE_RANK, require_project_role
+from app.core.deps import PROJECT_ROLE_RANK, AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.agents.model_center import ModelCenterService
 from app.modules.agents.models import AgentApproval, AgentConfig, AgentSession
@@ -180,6 +180,16 @@ class ApprovalService:
         return ap
 
     @staticmethod
+    def _load_session_and_agent(db: Session, project_id: int, session_id: int | None) -> tuple[AgentSession, AgentConfig]:
+        session = db.scalar(select(AgentSession).where(AgentSession.id == session_id, AgentSession.project_id == project_id))
+        if session is None:
+            raise AppError(404, "SESSION_NOT_FOUND", "关联会话不存在")
+        agent_cfg = db.get(AgentConfig, session.agent_id) if session.agent_id else None
+        if agent_cfg is None:
+            raise AppError(404, "AGENT_NOT_FOUND", "关联 Agent 配置不存在")
+        return session, agent_cfg
+
+    @staticmethod
     async def decide_and_resume_session(
         db: Session,
         auth: AuthContext,
@@ -194,14 +204,7 @@ class ApprovalService:
         ap, org_id, role = ApprovalService._validate_pending_approval(
             db, auth, project_id, approval_id, override_args=override_args
         )
-        session = db.scalar(
-            select(AgentSession).where(AgentSession.id == ap.session_id, AgentSession.project_id == project_id)
-        )
-        if session is None:
-            raise AppError(404, "SESSION_NOT_FOUND", "关联会话不存在")
-        agent_cfg = db.get(AgentConfig, session.agent_id) if session.agent_id else None
-        if agent_cfg is None:
-            raise AppError(404, "AGENT_NOT_FOUND", "关联 Agent 配置不存在")
+        session, agent_cfg = ApprovalService._load_session_and_agent(db, project_id, ap.session_id)
 
         now = datetime.now(UTC)
         ap.decided_by = auth.user_id
@@ -210,7 +213,6 @@ class ApprovalService:
         ap.consumed_at = now
 
         if not ap.tool_call_id or not session.pydantic_messages_json:
-            # 兜底：无原生 deferred tool_call_id 时退化为单工具审批执行
             ap.status = "pending"
             ap.consumed_at = None
             db.flush()
@@ -241,7 +243,6 @@ class ApprovalService:
             user_message=None,
             deferred_tool_results=deferred_results,
         )
-
         if approve:
             ap.status = "executed"
             matched = next((ev.get("result") for ev in resumed.get("tool_events", []) if ev.get("tool") == ap.tool_name), None)

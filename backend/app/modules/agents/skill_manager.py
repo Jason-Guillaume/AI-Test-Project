@@ -15,7 +15,7 @@ import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.deps import AuthContext, PROJECT_ROLE_RANK, require_project_role
+from app.core.deps import PROJECT_ROLE_RANK, AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.agents.models import AgentSkill
 from app.modules.system.service import record_audit

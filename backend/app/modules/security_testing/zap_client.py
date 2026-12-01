@@ -4,12 +4,12 @@
 - 仅允许连接本地/受控内网部署的 ZAP 实例（不作为外部 CI 平台）；
 - 主动扫描仅在 guard.allow_mutating_requests=True 时允许触发；
 - 支持轮询期间响应真实取消信号并调用 ZAP stop 接口中止扫描；
+- 当本地 ZAP 未部署或不可达时明确抛出连接/状态异常，绝不伪造成功；
 - 所有告警证据入库前统一脱敏。
 """
 from __future__ import annotations
 
 import ipaddress
-import time
 from typing import Any
 from urllib.parse import urlparse
 
@@ -52,6 +52,29 @@ def validate_local_zap_url(zap_api_url: str) -> str:
     return clean
 
 
+def _map_alerts_to_findings(alerts: list[dict[str, Any]], target_url: str) -> list[ScanFindingCandidate]:
+    """将 ZAP 告警列表映射为统一脱敏安全发现对象。"""
+    findings: list[ScanFindingCandidate] = []
+    for alert in alerts:
+        risk_raw = str(alert.get("riskcode") or alert.get("risk") or "info").lower()
+        cwe_num = str(alert.get("cweid") or "").strip()
+        cwe_id = f"CWE-{cwe_num}" if cwe_num and cwe_num != "-1" else ""
+        evidence_raw = alert.get("evidence") or alert.get("description") or ""
+        findings.append(
+            ScanFindingCandidate(
+                rule_id=f"zap-{alert.get('pluginId', 'alert')}",
+                title=str(alert.get("alert") or alert.get("name") or "ZAP 安全告警")[:255],
+                risk_level=_ZAP_RISK_MAP.get(risk_raw, "info"),
+                cwe_id=cwe_id,
+                url=str(alert.get("url") or target_url)[:1000],
+                evidence=redact_sensitive_text(str(evidence_raw), 600),
+                remediation=redact_sensitive_text(str(alert.get("solution") or "参考 OWASP ZAP 建议进行修复"), 600),
+                engine="owasp-zap",
+            )
+        )
+    return findings
+
+
 class OwaspZapAdapter:
     """OWASP ZAP REST JSON API 客户端封装。"""
 
@@ -72,6 +95,40 @@ class OwaspZapAdapter:
             data = resp.json()
             return {"reachable": True, "version": data.get("version", "unknown")}
 
+    def _poll_scan_progress(
+        self,
+        client: httpx.Client,
+        *,
+        endpoint: str,
+        params: dict[str, Any],
+        field: str,
+        done_when_lte_zero: bool,
+        interval: float,
+        cancel_msg: str,
+        guard: ScanExecutionGuard,
+    ) -> None:
+        while True:
+            guard.check_alive()
+            data = client.get(f"{self.base_url}{endpoint}", params=self._params(params)).json()
+            value = int(data.get(field, 0 if done_when_lte_zero else 100))
+            if (value <= 0) if done_when_lte_zero else (value >= 100):
+                return
+            if guard.cancel_event.wait(timeout=interval):
+                raise SecurityScanCancelledError(cancel_msg)
+
+    def _stop_zap_jobs(self, client: httpx.Client, spider_id: str | None, ascan_id: str | None) -> None:
+        """取消或超时时主动通知 ZAP 停止对应扫描作业。"""
+        for endpoint, job_id in (
+            ("/JSON/spider/action/stop/", spider_id),
+            ("/JSON/ascan/action/stop/", ascan_id),
+        ):
+            if job_id is None:
+                continue
+            try:
+                client.get(f"{self.base_url}{endpoint}", params=self._params({"scanId": job_id}))
+            except Exception:  # noqa: BLE001
+                pass
+
     def run_controlled_scan(
         self,
         *,
@@ -86,7 +143,6 @@ class OwaspZapAdapter:
         ascan_id: str | None = None
 
         with httpx.Client(timeout=15.0, trust_env=False) as client:
-            # 1. 启动受限深度 Spider 发现页面
             spider_resp = client.get(
                 f"{self.base_url}/JSON/spider/action/scan/",
                 params=self._params({"url": target_url, "maxChildren": str(max_spider_children), "recurse": "true"}),
@@ -95,30 +151,26 @@ class OwaspZapAdapter:
             spider_id = str(spider_resp.json().get("scan", "0"))
 
             try:
-                while True:
-                    guard.check_alive()
-                    st = client.get(
-                        f"{self.base_url}/JSON/spider/view/status/",
-                        params=self._params({"scanId": spider_id}),
-                    ).json()
-                    if int(st.get("status", 100)) >= 100:
-                        break
-                    if guard.cancel_event.wait(timeout=0.5):
-                        raise SecurityScanCancelledError("ZAP Spider 扫描被人工取消")
-
-                # 2. 等待被动扫描队列清空
-                while True:
-                    guard.check_alive()
-                    rem = client.get(
-                        f"{self.base_url}/JSON/pscan/view/recordsToScan/",
-                        params=self._params(),
-                    ).json()
-                    if int(rem.get("recordsToScan", 0)) <= 0:
-                        break
-                    if guard.cancel_event.wait(timeout=0.5):
-                        raise SecurityScanCancelledError("ZAP 被动扫描被人工取消")
-
-                # 3. 仅在 active 模式且已通过非生产审批时执行受控主动扫描
+                self._poll_scan_progress(
+                    client,
+                    endpoint="/JSON/spider/view/status/",
+                    params={"scanId": spider_id},
+                    field="status",
+                    done_when_lte_zero=False,
+                    interval=0.5,
+                    cancel_msg="ZAP Spider 扫描被人工取消",
+                    guard=guard,
+                )
+                self._poll_scan_progress(
+                    client,
+                    endpoint="/JSON/pscan/view/recordsToScan/",
+                    params={},
+                    field="recordsToScan",
+                    done_when_lte_zero=True,
+                    interval=0.5,
+                    cancel_msg="ZAP 被动扫描被人工取消",
+                    guard=guard,
+                )
                 if scan_mode == "active" and guard.allow_mutating_requests:
                     ascan_resp = client.get(
                         f"{self.base_url}/JSON/ascan/action/scan/",
@@ -126,37 +178,20 @@ class OwaspZapAdapter:
                     )
                     ascan_resp.raise_for_status()
                     ascan_id = str(ascan_resp.json().get("scan", "0"))
-                    while True:
-                        guard.check_alive()
-                        st = client.get(
-                            f"{self.base_url}/JSON/ascan/view/status/",
-                            params=self._params({"scanId": ascan_id}),
-                        ).json()
-                        if int(st.get("status", 100)) >= 100:
-                            break
-                        if guard.cancel_event.wait(timeout=1.0):
-                            raise SecurityScanCancelledError("ZAP 主动扫描被人工取消")
+                    self._poll_scan_progress(
+                        client,
+                        endpoint="/JSON/ascan/view/status/",
+                        params={"scanId": ascan_id},
+                        field="status",
+                        done_when_lte_zero=False,
+                        interval=1.0,
+                        cancel_msg="ZAP 主动扫描被人工取消",
+                        guard=guard,
+                    )
             except Exception:
-                # 取消或超时时主动通知 ZAP 停止对应扫描作业
-                if spider_id is not None:
-                    try:
-                        client.get(
-                            f"{self.base_url}/JSON/spider/action/stop/",
-                            params=self._params({"scanId": spider_id}),
-                        )
-                    except Exception:  # noqa: BLE001
-                        pass
-                if ascan_id is not None:
-                    try:
-                        client.get(
-                            f"{self.base_url}/JSON/ascan/action/stop/",
-                            params=self._params({"scanId": ascan_id}),
-                        )
-                    except Exception:  # noqa: BLE001
-                        pass
+                self._stop_zap_jobs(client, spider_id, ascan_id)
                 raise
 
-            # 4. 拉取授权目标告警并映射为统一安全发现
             alerts_resp = client.get(
                 f"{self.base_url}/JSON/core/view/alerts/",
                 params=self._params({"baseurl": target_url, "start": "0", "count": "200"}),
@@ -164,22 +199,4 @@ class OwaspZapAdapter:
             alerts_resp.raise_for_status()
             alerts = alerts_resp.json().get("alerts", [])
 
-        findings: list[ScanFindingCandidate] = []
-        for alert in alerts:
-            risk_raw = str(alert.get("riskcode") or alert.get("risk") or "info").lower()
-            cwe_num = str(alert.get("cweid") or "").strip()
-            cwe_id = f"CWE-{cwe_num}" if cwe_num and cwe_num != "-1" else ""
-            evidence_raw = alert.get("evidence") or alert.get("description") or ""
-            findings.append(
-                ScanFindingCandidate(
-                    rule_id=f"zap-{alert.get('pluginId', 'alert')}",
-                    title=str(alert.get("alert") or alert.get("name") or "ZAP 安全告警")[:255],
-                    risk_level=_ZAP_RISK_MAP.get(risk_raw, "info"),
-                    cwe_id=cwe_id,
-                    url=str(alert.get("url") or target_url)[:1000],
-                    evidence=redact_sensitive_text(str(evidence_raw), 600),
-                    remediation=redact_sensitive_text(str(alert.get("solution") or "参考 OWASP ZAP 建议进行修复"), 600),
-                    engine="owasp-zap",
-                )
-            )
-        return findings
+        return _map_alerts_to_findings(alerts, target_url)

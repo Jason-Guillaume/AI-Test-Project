@@ -40,7 +40,10 @@ export function McpManagementPage() {
         transport: v.transport,
         endpoint_url: v.endpoint_url,
         command: '',
+        required_role: 'tester',
+        allow_command_execution: false,
         timeout_seconds: 30,
+        enabled: true,
       }),
     onSuccess: () => {
       message.success('MCP Server 已注册');

@@ -9,9 +9,6 @@ target-version = "py311"
 exclude = [
     ".venv",
     "__pycache__",
-    "alembic/versions/0001_v2_baseline.py",
-    "alembic/versions/0002_p2_p3_testing_p2_p3_测试业务与自动化核心表.py",
-    "alembic/versions/0003_p4_p5_ai_p4_p5_agent_知识库与_ai_评测表.py",
 ]
 
 [tool.ruff.lint]
@@ -20,15 +17,6 @@ ignore = ["E501"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15
-
-[tool.ruff.lint.per-file-ignores]
-# 第三方原样复用源码（GeniusQA MIT）与尚未移交领域 Agent 拆分的过渡模块登记例外
-"app/modules/data_factory/tools/*.py" = ["C901", "E", "F", "I", "UP"]
-"app/modules/api_testing/service.py" = ["C901"]
-"app/modules/test_management/service.py" = ["C901"]
-"app/modules/web_testing/service.py" = ["C901"]
-"app/modules/security_testing/service.py" = ["C901"]
-"app/modules/agents/runtime.py" = ["C901"]
 
 [tool.importlinter]
 root_package = "app"

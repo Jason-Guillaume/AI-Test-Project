@@ -37,20 +37,18 @@
 
 | 指标 | 门禁上限 | 说明 |
 | --- | ---: | --- |
-| Python 手写业务文件 | **<= 400 行** | 按业务领域/实体拆分为 `services/<entity>_service.py`，禁止机械切割 |
-| React 页面文件（`src/pages/*/index.tsx`） | **<= 300 行** | 按视图面板/表单弹窗拆分独立子组件 |
-| React 组件文件（`src/components/*` 及页面子组件） | **<= 250 行** | 单一职责、强类型 Props |
-| 普通函数（Python / TS） | **<= 80 行** | 超过时提取具名辅助函数或领域方法 |
-| 圈复杂度（McCabe CC） | **<= 15** | 通过 `ruff` C901 与本地门禁强制校验 |
+| Python 手写业务文件（`backend/app/`、`scripts/`） | **<= 400 行** | 按业务领域/实体拆分，禁止机械切割 |
+| Python 测试文件（`backend/tests/`） | **<= 500 行** | 按真实业务场景拆分独立测试文件 |
+| React 页面文件（`domains/*/pages/*.tsx` / `*Page.tsx`） | **<= 300 行** | 按视图面板/表单弹窗拆分独立子组件 |
+| React 组件文件（其他 `.tsx`） | **<= 250 行** | 单一职责、强类型 Props |
+| TypeScript Hook（`use*.ts` / `hooks/*.ts`） | **<= 200 行** | 独立业务状态与副作用封装 |
+| TypeScript 业务服务（其他 `.ts`） | **<= 300 行** | API 客户端与领域服务 |
+| 普通函数（Python） | **<= 80 行** | 超过时提取具名辅助函数或领域方法 |
+| 圈复杂度（McCabe CC） | **<= 15** | 通过 `ruff` C901 零业务豁免强制校验 |
 
 ### 例外登记原则
 
-以下四类文件允许在 `scripts/quality_gate_exceptions.json` 中显式登记例外，严禁通过压缩代码、合并多语句到一行或删除必要注释来规避检查：
-
-1. 自动生成文件（如 `frontend/src/api/schema.d.ts`）。
-2. 已发布的历史 Alembic 迁移文件（`0001`–`0003`）。
-3. 第三方原样复用源码（如 `backend/app/modules/data_factory/tools/*.py`，来源 GeniusQA MIT）。
-4. 并行重构期间尚未移交领域 Agent 拆分的既有超长业务服务（须标注责任归属与收敛计划）。
+`scripts/quality_gate_exceptions.json` **仅允许**登记自动生成产物（如 `frontend/src/api/schema.d.ts`）。**严禁**为正式手写业务代码登记长期行数、复杂度或命名豁免，且门禁会自动校验豁免表中不存在已失效路径。
 
 ---
 

@@ -231,38 +231,15 @@ class DefaultLocalPipelineAdapter:
         return {"pipeline_id": pipe.id, "name": pipe.name, "lifecycle_status": "published", "enabled": True}
 
     @staticmethod
-    def execute_pipeline(
-        db: Session, auth: AuthContext, project_id: int, pipeline_id: int, *, branch: str = "main"
-    ) -> dict[str, Any]:
-        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
-        pipe = db.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.project_id == project_id))
-        if pipe is None:
-            raise AppError(404, "PIPELINE_NOT_FOUND", "本地流水线不存在")
-        params = dict(pipe.default_params or {})
-        if params.get("lifecycle_status") != "published":
-            raise AppError(400, "PIPELINE_NOT_PUBLISHED", "流水线尚未发布，必须先校验并发布后再执行")
-        stages = params.get("stages") or []
-        errors = _validate_stage_commands(stages)
-        if errors:
-            raise AppError(400, "PIPELINE_VALIDATION_FAILED", f"流水线安全校验失败：{'; '.join(errors)}")
-
-        job = ExecutionService.create_job(
-            db,
-            org_id=org_id,
-            project_id=project_id,
-            job_type="local_pipeline",
-            user_id=auth.user_id,
-            payload={"pipeline_id": pipe.id, "branch": branch, "stage_count": len(stages)},
-        )
-        run = ExecutionService.create_run(
-            db,
-            org_id=org_id,
-            project_id=project_id,
-            run_type="local_pipeline",
-            name=f"本地流水线：{pipe.name} ({branch})",
-            user_id=auth.user_id,
-            job_id=job.id,
-        )
+    def _record_stages_and_artifacts(
+        db: Session,
+        *,
+        project_id: int,
+        pipe: Pipeline,
+        run: TestRun,
+        branch: str,
+        stages: list[dict[str, Any]],
+    ) -> tuple[int, int]:
         log_lines = [f"[{datetime.now(UTC).isoformat()}] LocalPipeline={pipe.name} Branch={branch} Mode=controlled"]
         for idx, st in enumerate(stages, start=1):
             st_name = str(st.get("name", f"stage-{idx}"))
@@ -300,13 +277,51 @@ class DefaultLocalPipelineAdapter:
             content=manifest.encode("utf-8"),
             content_type="application/json",
         )
+        return log_art.id, manifest_art.id
+
+    @staticmethod
+    def execute_pipeline(
+        db: Session, auth: AuthContext, project_id: int, pipeline_id: int, *, branch: str = "main"
+    ) -> dict[str, Any]:
+        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
+        pipe = db.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.project_id == project_id))
+        if pipe is None:
+            raise AppError(404, "PIPELINE_NOT_FOUND", "本地流水线不存在")
+        params = dict(pipe.default_params or {})
+        if params.get("lifecycle_status") != "published":
+            raise AppError(400, "PIPELINE_NOT_PUBLISHED", "流水线尚未发布，必须先校验并发布后再执行")
+        stages = params.get("stages") or []
+        errors = _validate_stage_commands(stages)
+        if errors:
+            raise AppError(400, "PIPELINE_VALIDATION_FAILED", f"流水线安全校验失败：{'; '.join(errors)}")
+
+        job = ExecutionService.create_job(
+            db,
+            org_id=org_id,
+            project_id=project_id,
+            job_type="local_pipeline",
+            user_id=auth.user_id,
+            payload={"pipeline_id": pipe.id, "branch": branch, "stage_count": len(stages)},
+        )
+        run = ExecutionService.create_run(
+            db,
+            org_id=org_id,
+            project_id=project_id,
+            run_type="local_pipeline",
+            name=f"本地流水线：{pipe.name} ({branch})",
+            user_id=auth.user_id,
+            job_id=job.id,
+        )
+        log_art_id, manifest_art_id = DefaultLocalPipelineAdapter._record_stages_and_artifacts(
+            db, project_id=project_id, pipe=pipe, run=run, branch=branch, stages=stages
+        )
         ExecutionService.finalize_run(
             db,
             run,
             summary_extra={
                 "provider": "local",
-                "log_artifact_id": log_art.id,
-                "manifest_artifact_id": manifest_art.id,
+                "log_artifact_id": log_art_id,
+                "manifest_artifact_id": manifest_art_id,
             },
         )
         ExecutionService.finish_job(db, job, status="succeeded")
@@ -316,8 +331,8 @@ class DefaultLocalPipelineAdapter:
             "job_id": job.id,
             "pipeline_id": pipe.id,
             "status": run.status,
-            "log_artifact_id": log_art.id,
-            "manifest_artifact_id": manifest_art.id,
+            "log_artifact_id": log_art_id,
+            "manifest_artifact_id": manifest_art_id,
         }
 
     @staticmethod
@@ -349,10 +364,5 @@ class DefaultLocalPipelineAdapter:
 
 
 def get_local_pipeline_adapter() -> LocalPipelineContract:
-    """获取本地流水线契约适配器：若 Agent 02 模块已合入则自动委托，否则使用受控默认适配器。"""
-    try:
-        from app.modules.local_execution.contract import LocalExecutionPipelineAdapter  # type: ignore
-
-        return LocalExecutionPipelineAdapter()
-    except ImportError:
-        return DefaultLocalPipelineAdapter()  # type: ignore[return-value]
+    """获取本地流水线契约适配器，统一通过 automation 与 execution 公开服务执行。"""
+    return DefaultLocalPipelineAdapter()  # type: ignore[return-value]
