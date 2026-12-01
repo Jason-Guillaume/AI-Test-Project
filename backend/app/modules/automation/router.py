@@ -1,118 +1,336 @@
-"""自动化中心 REST API 路由。"""
+"""平台原生本地项目与自动化流水线 REST / SSE API 路由。
+
+已彻底移除 /ci-connections 及 Jenkins / Dagu / 云效等外部 CI 端点。
+"""
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any, Literal
-from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query, status
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
-from app.core.deps import AuthContext, get_auth_context
+from app.core.database import SessionLocal, get_db
+from app.core.deps import AuthContext, get_auth_context, require_project_role
+from app.core.errors import AppError
+from app.core.storage import resolve_artifact_path
+from app.modules.automation.models import PipelineRun, PipelineStepRun
+from app.modules.automation.reporters import stream_log_sse
+from app.modules.automation.schemas import (
+    GitRepoCreate,
+    GitRepoOut,
+    LocalProjectCreate,
+    LocalProjectOut,
+    LocalProjectUpdate,
+    LogPageOut,
+    PipelineCreate,
+    PipelineOut,
+    PipelinePublishRequest,
+    PipelineRerunRequest,
+    PipelineRunOut,
+    PipelineTriggerRequest,
+    PipelineUpdate,
+    PipelineValidateResponse,
+    PipelineVersionOut,
+)
 from app.modules.automation.service import AutomationService
-from app.modules.execution.schemas import TestRunOut
 
 router = APIRouter(tags=["automation"])
 
 
-class CiConnectionCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=160)
-    provider: Literal["jenkins", "dagu", "yunxiao", "local"] = "jenkins"
-    base_url: str = ""
-    credential_id: int | None = None
-    extra_config: dict[str, Any] = Field(default_factory=dict)
+class BranchCheckoutRequest(BaseModel):
+    branch: str = Field(..., min_length=1, max_length=120)
 
 
-class CiConnectionOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    project_id: int
-    name: str
-    provider: str
-    base_url: str
-    status: str
-    created_at: datetime
+class PipelineValidateRequest(BaseModel):
+    definition_format: str = "yaml"
+    definition_yaml: str = ""
+    definition_json: dict[str, Any] = Field(default_factory=dict)
 
 
-class GitRepoCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=160)
-    repo_url: str = Field(..., min_length=1, max_length=500)
-    default_branch: str = "main"
-    credential_id: int | None = None
+# ─── 授权本地项目管理 ────────────────────────────────────────────────────────
 
 
-class GitRepoOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    project_id: int
-    name: str
-    repo_url: str
-    default_branch: str
-    cached_branches: list[str]
-    created_at: datetime
+@router.get("/projects/{project_id}/local-projects", response_model=list[LocalProjectOut])
+def list_local_projects(
+    project_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[LocalProjectOut]:
+    return AutomationService.list_local_projects(db, auth, project_id)
 
 
-class PipelineCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=200)
-    connection_id: int | None = None
-    repository_id: int | None = None
-    external_pipeline_id: str = ""
-    default_params: dict[str, Any] = Field(default_factory=dict)
-    notify_webhook_url: str = ""
-    description: str = ""
+@router.post("/projects/{project_id}/local-projects", response_model=LocalProjectOut, status_code=status.HTTP_201_CREATED)
+def create_local_project(
+    project_id: int,
+    body: LocalProjectCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> LocalProjectOut:
+    return AutomationService.create_local_project(db, auth, project_id, body)
 
 
-class PipelineOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    project_id: int
-    connection_id: int | None = None
-    repository_id: int | None = None
-    name: str
-    external_pipeline_id: str
-    created_at: datetime
+@router.patch("/projects/{project_id}/local-projects/{local_project_id}", response_model=LocalProjectOut)
+def update_local_project(
+    project_id: int,
+    local_project_id: int,
+    body: LocalProjectUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> LocalProjectOut:
+    return AutomationService.update_local_project(db, auth, project_id, local_project_id, body)
 
 
-class PipelineTriggerRequest(BaseModel):
-    branch: str = "main"
-    params: dict[str, Any] = Field(default_factory=dict)
+@router.post("/projects/{project_id}/local-projects/{local_project_id}/inspect", response_model=LocalProjectOut)
+def inspect_local_project(
+    project_id: int,
+    local_project_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> LocalProjectOut:
+    return AutomationService.inspect_local_project(db, auth, project_id, local_project_id)
 
 
-@router.get("/projects/{project_id}/ci-connections", response_model=list[CiConnectionOut])
-def list_connections(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[CiConnectionOut]:
-    return [CiConnectionOut.model_validate(c) for c in AutomationService.list_connections(db, auth, project_id)]
+@router.get("/projects/{project_id}/local-projects/{local_project_id}/git-status")
+def get_local_project_git_status(
+    project_id: int,
+    local_project_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return AutomationService.get_local_project_git_status(db, auth, project_id, local_project_id)
 
 
-@router.post("/projects/{project_id}/ci-connections", response_model=CiConnectionOut, status_code=status.HTTP_201_CREATED)
-def create_connection(project_id: int, body: CiConnectionCreate, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> CiConnectionOut:
-    return CiConnectionOut.model_validate(AutomationService.create_connection(db, auth, project_id, body.model_dump()))
+@router.post("/projects/{project_id}/local-projects/{local_project_id}/checkout")
+def checkout_local_project_branch(
+    project_id: int,
+    local_project_id: int,
+    body: BranchCheckoutRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return AutomationService.checkout_local_project_branch(db, auth, project_id, local_project_id, body.branch)
+
+
+# ─── 可选远端 Git 代码来源 ──────────────────────────────────────────────────
 
 
 @router.get("/projects/{project_id}/git-repositories", response_model=list[GitRepoOut])
-def list_repos(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[GitRepoOut]:
+def list_repos(
+    project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> list[GitRepoOut]:
     return [GitRepoOut.model_validate(r) for r in AutomationService.list_repositories(db, auth, project_id)]
 
 
 @router.post("/projects/{project_id}/git-repositories", response_model=GitRepoOut, status_code=status.HTTP_201_CREATED)
-def create_repo(project_id: int, body: GitRepoCreate, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> GitRepoOut:
+def create_repo(
+    project_id: int, body: GitRepoCreate, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> GitRepoOut:
     return GitRepoOut.model_validate(AutomationService.create_repository(db, auth, project_id, body.model_dump()))
 
 
 @router.post("/projects/{project_id}/git-repositories/{repo_id}/sync-branches")
-def sync_repo_branches(project_id: int, repo_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> dict[str, list[str]]:
+def sync_repo_branches(
+    project_id: int, repo_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> dict[str, list[str]]:
     return {"branches": AutomationService.sync_repository_branches(db, auth, project_id, repo_id)}
 
 
+# ─── 原生流水线管理与版本发布 ────────────────────────────────────────────────
+
+
+@router.post("/projects/{project_id}/pipelines/validate", response_model=PipelineValidateResponse)
+def validate_pipeline(
+    project_id: int,
+    body: PipelineValidateRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PipelineValidateResponse:
+    require_project_role(db, auth, project_id, min_role="viewer")
+    return AutomationService.validate_pipeline_definition(
+        body.definition_format, body.definition_yaml, body.definition_json
+    )
+
+
 @router.get("/projects/{project_id}/pipelines", response_model=list[PipelineOut])
-def list_pipelines(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[PipelineOut]:
-    return [PipelineOut.model_validate(p) for p in AutomationService.list_pipelines(db, auth, project_id)]
+def list_pipelines(
+    project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> list[PipelineOut]:
+    return AutomationService.list_pipelines(db, auth, project_id)
 
 
 @router.post("/projects/{project_id}/pipelines", response_model=PipelineOut, status_code=status.HTTP_201_CREATED)
-def create_pipeline(project_id: int, body: PipelineCreate, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> PipelineOut:
-    return PipelineOut.model_validate(AutomationService.create_pipeline(db, auth, project_id, body.model_dump()))
+def create_pipeline(
+    project_id: int, body: PipelineCreate, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> PipelineOut:
+    return PipelineOut.model_validate(AutomationService.create_pipeline(db, auth, project_id, body))
 
 
-@router.post("/projects/{project_id}/pipelines/{pipeline_id}/trigger", response_model=TestRunOut)
-def trigger_pipeline(project_id: int, pipeline_id: int, body: PipelineTriggerRequest, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> TestRunOut:
-    return AutomationService.trigger_pipeline(db, auth, project_id, pipeline_id, branch=body.branch, params=body.params)
+@router.get("/projects/{project_id}/pipelines/{pipeline_id}", response_model=PipelineOut)
+def get_pipeline(
+    project_id: int, pipeline_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> PipelineOut:
+    return AutomationService.get_pipeline(db, auth, project_id, pipeline_id)
+
+
+@router.patch("/projects/{project_id}/pipelines/{pipeline_id}", response_model=PipelineOut)
+def update_pipeline(
+    project_id: int,
+    pipeline_id: int,
+    body: PipelineUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PipelineOut:
+    return AutomationService.update_pipeline(db, auth, project_id, pipeline_id, body)
+
+
+@router.post("/projects/{project_id}/pipelines/{pipeline_id}/publish", response_model=PipelineOut)
+def publish_pipeline(
+    project_id: int,
+    pipeline_id: int,
+    body: PipelinePublishRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PipelineOut:
+    return AutomationService.publish_pipeline(db, auth, project_id, pipeline_id, body)
+
+
+@router.get("/projects/{project_id}/pipelines/{pipeline_id}/versions", response_model=list[PipelineVersionOut])
+def list_pipeline_versions(
+    project_id: int, pipeline_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> list[PipelineVersionOut]:
+    return AutomationService.list_pipeline_versions(db, auth, project_id, pipeline_id)
+
+
+# ─── 触发、重跑、执行记录、实时 SSE 日志与分页下载 ───────────────────────────
+
+
+@router.post("/projects/{project_id}/pipelines/{pipeline_id}/trigger", response_model=PipelineRunOut)
+def trigger_pipeline(
+    project_id: int,
+    pipeline_id: int,
+    body: PipelineTriggerRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PipelineRunOut:
+    return AutomationService.trigger_pipeline_run(db, auth, project_id, pipeline_id, body)
+
+
+@router.get("/projects/{project_id}/pipeline-runs", response_model=list[PipelineRunOut])
+def list_pipeline_runs(
+    project_id: int,
+    pipeline_id: int | None = Query(default=None),
+    limit: int = Query(50, ge=1, le=200),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[PipelineRunOut]:
+    return AutomationService.list_pipeline_runs(db, auth, project_id, pipeline_id=pipeline_id, limit=limit)
+
+
+@router.get("/projects/{project_id}/pipeline-runs/{pipeline_run_id}", response_model=PipelineRunOut)
+def get_pipeline_run(
+    project_id: int,
+    pipeline_run_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PipelineRunOut:
+    return AutomationService.get_pipeline_run(db, auth, project_id, pipeline_run_id)
+
+
+@router.post("/projects/{project_id}/pipeline-runs/{pipeline_run_id}/rerun-failed", response_model=PipelineRunOut)
+def rerun_from_failed(
+    project_id: int,
+    pipeline_run_id: int,
+    body: PipelineRerunRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PipelineRunOut:
+    return AutomationService.rerun_from_failed(db, auth, project_id, pipeline_run_id, body)
+
+
+@router.get("/projects/{project_id}/pipeline-runs/{pipeline_run_id}/steps/{step_key}/logs", response_model=LogPageOut)
+def get_step_logs(
+    project_id: int,
+    pipeline_run_id: int,
+    step_key: str,
+    offset: int = Query(0, ge=0),
+    limit_bytes: int = Query(32768, ge=256, le=524288),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> LogPageOut:
+    data = AutomationService.get_step_log_page(
+        db, auth, project_id, pipeline_run_id, step_key, offset=offset, limit_bytes=limit_bytes
+    )
+    return LogPageOut(**data)
+
+
+@router.get("/projects/{project_id}/pipeline-runs/{pipeline_run_id}/steps/{step_key}/logs/stream")
+def stream_step_logs(
+    project_id: int,
+    pipeline_run_id: int,
+    step_key: str,
+    offset: int = Query(0, ge=0),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    require_project_role(db, auth, project_id, min_role="viewer")
+    run = db.scalar(
+        select(PipelineRun).where(PipelineRun.id == pipeline_run_id, PipelineRun.project_id == project_id)
+    )
+    if run is None:
+        raise AppError(404, "PIPELINE_RUN_NOT_FOUND", "流水线执行记录不存在")
+    step = db.scalar(
+        select(PipelineStepRun).where(
+            PipelineStepRun.pipeline_run_id == pipeline_run_id,
+            PipelineStepRun.step_key == step_key,
+        )
+    )
+    if step is None:
+        raise AppError(404, "STEP_NOT_FOUND", "流水线步骤不存在")
+    storage_path = step.log_storage_path
+
+    def _is_finished() -> bool:
+        with SessionLocal() as sdb:
+            s = sdb.scalar(
+                select(PipelineStepRun).where(
+                    PipelineStepRun.pipeline_run_id == pipeline_run_id,
+                    PipelineStepRun.step_key == step_key,
+                )
+            )
+            return s is None or s.status in {"succeeded", "failed", "skipped", "cancelled", "timed_out"}
+
+    return StreamingResponse(
+        stream_log_sse(storage_path=storage_path, is_finished_fn=_is_finished, offset=offset),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/projects/{project_id}/pipeline-runs/{pipeline_run_id}/steps/{step_key}/logs/download")
+def download_step_logs(
+    project_id: int,
+    pipeline_run_id: int,
+    step_key: str,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    require_project_role(db, auth, project_id, min_role="viewer")
+    run = db.scalar(
+        select(PipelineRun).where(PipelineRun.id == pipeline_run_id, PipelineRun.project_id == project_id)
+    )
+    if run is None:
+        raise AppError(404, "PIPELINE_RUN_NOT_FOUND", "流水线执行记录不存在")
+    step = db.scalar(
+        select(PipelineStepRun).where(
+            PipelineStepRun.pipeline_run_id == pipeline_run_id,
+            PipelineStepRun.step_key == step_key,
+        )
+    )
+    if step is None or not step.log_storage_path:
+        raise AppError(404, "LOG_NOT_FOUND", "步骤日志不存在")
+    path = resolve_artifact_path(step.log_storage_path)
+    if not path.exists():
+        raise AppError(404, "LOG_FILE_MISSING", "日志文件不存在")
+    return FileResponse(path=path, filename=f"run_{pipeline_run_id}_{step_key}.log", media_type="text/plain")

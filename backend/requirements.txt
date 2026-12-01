@@ -21,6 +21,10 @@ schemathesis>=4.0.0,<5.0
 jsonpath-ng>=1.6.0,<2.0
 jsonschema>=4.20.0,<5.0
 playwright>=1.50.0,<2.0
+# 原生任务调度与本地流水线依赖（经 DBOS/RQ 真实 PoC 选型，唯一队列 SDK 为 RQ）
+rq>=2.1.0,<4.0
+apscheduler>=3.10.4,<4.0
+croniter>=2.0.0,<7.0
 # P4-P5 Agent（唯一框架 Pydantic AI）、MCP、ASR 评测与可观测
 pydantic-ai-slim[openai]>=1.0.0
 mcp>=1.0.0
@@ -29,3 +33,4 @@ langfuse>=2.0.0,<6.0
 # 测试依赖
 pytest>=8.3.0,<10.0
 pytest-asyncio>=0.25.0,<2.0
+allure-pytest>=2.13.5,<3.0
