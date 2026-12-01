@@ -14,7 +14,6 @@ from app.core.database import check_database_ready, get_db
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
 from app.modules.agents.router import router as agents_router
-from app.modules.ai_evaluation.router import router as ai_evaluation_router
 from app.modules.api_testing.router import router as api_testing_router
 from app.modules.automation.router import router as automation_router
 from app.modules.data_factory.router import router as data_factory_router
@@ -98,7 +97,6 @@ def create_app() -> FastAPI:
         security_testing_router,
         agents_router,
         knowledge_router,
-        ai_evaluation_router,
     ):
         application.include_router(mod_router, prefix=settings.API_V1_PREFIX)
     return application

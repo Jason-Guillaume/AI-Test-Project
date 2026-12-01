@@ -1,4 +1,4 @@
-# AI-Test-Project V2 后端依赖（P1-P5，严禁直接或间接引入 langgraph）
+# AI-Test-Project V2 后端依赖（严禁直接或间接引入 langgraph、jiwer、funasr 或外部 CI SDK）
 fastapi>=0.115.0,<1.0
 uvicorn[standard]>=0.32.0,<1.0
 sqlalchemy>=2.0.36,<2.2
@@ -12,7 +12,7 @@ cryptography>=43.0.0,<51.0
 httpx>=0.28.0,<1.0
 redis>=5.2.0,<6.0
 python-multipart>=0.0.20,<1.0
-# P2-P3 测试业务与自动化依赖
+# 测试业务与自动化执行依赖
 PyYAML>=6.0,<7.0
 openpyxl>=3.1.0,<4.0
 defusedxml>=0.7.1,<1.0
@@ -27,18 +27,19 @@ playwright>=1.50.0,<2.0
 rq>=2.1.0,<4.0
 apscheduler>=3.10.4,<4.0
 croniter>=2.0.0,<7.0
-# P4-P5 Agent（唯一框架 Pydantic AI，含 OpenAI / Anthropic 适配）、MCP、ASR 评测与可观测
+# Agent（唯一框架 Pydantic AI，含 OpenAI / Anthropic 适配）、MCP 与可观测
 pydantic-ai-slim[openai,anthropic]>=1.0.0
 mcp>=1.0.0
-jiwer>=3.0.0,<5.0
 langfuse>=2.0.0,<6.0
 # 知识库检索（RAG：pgvector + 中文分词 + 多格式文档解析，不引入重型 ML 框架）
 pgvector>=0.3.6,<1.0
 jieba>=0.42.1,<1.0
 pypdf>=5.0.0,<7.0
 python-docx>=1.1.2,<2.0
-# 测试依赖
+# 测试与本地质量门禁依赖
 pytest>=8.3.0,<10.0
 pytest-asyncio>=0.25.0,<2.0
 respx>=0.22.0,<1.0
 allure-pytest>=2.13.5,<3.0
+ruff>=0.11.0,<1.0
+import-linter>=2.0.0,<3.0

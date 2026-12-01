@@ -1,0 +1,91 @@
+[project]
+name = "ai-test-project-backend"
+version = "2.1.0"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+exclude = [
+    ".venv",
+    "__pycache__",
+    "alembic/versions/0001_v2_baseline.py",
+    "alembic/versions/0002_p2_p3_testing_p2_p3_测试业务与自动化核心表.py",
+    "alembic/versions/0003_p4_p5_ai_p4_p5_agent_知识库与_ai_评测表.py",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "C901"]
+ignore = ["E501"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.per-file-ignores]
+# 第三方原样复用源码（GeniusQA MIT）与尚未移交领域 Agent 拆分的过渡模块登记例外
+"app/modules/data_factory/tools/*.py" = ["C901", "E", "F", "I", "UP"]
+"app/modules/api_testing/service.py" = ["C901"]
+"app/modules/test_management/service.py" = ["C901"]
+"app/modules/web_testing/service.py" = ["C901"]
+"app/modules/security_testing/service.py" = ["C901"]
+"app/modules/agents/runtime.py" = ["C901"]
+
+[tool.importlinter]
+root_package = "app"
+
+[[tool.importlinter.contracts]]
+name = "公共底座 system 严禁反向依赖 projects 或任何下游业务模块"
+type = "forbidden"
+source_modules = ["app.modules.system"]
+forbidden_modules = [
+    "app.modules.projects",
+    "app.modules.execution",
+    "app.modules.reports",
+    "app.modules.api_testing",
+    "app.modules.test_management",
+    "app.modules.defects",
+    "app.modules.data_factory",
+    "app.modules.mocking",
+    "app.modules.web_testing",
+    "app.modules.security_testing",
+    "app.modules.automation",
+    "app.modules.knowledge",
+    "app.modules.agents",
+]
+
+[[tool.importlinter.contracts]]
+name = "projects 公共底座严禁依赖下游测试业务与 Agent 模块"
+type = "forbidden"
+source_modules = ["app.modules.projects"]
+forbidden_modules = [
+    "app.modules.execution",
+    "app.modules.reports",
+    "app.modules.api_testing",
+    "app.modules.test_management",
+    "app.modules.defects",
+    "app.modules.data_factory",
+    "app.modules.mocking",
+    "app.modules.web_testing",
+    "app.modules.security_testing",
+    "app.modules.automation",
+    "app.modules.knowledge",
+    "app.modules.agents",
+]
+
+[[tool.importlinter.contracts]]
+name = "业务与执行层严禁反向依赖 agents 顶层编排模块"
+type = "forbidden"
+source_modules = [
+    "app.modules.execution",
+    "app.modules.reports",
+    "app.modules.api_testing",
+    "app.modules.test_management",
+    "app.modules.defects",
+    "app.modules.data_factory",
+    "app.modules.mocking",
+    "app.modules.web_testing",
+    "app.modules.security_testing",
+    "app.modules.automation",
+    "app.modules.knowledge",
+]
+forbidden_modules = ["app.modules.agents"]

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -19,7 +20,7 @@ class Settings(BaseSettings):
     )
 
     APP_NAME: str = "AI-Test-Project V2"
-    APP_VERSION: str = "2.0.0-p1"
+    APP_VERSION: str = "2.1.0"
     ENVIRONMENT: str = "development"  # development | test | production
     API_V1_PREFIX: str = "/api/v1"
 
@@ -51,7 +52,7 @@ class Settings(BaseSettings):
         return [item.strip().lower() for item in self.OUTBOUND_ALLOWED_HOSTS.split(",") if item.strip()]
 
     @model_validator(mode="after")
-    def _validate_production_security(self) -> "Settings":
+    def _validate_production_security(self) -> Settings:
         """生产环境禁止默认密钥与过短密钥。"""
         if self.ENVIRONMENT == "production":
             if "change-me" in self.SECRET_KEY or len(self.SECRET_KEY) < 32:

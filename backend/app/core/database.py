@@ -1,7 +1,9 @@
-"""平台唯一数据库连接池、Session 工厂与 ORM Base 定义。"""
+"""平台唯一数据库连接池、Session 工厂、事务边界与 ORM Base 定义。"""
 from __future__ import annotations
 
 from collections.abc import Generator
+from contextlib import contextmanager
+
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -41,6 +43,17 @@ def get_db() -> Generator[Session, None, None]:
         yield db
     finally:
         db.close()
+
+
+@contextmanager
+def transaction_scope(db: Session) -> Generator[Session, None, None]:
+    """显式事务边界上下文：正常退出自动 commit，异常自动 rollback。"""
+    try:
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
 
 def check_database_ready(db: Session) -> bool:

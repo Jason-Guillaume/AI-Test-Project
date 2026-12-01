@@ -5,10 +5,11 @@ import os
 from pathlib import Path
 
 import pytest
-from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+
+from alembic import command
 
 # 强制指向 V2 独立测试库，绝不触碰旧库 testplatform_dev
 TEST_DB_URL = os.getenv(
