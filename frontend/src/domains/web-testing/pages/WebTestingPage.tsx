@@ -5,7 +5,7 @@ import { PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Form, Input, Modal, Select, Space, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { WebStepsEditor } from '../components/WebStepsEditor';
 import { webTestingApi } from '@/domains/web-testing/api/webTestingApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -17,13 +17,10 @@ import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function WebTestingPage() {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
   const [modalMode, setModalMode] = useState<'page' | 'auth' | null>(null);
-  const [stepsJson, setStepsJson] = useState(
-    '[\n  {"action": "navigate", "url": "https://example.com"},\n  {"action": "assert_visible", "locator": "role=heading"}\n]',
-  );
+  const [stepsJson, setStepsJson] = useState('[]');
   const [execResult, setExecResult] = useState('');
   const [form] = Form.useForm();
   const [execForm] = Form.useForm();
@@ -67,7 +64,7 @@ export function WebTestingPage() {
   });
 
   const executeMutation = useMutation({
-    mutationFn: (v: { name: string; start_url: string; auth_profile_id?: number }) => {
+    mutationFn: (v: { name: string; start_url: string; auth_profile_id?: number; browser: 'chromium' | 'firefox' | 'webkit' }) => {
       const parsed = safeJsonParse<Array<Record<string, unknown>>>(stepsJson || '[]');
       if (!parsed.ok || !Array.isArray(parsed.data)) throw new Error('步骤配置必须是 JSON 数组');
       return webTestingApi.execute(projectId!, {
@@ -75,7 +72,7 @@ export function WebTestingPage() {
         start_url: v.start_url,
         auth_profile_id: v.auth_profile_id ?? null,
         steps: parsed.data,
-        browser: 'chromium',
+        browser: v.browser,
         headless: true,
         viewport_width: 1280,
         viewport_height: 720,
@@ -92,7 +89,7 @@ export function WebTestingPage() {
     onError: (e) => message.error(getErrorMessage(e, 'UI 执行失败')),
   });
 
-  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+  if (!projectId) return <ProjectRequiredState />;
 
   return (
     <div className="atp-page-shell">
@@ -169,12 +166,15 @@ export function WebTestingPage() {
                         options={(authsQuery.data ?? []).map((a) => ({ value: a.id, label: a.name }))}
                       />
                     </Form.Item>
+                    <Form.Item name="browser" initialValue="chromium">
+                      <Select aria-label="浏览器" options={['chromium', 'firefox', 'webkit'].map((value) => ({ value, label: value }))} />
+                    </Form.Item>
                     <Button type="primary" htmlType="submit" icon={<PlayCircleOutlined />} loading={executeMutation.isPending}>
                       触发执行
                     </Button>
                   </Form>
                   <div className="atp-split-pane" style={{ gridTemplateColumns: '1fr 1fr' }}>
-                    <CodeEditor title="结构化动作序列（禁止原始 JS）" language="json" height={220} value={stepsJson} onChange={setStepsJson} />
+                    <WebStepsEditor value={stepsJson} onChange={setStepsJson} />
                     <CodeEditor title="执行结果" language="json" readOnly height={220} value={execResult || '// 触发后展示 Playwright 执行摘要'} />
                   </div>
                 </Space>

@@ -20,6 +20,7 @@ interface WorkspaceContextValue {
   orgId: number | null;
   projectId: number | null;
   loading: boolean;
+  projectError: unknown;
   setOrgId: (id: number) => void;
   setProjectId: (id: number) => void;
   refreshWorkspace: () => Promise<void>;
@@ -35,7 +36,7 @@ function readStoredId(key: string): number | null {
 }
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
+  const { user, ready } = useAuth();
   const queryClient = useQueryClient();
   const [selectedOrgId, setSelectedOrgId] = useState<number | null>(() => readStoredId(ORG_STORAGE_KEY));
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(() =>
@@ -48,7 +49,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       httpClient
         .get<Paginated<OrganizationOut>>('/organizations', { params: { page: 1, page_size: 100 } })
         .then((r) => r.data.items),
-    enabled: Boolean(user),
+    enabled: Boolean(user?.is_admin),
   });
 
   const projectsQuery = useQuery({
@@ -60,24 +61,39 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     enabled: Boolean(user),
   });
 
-  const organizations = useMemo(() => orgsQuery.data ?? [], [orgsQuery.data]);
+  const organizations = useMemo(() => (user?.is_admin ? orgsQuery.data ?? [] : []), [user?.is_admin, orgsQuery.data]);
   const projects = useMemo(
-    () => (projectsQuery.data ?? []).filter((p) => !p.archived_at),
-    [projectsQuery.data],
+    () => (user ? (projectsQuery.data ?? []).filter((p) => !p.archived_at) : []),
+    [user, projectsQuery.data],
   );
 
   useEffect(() => {
-    if (projects.length === 0) return;
+    if (!user) {
+      if (!ready) return;
+      setSelectedProjectId(null);
+      setSelectedOrgId(null);
+      localStorage.removeItem(PROJECT_STORAGE_KEY);
+      localStorage.removeItem(ORG_STORAGE_KEY);
+      return;
+    }
+    if (projectsQuery.isPending || projectsQuery.isError) return;
+    if (projects.length === 0) {
+      if (selectedProjectId !== null) {
+        setSelectedProjectId(null);
+        localStorage.removeItem(PROJECT_STORAGE_KEY);
+      }
+      return;
+    }
     const validProject = projects.find((p) => p.id === selectedProjectId) ?? projects[0];
     if (validProject.id !== selectedProjectId) {
       setSelectedProjectId(validProject.id);
       localStorage.setItem(PROJECT_STORAGE_KEY, String(validProject.id));
     }
-    if (validProject.organization_id !== selectedOrgId) {
+    if (validProject.id !== selectedProjectId || selectedOrgId === null) {
       setSelectedOrgId(validProject.organization_id);
       localStorage.setItem(ORG_STORAGE_KEY, String(validProject.organization_id));
     }
-  }, [projects, selectedProjectId, selectedOrgId]);
+  }, [user, ready, projectsQuery.isPending, projectsQuery.isError, projects, selectedProjectId, selectedOrgId]);
 
   useEffect(() => {
     if (organizations.length === 0 || selectedOrgId !== null) return;
@@ -119,7 +135,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const currentOrg = useMemo(
     () =>
-      organizations.find((o) => o.id === (currentProject?.organization_id ?? selectedOrgId)) ??
+      organizations.find((o) => o.id === (selectedOrgId ?? currentProject?.organization_id)) ??
       organizations[0] ??
       null,
     [organizations, currentProject, selectedOrgId],
@@ -133,18 +149,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       currentProject,
       orgId: currentOrg?.id ?? null,
       projectId: currentProject?.id ?? null,
-      loading: orgsQuery.isPending || projectsQuery.isPending,
+      projectError: projectsQuery.error,
+      loading: Boolean(user) && (projectsQuery.isPending || (Boolean(user?.is_admin) && orgsQuery.isPending)),
       setOrgId,
       setProjectId,
       refreshWorkspace,
     }),
     [
+      user,
       organizations,
       projects,
       currentOrg,
       currentProject,
       orgsQuery.isPending,
       projectsQuery.isPending,
+      projectsQuery.error,
       setOrgId,
       setProjectId,
       refreshWorkspace,

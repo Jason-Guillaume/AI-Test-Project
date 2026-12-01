@@ -5,7 +5,7 @@ import { PlayCircleOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icon
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Input, List, Modal, Space, Tag, Typography } from 'antd';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { apiTestingApi } from '@/domains/api-testing/api/apiTestingApi';
 import { scenariosApi } from '@/domains/scenarios/api/scenariosApi';
 import { ScenarioFlowCanvas } from '@/domains/scenarios/components/ScenarioFlowCanvas';
 import { getErrorMessage } from '@/shared/api/httpClient';
@@ -16,9 +16,23 @@ import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/sh
 import { safeJsonStringify } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
+const emptySteps: Array<Record<string, unknown>> = [];
+
+function validSteps(steps: Array<Record<string, unknown>>) {
+  if (!steps.length) return false;
+  const ready = new Set<string>();
+  for (const step of steps) {
+    const dependencies = Array.isArray(step.depends_on) ? step.depends_on : step.depends_on ? [step.depends_on] : [];
+    if (dependencies.some((id) => !ready.has(String(id)))) return false;
+    if ((step.type ?? 'api') === 'api' && !step.api_definition_id) return false;
+    if (step.type === 'assert' && !step.assertion && !step.rule) return false;
+    ready.add(String(step.id));
+  }
+  return true;
+}
+
 export function ScenariosPage() {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
 
@@ -35,14 +49,25 @@ export function ScenariosPage() {
     enabled: Boolean(projectId),
   });
 
+  const apiDefinitions = useQuery({
+    queryKey: queryKeys.apiTesting.apis(projectId ?? 0, { page_size: 100 }),
+    queryFn: () => apiTestingApi.listApis(projectId!, { page_size: 100 }),
+    enabled: Boolean(projectId),
+  });
+
   const createMutation = useMutation({
     mutationFn: () =>
       scenariosApi.create(projectId!, {
         name: newName.trim(),
         description: newDesc.trim(),
-        preconditions: '',
-        steps: draftSteps.length > 0 ? draftSteps : [{ id: 'step-1', name: '初始化步骤', type: 'api' }],
-        stop_on_failure: true,
+        preconditions: current?.preconditions ?? '',
+        input_params: current?.input_params,
+        setup_steps: current?.setup_steps,
+        teardown_steps: current?.teardown_steps,
+        assertions: current?.assertions,
+        tags: current?.tags,
+        steps: draftSteps,
+        stop_on_failure: current?.stop_on_failure ?? true,
       }),
     onSuccess: (created) => {
       message.success('业务场景已保存');
@@ -64,7 +89,7 @@ export function ScenariosPage() {
     onError: (e) => message.error(getErrorMessage(e, '执行失败')),
   });
 
-  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+  if (!projectId) return <ProjectRequiredState />;
   if (listQuery.isPending) return <LoadingState tip="正在加载业务场景..." />;
   if (listQuery.isError) return <ErrorState error={listQuery.error} onRetry={listQuery.refetch} />;
 
@@ -113,7 +138,7 @@ export function ScenariosPage() {
                     cursor: 'pointer',
                     padding: '8px 10px',
                     borderRadius: 6,
-                    background: current?.id === item.id ? '#eff6ff' : 'transparent',
+                    background: current?.id === item.id ? 'var(--atp-brandSoft)' : 'transparent',
                   }}
                 >
                   <Space direction="vertical" size={2} style={{ width: '100%' }}>
@@ -148,11 +173,12 @@ export function ScenariosPage() {
           }
         >
           <ScenarioFlowCanvas
-            initialSteps={(current?.steps as Array<Record<string, unknown>>) ?? []}
+            initialSteps={current?.steps ?? emptySteps}
+            apis={apiDefinitions.data?.items ?? []}
             onStepsChange={setDraftSteps}
           />
           {lastExecResult ? (
-            <div style={{ marginTop: 12, padding: 10, background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+            <div style={{ marginTop: 12, padding: 10, background: 'var(--atp-subtle)', borderRadius: 6, border: '1px solid var(--atp-border)' }}>
               <Typography.Text strong style={{ fontSize: 12 }}>
                 最近一次执行结果：
               </Typography.Text>
@@ -169,6 +195,10 @@ export function ScenariosPage() {
         open={createOpen}
         onCancel={() => setCreateOpen(false)}
         onOk={() => {
+          if (!validSteps(draftSteps)) {
+            message.warning('请检查节点配置与依赖，依赖步骤须在当前节点之前');
+            return;
+          }
           if (!newName.trim()) {
             message.warning('请输入场景名称');
             return;

@@ -6,21 +6,19 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { App, Button, Card, Descriptions, Drawer, Space, Table, Tag } from 'antd';
 import type * as echarts from 'echarts';
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { reportsApi } from '@/domains/reports/api/reportsApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { ReportOut } from '@/shared/api/types';
 import { EChartBox } from '@/shared/components/EChartBox';
 import { PageHeader } from '@/shared/components/PageHeader';
-import { EmptyState, ProjectRequiredState } from '@/shared/components/StateViews';
+import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
 import { formatDateTime, formatDuration, safeJsonStringify } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function ReportsPage() {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const { projectId } = useWorkspace();
   const [activeReport, setActiveReport] = useState<ReportOut | null>(null);
 
@@ -68,22 +66,21 @@ export function ReportsPage() {
           name: '通过率 (%)',
           type: 'line',
           smooth: true,
-          itemStyle: { color: '#1d4ed8' },
-          data: pts.map((p) => Number((p.pass_rate * (p.pass_rate <= 1 ? 100 : 1)).toFixed(1))),
+          data: pts.map((p) => p.total_count > 0 ? Number((100 * p.passed_count / p.total_count).toFixed(1)) : null),
         },
         {
           name: '失败用例数',
           type: 'bar',
           yAxisIndex: 1,
           barMaxWidth: 20,
-          itemStyle: { color: '#f87171' },
           data: pts.map((p) => p.failed_count),
         },
       ],
     };
   }, [trendQuery.data]);
 
-  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+  if (!projectId) return <ProjectRequiredState />;
+  if (listQuery.isError) return <ErrorState error={listQuery.error} onRetry={listQuery.refetch} />;
 
   return (
     <div className="atp-page-shell">
@@ -93,7 +90,7 @@ export function ReportsPage() {
       />
 
       <Card size="small" title="历史执行趋势">
-        {(trendQuery.data ?? []).length > 0 ? (
+        {trendQuery.isError ? <ErrorState error={trendQuery.error} onRetry={trendQuery.refetch} /> : trendQuery.isPending ? <LoadingState /> : trendQuery.data.length > 0 ? (
           <EChartBox option={trendOption} height={240} />
         ) : (
           <EmptyState description="暂无趋势数据，运行测试套件或计划后自动生成趋势曲线" />

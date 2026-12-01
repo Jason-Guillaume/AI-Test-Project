@@ -23,6 +23,8 @@ import {
   type ScenarioStepNodeData,
 } from '@/domains/scenarios/components/ScenarioNodeInspector';
 
+import type { ApiDefinitionOut } from '@/shared/api/types';
+
 export type { ScenarioStepNodeData };
 
 function hasCycle(nodes: Node[], edges: Edge[]): boolean {
@@ -44,10 +46,12 @@ function hasCycle(nodes: Node[], edges: Edge[]): boolean {
 
 export function ScenarioFlowCanvas({
   initialSteps,
+  apis,
   executionStatusMap,
   onStepsChange,
 }: {
   initialSteps: Array<Record<string, unknown>>;
+  apis: ApiDefinitionOut[];
   executionStatusMap?: Record<string, 'passed' | 'failed' | 'running'>;
   onStepsChange: (steps: Array<Record<string, unknown>>) => void;
 }) {
@@ -56,55 +60,27 @@ export function ScenarioFlowCanvas({
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   useEffect(() => {
-    const builtNodes: Node<ScenarioStepNodeData>[] =
-      initialSteps.length > 0
-        ? initialSteps.map((step, idx) => ({
-            id: String(step.id ?? `step-${idx + 1}`),
-            position: { x: 80 + idx * 210, y: 110 + (idx % 2) * 50 },
-            data: {
-              label: String(step.name ?? step.label ?? `步骤 ${idx + 1}`),
-              nodeType: (step.type as ScenarioStepNodeData['nodeType']) ?? 'api',
-              paramMapping: String(step.param_mapping ?? ''),
-              conditionExpr: String(step.condition ?? ''),
-              status: executionStatusMap?.[String(step.id ?? `step-${idx + 1}`)] ?? 'idle',
-            },
-            style: {
-              border: '1px solid #cbd5e1',
-              borderRadius: 6,
-              padding: 8,
-              background: '#ffffff',
-              minWidth: 150,
-              fontSize: 12,
-            },
-          }))
-        : [
-            {
-              id: 'step-1',
-              position: { x: 80, y: 120 },
-              data: { label: '登录获取 Token', nodeType: 'api', paramMapping: 'token <- $.data.token', conditionExpr: '' },
-              style: { border: '1px solid #1d4ed8', borderRadius: 6, padding: 8, background: '#fff', minWidth: 150 },
-            },
-            {
-              id: 'step-2',
-              position: { x: 310, y: 120 },
-              data: { label: '校验业务响应', nodeType: 'condition', paramMapping: '', conditionExpr: 'status == 200' },
-              style: { border: '1px solid #cbd5e1', borderRadius: 6, padding: 8, background: '#fff', minWidth: 150 },
-            },
-          ];
-
-    const builtEdges: Edge[] = [];
-    for (let i = 0; i < builtNodes.length - 1; i++) {
-      builtEdges.push({
-        id: `e-${builtNodes[i].id}-${builtNodes[i + 1].id}`,
-        source: builtNodes[i].id,
-        target: builtNodes[i + 1].id,
-        animated: true,
-      });
-    }
+    const builtNodes: Node<ScenarioStepNodeData>[] = initialSteps.map((step, idx) => ({
+      id: String(step.id ?? `step-${idx + 1}`),
+      position: { x: 80 + idx * 210, y: 110 + (idx % 2) * 50 },
+      data: {
+        label: String(step.name ?? step.label ?? `步骤 ${idx + 1}`),
+        nodeType: String(step.type ?? 'api'),
+        definition: step,
+        status: executionStatusMap?.[String(step.id ?? `step-${idx + 1}`)] ?? 'idle',
+      },
+      style: { borderColor: 'var(--atp-borderStrong)', color: 'var(--atp-text)', background: 'var(--atp-surface)' },
+    }));
+    const builtEdges: Edge[] = builtNodes.flatMap((node) => {
+      const raw = node.data.definition.depends_on;
+      const sources = Array.isArray(raw) ? raw.map(String) : typeof raw === 'string' ? [raw] : [];
+      return sources.map((source) => ({ id: `${source}-${node.id}`, source, target: node.id }));
+    });
     setNodes(builtNodes);
     setEdges(builtEdges);
     setSelectedId(builtNodes[0]?.id ?? null);
-  }, [initialSteps, executionStatusMap, setNodes, setEdges]);
+    onStepsChange(initialSteps);
+  }, [initialSteps, executionStatusMap, onStepsChange, setNodes, setEdges]);
 
   const cycleDetected = useMemo(() => hasCycle(nodes, edges), [nodes, edges]);
 
@@ -112,11 +88,10 @@ export function ScenarioFlowCanvas({
     (nextNodes: Node<ScenarioStepNodeData>[], nextEdges: Edge[]) => {
       onStepsChange(
         nextNodes.map((n) => ({
+          ...n.data.definition,
           id: n.id,
           name: n.data.label,
           type: n.data.nodeType,
-          param_mapping: n.data.paramMapping,
-          condition: n.data.conditionExpr,
           depends_on: nextEdges.filter((e) => e.target === n.id).map((e) => e.source),
         })),
       );
@@ -126,27 +101,24 @@ export function ScenarioFlowCanvas({
 
   const handleConnect = useCallback(
     (params: Connection) => {
-      setEdges((eds) => {
-        const next = addEdge({ ...params, animated: true }, eds);
-        emitSteps(nodes, next);
-        return next;
-      });
+      const next = addEdge({ ...params, animated: true }, edges);
+      setEdges(next);
+      emitSteps(nodes, next);
     },
-    [nodes, emitSteps, setEdges],
+    [edges, nodes, emitSteps, setEdges],
   );
 
   const handleAddNode = (nodeType: ScenarioStepNodeData['nodeType']) => {
-    const nextId = `step-${Date.now().toString().slice(-4)}`;
+    const nextId = `step-${crypto.randomUUID()}`;
     const newNode: Node<ScenarioStepNodeData> = {
       id: nextId,
       position: { x: 100 + nodes.length * 160, y: 120 + (nodes.length % 2) * 60 },
       data: {
-        label: nodeType === 'condition' ? '条件分支' : nodeType === 'extract' ? '变量提取' : '接口调用节点',
+        label: nodeType === 'assert' ? '变量断言' : '接口调用',
         nodeType,
-        paramMapping: '',
-        conditionExpr: nodeType === 'condition' ? '$.code == 0' : '',
+        definition: {},
       },
-      style: { border: '1px solid #1d4ed8', borderRadius: 6, padding: 8, background: '#fff', minWidth: 150 },
+      style: { border: '1px solid var(--atp-brand)', borderRadius: 6, padding: 8, background: 'var(--atp-surface)', minWidth: 150 },
     };
     const nextNodes = [...nodes, newNode];
     setNodes(nextNodes);
@@ -178,13 +150,10 @@ export function ScenarioFlowCanvas({
       <Space wrap style={{ justifyContent: 'space-between', width: '100%' }}>
         <Space wrap>
           <Button size="small" icon={<PlusOutlined />} onClick={() => handleAddNode('api')}>
-            + 接口节点
+            接口节点
           </Button>
-          <Button size="small" icon={<PlusOutlined />} onClick={() => handleAddNode('condition')}>
-            + 条件分支
-          </Button>
-          <Button size="small" icon={<PlusOutlined />} onClick={() => handleAddNode('extract')}>
-            + 变量提取
+          <Button size="small" icon={<PlusOutlined />} onClick={() => handleAddNode('assert')}>
+            变量断言
           </Button>
           <Button size="small" danger icon={<DeleteOutlined />} disabled={!selectedId} onClick={handleDeleteSelected}>
             删除选中节点
@@ -200,7 +169,7 @@ export function ScenarioFlowCanvas({
       ) : null}
 
       <div className="atp-split-pane" style={{ gridTemplateColumns: '1fr 260px' }}>
-        <div style={{ height: 380, border: '1px solid #e2e8f0', borderRadius: 6, background: '#f8fafc' }}>
+        <div style={{ height: 380, border: '1px solid var(--atp-border)', borderRadius: 6, background: 'var(--atp-subtle)' }}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -208,9 +177,10 @@ export function ScenarioFlowCanvas({
             onEdgesChange={onEdgesChange}
             onConnect={handleConnect}
             onNodeClick={(_, node) => setSelectedId(node.id)}
+            deleteKeyCode={null}
             fitView
           >
-            <Background gap={16} color="#e2e8f0" />
+            <Background gap={16} color="var(--atp-border)" />
             <Controls />
             <MiniMap pannable zoomable />
           </ReactFlow>
@@ -218,6 +188,7 @@ export function ScenarioFlowCanvas({
 
         <ScenarioNodeInspector
           nodeData={selectedNode?.data ?? null}
+          apis={apis}
           onChange={updateSelectedNode}
         />
       </div>

@@ -3,9 +3,10 @@
  */
 import { ApiOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Descriptions, Drawer, Form, Input, Modal, Select, Space, Tag } from 'antd';
+import { App, Button, Descriptions, Form, Input, Modal, Select, Space, Tag } from 'antd';
 import { useMemo, useState } from 'react';
 import { adminAiApi } from '@/domains/admin-ai/api/adminAiApi';
+import { AiResourceDetail, useAiResourceSelection } from '../components/AiResourceDetail';
 import { AiAssetCatalogView, type AiCatalogItem } from '@/domains/admin-ai/components/AiAssetCatalogView';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -24,7 +25,6 @@ export function McpManagementPage() {
   const activePid = projectId ?? projects[0]?.id ?? 0;
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [inspectServer, setInspectServer] = useState<McpServerOut | null>(null);
   const [form] = Form.useForm();
 
   const mcpQuery = useQuery({
@@ -77,6 +77,34 @@ export function McpManagementPage() {
     [mcpQuery.data],
   );
 
+  const { open, resource: inspectServer, select: setInspectServer } = useAiResourceSelection(catalogItems);
+
+  if (open) return (
+    <AiResourceDetail title={inspectServer ? `MCP 详情 · ${inspectServer.name}` : 'MCP 详情'} loading={mcpQuery.isFetching} onBack={() => setInspectServer(null)}>
+        {inspectServer ? (
+          <Descriptions bordered size="small" column={1}>
+            <Descriptions.Item label="服务名称">{inspectServer.name}</Descriptions.Item>
+            <Descriptions.Item label="传输协议">{inspectServer.transport}</Descriptions.Item>
+            <Descriptions.Item label="Endpoint">{inspectServer.endpoint_url}</Descriptions.Item>
+            <Descriptions.Item label="状态">
+              <StatusTag value={inspectServer.enabled ? 'enabled' : 'disabled'} />
+            </Descriptions.Item>
+            <Descriptions.Item label="已发现工具">
+              <Space wrap>
+                {inspectServer.discovered_tools.length > 0
+                  ? inspectServer.discovered_tools.map((t, idx) => (
+                      <Tag key={idx} color="blue">
+                        {String((t as { name?: string }).name ?? `tool-${idx + 1}`)}
+                      </Tag>
+                    ))
+                  : '尚未执行工具发现'}
+              </Space>
+            </Descriptions.Item>
+          </Descriptions>
+        ) : null}
+    </AiResourceDetail>
+  );
+
   return (
     <div className="atp-page-shell">
       <PageHeader
@@ -101,6 +129,8 @@ export function McpManagementPage() {
       <AiAssetCatalogView
         items={catalogItems}
         loading={mcpQuery.isFetching}
+        error={mcpQuery.error}
+        onRetry={mcpQuery.refetch}
         onInspect={setInspectServer}
         renderCardActions={(item) => (
           <Button
@@ -163,34 +193,6 @@ export function McpManagementPage() {
         </Form>
       </Modal>
 
-      <Drawer
-        title={inspectServer ? `MCP 详情 · ${inspectServer.name}` : 'MCP 详情'}
-        open={Boolean(inspectServer)}
-        onClose={() => setInspectServer(null)}
-        width={620}
-      >
-        {inspectServer ? (
-          <Descriptions bordered size="small" column={1}>
-            <Descriptions.Item label="服务名称">{inspectServer.name}</Descriptions.Item>
-            <Descriptions.Item label="传输协议">{inspectServer.transport}</Descriptions.Item>
-            <Descriptions.Item label="Endpoint">{inspectServer.endpoint_url}</Descriptions.Item>
-            <Descriptions.Item label="状态">
-              <StatusTag value={inspectServer.enabled ? 'enabled' : 'disabled'} />
-            </Descriptions.Item>
-            <Descriptions.Item label="已发现工具">
-              <Space wrap>
-                {inspectServer.discovered_tools.length > 0
-                  ? inspectServer.discovered_tools.map((t, idx) => (
-                      <Tag key={idx} color="blue">
-                        {String((t as { name?: string }).name ?? `tool-${idx + 1}`)}
-                      </Tag>
-                    ))
-                  : '尚未执行工具发现'}
-              </Space>
-            </Descriptions.Item>
-          </Descriptions>
-        ) : null}
-      </Drawer>
     </div>
   );
 }

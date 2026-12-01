@@ -27,12 +27,12 @@ export function ApprovalCardList({
           key={item.id}
           size="small"
           styles={{ body: { padding: 10 } }}
-          style={{ borderColor: item.status === 'pending' ? '#f59e0b' : '#e2e8f0' }}
+          style={{ borderColor: item.status === 'pending' ? 'var(--atp-warning)' : 'var(--atp-border)' }}
         >
           <Space direction="vertical" style={{ width: '100%' }} size={6}>
             <Space style={{ justifyContent: 'space-between', width: '100%' }}>
               <Space size={6}>
-                <SafetyOutlined style={{ color: '#d97706' }} />
+                <SafetyOutlined style={{ color: 'var(--atp-warning)' }} />
                 <Tag color="blue">{item.tool_name}</Tag>
               </Space>
               <StatusTag value={item.status} />
@@ -42,7 +42,7 @@ export function ApprovalCardList({
               style={{
                 margin: 0,
                 padding: 6,
-                background: '#f8fafc',
+                background: 'var(--atp-subtle)',
                 borderRadius: 4,
                 fontSize: 11,
                 maxHeight: 90,

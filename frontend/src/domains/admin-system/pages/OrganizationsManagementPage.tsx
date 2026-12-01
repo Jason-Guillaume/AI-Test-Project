@@ -1,11 +1,12 @@
 /**
- * 系统管理后台 - 组织管理页面：组织列表、新建/删除与成员角色管理抽屉。
+ * 系统管理后台 - 组织管理页面：组织列表、新建/删除与组织成员管理抽屉（支持直接新建成员账号并加入组织）。
  */
 import { PlusOutlined, TeamOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tag } from 'antd';
+import { App, Button, Card, Form, Input, Modal, Popconfirm, Space, Table, Tag } from 'antd';
 import { useState } from 'react';
 import { adminSystemApi } from '@/domains/admin-system/api/adminSystemApi';
+import { OrgMembersDrawer } from '@/domains/admin-system/components/OrgMembersDrawer';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { OrganizationOut } from '@/shared/api/types';
@@ -20,17 +21,10 @@ export function OrganizationsManagementPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [activeOrg, setActiveOrg] = useState<OrganizationOut | null>(null);
   const [form] = Form.useForm();
-  const [memberForm] = Form.useForm();
 
   const orgsQuery = useQuery({
     queryKey: queryKeys.organizations.list({ keyword }),
     queryFn: () => adminSystemApi.listOrganizations({ page: 1, page_size: 100, keyword: keyword || undefined }),
-  });
-
-  const membersQuery = useQuery({
-    queryKey: queryKeys.organizations.members(activeOrg?.id ?? 0),
-    queryFn: () => adminSystemApi.listOrgMembers(activeOrg!.id),
-    enabled: Boolean(activeOrg),
   });
 
   const createMutation = useMutation({
@@ -45,17 +39,6 @@ export function OrganizationsManagementPage() {
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
-  const addMemberMutation = useMutation({
-    mutationFn: (v: { user_id: number; role: 'owner' | 'admin' | 'member' }) =>
-      adminSystemApi.addOrgMember(activeOrg!.id, v),
-    onSuccess: () => {
-      message.success('组织成员已添加');
-      memberForm.resetFields();
-      void queryClient.invalidateQueries({ queryKey: queryKeys.organizations.members(activeOrg!.id) });
-    },
-    onError: (e) => message.error(getErrorMessage(e)),
-  });
-
   if (orgsQuery.isPending) return <LoadingState tip="正在加载组织列表..." />;
   if (orgsQuery.isError) return <ErrorState error={orgsQuery.error} onRetry={orgsQuery.refetch} />;
 
@@ -63,7 +46,7 @@ export function OrganizationsManagementPage() {
     <div className="atp-page-shell">
       <PageHeader
         title="组织管理"
-        subtitle="管理多租户组织边界、成员归属与组织级角色授权"
+        subtitle="管理多租户组织边界、直接新增组织成员账号与组织级角色授权"
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
             新建组织
@@ -139,57 +122,7 @@ export function OrganizationsManagementPage() {
         </Form>
       </Modal>
 
-      <Drawer
-        title={activeOrg ? `组织成员 · ${activeOrg.name}` : '组织成员'}
-        open={Boolean(activeOrg)}
-        onClose={() => setActiveOrg(null)}
-        width={620}
-      >
-        <Space direction="vertical" style={{ width: '100%' }} size={14}>
-          <Form form={memberForm} layout="inline" onFinish={(v) => addMemberMutation.mutate(v)}>
-            <Form.Item name="user_id" rules={[{ required: true, message: '用户 ID' }]}>
-              <InputNumber min={1} placeholder="用户 ID" style={{ width: 120 }} />
-            </Form.Item>
-            <Form.Item name="role" initialValue="member">
-              <Select style={{ width: 120 }} options={[{ value: 'owner', label: 'Owner' }, { value: 'admin', label: 'Admin' }, { value: 'member', label: 'Member' }]} />
-            </Form.Item>
-            <Button type="primary" htmlType="submit" loading={addMemberMutation.isPending}>
-              添加成员
-            </Button>
-          </Form>
-          <Table
-            size="small"
-            rowKey="id"
-            pagination={false}
-            loading={membersQuery.isFetching}
-            dataSource={membersQuery.data ?? []}
-            columns={[
-              { title: '用户名', dataIndex: 'username' },
-              { title: '姓名', dataIndex: 'full_name' },
-              { title: '角色', dataIndex: 'role', width: 95, render: (v: string) => <Tag color="blue">{v}</Tag> },
-              {
-                title: '操作',
-                width: 80,
-                render: (_, r) => (
-                  <Button
-                    size="small"
-                    type="link"
-                    danger
-                    onClick={() =>
-                      void adminSystemApi.removeOrgMember(activeOrg!.id, r.user_id).then(() => {
-                        message.success('成员已移除');
-                        void queryClient.invalidateQueries({ queryKey: queryKeys.organizations.members(activeOrg!.id) });
-                      })
-                    }
-                  >
-                    移除
-                  </Button>
-                ),
-              },
-            ]}
-          />
-        </Space>
-      </Drawer>
+      <OrgMembersDrawer organization={activeOrg} onClose={() => setActiveOrg(null)} />
     </div>
   );
 }

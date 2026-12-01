@@ -2,9 +2,10 @@
  * 系统管理后台 - Agent 管理页面（ARTEX 风格卡片/列表双视图 + 能力/权限/预算详情抽屉）。
  */
 import { useQuery } from '@tanstack/react-query';
-import { Button, Descriptions, Drawer, Select, Space, Tabs, Tag } from 'antd';
-import { useMemo, useState } from 'react';
+import { Button, Descriptions, Select, Space, Tabs, Tag } from 'antd';
+import { useMemo } from 'react';
 import { adminAiApi } from '@/domains/admin-ai/api/adminAiApi';
+import { AiResourceDetail, useAiResourceSelection } from '../components/AiResourceDetail';
 import { AiAssetCatalogView, type AiCatalogItem } from '@/domains/admin-ai/components/AiAssetCatalogView';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { AgentConfigOut } from '@/shared/api/types';
@@ -17,7 +18,6 @@ type AgentRow = AgentConfigOut & AiCatalogItem;
 export function AgentsManagementPage() {
   const { projects, projectId, setProjectId } = useWorkspace();
   const activePid = projectId ?? projects[0]?.id ?? 0;
-  const [inspectAgent, setInspectAgent] = useState<AgentConfigOut | null>(null);
 
   const agentsQuery = useQuery({
     queryKey: queryKeys.admin.agents(activePid),
@@ -43,50 +43,10 @@ export function AgentsManagementPage() {
     [agentsQuery.data],
   );
 
-  return (
-    <div className="atp-page-shell">
-      <PageHeader
-        title="Agent 管理"
-        subtitle="治理基于 Pydantic AI 的智能体配置、工具白名单、技能范围、Token 预算与高风险审批策略"
-        extra={
-          <Select
-            size="small"
-            style={{ width: 220 }}
-            value={activePid || undefined}
-            onChange={setProjectId}
-            options={projects.map((p) => ({ value: p.id, label: `${p.name} (${p.key})` }))}
-          />
-        }
-      />
+  const { open, resource: inspectAgent, select: setInspectAgent } = useAiResourceSelection(catalogItems);
 
-      <AiAssetCatalogView
-        items={catalogItems}
-        loading={agentsQuery.isFetching}
-        onInspect={setInspectAgent}
-        columns={[
-          { title: 'Agent 名称', dataIndex: 'name' },
-          { title: 'Slug', dataIndex: 'slug', width: 150, render: (v: string) => <Tag>{v}</Tag> },
-          { title: '允许工具数', width: 100, render: (_, r) => r.allowed_tools.length },
-          { title: 'Token 预算', dataIndex: 'token_budget', width: 110 },
-          { title: '状态', dataIndex: 'status', width: 90, render: (v: string) => <StatusTag value={v} /> },
-          {
-            title: '操作',
-            width: 90,
-            render: (_, r) => (
-              <Button size="small" type="link" onClick={() => setInspectAgent(r)}>
-                详情
-              </Button>
-            ),
-          },
-        ]}
-      />
-
-      <Drawer
-        title={inspectAgent ? `Agent 详情 · ${inspectAgent.name}` : 'Agent 详情'}
-        open={Boolean(inspectAgent)}
-        onClose={() => setInspectAgent(null)}
-        width={640}
-      >
+  if (open) return (
+    <AiResourceDetail title={inspectAgent ? `Agent 详情 · ${inspectAgent.name}` : 'Agent 详情'} loading={agentsQuery.isFetching} onBack={() => setInspectAgent(null)}>
         {inspectAgent ? (
           <Tabs
             items={[
@@ -137,7 +97,49 @@ export function AgentsManagementPage() {
             ]}
           />
         ) : null}
-      </Drawer>
+    </AiResourceDetail>
+  );
+
+  return (
+    <div className="atp-page-shell">
+      <PageHeader
+        title="Agent 管理"
+        subtitle="治理基于 Pydantic AI 的智能体配置、工具白名单、技能范围、Token 预算与高风险审批策略"
+        extra={
+          <Select
+            size="small"
+            style={{ width: 220 }}
+            value={activePid || undefined}
+            onChange={setProjectId}
+            options={projects.map((p) => ({ value: p.id, label: `${p.name} (${p.key})` }))}
+          />
+        }
+      />
+
+      <AiAssetCatalogView
+        items={catalogItems}
+        loading={agentsQuery.isFetching}
+        error={agentsQuery.error}
+        onRetry={agentsQuery.refetch}
+        onInspect={setInspectAgent}
+        columns={[
+          { title: 'Agent 名称', dataIndex: 'name' },
+          { title: 'Slug', dataIndex: 'slug', width: 150, render: (v: string) => <Tag>{v}</Tag> },
+          { title: '允许工具数', width: 100, render: (_, r) => r.allowed_tools.length },
+          { title: 'Token 预算', dataIndex: 'token_budget', width: 110 },
+          { title: '状态', dataIndex: 'status', width: 90, render: (v: string) => <StatusTag value={v} /> },
+          {
+            title: '操作',
+            width: 90,
+            render: (_, r) => (
+              <Button size="small" type="link" onClick={() => setInspectAgent(r)}>
+                详情
+              </Button>
+            ),
+          },
+        ]}
+      />
+
     </div>
   );
 }

@@ -7,7 +7,7 @@ export const queryKeys = {
     me: ['auth', 'me'] as const,
   },
   dashboard: {
-    overview: ['dashboard', 'overview'] as const,
+    projectSummary: (projectId: number) => ['project', projectId, 'overview-summary'] as const,
   },
   organizations: {
     all: ['organizations'] as const,

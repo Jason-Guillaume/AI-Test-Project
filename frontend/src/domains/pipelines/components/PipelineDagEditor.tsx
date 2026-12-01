@@ -1,129 +1,114 @@
-/**
- * 本地流水线 DAG 可视化编排与 YAML 双向配置组件（基于 React Flow + Monaco Editor）。
- */
-import { PlusOutlined } from '@ant-design/icons';
-import {
-  Background,
-  Controls,
-  ReactFlow,
-  addEdge,
-  useEdgesState,
-  useNodesState,
-  type Connection,
-  type Edge,
-  type Node,
-} from '@xyflow/react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Background, Controls, MiniMap, ReactFlow, type Edge, type Node } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Button, Space, Tabs, Tag } from 'antd';
-import { useCallback, useState } from 'react';
+import { Alert, App, Button, Card, Select, Space } from 'antd';
+import { useState } from 'react';
+import { pipelinesApi } from '../api/pipelinesApi';
+import { getErrorMessage } from '@/shared/api/httpClient';
+import { queryKeys } from '@/shared/api/queryKeys';
+import type { PipelineOut, Schemas } from '@/shared/api/types';
 import { CodeEditor } from '@/shared/components/CodeEditor';
+import { EmptyState } from '@/shared/components/StateViews';
+import { safeJsonParse, safeJsonStringify } from '@/shared/lib/formatters';
 
-const DEFAULT_YAML = `version: "2.0"
-workspace: local
-stages:
-  - id: checkout
-    name: 拉取本地工作区代码
-    command: git status
-  - id: pytest
-    name: 运行 API 自动化测试
-    depends_on: [checkout]
-    command: pytest --alluredir=allure-results
-  - id: allure
-    name: 生成 Allure 在线报告
-    depends_on: [pytest]
-    command: allure generate allure-results -o allure-report
-`;
+function buildDiagram(layers: string[][], definition: Record<string, unknown>) {
+  const nodes: Node[] = layers.flatMap((layer, column) => layer.map((id, row) => ({
+    id, position: { x: column * 240, y: row * 110 }, data: { label: id },
+    style: { color: 'var(--atp-text)', background: 'var(--atp-surface)', borderColor: 'var(--atp-borderStrong)' },
+  })));
+  const edges: Edge[] = Array.isArray(definition.steps) ? definition.steps.flatMap((step) => {
+    if (!step || typeof step !== 'object' || typeof step.id !== 'string' || !Array.isArray(step.depends_on)) return [];
+    return step.depends_on.filter((source: unknown): source is string => typeof source === 'string').map((source: string) => ({
+      id: `${source}-${step.id}`, source, target: step.id,
+    }));
+  }) : [];
+  return { nodes, edges };
+}
 
-const INITIAL_NODES: Node[] = [
-  { id: 'checkout', position: { x: 60, y: 110 }, data: { label: '1. 工作区代码检出' }, style: { borderRadius: 6, border: '1px solid #1d4ed8', padding: 8, background: '#fff' } },
-  { id: 'pytest', position: { x: 290, y: 110 }, data: { label: '2. Pytest 自动化执行' }, style: { borderRadius: 6, border: '1px solid #cbd5e1', padding: 8, background: '#fff' } },
-  { id: 'allure', position: { x: 540, y: 110 }, data: { label: '3. Allure 报告归档' }, style: { borderRadius: 6, border: '1px solid #16a34a', padding: 8, background: '#fff' } },
-];
-
-const INITIAL_EDGES: Edge[] = [
-  { id: 'e-1-2', source: 'checkout', target: 'pytest', animated: true },
-  { id: 'e-2-3', source: 'pytest', target: 'allure', animated: true },
-];
-
-export function PipelineDagEditor({
-  yamlValue,
-  onYamlChange,
-}: {
-  yamlValue?: string;
-  onYamlChange?: (next: string) => void;
+export function PipelineDagEditor({ projectId, pipelines, yamlValue, onYamlChange }: {
+  projectId: number;
+  pipelines: PipelineOut[];
+  yamlValue: string;
+  onYamlChange: (value: string) => void;
 }) {
-  const [nodes, setNodes, onNodesChange] = useNodesState(INITIAL_NODES);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(INITIAL_EDGES);
-  const [yamlText, setYamlText] = useState(yamlValue || DEFAULT_YAML);
-
-  const handleConnect = useCallback(
-    (params: Connection) => setEdges((eds) => addEdge({ ...params, animated: true }, eds)),
-    [setEdges],
+  const [selectedId, selectPipeline] = useState<number>();
+  const active = pipelines.find((item) => item.id === selectedId);
+  return (
+    <div className="atp-page-shell">
+      <Select aria-label="选择流水线" value={selectedId} allowClear placeholder="新建流程草稿"
+        options={pipelines.map((item) => ({ value: item.id, label: item.name }))} onChange={selectPipeline} />
+      <PipelineDefinition key={active?.id ?? 'create'} projectId={projectId} pipeline={active}
+        initialText={yamlValue} onDraftChange={onYamlChange} />
+    </div>
   );
+}
 
-  const handleAddStage = () => {
-    const id = `stage-${nodes.length + 1}`;
-    setNodes((nds) => [
-      ...nds,
-      {
-        id,
-        position: { x: 100 + nds.length * 180, y: 200 },
-        data: { label: `${nds.length + 1}. 新增执行阶段` },
-        style: { borderRadius: 6, border: '1px solid #1d4ed8', padding: 8, background: '#fff' },
-      },
-    ]);
+function PipelineDefinition({ projectId, pipeline, initialText, onDraftChange }: {
+  projectId: number;
+  pipeline?: PipelineOut;
+  initialText: string;
+  onDraftChange: (value: string) => void;
+}) {
+  const { message } = App.useApp();
+  const client = useQueryClient();
+  const format = pipeline?.definition_format ?? 'yaml';
+  const [text, setText] = useState(() => format === 'json' ? safeJsonStringify(pipeline?.definition_json)
+    : pipeline?.definition_yaml ?? initialText);
+  const [validated, setValidated] = useState<Schemas['PipelineValidateResponse']>();
+  const [dirty, setDirty] = useState(false);
+  const json = format === 'json' ? safeJsonParse<Record<string, unknown>>(text) : null;
+  const definition = {
+    definition_format: format,
+    definition_yaml: format === 'json' ? '' : text,
+    definition_json: json?.ok ? json.data : {},
   };
+  const sync = () => client.invalidateQueries({ queryKey: queryKeys.pipelines.list(projectId) });
+  const validate = useMutation({
+    mutationFn: () => pipelinesApi.validate(projectId, definition),
+    onSuccess: setValidated,
+    onError: (error) => message.error(getErrorMessage(error)),
+  });
+  const write = useMutation({
+    mutationFn: (operation: 'save' | 'publish') => operation === 'publish'
+      ? pipelinesApi.publishPipeline(projectId, pipeline!.id)
+      : pipelinesApi.savePipeline(projectId, pipeline!.id, {
+          definition_yaml: definition.definition_yaml, definition_json: definition.definition_json,
+        }),
+    onSuccess: async (_, operation) => {
+      setDirty(false);
+      message.success(operation === 'save' ? '流水线定义已保存' : '新版本已发布');
+      await sync();
+    },
+    onError: (error) => message.error(getErrorMessage(error)),
+  });
+  const diagram = buildDiagram(validated?.layers ?? [], definition.definition_json);
 
   return (
-    <Tabs
-      size="small"
-      items={[
-        {
-          key: 'dag',
-          label: 'DAG 可视化编排',
-          children: (
-            <Space direction="vertical" style={{ width: '100%' }} size={8}>
-              <Space style={{ justifyContent: 'space-between', width: '100%' }}>
-                <Button size="small" icon={<PlusOutlined />} onClick={handleAddStage}>
-                  添加阶段节点
-                </Button>
-                <Tag color="blue">
-                  {nodes.length} 个阶段 · {edges.length} 条依赖边
-                </Tag>
-              </Space>
-              <div style={{ height: 320, border: '1px solid #e2e8f0', borderRadius: 6, background: '#f8fafc' }}>
-                <ReactFlow
-                  nodes={nodes}
-                  edges={edges}
-                  onNodesChange={onNodesChange}
-                  onEdgesChange={onEdgesChange}
-                  onConnect={handleConnect}
-                  fitView
-                >
-                  <Background gap={16} color="#e2e8f0" />
-                  <Controls />
-                </ReactFlow>
-              </div>
-            </Space>
-          ),
-        },
-        {
-          key: 'yaml',
-          label: 'YAML 流水线配置',
-          children: (
-            <CodeEditor
-              title="pipeline.yaml"
-              language="yaml"
-              height={330}
-              value={yamlText}
-              onChange={(next) => {
-                setYamlText(next);
-                onYamlChange?.(next);
-              }}
-            />
-          ),
-        },
-      ]}
-    />
+    <div className="atp-page-shell">
+      <CodeEditor title="流程定义" value={text} language={format === 'json' ? 'json' : 'yaml'} height={240}
+        onChange={(value) => {
+          setText(value);
+          setDirty(true);
+          setValidated(undefined);
+          if (!pipeline) onDraftChange(value);
+        }} />
+      <Space wrap>
+        <Button disabled={!text.trim() || json?.ok === false || write.isPending} loading={validate.isPending}
+          onClick={() => validate.mutate()}>校验并预览</Button>
+        {pipeline && <>
+          <Button disabled={!dirty || json?.ok === false} loading={write.isPending} onClick={() => write.mutate('save')}>保存草稿</Button>
+          <Button type="primary" disabled={dirty} loading={write.isPending} onClick={() => write.mutate('publish')}>发布版本</Button>
+          <span>当前 v{pipeline.current_version} · 已发布 {pipeline.published_version ?? '—'}</span>
+        </>}
+      </Space>
+      {validated && !validated.valid && <Alert type="error" message={validated.errors?.join('；') || '流程定义未通过校验'} />}
+      {validated?.valid && <Card size="small" title={format === 'json' ? '步骤依赖图' : '步骤执行层级'}>
+        {diagram.nodes.length ? <div className="atp-pipeline-flow">
+          <ReactFlow key={text} nodes={diagram.nodes} edges={diagram.edges} fitView nodesConnectable={false}>
+            <Background gap={16} color="var(--atp-border)" /><Controls /><MiniMap pannable zoomable />
+          </ReactFlow>
+        </div> : <EmptyState description="没有可显示的步骤" />}
+      </Card>}
+    </div>
   );
 }

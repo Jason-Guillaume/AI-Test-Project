@@ -4,42 +4,55 @@
  */
 import { PlusOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Form, Input, InputNumber, List, Modal, Space, Table, Tabs, Tag, Typography, Upload } from 'antd';
+import { App, Button, Card, Descriptions, Drawer, Form, Input, InputNumber, List, Modal, Select, Space, Switch, Table, Tabs, Tag, Typography, Upload } from 'antd';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { knowledgeApi, type KnowledgeSearchHit } from '@/domains/knowledge/api/knowledgeApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
+import type { KnowledgeDocumentOut } from '@/shared/api/types';
 import { MarkdownViewer } from '@/shared/components/MarkdownViewer';
 import { PageHeader } from '@/shared/components/PageHeader';
-import { EmptyState, ProjectRequiredState } from '@/shared/components/StateViews';
+import { EmptyState, ErrorState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
 import { formatDateTime } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function KnowledgeBasePage() {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
 
+  const [document, setDocument] = useState<KnowledgeDocumentOut>();
+  const [baseId, setBaseId] = useState<number>();
+  const [rerank, setRerank] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [topK, setTopK] = useState(5);
   const [hits, setHits] = useState<KnowledgeSearchHit[]>([]);
   const [form] = Form.useForm();
 
+  const basesQuery = useQuery({
+    queryKey: ['project', projectId, 'knowledge-bases'],
+    queryFn: () => knowledgeApi.listBases(projectId!),
+    enabled: Boolean(projectId),
+  });
+  const versionQuery = useQuery({
+    queryKey: ['project', projectId, 'knowledge-versions', document?.id],
+    queryFn: () => knowledgeApi.listVersions(projectId!, document!.id),
+    enabled: Boolean(projectId && document),
+  });
   const docsQuery = useQuery({
-    queryKey: queryKeys.knowledge.documents(projectId ?? 0),
-    queryFn: () => knowledgeApi.listDocuments(projectId!),
+    queryKey: [...queryKeys.knowledge.documents(projectId ?? 0), baseId],
+    queryFn: () => knowledgeApi.listDocuments(projectId!, baseId),
+    refetchInterval: (query) => query.state.data?.some((item) => ['pending', 'indexing', 'parsing'].includes(item.index_status)) ? 3000 : false,
     enabled: Boolean(projectId),
   });
 
   const createMutation = useMutation({
     mutationFn: (v: { title: string; content: string; source_type?: string }) =>
-      knowledgeApi.createDocument(projectId!, v),
+      knowledgeApi.createDocument(projectId!, { ...v, knowledge_base_id: baseId }),
     onSuccess: () => {
-      message.success('文档已提交并完成切片索引');
+      message.success('文档已录入');
       setCreateOpen(false);
       form.resetFields();
       void queryClient.invalidateQueries({ queryKey: queryKeys.knowledge.documents(projectId!) });
@@ -47,8 +60,17 @@ export function KnowledgeBasePage() {
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
+  const uploadMutation = useMutation({
+    mutationFn: (file: File) => knowledgeApi.uploadDocument(projectId!, file, baseId),
+    onSuccess: () => {
+      message.success('文件已上传，索引进度可在文档列表查看');
+      return queryClient.invalidateQueries({ queryKey: queryKeys.knowledge.documents(projectId!) });
+    },
+    onError: (error) => message.error(getErrorMessage(error)),
+  });
+
   const searchMutation = useMutation({
-    mutationFn: () => knowledgeApi.search(projectId!, searchQuery.trim(), topK),
+    mutationFn: () => knowledgeApi.search(projectId!, searchQuery.trim(), topK, baseId, rerank),
     onSuccess: (res) => {
       setHits(res);
       message.success(`检索完成，共召回 ${res.length} 条知识切片`);
@@ -56,7 +78,7 @@ export function KnowledgeBasePage() {
     onError: (e) => message.error(getErrorMessage(e, '检索失败')),
   });
 
-  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+  if (!projectId) return <ProjectRequiredState />;
 
   return (
     <div className="atp-page-shell">
@@ -64,18 +86,20 @@ export function KnowledgeBasePage() {
         title="知识库"
         subtitle="项目需求/接口/规范文档入库、切片索引状态管理及向量+关键词混合召回检索调试"
         extra={
-          <Space>
+          <Space wrap>
+            <Select aria-label="知识库范围" placeholder="全部知识库" allowClear value={baseId}
+              style={{ minWidth: 160 }} loading={basesQuery.isPending}
+              onChange={(next) => { setBaseId(next); setHits([]); }}
+              options={(basesQuery.data ?? []).map((base) => ({ value: base.id, label: base.name }))} />
             <Upload
               showUploadList={false}
-              accept=".md,.txt,.json,.yaml,.yml"
+              accept=".md,.txt,.json,.yaml,.yml,.pdf,.docx"
               beforeUpload={(file) => {
-                void file.text().then((content) => {
-                  createMutation.mutate({ title: file.name, content, source_type: 'file_upload' });
-                });
+                uploadMutation.mutate(file);
                 return false;
               }}
             >
-              <Button icon={<UploadOutlined />}>上传文本/MD</Button>
+              <Button icon={<UploadOutlined />} loading={uploadMutation.isPending}>上传文档</Button>
             </Upload>
             <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
               录入知识文档
@@ -90,17 +114,17 @@ export function KnowledgeBasePage() {
             {
               key: 'docs',
               label: `知识文档 (${docsQuery.data?.length ?? 0})`,
-              children: (
+              children: docsQuery.isError ? <ErrorState error={docsQuery.error} onRetry={docsQuery.refetch} /> : (
                 <Table
                   size="small"
                   rowKey="id"
                   loading={docsQuery.isFetching}
                   dataSource={docsQuery.data ?? []}
                   columns={[
-                    { title: '文档标题', dataIndex: 'title' },
+                    { title: '文档标题', render: (_, item) => <Button type="link" onClick={() => setDocument(item)}>{item.title}</Button> },
                     { title: '来源类型', dataIndex: 'source_type', width: 120, render: (v: string) => <Tag>{v}</Tag> },
                     { title: '切片数', dataIndex: 'chunk_count', width: 90 },
-                    { title: '索引状态', dataIndex: 'status', width: 100, render: (v: string) => <StatusTag value={v} /> },
+                    { title: '索引状态', dataIndex: 'index_status', width: 100, render: (v: string) => <StatusTag value={v} /> },
                     { title: '入库时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
                   ]}
                 />
@@ -122,9 +146,10 @@ export function KnowledgeBasePage() {
                       style={{ width: 420, maxWidth: '100%' }}
                     />
                     <Space size={6}>
-                      <span style={{ fontSize: 12.5, color: '#475569' }}>Top K:</span>
+                      <span>召回数量</span>
                       <InputNumber min={1} max={20} value={topK} onChange={(v) => setTopK(v ?? 5)} style={{ width: 72 }} />
                     </Space>
+                    <Space><span>重排</span><Switch aria-label="检索重排" checked={rerank} onChange={setRerank} /></Space>
                     <Button
                       type="primary"
                       icon={<SearchOutlined />}
@@ -150,7 +175,7 @@ export function KnowledgeBasePage() {
                               <Space>
                                 <Tag color="blue">#{hit.rank ?? idx + 1}</Tag>
                                 <Typography.Text strong>{hit.title || `文档 #${hit.document_id ?? '-'}`}</Typography.Text>
-                                {hit.source ? <Tag>{hit.source}</Tag> : null}
+                                {(hit.source_ref || hit.source) && <Tag>{hit.source_ref || hit.source}</Tag>}
                               </Space>
                               <Space size={6}>
                                 {typeof hit.score === 'number' ? <Tag color="geekblue">综合分 {hit.score.toFixed(3)}</Tag> : null}
@@ -170,6 +195,27 @@ export function KnowledgeBasePage() {
           ]}
         />
       </Card>
+
+      <Drawer title={document?.title ?? '文档详情'} width="min(840px, 100vw)" open={Boolean(document)} onClose={() => setDocument(undefined)}>
+        {document && <div className="atp-page-shell">
+          <Descriptions size="small" column={2}>
+            <Descriptions.Item label="来源">{document.source_ref || document.source_type}</Descriptions.Item>
+            <Descriptions.Item label="索引状态"><StatusTag value={document.index_status} /></Descriptions.Item>
+            <Descriptions.Item label="切片数量">{document.chunk_count}</Descriptions.Item>
+            <Descriptions.Item label="当前版本">{document.current_version}</Descriptions.Item>
+            {document.index_error && <Descriptions.Item label="索引错误" span={2}>{document.index_error}</Descriptions.Item>}
+          </Descriptions>
+          {versionQuery.isError ? <ErrorState error={versionQuery.error} onRetry={versionQuery.refetch} /> : (
+            <Table size="small" rowKey="id" loading={versionQuery.isFetching} dataSource={versionQuery.data}
+              columns={[
+                { title: '版本', dataIndex: 'version_number' },
+                { title: '切片数量', dataIndex: 'chunk_count' },
+                { title: '变更说明', dataIndex: 'change_note' },
+                { title: '创建时间', dataIndex: 'created_at', render: (value: string) => formatDateTime(value) },
+              ]} />
+          )}
+        </div>}
+      </Drawer>
 
       <Modal
         title="录入知识文档"

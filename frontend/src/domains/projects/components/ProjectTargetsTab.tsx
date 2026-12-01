@@ -3,7 +3,7 @@
  */
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Form, Input, InputNumber, Select, Space, Switch, Table, Tag } from 'antd';
+import { App, Button, Form, Input, InputNumber, Popconfirm, Select, Space, Switch, Table, Tag } from 'antd';
 import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -78,18 +78,20 @@ export function ProjectTargetsTab({ projectId, items }: ProjectTargetsTabProps) 
             title: '操作',
             width: 70,
             render: (_, r) => (
-              <Button
-                type="text"
-                danger
-                size="small"
-                icon={<DeleteOutlined />}
-                onClick={() =>
-                  void projectsApi.deleteTarget(projectId, r.id).then(() => {
-                    message.success('已删除');
-                    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.targets(projectId) });
-                  })
+              <Popconfirm
+                title="确认移除该授权目标？"
+                onConfirm={() =>
+                  void projectsApi
+                    .deleteTarget(projectId, r.id)
+                    .then(() => {
+                      message.success('已删除');
+                      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.targets(projectId) });
+                    })
+                    .catch((e) => message.error(getErrorMessage(e)))
                 }
-              />
+              >
+                <Button type="text" danger size="small" icon={<DeleteOutlined />} />
+              </Popconfirm>
             ),
           },
         ]}

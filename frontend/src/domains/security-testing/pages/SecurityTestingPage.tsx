@@ -5,7 +5,6 @@ import { PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Descriptions, Drawer, Form, Input, Modal, Select, Space, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { securityTestingApi } from '@/domains/security-testing/api/securityTestingApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
@@ -19,7 +18,6 @@ import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function SecurityTestingPage() {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
   const [modalOpen, setModalOpen] = useState(false);
@@ -74,7 +72,7 @@ export function SecurityTestingPage() {
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
-  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+  if (!projectId) return <ProjectRequiredState />;
 
   return (
     <div className="atp-page-shell">

@@ -40,6 +40,9 @@
 | OpenTelemetry / Langfuse | Apache-2.0 / MIT | Agent 调用追踪与可观测（按需启用） |
 | Ruff & Import Linter | MIT / BSD-2-Clause | 本地 Python 静态检查、复杂度与架构边界门禁 |
 | React 18 / Ant Design 5 / ProComponents / React Flow / Monaco Editor / TanStack Query / ECharts / openapi-typescript | MIT / Apache-2.0 | 前端双空间工作台、可视化编排与类型安全契约 |
+| [Ant Design X 1.5.0](https://github.com/ant-design/x/blob/1.5.0/LICENSE) | MIT | Agent 对话气泡与消息滚动 |
+| [react-resizable-panels 2.1.9](https://github.com/bvaughn/react-resizable-panels/blob/2.1.9/LICENSE.md) | MIT | 业务工作区可调整分栏 |
+
 
 ---
 

@@ -6,7 +6,7 @@ import { AppstoreOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import { Card, Checkbox, Col, Input, Row, Segmented, Select, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import React, { useMemo, useState } from 'react';
-import { EmptyState } from '@/shared/components/StateViews';
+import { EmptyState, ErrorState, LoadingState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
 
 export interface AiCatalogItem {
@@ -23,6 +23,8 @@ export interface AiCatalogItem {
 export function AiAssetCatalogView<T extends AiCatalogItem>({
   items,
   loading,
+  error,
+  onRetry,
   columns,
   onInspect,
   renderCardActions,
@@ -31,6 +33,8 @@ export function AiAssetCatalogView<T extends AiCatalogItem>({
 }: {
   items: T[];
   loading?: boolean;
+  error?: unknown;
+  onRetry?: () => void;
   columns: ColumnsType<T>;
   onInspect: (item: T) => void;
   renderCardActions?: (item: T) => React.ReactNode;
@@ -87,7 +91,7 @@ export function AiAssetCatalogView<T extends AiCatalogItem>({
         </Space>
       </div>
 
-      {viewMode === 'table' ? (
+      {error ? <ErrorState error={error} onRetry={onRetry} /> : loading && items.length === 0 ? <LoadingState /> : viewMode === 'table' ? (
         <Table
           size="small"
           rowKey="id"
@@ -110,15 +114,15 @@ export function AiAssetCatalogView<T extends AiCatalogItem>({
                 <Card
                   size="small"
                   hoverable
-                  style={{ height: '100%', borderColor: checked ? '#1d4ed8' : '#e2e8f0' }}
+                  style={{ height: '100%', borderColor: checked ? 'var(--atp-brand)' : 'var(--atp-border)' }}
                   styles={{ body: { padding: 14, display: 'flex', flexDirection: 'column', gap: 8, height: '100%' } }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                     <Space size={6} align="center" style={{ minWidth: 0 }}>
                       <Checkbox checked={checked} onChange={(e) => toggleSelect(item.id, e.target.checked)} />
-                      <Typography.Text strong ellipsis style={{ cursor: 'pointer' }} onClick={() => onInspect(item)}>
+                      <button type="button" className="atp-text-button" onClick={() => onInspect(item)}>
                         {item.title}
-                      </Typography.Text>
+                      </button>
                     </Space>
                     <StatusTag value={item.status} />
                   </div>
@@ -142,16 +146,16 @@ export function AiAssetCatalogView<T extends AiCatalogItem>({
                       justifyContent: 'space-between',
                       alignItems: 'center',
                       paddingTop: 8,
-                      borderTop: '1px solid #f1f5f9',
+                      borderTop: '1px solid var(--atp-border)',
                     }}
                   >
                     <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
                       {item.meta ?? ''}
                     </Typography.Text>
                     <Space size={4}>
-                      <a onClick={() => onInspect(item)} style={{ fontSize: 12 }}>
+                      <button type="button" className="atp-text-button" onClick={() => onInspect(item)}>
                         详情
-                      </a>
+                      </button>
                       {renderCardActions?.(item)}
                     </Space>
                   </div>

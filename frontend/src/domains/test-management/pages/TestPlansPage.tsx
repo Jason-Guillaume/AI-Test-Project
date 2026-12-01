@@ -5,7 +5,6 @@ import { PlayCircleOutlined, PlusOutlined, UploadOutlined } from '@ant-design/ic
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Drawer, Form, Input, Modal, Select, Space, Table, Tabs, Tag, Upload } from 'antd';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -18,7 +17,6 @@ import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function TestPlansPage() {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
   const [planModalOpen, setPlanModalOpen] = useState(false);
@@ -83,7 +81,7 @@ export function TestPlansPage() {
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
-  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+  if (!projectId) return <ProjectRequiredState />;
 
   return (
     <div className="atp-page-shell">

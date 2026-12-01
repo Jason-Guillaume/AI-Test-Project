@@ -31,6 +31,7 @@
 | HTTP Mock 引擎 | `SERVICE_INTEGRATION` | WireMock (`wiremock/wiremock:3.10.0-alpine`) | Apache-2.0 | `docker-compose.v2.yml` (`profiles: ["mock"]`) + `backend/app/modules/mocking/service.py` |
 | 安全扫描引擎 | `SERVICE_INTEGRATION` | OWASP ZAP (`ghcr.io/zaproxy/zaproxy:stable`) | Apache-2.0 | `docker-compose.v2.yml` (`profiles: ["security"]`) + `backend/app/modules/security_testing/zap_client.py`（未启动 ZAP 时明确报错，不伪造成功） |
 | 前端组件与契约生成 | `SDK_INTEGRATION` | `antd` 5 + `@ant-design/pro-components` + `@xyflow/react` + `@monaco-editor/react` + `@tanstack/react-query` + `echarts` + `openapi-typescript` | MIT | `frontend/src/domains/`、`frontend/src/api/schema.d.ts`（已实测编译与类型零错误） |
+| 对话与业务分栏 | `SDK_INTEGRATION` | Ant Design X 1.5.0 / react-resizable-panels 2.1.9 | MIT | `AgentConversation.tsx`、`SplitWorkspace.tsx` |
 | 本地工程质量门禁 | `SDK_INTEGRATION` | `ruff` + `import-linter` + `eslint` + `typescript` | MIT / BSD-2-Clause | `scripts/quality_gate.py`、`scripts/gate_checks.py`（纯本地执行，零外部 CI） |
 | 多租户权限、软删除回收站、本地 Runner 隔离 | `CUSTOM_REQUIRED` | 平台核心域逻辑 | — | `backend/app/modules/{system,projects,recycle_bin}/`、`backend/app/modules/automation/isolation.py`（与平台组织/项目 RBAC 及审计深度耦合，无通用现成替代） |
 | 仅作产品设计参考（禁复制源码） | `DESIGN_REFERENCE` | ARTEX / MeterSphere / Plane / OpenProject / Thorotest / TestHub / Bruno / HttpRunner | AGPL / GPL / Commons Clause / 栈冲突 | 严禁复制任何源码进入本仓库 |

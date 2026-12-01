@@ -5,11 +5,10 @@
  * - 本轮冻结 AI 评测与 ASR 评测，不注册对应路由入口
  */
 import { QueryClientProvider } from '@tanstack/react-query';
-import { App as AntdApp, ConfigProvider } from 'antd';
-import zhCN from 'antd/locale/zh_CN';
+import { App as AntdApp } from 'antd';
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { platformThemeConfig } from '@/app/designTokens';
+import { ThemeProvider } from '@/app/ThemeProvider';
 import { queryClient } from '@/app/queryClient';
 import { AuthProvider } from '@/shared/auth/AuthContext';
 import { RequireAdmin, RequireAuth } from '@/shared/auth/RouteGuards';
@@ -30,9 +29,6 @@ const PublicReportSharePage = lazy(() =>
 // 普通项目工作台页面
 const ProjectOverviewPage = lazy(() =>
   import('@/domains/dashboard/pages/ProjectOverviewPage').then((m) => ({ default: m.ProjectOverviewPage })),
-);
-const ProjectsPage = lazy(() =>
-  import('@/domains/projects/pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage })),
 );
 const TestAssetsPage = lazy(() =>
   import('@/domains/test-management/pages/TestAssetsPage').then((m) => ({ default: m.TestAssetsPage })),
@@ -77,13 +73,31 @@ const RecycleBinPage = lazy(() =>
   import('@/domains/recycle-bin/pages/RecycleBinPage').then((m) => ({ default: m.RecycleBinPage })),
 );
 
+const ExecutionRecordsPage = lazy(() =>
+  import('@/domains/reports/pages/ExecutionRecordsPage').then((m) => ({ default: m.ExecutionRecordsPage })),
+);
+const ScriptWorkspacePage = lazy(() =>
+  import('@/domains/pipelines/pages/ScriptWorkspacePage').then((m) => ({ default: m.ScriptWorkspacePage })),
+);
+
 // 系统管理后台页面
+const AdminOverviewPage = lazy(() =>
+  import('@/domains/admin-system/pages/AdminOverviewPage').then((m) => ({ default: m.AdminOverviewPage })),
+);
 const UsersManagementPage = lazy(() =>
   import('@/domains/admin-system/pages/UsersManagementPage').then((m) => ({ default: m.UsersManagementPage })),
 );
 const OrganizationsManagementPage = lazy(() =>
   import('@/domains/admin-system/pages/OrganizationsManagementPage').then((m) => ({
     default: m.OrganizationsManagementPage,
+  })),
+);
+const ProjectGovernancePage = lazy(() =>
+  import('@/domains/admin-system/pages/ProjectGovernancePage').then((m) => ({ default: m.ProjectGovernancePage })),
+);
+const ProjectsManagementPage = lazy(() =>
+  import('@/domains/admin-system/pages/ProjectsManagementPage').then((m) => ({
+    default: m.ProjectsManagementPage,
   })),
 );
 const PermissionsAndTokensPage = lazy(() =>
@@ -115,7 +129,7 @@ const McpManagementPage = lazy(() =>
 
 export function App() {
   return (
-    <ConfigProvider locale={zhCN} theme={platformThemeConfig}>
+    <ThemeProvider>
       <AntdApp>
         <QueryClientProvider client={queryClient}>
           <BrowserRouter>
@@ -138,7 +152,6 @@ export function App() {
                     >
                       <Route index element={<Navigate to="/workspace/overview" replace />} />
                       <Route path="overview" element={<ProjectOverviewPage />} />
-                      <Route path="projects" element={<ProjectsPage />} />
                       <Route path="test-assets" element={<TestAssetsPage />} />
                       <Route path="test-plans" element={<TestPlansPage />} />
                       <Route path="api-testing" element={<ApiTestingPage />} />
@@ -148,6 +161,8 @@ export function App() {
                       <Route path="mocking" element={<MockServicePage />} />
                       <Route path="security-testing" element={<SecurityTestingPage />} />
                       <Route path="pipelines" element={<LocalPipelinesPage />} />
+                      <Route path="execution-records" element={<ExecutionRecordsPage />} />
+                      <Route path="scripts" element={<ScriptWorkspacePage />} />
                       <Route path="defects" element={<DefectsPage />} />
                       <Route path="reports" element={<ReportsPage />} />
                       <Route path="knowledge" element={<KnowledgeBasePage />} />
@@ -164,9 +179,12 @@ export function App() {
                         </RequireAdmin>
                       }
                     >
-                      <Route index element={<Navigate to="/admin/users" replace />} />
+                      <Route index element={<Navigate to="/admin/overview" replace />} />
+                      <Route path="overview" element={<AdminOverviewPage />} />
                       <Route path="users" element={<UsersManagementPage />} />
                       <Route path="organizations" element={<OrganizationsManagementPage />} />
+                      <Route path="projects" element={<ProjectsManagementPage />} />
+                      <Route path="projects/:section" element={<ProjectGovernancePage />} />
                       <Route path="permissions" element={<PermissionsAndTokensPage />} />
                       <Route path="models" element={<ModelsManagementPage />} />
                       <Route path="agents" element={<AgentsManagementPage />} />
@@ -180,7 +198,7 @@ export function App() {
                     {/* 兼容旧路由重定向 */}
                     <Route path="/" element={<Navigate to="/workspace/overview" replace />} />
                     <Route path="/dashboard" element={<Navigate to="/workspace/overview" replace />} />
-                    <Route path="/projects" element={<Navigate to="/workspace/projects" replace />} />
+                    <Route path="/projects" element={<Navigate to="/admin/projects" replace />} />
                     <Route path="*" element={<Navigate to="/workspace/overview" replace />} />
                   </Routes>
                 </Suspense>
@@ -189,7 +207,7 @@ export function App() {
           </BrowserRouter>
         </QueryClientProvider>
       </AntdApp>
-    </ConfigProvider>
+    </ThemeProvider>
   );
 }
 

@@ -3,7 +3,9 @@
  */
 import React from 'react';
 import { Button, Empty, Result, Spin } from 'antd';
+import { useNavigate } from 'react-router-dom';
 import { getErrorMessage } from '@/shared/api/httpClient';
+import { useAuth } from '@/shared/auth/AuthContext';
 
 export function LoadingState({
   tip = '数据加载中...',
@@ -13,18 +15,9 @@ export function LoadingState({
   fullHeight?: boolean;
 }) {
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: fullHeight ? '65vh' : 220,
-        gap: 10,
-      }}
-    >
+    <div className="atp-loading" data-full-height={fullHeight} role="status">
       <Spin size="large" />
-      <span style={{ color: '#64748b', fontSize: 13 }}>{tip}</span>
+      <span>{tip}</span>
     </div>
   );
 }
@@ -62,7 +55,7 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div style={{ padding: '36px 16px', textAlign: 'center' }}>
+    <div className="atp-empty">
       <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={description}>
         {action}
       </Empty>
@@ -71,15 +64,24 @@ export function EmptyState({
 }
 
 export function ProjectRequiredState({ onGoProjects }: { onGoProjects?: () => void }) {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const canManageProjects = Boolean(user?.is_admin);
+  const handleGoManage = onGoProjects ?? (canManageProjects ? () => navigate('/admin/projects') : undefined);
+
   return (
     <Result
       status="info"
-      title="请先选择或创建一个项目"
-      subTitle="当前工作台业务模块均按项目隔离，请先在顶部切换项目或前往项目管理创建新项目。"
+      title={canManageProjects ? '暂无可用项目' : '暂无有权限访问的项目'}
+      subTitle={
+        canManageProjects
+          ? '工作台所有测试业务均按当前选中项目隔离运行，请前往系统管理后台创建项目并配置成员。'
+          : '当前账号尚未被分配任何活跃项目权限，请联系平台管理员在系统管理后台为您授权项目。'
+      }
       extra={
-        onGoProjects ? (
-          <Button type="primary" onClick={onGoProjects}>
-            前往项目管理
+        handleGoManage ? (
+          <Button type="primary" onClick={handleGoManage}>
+            前往系统管理后台 · 项目管理
           </Button>
         ) : null
       }

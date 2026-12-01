@@ -1,64 +1,81 @@
-/**
- * 业务场景节点属性检查器：编辑选中节点的名称、类型、参数映射与条件分支表达式。
- */
 import { Form, Input, Select } from 'antd';
+import type { ApiDefinitionOut } from '@/shared/api/types';
+
+interface Rule extends Record<string, unknown> {
+  var?: string;
+  operator?: string;
+  expected?: unknown;
+}
 
 export interface ScenarioStepNodeData extends Record<string, unknown> {
   label: string;
-  nodeType: 'api' | 'condition' | 'extract' | 'wait';
-  paramMapping: string;
-  conditionExpr: string;
+  nodeType: string;
+  definition: Record<string, unknown>;
   status?: 'idle' | 'running' | 'passed' | 'failed';
 }
 
-interface ScenarioNodeInspectorProps {
+export function ScenarioNodeInspector({ nodeData, apis, onChange }: {
   nodeData: ScenarioStepNodeData | null;
+  apis: ApiDefinitionOut[];
   onChange: (patch: Partial<ScenarioStepNodeData>) => void;
-}
+}) {
+  const definition = nodeData?.definition ?? {};
+  const isAssertion = nodeData?.nodeType === 'assert';
+  const ruleKey = isAssertion ? 'assertion' : 'condition';
+  const currentRule = definition[ruleKey];
+  const rule = (currentRule && typeof currentRule === 'object' ? currentRule : {}) as Rule;
+  const patch = (update: Record<string, unknown>) => onChange({ definition: { ...definition, ...update } });
+  const patchRule = (change: Rule) => patch({ [ruleKey]: { ...rule, ...change } });
 
-export function ScenarioNodeInspector({ nodeData, onChange }: ScenarioNodeInspectorProps) {
   return (
-    <div style={{ border: '1px solid #e2e8f0', borderRadius: 6, padding: 12, background: '#fff' }}>
-      <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10 }}>节点属性配置</div>
+    <section className="atp-surface atp-node-inspector">
+      <strong>节点配置</strong>
       {nodeData ? (
         <Form layout="vertical" size="small">
           <Form.Item label="节点名称">
-            <Input
-              value={nodeData.label}
-              onChange={(e) => onChange({ label: e.target.value })}
-            />
+            <Input value={nodeData.label} onChange={(e) => onChange({ label: e.target.value })} />
           </Form.Item>
           <Form.Item label="节点类型">
-            <Select
-              value={nodeData.nodeType}
-              onChange={(val) => onChange({ nodeType: val })}
+            <Select value={nodeData.nodeType} onChange={(nodeType) => onChange({ nodeType })}
               options={[
                 { value: 'api', label: '接口调用' },
-                { value: 'condition', label: '条件分支' },
-                { value: 'extract', label: '变量提取' },
-                { value: 'wait', label: '等待延迟' },
-              ]}
-            />
+                { value: 'assert', label: '变量断言' },
+                ...(!['api', 'assert'].includes(nodeData.nodeType) ? [{ value: nodeData.nodeType, label: `已有类型 · ${nodeData.nodeType}` }] : []),
+              ]} />
           </Form.Item>
-          <Form.Item label="参数映射">
-            <Input.TextArea
-              rows={2}
-              placeholder="如：order_id <- $.data.id"
-              value={nodeData.paramMapping}
-              onChange={(e) => onChange({ paramMapping: e.target.value })}
-            />
+          {nodeData.nodeType === 'api' && <Form.Item label="项目接口">
+            <Select aria-label="项目接口" showSearch optionFilterProp="label"
+              value={typeof definition.api_definition_id === 'number' ? definition.api_definition_id : undefined}
+              options={apis.map((api) => ({ value: api.id, label: `${api.method} · ${api.name}` }))}
+              onChange={(id) => patch({ api_definition_id: id })} />
+          </Form.Item>}
+          <Form.Item label={isAssertion ? '断言变量' : '执行条件变量（选填）'}>
+            <Input value={rule.var ?? String(rule.target ?? '')}
+              onChange={(e) => {
+                if (e.target.value) patchRule({ var: e.target.value });
+                else patch({ [ruleKey]: undefined });
+              }} />
           </Form.Item>
-          <Form.Item label="条件分支表达式">
-            <Input
-              placeholder="如：$.status == 'PAID'"
-              value={nodeData.conditionExpr}
-              onChange={(e) => onChange({ conditionExpr: e.target.value })}
-            />
-          </Form.Item>
+          {Boolean(rule.var || rule.target) && <>
+            <Form.Item label="比较方式">
+              <Select value={rule.operator ?? String(rule.op ?? 'eq')}
+                options={Object.entries({ eq: '等于', ne: '不等于', exists: '存在', not_exists: '不存在', gt: '大于', gte: '大于等于', lt: '小于', lte: '小于等于', contains: '包含', in: '属于集合' })
+                  .map(([value, label]) => ({ value, label }))}
+                onChange={(operator) => patchRule({ operator })} />
+            </Form.Item>
+            <Form.Item label="预期值">
+              <Input value={typeof rule.expected === 'string' ? rule.expected : JSON.stringify(rule.expected) ?? ''}
+                onChange={(e) => {
+                  if ((rule.operator ?? rule.op) === 'in') {
+                    patchRule({ expected: e.target.value.split(',').map((value) => value.trim()) });
+                  } else {
+                    patchRule({ expected: e.target.value });
+                  }
+                }} />
+            </Form.Item>
+          </>}
         </Form>
-      ) : (
-        <div style={{ color: '#64748b', fontSize: 12 }}>点击画布中的节点以编辑参数映射与条件表达式</div>
-      )}
-    </div>
+      ) : <p className="atp-muted">选择画布上的步骤以配置。</p>}
+    </section>
   );
 }

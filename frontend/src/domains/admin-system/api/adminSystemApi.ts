@@ -36,6 +36,8 @@ export const adminSystemApi = {
     httpClient.get<OrgMemberOut[]>(`/organizations/${orgId}/members`).then((r) => r.data),
   addOrgMember: (orgId: number, body: Schemas['OrgMemberAddRequest']) =>
     httpClient.post<OrgMemberOut>(`/organizations/${orgId}/members`, body).then((r) => r.data),
+  updateOrgMember: (orgId: number, userId: number, body: Schemas['OrgMemberUpdateRequest']) =>
+    httpClient.patch<OrgMemberOut>(`/organizations/${orgId}/members/${userId}`, body).then((r) => r.data),
   removeOrgMember: (orgId: number, userId: number) =>
     httpClient.delete<void>(`/organizations/${orgId}/members/${userId}`).then(() => undefined),
 
@@ -48,5 +50,6 @@ export const adminSystemApi = {
   listAuditLogs: (params: { page?: number; page_size?: number; action?: string; keyword?: string }) =>
     httpClient.get<Paginated<AuditLogOut>>('/audit-logs', { params }).then((r) => r.data),
 
+  checkReadiness: () => axios.get<{ status: string }>('/readyz').then((r) => r.data),
   checkHealth: () => axios.get<{ status: string }>('/healthz').then((r) => r.data),
 };

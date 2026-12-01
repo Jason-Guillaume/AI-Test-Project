@@ -3,15 +3,20 @@
  * 支持 JSON/YAML/Plaintext 语法高亮、一键格式化、一键复制与语法错误提示。
  */
 import { CopyOutlined, FormatPainterOutlined } from '@ant-design/icons';
-import Editor from '@monaco-editor/react';
+import Editor, { loader } from '@monaco-editor/react';
 import { App, Button, Space, Tag, Typography } from 'antd';
 import { useState } from 'react';
+import { usePlatformTheme } from '@/app/ThemeProvider';
+import { design } from '@/app/designTokens';
 import { safeJsonParse } from '@/shared/lib/formatters';
+
+// 本地加载语言模块和工作线程，避免调试页面依赖外部 CDN。
+loader.config({ paths: { vs: import.meta.env.DEV ? '/node_modules/monaco-editor/min/vs' : '/monaco/vs' } });
 
 export interface CodeEditorProps {
   value: string;
   onChange?: (next: string) => void;
-  language?: 'json' | 'yaml' | 'plaintext' | 'javascript' | 'shell';
+  language?: 'json' | 'yaml' | 'plaintext' | 'javascript' | 'shell' | 'xml';
   height?: number | string;
   readOnly?: boolean;
   title?: string;
@@ -26,6 +31,7 @@ export function CodeEditor({
   title,
 }: CodeEditorProps) {
   const { message } = App.useApp();
+  const { mode } = usePlatformTheme();
   const [parseError, setParseError] = useState<string | null>(null);
 
   const handleFormat = () => {
@@ -54,17 +60,8 @@ export function CodeEditor({
   };
 
   return (
-    <div style={{ border: '1px solid #e2e8f0', borderRadius: 6, overflow: 'hidden', background: '#fff' }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '6px 10px',
-          background: '#f8fafc',
-          borderBottom: '1px solid #e2e8f0',
-        }}
-      >
+    <div className="atp-code-editor">
+      <div className="atp-code-toolbar">
         <Space size={8}>
           {title ? <Typography.Text strong style={{ fontSize: 12 }}>{title}</Typography.Text> : null}
           <Tag style={{ margin: 0, fontSize: 11 }}>{language.toUpperCase()}</Tag>
@@ -86,6 +83,8 @@ export function CodeEditor({
         </Space>
       </div>
       <Editor
+        theme={mode === 'dark' ? 'vs-dark' : 'light'}
+        loading="正在加载编辑器…"
         height={height}
         language={language}
         value={value}
@@ -96,7 +95,8 @@ export function CodeEditor({
         options={{
           readOnly,
           minimap: { enabled: false },
-          fontSize: 12.5,
+          fontSize: design.size.code,
+          fontFamily: design.font.mono,
           lineNumbersMinChars: 3,
           scrollBeyondLastLine: false,
           wordWrap: 'on',

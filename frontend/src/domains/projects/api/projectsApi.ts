@@ -34,6 +34,8 @@ export const projectsApi = {
     httpClient.get<EnvironmentOut[]>(`/projects/${projectId}/environments`).then((r) => r.data),
   createEnvironment: (projectId: number, body: Schemas['EnvironmentCreateRequest']) =>
     httpClient.post<EnvironmentOut>(`/projects/${projectId}/environments`, body).then((r) => r.data),
+  updateEnvironment: (projectId: number, envId: number, body: Schemas['EnvironmentUpdateRequest']) =>
+    httpClient.patch<EnvironmentOut>(`/projects/${projectId}/environments/${envId}`, body).then((r) => r.data),
   deleteEnvironment: (projectId: number, envId: number) =>
     httpClient.delete<void>(`/projects/${projectId}/environments/${envId}`).then(() => undefined),
 
@@ -41,6 +43,8 @@ export const projectsApi = {
     httpClient.get<CredentialOut[]>(`/projects/${projectId}/credentials`).then((r) => r.data),
   createCredential: (projectId: number, body: Schemas['CredentialCreateRequest']) =>
     httpClient.post<CredentialOut>(`/projects/${projectId}/credentials`, body).then((r) => r.data),
+  updateCredential: (projectId: number, credentialId: number, body: Schemas['CredentialUpdateRequest']) =>
+    httpClient.patch<CredentialOut>(`/projects/${projectId}/credentials/${credentialId}`, body).then((r) => r.data),
   deleteCredential: (projectId: number, credentialId: number) =>
     httpClient.delete<void>(`/projects/${projectId}/credentials/${credentialId}`).then(() => undefined),
 
@@ -55,6 +59,8 @@ export const projectsApi = {
     httpClient.get<ProjectMemberOut[]>(`/projects/${projectId}/members`).then((r) => r.data),
   addMember: (projectId: number, body: Schemas['ProjectMemberAddRequest']) =>
     httpClient.post<ProjectMemberOut>(`/projects/${projectId}/members`, body).then((r) => r.data),
+  updateMember: (projectId: number, userId: number, body: Schemas['ProjectMemberUpdateRequest']) =>
+    httpClient.patch<ProjectMemberOut>(`/projects/${projectId}/members/${userId}`, body).then((r) => r.data),
   removeMember: (projectId: number, userId: number) =>
     httpClient.delete<void>(`/projects/${projectId}/members/${userId}`).then(() => undefined),
 };

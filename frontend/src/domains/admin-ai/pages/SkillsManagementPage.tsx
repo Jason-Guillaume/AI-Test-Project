@@ -3,9 +3,10 @@
  */
 import { SyncOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Descriptions, Drawer, Select, Space, Tabs, Tag } from 'antd';
-import { useMemo, useState } from 'react';
+import { App, Button, Descriptions, Select, Space, Tabs, Tag } from 'antd';
+import { useMemo } from 'react';
 import { adminAiApi } from '@/domains/admin-ai/api/adminAiApi';
+import { AiResourceDetail, useAiResourceSelection } from '../components/AiResourceDetail';
 import { AiAssetCatalogView, type AiCatalogItem } from '@/domains/admin-ai/components/AiAssetCatalogView';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -22,7 +23,6 @@ export function SkillsManagementPage() {
   const queryClient = useQueryClient();
   const { projects, projectId, setProjectId } = useWorkspace();
   const activePid = projectId ?? projects[0]?.id ?? 0;
-  const [inspectSkill, setInspectSkill] = useState<AgentSkillOut | null>(null);
 
   const skillsQuery = useQuery({
     queryKey: queryKeys.admin.skills(activePid),
@@ -54,6 +54,38 @@ export function SkillsManagementPage() {
     [skillsQuery.data],
   );
 
+  const { open, resource: inspectSkill, select: setInspectSkill } = useAiResourceSelection(catalogItems);
+
+  if (open) return (
+    <AiResourceDetail title={inspectSkill ? `Skill 详情 · ${inspectSkill.name} (v${inspectSkill.version})` : 'Skill 详情'} loading={skillsQuery.isFetching} onBack={() => setInspectSkill(null)}>
+        {inspectSkill ? (
+          <Tabs
+            items={[
+              {
+                key: 'doc',
+                label: '能力规范 (SKILL.md)',
+                children: <MarkdownViewer content={inspectSkill.markdown_content} />,
+              },
+              {
+                key: 'meta',
+                label: '基础元数据',
+                children: (
+                  <Descriptions bordered size="small" column={1}>
+                    <Descriptions.Item label="Slug">{inspectSkill.slug}</Descriptions.Item>
+                    <Descriptions.Item label="版本">v{inspectSkill.version}</Descriptions.Item>
+                    <Descriptions.Item label="来源">{inspectSkill.source}</Descriptions.Item>
+                    <Descriptions.Item label="标签">
+                      <Space wrap>{inspectSkill.tags.map((t) => <Tag key={t}>{t}</Tag>)}</Space>
+                    </Descriptions.Item>
+                  </Descriptions>
+                ),
+              },
+            ]}
+          />
+        ) : null}
+    </AiResourceDetail>
+  );
+
   return (
     <div className="atp-page-shell">
       <PageHeader
@@ -83,6 +115,8 @@ export function SkillsManagementPage() {
       <AiAssetCatalogView
         items={catalogItems}
         loading={skillsQuery.isFetching}
+        error={skillsQuery.error}
+        onRetry={skillsQuery.refetch}
         onInspect={setInspectSkill}
         columns={[
           { title: '技能名称', dataIndex: 'name' },
@@ -102,38 +136,6 @@ export function SkillsManagementPage() {
         ]}
       />
 
-      <Drawer
-        title={inspectSkill ? `Skill 详情 · ${inspectSkill.name} (v${inspectSkill.version})` : 'Skill 详情'}
-        open={Boolean(inspectSkill)}
-        onClose={() => setInspectSkill(null)}
-        width={680}
-      >
-        {inspectSkill ? (
-          <Tabs
-            items={[
-              {
-                key: 'doc',
-                label: '能力规范 (SKILL.md)',
-                children: <MarkdownViewer content={inspectSkill.markdown_content} />,
-              },
-              {
-                key: 'meta',
-                label: '基础元数据',
-                children: (
-                  <Descriptions bordered size="small" column={1}>
-                    <Descriptions.Item label="Slug">{inspectSkill.slug}</Descriptions.Item>
-                    <Descriptions.Item label="版本">v{inspectSkill.version}</Descriptions.Item>
-                    <Descriptions.Item label="来源">{inspectSkill.source}</Descriptions.Item>
-                    <Descriptions.Item label="标签">
-                      <Space wrap>{inspectSkill.tags.map((t) => <Tag key={t}>{t}</Tag>)}</Space>
-                    </Descriptions.Item>
-                  </Descriptions>
-                ),
-              },
-            ]}
-          />
-        ) : null}
-      </Drawer>
     </div>
   );
 }

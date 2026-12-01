@@ -1,121 +1,123 @@
-import fs from 'node:fs';
-import path from 'node:path';
+/// <reference lib="dom" />
+
 import { expect, test } from '@playwright/test';
+import { createPublicShares, createVisualProject, login, openProject } from './visual-fixture';
 
-const BASE_URL = process.env.E2E_BASE_URL || 'http://127.0.0.1:5185';
-const SCREENSHOT_DIR = path.resolve(process.cwd(), 'e2e/screenshots');
+const workspace = [
+  'overview', 'test-assets', 'test-plans', 'api-testing', 'scenarios', 'web-testing', 'data-factory',
+  'mocking', 'security-testing', 'pipelines', 'defects', 'reports', 'knowledge', 'agent-workbench', 'recycle-bin',
+];
+const admin = [
+  'users', 'organizations', 'projects', 'permissions', 'models', 'agents', 'skills',
+  'tools', 'mcp', 'audit-logs', 'settings',
+];
+const sizes = [{ width: 1280, height: 800 }, { width: 1440, height: 900 }, { width: 1920, height: 1080 }];
+const baseline = process.env.E2E_CAPTURE_BASELINE === '1';
+const screenshotRoot = process.env.E2E_SCREENSHOT_DIR;
+const routeFilter = process.env.E2E_VISUAL_ROUTE;
+let projectId: number;
 
-test('全平台前端重构验收：双空间 26 路由、真实后端交互、零异常与真实截图采集', async ({ page }) => {
-  fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
-  await page.setViewportSize({ width: 1440, height: 900 });
+test.beforeAll(async ({ request }) => {
+  projectId = (await createVisualProject(request)).id;
+});
 
-  const pageErrors: string[] = [];
-  const serverErrors: string[] = [];
+if (!baseline) {
+  workspace.push('execution-records', 'scripts');
+  admin.push('overview', 'projects/members', 'projects/environments', 'projects/credentials', 'projects/targets');
+}
 
-  page.on('pageerror', (err) => pageErrors.push(err.message));
-  page.on('response', (res) => {
-    if (res.status() >= 500) {
-      serverErrors.push(`${res.status()} ${res.url()}`);
+for (const size of sizes) {
+  test(`双空间真实页面 ${size.width}×${size.height}`, async ({ page }, testInfo) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize(size);
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('response', (response) => {
+      if (response.url().includes('/api/') && response.status() >= 500) errors.push(`HTTP ${response.status()} ${response.url()}`);
+    });
+
+    const capture = async (name: string) => {
+      const path = screenshotRoot ? `${screenshotRoot}/${size.width}x${size.height}/${name}.png` : testInfo.outputPath(`${name}.png`);
+      await page.screenshot({ path, animations: 'disabled', fullPage: true });
+    };
+
+    await page.goto('/login');
+    await expect(page.getByPlaceholder('请输入用户名或邮箱')).toBeVisible();
+    await capture('login');
+    await login(page);
+    await openProject(page, projectId);
+
+    for (const [space, routes] of [['workspace', workspace], ['admin', admin]] as const) {
+      for (const route of routes) {
+        const target = `/${space}/${route}`;
+        if (routeFilter && routeFilter !== target) continue;
+        await page.goto(target);
+        await expect(page).toHaveURL(new RegExp(`/${space}/${route}$`));
+        await expect(page.locator('.atp-page-header')).toBeVisible();
+        await page.waitForLoadState('networkidle');
+        if (!baseline) {
+          const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+          await expect.soft(page.locator('.ant-empty-description').filter({ hasText: /^No data$/i })).toHaveCount(0);
+          expect.soft(overflow, `${space}/${route} 的页面横向溢出`).toBeLessThanOrEqual(1);
+        }
+        await capture(`${space}-${route.replaceAll('/', '-')}`);
+      }
     }
+
+    expect(errors).toEqual([]);
   });
+}
 
-  // 1. 未登录自动重定向至登录页并完成真实登录
-  await page.goto(BASE_URL);
-  await expect(page).toHaveURL(/\/login/);
-  await page.screenshot({ path: path.join(SCREENSHOT_DIR, '01-login.png'), fullPage: true });
-
-  await page.getByPlaceholder('请输入用户名或邮箱').fill('admin');
-  await page.getByPlaceholder('请输入密码').fill('AdminPass123!');
-  await page.getByRole('button', { name: '登 录' }).click();
-  await expect(page).toHaveURL(/\/workspace\/overview/, { timeout: 15000 });
-  await expect(page.getByText('可见组织数')).toBeVisible({ timeout: 15000 });
-  await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-workspace-overview.png'), fullPage: true });
-
-  // 2. 逐一验收普通项目工作台全部 16 个路由
-  const workspaceRoutes: Array<{ path: string; keyword: string; shot?: string }> = [
-    { path: '/workspace/overview', keyword: '项目概览' },
-    { path: '/workspace/projects', keyword: '新建项目' },
-    { path: '/workspace/test-assets', keyword: '测试资产', shot: '03-test-assets.png' },
-    { path: '/workspace/test-plans', keyword: '测试套件与计划' },
-    { path: '/workspace/api-testing', keyword: '接口测试', shot: '04-api-testing.png' },
-    { path: '/workspace/scenarios', keyword: '业务场景编排', shot: '05-scenarios-flow.png' },
-    { path: '/workspace/web-testing', keyword: 'UI 自动化' },
-    { path: '/workspace/data-factory', keyword: '数据工厂' },
-    { path: '/workspace/mocking', keyword: 'Mock 服务' },
-    { path: '/workspace/security-testing', keyword: '安全测试' },
-    { path: '/workspace/pipelines', keyword: '本地流水线', shot: '06-local-pipelines.png' },
-    { path: '/workspace/defects', keyword: '缺陷管理' },
-    { path: '/workspace/reports', keyword: '报告中心' },
-    { path: '/workspace/knowledge', keyword: '知识库' },
-    { path: '/workspace/agent-workbench', keyword: 'Agent 工作台', shot: '07-agent-workbench.png' },
-    { path: '/workspace/recycle-bin', keyword: '回收站' },
-  ];
-
-  for (const route of workspaceRoutes) {
-    await page.goto(`${BASE_URL}${route.path}`);
-    await expect(page).toHaveURL(new RegExp(route.path.replace(/\//g, '\\/')));
-    await expect(page.getByText(route.keyword).first()).toBeVisible({ timeout: 15000 });
-    if (route.shot) {
-      await page.waitForTimeout(400);
-      await page.screenshot({ path: path.join(SCREENSHOT_DIR, route.shot), fullPage: true });
-    }
-  }
-
-  // 验证本地流水线页面无 Jenkins / Dagu / 云效 外部 CI 文案
-  await page.goto(`${BASE_URL}/workspace/pipelines`);
-  await expect(page.getByText('本地流水线').first()).toBeVisible();
-  const pipelineBody = await page.locator('body').innerText();
-  expect(pipelineBody).not.toMatch(/Jenkins|Dagu|云效/i);
-
-  // 3. 验收业务交互：测试资产新建弹窗 + 关闭
-  await page.goto(`${BASE_URL}/workspace/test-assets`);
-  await page.getByRole('button', { name: /新建用例/ }).click();
-  await expect(page.getByText('新建测试用例')).toBeVisible();
-  await page.locator('.ant-modal-close').click();
-
-  // 4. 切换进入系统管理后台，逐一验收全部 10 个管理路由
-  await page.goto(`${BASE_URL}/admin/users`);
-  await expect(page.getByText('系统管理后台').first()).toBeVisible({ timeout: 15000 });
-
-  const adminRoutes: Array<{ path: string; keyword: string; shot?: string }> = [
-    { path: '/admin/users', keyword: '用户管理', shot: '08-admin-users.png' },
-    { path: '/admin/organizations', keyword: '组织管理' },
-    { path: '/admin/permissions', keyword: '权限与令牌' },
-    { path: '/admin/models', keyword: '模型管理', shot: '09-admin-models-artex.png' },
-    { path: '/admin/agents', keyword: 'Agent 管理' },
-    { path: '/admin/skills', keyword: 'Skill 管理' },
-    { path: '/admin/tools', keyword: 'Tool 管理' },
-    { path: '/admin/mcp', keyword: 'MCP 管理' },
-    { path: '/admin/audit-logs', keyword: '审计日志' },
-    { path: '/admin/settings', keyword: '系统配置', shot: '10-admin-settings.png' },
-  ];
-
-  for (const route of adminRoutes) {
-    await page.goto(`${BASE_URL}${route.path}`);
-    await expect(page).toHaveURL(new RegExp(route.path.replace(/\//g, '\\/')));
-    await expect(page.getByText(route.keyword).first()).toBeVisible({ timeout: 15000 });
-    if (route.shot) {
-      await page.waitForTimeout(300);
-      await page.screenshot({ path: path.join(SCREENSHOT_DIR, route.shot), fullPage: true });
-    }
-  }
-
-  // 5. 验证 ARTEX 风格卡片/列表双视图切换
-  await page.goto(`${BASE_URL}/admin/models`);
-  await page.getByText('列表', { exact: true }).click();
-  await page.getByText('卡片', { exact: true }).click();
-
-  // 6. 验证响应式平板视口（768x1024）正常渲染无崩溃（侧边栏自动折叠，主内容标题可见）
-  await page.setViewportSize({ width: 768, height: 1024 });
-  await page.goto(`${BASE_URL}/workspace/overview`);
-  await expect(page.getByRole('heading', { name: '项目概览' })).toBeVisible({ timeout: 15000 });
-
-  // 7. 恢复桌面视口并安全退出登录
+test('主题持久化、跟随系统、导航折叠和分栏键盘操作', async ({ page }, testInfo) => {
+  test.skip(baseline, '改造前没有主题和分栏控件');
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByText('平台管理员').first().click();
-  await page.getByText('退出登录').click();
-  await expect(page).toHaveURL(/\/login/, { timeout: 10000 });
+  await login(page);
+  await openProject(page, projectId);
+  await page.getByRole('button', { name: '收起侧边栏' }).click();
+  await expect(page.getByRole('button', { name: '展开侧边栏' })).toBeVisible();
+  await page.getByRole('button', { name: '展开侧边栏' }).click();
+  await page.getByRole('button', { name: '切换主题' }).click();
+  await page.getByRole('menuitem', { name: '深色主题' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.getByRole('heading', { name: '项目概览', exact: true })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await page.screenshot({
+    path: screenshotRoot ? `${screenshotRoot}/dark-overview.png` : testInfo.outputPath('dark-overview.png'),
+    animations: 'disabled', fullPage: true,
+  });
+  await page.getByRole('button', { name: '切换主题' }).click();
+  await page.getByRole('menuitem', { name: '跟随系统' }).click();
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.getByRole('link', { name: '接口测试', exact: true }).click();
+  const separator = page.getByRole('separator', { name: '调整接口目录宽度' });
+  const sizeBefore = await separator.getAttribute('aria-valuenow');
+  await separator.focus();
+  await separator.press('ArrowRight');
+  await expect(separator).not.toHaveAttribute('aria-valuenow', sizeBefore ?? '');
+  const notices = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/notifications');
+  await page.getByRole('button', { name: '站内通知' }).click();
+  expect((await notices).ok()).toBeTruthy();
+  await expect(page.locator('.atp-notifications')).toBeVisible();
+  await page.getByRole('button', { name: '进入系统管理后台' }).click();
+  await expect(page).toHaveURL(/\/admin\/overview$/);
+});
 
-  expect(pageErrors, `发现前端未捕获 JS 异常: ${pageErrors.join('; ')}`).toEqual([]);
-  expect(serverErrors, `发现后端 5xx 响应: ${serverErrors.join('; ')}`).toEqual([]);
+
+test('公开缺陷与报告真实分享截图', async ({ page, request }, testInfo) => {
+  const shares = await createPublicShares(request, await createVisualProject(request));
+  for (const size of sizes) {
+    await page.setViewportSize(size);
+    for (const kind of ['defects', 'reports'] as const) {
+      await page.goto(`/share/${kind}/${shares[kind]}`);
+      await expect(page.getByText(kind === 'defects' ? '归档报告显示验收' : '公开报告查看', { exact: false }).first()).toBeVisible();
+      const path = screenshotRoot ? `${screenshotRoot}/${size.width}x${size.height}/share-${kind}.png`
+        : testInfo.outputPath(`${size.width}-share-${kind}.png`);
+      await page.screenshot({ path, animations: 'disabled', fullPage: true });
+    }
+  }
 });

@@ -13,10 +13,10 @@ export interface LogLineItem {
 }
 
 const LEVEL_COLORS: Record<string, string> = {
-  INFO: '#38bdf8',
-  WARN: '#fbbf24',
-  ERROR: '#f87171',
-  DEBUG: '#94a3b8',
+  INFO: 'var(--atp-info)',
+  WARN: 'var(--atp-warning)',
+  ERROR: 'var(--atp-danger)',
+  DEBUG: 'var(--atp-muted)',
 };
 
 export function LogViewer({
@@ -81,17 +81,17 @@ export function LogViewer({
           复制日志
         </Button>
       </Space>
-      <div className="atp-log-viewer" style={{ height, padding: '10px 12px' }}>
+      <div className="atp-log-viewer" style={{ height }}>
         {filtered.length === 0 ? (
-          <div style={{ color: '#64748b' }}>暂无匹配的日志输出</div>
+          <div style={{ color: 'var(--atp-muted)' }}>暂无匹配的日志输出</div>
         ) : (
           filtered.map((item, idx) => (
-            <div key={idx} style={{ display: 'flex', gap: 10, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-              <span style={{ color: '#475569', minWidth: 28, textAlign: 'right', userSelect: 'none' }}>
+            <div key={idx} className="atp-log-line">
+              <span style={{ color: 'var(--atp-secondary)', minWidth: 28, textAlign: 'right', userSelect: 'none' }}>
                 {idx + 1}
               </span>
-              {item.timestamp ? <span style={{ color: '#64748b' }}>{item.timestamp}</span> : null}
-              <span style={{ color: LEVEL_COLORS[item.level ?? 'INFO'] ?? '#38bdf8', fontWeight: 600 }}>
+              {item.timestamp ? <span style={{ color: 'var(--atp-muted)' }}>{item.timestamp}</span> : null}
+              <span style={{ color: LEVEL_COLORS[item.level ?? 'INFO'] ?? 'var(--atp-info)', fontWeight: 600 }}>
                 [{item.level ?? 'INFO'}]
               </span>
               <span>{item.message}</span>

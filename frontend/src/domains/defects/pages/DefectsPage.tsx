@@ -5,7 +5,6 @@ import { DownloadOutlined, PlusOutlined, ShareAltOutlined } from '@ant-design/ic
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Input, Popconfirm, Select, Space, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { defectsApi } from '@/domains/defects/api/defectsApi';
 import { DefectCreateModal } from '@/domains/defects/components/DefectCreateModal';
 import { DefectDetailDrawer } from '@/domains/defects/components/DefectDetailDrawer';
@@ -21,7 +20,6 @@ import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function DefectsPage() {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
 
@@ -91,7 +89,7 @@ export function DefectsPage() {
     }
   };
 
-  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+  if (!projectId) return <ProjectRequiredState />;
 
   return (
     <div className="atp-page-shell">

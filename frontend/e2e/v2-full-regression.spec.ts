@@ -1,65 +1,86 @@
 import { expect, test } from '@playwright/test';
+import { createVisualProject, login, openProject } from './visual-fixture';
 
-const BASE_URL = process.env.E2E_BASE_URL || 'http://127.0.0.1:5180';
-
-test('V2 P6-P7 全平台菜单与核心闭环真实浏览器 E2E 回归', async ({ page }) => {
-  const pageErrors: string[] = [];
-  const serverErrors: string[] = [];
-
-  page.on('pageerror', (err) => {
-    pageErrors.push(err.message);
+test('真实用例、需求、接口调试、场景编排、数据生成与会话持久化', async ({ page, request }) => {
+  const project = await createVisualProject(request);
+  const target = await request.post(`/api/v1/projects/${project.id}/targets`, {
+    headers: project.headers,
+    data: { scheme: 'http', host: '127.0.0.1', port: 8001, allow_active_scan: false, note: '隔离环境健康探针' },
   });
-  page.on('response', (res) => {
-    if (res.status() >= 500) {
-      serverErrors.push(`${res.status()} ${res.url()}`);
-    }
-  });
+  expect(target.ok()).toBeTruthy();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
 
-  // 1. 登录认证
-  await page.goto(BASE_URL);
-  await expect(page).toHaveURL(/\/login/);
-  await page.getByPlaceholder('请输入用户名或邮箱').fill('admin');
-  await page.getByPlaceholder('请输入密码').fill('AdminPass123!');
-  await page.getByRole('button', { name: '登 录' }).click();
-  await expect(page).toHaveURL(/\/dashboard/, { timeout: 15000 });
-  await expect(page.getByText('可见组织数')).toBeVisible();
-
-  // 2. 逐一验证全部 14 个 V2 核心业务与系统路由
-  const routes: Array<{ path: string; keyword: string }> = [
-    { path: '/dashboard', keyword: '可见组织数' },
-    { path: '/organizations', keyword: '新建组织' },
-    { path: '/projects', keyword: '新建项目' },
-    { path: '/api-testing', keyword: '接口' },
-    { path: '/test-management', keyword: '测试用例' },
-    { path: '/defects', keyword: '缺陷' },
-    { path: '/reports', keyword: '报告' },
-    { path: '/automation', keyword: '自动化' },
-    { path: '/toolbox', keyword: '数据工厂' },
-    { path: '/agent-workbench', keyword: 'Agent' },
-    { path: '/ai-center', keyword: '模型' },
-    { path: '/ai-evaluation', keyword: '评测' },
-    { path: '/audit-logs', keyword: '操作审计' },
-    { path: '/admin/users', keyword: '用户' },
-  ];
-
-  for (const r of routes) {
-    await page.goto(`${BASE_URL}${r.path}`);
-    await expect(page).toHaveURL(new RegExp(r.path.replace('/', '\\/')));
-    await expect(page.getByText(r.keyword).first()).toBeVisible({ timeout: 15000 });
-  }
-
-  // 3. 验证刷新页面后认证态与业务数据一致
-  await page.goto(`${BASE_URL}/projects`);
+  await login(page);
+  await openProject(page, project.id);
+  await page.getByRole('link', { name: '测试资产', exact: true }).first().click();
+  await page.getByRole('button', { name: '新建用例' }).click();
+  const dialog = page.getByRole('dialog', { name: '新建测试用例' });
+  await dialog.getByRole('button', { name: /确\s*[认定]/ }).click();
+  await expect(dialog.getByText('请输入标题')).toBeVisible();
+  const caseName = `健康探针鉴权用例 ${Date.now()}`;
+  await dialog.getByLabel('用例标题').fill(caseName);
+  await dialog.getByRole('button', { name: /确\s*[认定]/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(caseName, { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page).toHaveURL(/\/projects/);
-  await expect(page.getByText('新建项目')).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText(caseName, { exact: true })).toBeVisible();
 
-  // 4. 验证安全退出
-  await page.getByText('平台管理员').click();
-  await page.getByText('退出登录').click();
-  await expect(page).toHaveURL(/\/login/, { timeout: 10000 });
+  await page.getByRole('tab', { name: '测试需求与测试点' }).click();
+  await page.getByRole('button', { name: '新建需求' }).click();
+  const requirement = page.getByRole('dialog', { name: '新建测试需求' });
+  await requirement.getByLabel('需求编号').fill('VISUAL-REQ');
+  await requirement.getByLabel('名称', { exact: true }).fill('健康探针需求');
+  await requirement.getByRole('button', { name: /确\s*[认定]/ }).click();
+  await expect(requirement).toBeHidden();
+  await page.getByRole('button', { name: '添加测试点' }).click();
+  const testPoint = page.getByRole('dialog', { name: '添加测试点' });
+  await testPoint.getByLabel('名称', { exact: true }).fill('健康状态码为 200');
+  await testPoint.getByRole('button', { name: /确\s*[认定]/ }).click();
+  await expect(page.getByText('健康状态码为 200', { exact: true })).toBeVisible();
 
-  // 5. 断言全流程零未捕获前端异常与零后端 5xx 错误
-  expect(pageErrors, `发现前端未捕获 JS 异常: ${pageErrors.join('; ')}`).toEqual([]);
-  expect(serverErrors, `发现后端 5xx 响应: ${serverErrors.join('; ')}`).toEqual([]);
+  await page.getByRole('link', { name: '接口测试', exact: true }).click();
+  await expect(page.getByText('验收健康探针')).toBeVisible();
+  await expect(page.locator('.monaco-editor').first()).toBeVisible();
+  await page.getByLabel('覆盖基础地址').fill('http://127.0.0.1:8001');
+  const debug = page.waitForResponse((response) => response.url().endsWith('/debug') && response.request().method() === 'POST');
+  await page.getByRole('button', { name: '发送调试' }).click();
+  const response = await debug;
+  expect(response.ok()).toBeTruthy();
+  expect(await response.json()).toMatchObject({ response_status: 200, response_json: { status: 'ok' } });
+  await expect(page.getByText('HTTP 200', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '调试历史' }).click();
+  await expect(page.getByRole('dialog').getByText('http://127.0.0.1:8001/healthz')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: /Close|关闭/ }).click();
+
+  await page.getByRole('link', { name: '业务场景', exact: true }).click();
+  await page.getByRole('button', { name: '接口节点' }).click();
+  await page.getByRole('combobox', { name: '项目接口' }).click();
+  await page.getByText('GET · 验收健康探针', { exact: true }).click();
+  await page.getByRole('button', { name: '另存为新场景' }).click();
+  const scenarioDialog = page.getByRole('dialog', { name: '保存业务场景' });
+  await scenarioDialog.getByPlaceholder('场景名称（如：下单支付闭环）').fill('健康探针场景');
+  const scenario = page.waitForResponse((result) => result.url().endsWith('/scenarios') && result.request().method() === 'POST');
+  await scenarioDialog.getByRole('button', { name: /确\s*[认定]/ }).click();
+  const savedScenario = await scenario;
+  expect(savedScenario.ok()).toBeTruthy();
+  expect(await savedScenario.json()).toMatchObject({ steps: [{ type: 'api', api_definition_id: expect.any(Number) }] });
+
+  await page.getByRole('link', { name: '数据工厂', exact: true }).click();
+  await page.getByRole('spinbutton', { name: '生成数量' }).fill('2');
+  await page.getByRole('spinbutton', { name: '随机种子' }).fill('123');
+  const generate = page.waitForResponse((result) => result.url().endsWith('/data-factory/invoke'));
+  await page.getByRole('button', { name: '生成预览' }).click();
+  const generated = await generate;
+  expect(generated.ok()).toBeTruthy();
+  expect(await generated.json()).toMatchObject({ count: 2, seed: 123 });
+  await expect(page.getByRole('button', { name: '导出 JSON' })).toBeEnabled();
+
+  await page.getByRole('link', { name: 'Agent 工作台', exact: true }).click();
+  await page.getByRole('button', { name: '新建会话' }).click();
+  const session = page.getByRole('button', { name: /^测试会话 / }).first();
+  await expect(session).toBeVisible();
+  await page.reload();
+  await expect(session).toBeVisible();
+  expect(errors).toEqual([]);
 });

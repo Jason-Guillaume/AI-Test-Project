@@ -1,282 +1,179 @@
-/**
- * Agent 工作台页面（基于 Pydantic AI 后端）：
- * 支持多会话管理、真实 SSE 流式对话、工具调用时间线、高风险审批卡片、技能挂载与运行日志追踪。
- */
-import { PlusOutlined, SendOutlined, StopOutlined, ToolOutlined } from '@ant-design/icons';
+import { PlusOutlined, SendOutlined, StopOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Input, List, Select, Space, Tag, Timeline, Typography } from 'antd';
+import { Alert, App, Button, Card, Input, Select, Space, Typography } from 'antd';
 import { useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { agentWorkbenchApi } from '@/domains/agent-workbench/api/agentWorkbenchApi';
-import { ApprovalCardList } from '@/domains/agent-workbench/components/ApprovalCardList';
+import { agentWorkbenchApi } from '../api/agentWorkbenchApi';
+import { AgentConversation, AgentToolEvents } from '../components/AgentConversation';
+import { ApprovalCardList } from '../components/ApprovalCardList';
+import { useAgentStream } from '../hooks/useAgentStream';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
-import { MarkdownViewer } from '@/shared/components/MarkdownViewer';
 import { PageHeader } from '@/shared/components/PageHeader';
-import { EmptyState, ProjectRequiredState } from '@/shared/components/StateViews';
+import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
+import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
-import { formatDateTime, safeJsonStringify } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function AgentWorkbenchPage() {
-  const { message } = App.useApp();
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const { projectId } = useWorkspace();
+  const { projectId, currentProject } = useWorkspace();
+  return projectId && currentProject ? <AgentWorkspace projectId={projectId} orgId={currentProject.organization_id} /> : <ProjectRequiredState />;
+}
 
-  const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
+function AgentWorkspace({ projectId, orgId }: { projectId: number; orgId: number }) {
+  const { message } = App.useApp();
+  const client = useQueryClient();
+  const stream = useAgentStream(projectId);
+  const [activeSessionId, selectSession] = useState<number>();
+  const [modelId, selectModel] = useState<number>();
+  const [agentId, selectAgent] = useState<number>();
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [prompt, setPrompt] = useState('');
-  const [streaming, setStreaming] = useState(false);
-  const [streamDraft, setStreamDraft] = useState('');
-  const [streamEvents, setStreamEvents] = useState<string[]>([]);
-  const abortRef = useRef<AbortController | null>(null);
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
 
-  const agentsQuery = useQuery({
-    queryKey: queryKeys.admin.agents(projectId ?? 0),
-    queryFn: () => agentWorkbenchApi.listAgents(projectId!),
-    enabled: Boolean(projectId),
+  const agents = useQuery({
+    queryKey: queryKeys.admin.agents(projectId),
+    queryFn: () => agentWorkbenchApi.listAgents(projectId),
   });
-  const skillsQuery = useQuery({
-    queryKey: queryKeys.admin.skills(projectId ?? 0),
-    queryFn: () => agentWorkbenchApi.listSkills(projectId!),
-    enabled: Boolean(projectId),
+  const models = useQuery({
+    queryKey: ['organizations', orgId, 'chat-models'],
+    queryFn: () => agentWorkbenchApi.listModels(orgId),
   });
-  const sessionsQuery = useQuery({
-    queryKey: queryKeys.agentWorkbench.sessions(projectId ?? 0),
-    queryFn: () => agentWorkbenchApi.listSessions(projectId!),
-    enabled: Boolean(projectId),
+  const skills = useQuery({
+    queryKey: queryKeys.admin.skills(projectId),
+    queryFn: () => agentWorkbenchApi.listSkills(projectId),
   });
-  const currentSessionId = activeSessionId ?? sessionsQuery.data?.[0]?.id ?? null;
+  const sessions = useQuery({
+    queryKey: queryKeys.agentWorkbench.sessions(projectId),
+    queryFn: () => agentWorkbenchApi.listSessions(projectId),
+  });
+  const session = sessions.data?.find((item) => item.id === activeSessionId) ?? sessions.data?.[0];
+  const sessionId = activeSessionId ?? session?.id;
+  const messages = useQuery({
+    queryKey: queryKeys.agentWorkbench.messages(projectId, sessionId ?? 0),
+    queryFn: () => agentWorkbenchApi.listMessages(projectId, sessionId!),
+    enabled: Boolean(sessionId),
+  });
+  const approvals = useQuery({
+    queryKey: queryKeys.agentWorkbench.approvals(projectId),
+    queryFn: () => agentWorkbenchApi.listApprovals(projectId),
+  });
+  const availableAgents = agents.data?.filter((item) => item.enabled) ?? [];
 
-  const messagesQuery = useQuery({
-    queryKey: queryKeys.agentWorkbench.messages(projectId ?? 0, currentSessionId ?? 0),
-    queryFn: () => agentWorkbenchApi.listMessages(projectId!, currentSessionId!),
-    enabled: Boolean(projectId && currentSessionId),
-  });
-  const approvalsQuery = useQuery({
-    queryKey: queryKeys.agentWorkbench.approvals(projectId ?? 0),
-    queryFn: () => agentWorkbenchApi.listApprovals(projectId!),
-    enabled: Boolean(projectId),
-  });
-
-  const createSessionMutation = useMutation({
-    mutationFn: () =>
-      agentWorkbenchApi.createSession(projectId!, {
-        agent_id: agentsQuery.data?.[0]?.id ?? null,
-        title: `智能测试会话 #${(sessionsQuery.data?.length ?? 0) + 1}`,
-      }),
+  const createSession = useMutation({
+    mutationFn: () => agentWorkbenchApi.createSession(projectId, {
+      agent_id: agentId ?? availableAgents[0]?.id ?? null,
+      title: `测试会话 ${(sessions.data?.length ?? 0) + 1}`,
+    }),
     onSuccess: (created) => {
-      setActiveSessionId(created.id);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.agentWorkbench.sessions(projectId!) });
+      selectSession(created.id);
+      return client.invalidateQueries({ queryKey: queryKeys.agentWorkbench.sessions(projectId) });
     },
-    onError: (e) => message.error(getErrorMessage(e)),
+    onError: (cause) => message.error(getErrorMessage(cause)),
   });
-
-  const decideApprovalMutation = useMutation({
+  const decide = useMutation({
     mutationFn: ({ id, approve }: { id: number; approve: boolean }) =>
-      agentWorkbenchApi.decideApproval(projectId!, id, approve),
+      agentWorkbenchApi.decideApproval(projectId, id, approve),
     onSuccess: () => {
       message.success('审批决策已提交');
-      void queryClient.invalidateQueries({ queryKey: queryKeys.agentWorkbench.approvals(projectId!) });
-      if (currentSessionId) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.agentWorkbench.messages(projectId!, currentSessionId) });
-      }
+      void client.invalidateQueries({ queryKey: queryKeys.agentWorkbench.approvals(projectId) });
+      if (sessionId) void client.invalidateQueries({ queryKey: queryKeys.agentWorkbench.messages(projectId, sessionId) });
     },
-    onError: (e) => message.error(getErrorMessage(e)),
+    onError: (cause) => message.error(getErrorMessage(cause)),
   });
 
-  const handleSend = async () => {
-    if (!projectId || !prompt.trim()) return;
-    let sid = currentSessionId;
-    if (!sid) {
-      const created = await createSessionMutation.mutateAsync();
-      sid = created.id;
-    }
-    const text = prompt.trim();
-    setPrompt('');
-    setStreaming(true);
-    setStreamDraft('');
-    setStreamEvents([`[SSE] 开始会话 #${sid} 流式推理...`]);
-    const controller = new AbortController();
-    abortRef.current = controller;
-
+  async function send() {
+    if (sendingRef.current || !prompt.trim()) return;
+    sendingRef.current = true;
+    setSending(true);
     try {
-      await agentWorkbenchApi.streamTurn(
-        projectId,
-        sid,
-        { message: text, load_skill_slugs: selectedSkills },
-        (packet) => {
-          setStreamEvents((prev) => [...prev.slice(-15), `[${packet.event}] ${packet.data.slice(0, 140)}`]);
-          try {
-            const parsed = JSON.parse(packet.data) as { delta?: string; content?: string; text?: string };
-            const piece = parsed.delta ?? parsed.content ?? parsed.text ?? '';
-            if (piece) setStreamDraft((prev) => prev + piece);
-          } catch {
-            if (packet.data !== '[DONE]') setStreamDraft((prev) => prev + packet.data);
-          }
-        },
-        controller.signal,
-      );
-    } catch (e) {
-      if (!(e instanceof DOMException && e.name === 'AbortError')) {
-        message.error(getErrorMessage(e, 'SSE 对话中断'));
-      }
+      const target = sessionId ?? (await createSession.mutateAsync()).id;
+      if (sessionId === target && session?.status === 'cancelled') await agentWorkbenchApi.restoreSession(projectId, target);
+      if (await stream.send(target, prompt.trim(), selectedSkills, modelId)) setPrompt('');
+    } catch (cause) {
+      if (sessionId) message.error(getErrorMessage(cause));
     } finally {
-      setStreaming(false);
-      abortRef.current = null;
-      void queryClient.invalidateQueries({ queryKey: queryKeys.agentWorkbench.messages(projectId, sid) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.agentWorkbench.approvals(projectId) });
+      sendingRef.current = false;
+      setSending(false);
     }
-  };
-
-  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+  }
 
   return (
     <div className="atp-page-shell">
-      <PageHeader
-        title="Agent 工作台"
-        subtitle="基于 Pydantic AI Runtime 的实时 SSE 对话、工具调用时间线、高风险人工审批与技能按需挂载"
-        extra={
-          <Button type="primary" icon={<PlusOutlined />} loading={createSessionMutation.isPending} onClick={() => createSessionMutation.mutate()}>
-            新建会话
-          </Button>
-        }
-      />
-
-      <div className="atp-split-pane" style={{ gridTemplateColumns: '230px 1fr 300px' }}>
-        <Card size="small" title={`会话列表 (${sessionsQuery.data?.length ?? 0})`}>
-          {(sessionsQuery.data ?? []).length === 0 ? (
-            <EmptyState description="点击「新建会话」开始对话" />
-          ) : (
-            <List
-              size="small"
-              dataSource={sessionsQuery.data ?? []}
-              renderItem={(s) => (
-                <List.Item
-                  onClick={() => setActiveSessionId(s.id)}
-                  style={{
-                    cursor: 'pointer',
-                    padding: '8px 10px',
-                    borderRadius: 6,
-                    background: currentSessionId === s.id ? '#eff6ff' : 'transparent',
-                  }}
-                >
-                  <Space direction="vertical" size={2} style={{ width: '100%' }}>
-                    <Typography.Text strong ellipsis>{s.title}</Typography.Text>
-                    <Space size={6}>
-                      <StatusTag value={s.status} />
-                      <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                        {s.total_tokens} tok
-                      </Typography.Text>
-                    </Space>
-                  </Space>
-                </List.Item>
-              )}
-            />
-          )}
-        </Card>
-
-        <Card
-          size="small"
-          title="实时 SSE 对话与工具时间线"
-          extra={
+      <PageHeader title="Agent 工作台" subtitle="对话、工具调用和人工审批" />
+      <SplitWorkspace sizes={[23, 50, 27]} minimums={[17, 36, 23]} label="调整 Agent 工作台宽度">
+        <Card size="small" title="会话">
+          <div className="atp-page-shell">
             <Select
-              size="small"
-              mode="multiple"
-              placeholder="挂载 Skill"
-              style={{ minWidth: 180 }}
-              value={selectedSkills}
-              onChange={setSelectedSkills}
-              options={(skillsQuery.data ?? []).map((sk) => ({ value: sk.slug, label: sk.name }))}
+              aria-label="新会话 Agent" placeholder="新会话 Agent" value={agentId}
+              options={availableAgents.map((item) => ({ value: item.id, label: item.name }))}
+              onChange={selectAgent} loading={agents.isPending}
             />
-          }
-        >
-          <div style={{ minHeight: 400, maxHeight: 460, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10, paddingRight: 4 }}>
-            {(messagesQuery.data ?? []).map((msg) => (
-              <div
-                key={msg.id}
-                style={{
-                  padding: '10px 12px',
-                  borderRadius: 8,
-                  background: msg.role === 'user' ? '#eff6ff' : '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                }}
-              >
-                <Space style={{ justifyContent: 'space-between', width: '100%', marginBottom: 6 }}>
-                  <Tag color={msg.role === 'user' ? 'blue' : 'geekblue'}>
-                    {msg.role === 'user' ? '我' : 'Agent'}
-                  </Tag>
-                  <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                    {formatDateTime(msg.created_at)}
-                  </Typography.Text>
-                </Space>
-                <MarkdownViewer content={msg.content} />
-                {msg.tool_calls_json && msg.tool_calls_json.length > 0 ? (
-                  <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px dashed #cbd5e1' }}>
-                    <Timeline
-                      items={msg.tool_calls_json.map((rawTc, idx) => {
-                        const tc = (rawTc && typeof rawTc === 'object' ? rawTc : {}) as Record<string, unknown>;
-                        return {
-                          dot: <ToolOutlined style={{ fontSize: 12 }} />,
-                          children: (
-                            <div style={{ fontSize: 12 }}>
-                              <strong>{String(tc.tool_name ?? tc.name ?? `工具调用 #${idx + 1}`)}</strong>
-                              <pre style={{ margin: '4px 0 0', fontSize: 11, background: '#fff', padding: 6, borderRadius: 4 }}>
-                                {safeJsonStringify(rawTc)}
-                              </pre>
-                            </div>
-                          ),
-                        };
-                      })}
-                    />
-                  </div>
-                ) : null}
-              </div>
-            ))}
-            {streaming ? (
-              <div style={{ padding: '10px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #93c5fd' }}>
-                <Tag color="processing">Agent 正在流式输出...</Tag>
-                <MarkdownViewer content={streamDraft || '思考与工具规划中...'} />
-              </div>
-            ) : null}
-          </div>
-
-          <Space.Compact style={{ width: '100%', marginTop: 12 }}>
-            <Input
-              placeholder="输入测试任务指令（例如：根据项目接口生成边界值测试草稿）..."
-              value={prompt}
-              disabled={streaming}
-              onChange={(e) => setPrompt(e.target.value)}
-              onPressEnter={() => void handleSend()}
-            />
-            {streaming ? (
-              <Button danger icon={<StopOutlined />} onClick={() => abortRef.current?.abort()}>
-                停止
-              </Button>
-            ) : (
-              <Button type="primary" icon={<SendOutlined />} disabled={!prompt.trim()} onClick={() => void handleSend()}>
-                发送
-              </Button>
-            )}
-          </Space.Compact>
-        </Card>
-
-        <Space direction="vertical" style={{ width: '100%' }} size={12}>
-          <Card size="small" title={`高风险审批 (${(approvalsQuery.data ?? []).filter((a) => a.status === 'pending').length})`}>
-            <ApprovalCardList
-              approvals={approvalsQuery.data ?? []}
-              loading={decideApprovalMutation.isPending}
-              onDecide={(id, approve) => decideApprovalMutation.mutate({ id, approve })}
-            />
-          </Card>
-          <Card size="small" title="SSE 事件轨迹">
-            <div style={{ fontSize: 11.5, color: '#475569', maxHeight: 160, overflowY: 'auto' }}>
-              {streamEvents.length === 0 ? '发起对话后在此展示实时事件日志' : streamEvents.map((e, i) => <div key={i}>{e}</div>)}
+            <Button icon={<PlusOutlined />} disabled={sending} loading={createSession.isPending}
+              onClick={() => createSession.mutate()}>新建会话</Button>
+            {agents.isError && <Alert type="error" message="Agent 列表加载失败" />}
+            {sessions.isPending && <LoadingState />}
+            {sessions.isError && <ErrorState error={sessions.error} onRetry={sessions.refetch} />}
+            {sessions.data?.length === 0 && <EmptyState description="暂无会话" />}
+            <div className="atp-session-list">
+              {sessions.data?.map((item) => (
+                <Button key={item.id} disabled={sending}
+                  type={sessionId === item.id ? 'primary' : 'text'}
+                  onClick={() => selectSession(item.id)}>{item.title}</Button>
+              ))}
             </div>
+          </div>
+        </Card>
+        <Card size="small" title={session?.title ?? '对话'}
+          extra={session && <StatusTag value={session.status} />}>
+          <div className="atp-page-shell">
+            {sessionId && messages.isError ? (
+              <ErrorState error={messages.error} onRetry={messages.refetch} />
+            ) : sessionId && messages.isPending && !stream.running ? (
+              <LoadingState />
+            ) : (
+              <AgentConversation messages={messages.data ?? []} running={stream.running} draft={stream.draft} />
+            )}
+            {stream.error && <Alert type="error" message={stream.error} showIcon />}
+            {models.data?.some((item) => item.is_active) && <Select
+              size="small" aria-label="对话模型" placeholder="使用 Agent 默认模型" allowClear
+              value={modelId} disabled={sending} onChange={selectModel}
+              options={models.data.filter((item) => item.is_active).map((item) => ({ value: item.id, label: item.name }))}
+            />}
+            <Select aria-label="挂载 Skill" size="small" mode="multiple" placeholder="挂载 Skill"
+              value={selectedSkills} disabled={sending} onChange={setSelectedSkills} loading={skills.isPending}
+              options={(skills.data ?? []).filter((item) => item.enabled).map((item) => ({ value: item.slug, label: item.name }))} />
+            <Input.TextArea aria-label="测试任务" placeholder="输入测试任务" autoSize={{ minRows: 2, maxRows: 5 }}
+              value={prompt} disabled={sending} onChange={(event) => setPrompt(event.target.value)} />
+            {stream.running ? (
+              <Button danger icon={<StopOutlined />} onClick={() => sessionId && void stream.stop(sessionId)}>停止生成</Button>
+            ) : (
+              <Button type="primary" icon={<SendOutlined />} loading={sending} disabled={!prompt.trim()}
+                onClick={() => void send()}>{stream.error ? '重试' : '发送'}</Button>
+            )}
+          </div>
+        </Card>
+        <Space direction="vertical" className="atp-full-width">
+          <Card size="small" title="任务详情">
+            <Space direction="vertical">
+              <Typography.Text type="secondary">用量 {session?.total_tokens ?? 0} Token</Typography.Text>
+              {(stream.traceId || session?.last_trace_id) && <Typography.Text copyable>
+                {stream.traceId || session?.last_trace_id}
+              </Typography.Text>}
+              {session?.context_summary && <Typography.Paragraph ellipsis={{ rows: 4, expandable: true }}>
+                {session.context_summary}
+              </Typography.Paragraph>}
+            </Space>
+            <AgentToolEvents events={stream.events} />
+          </Card>
+          <Card size="small" title="人工审批">
+            {approvals.isError ? <ErrorState error={approvals.error} onRetry={approvals.refetch} /> : (
+              <ApprovalCardList approvals={approvals.data ?? []} loading={decide.isPending}
+                onDecide={(id, approve) => decide.mutate({ id, approve })} />
+            )}
           </Card>
         </Space>
-      </div>
+      </SplitWorkspace>
     </div>
   );
 }

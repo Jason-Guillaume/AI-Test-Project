@@ -3,9 +3,8 @@
  */
 import { ClearOutlined, DownloadOutlined, PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Form, Input, InputNumber, Modal, Select, Space, Table, Tabs, Tag } from 'antd';
+import { App, Button, Card, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { dataFactoryApi } from '@/domains/data-factory/api/dataFactoryApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -13,17 +12,18 @@ import { CodeEditor } from '@/shared/components/CodeEditor';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { ProjectRequiredState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
-import { formatDateTime, safeJsonParse, safeJsonStringify } from '@/shared/lib/formatters';
+import { formatDateTime, safeJsonStringify } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function DataFactoryPage() {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
 
-  const [toolName, setToolName] = useState('generate_user');
-  const [payloadText, setPayloadText] = useState('{\n  "count": 3,\n  "locale": "zh_CN"\n}');
+  const [toolName, setToolName] = useState<'faker_batch' | 'polyfactory_batch'>('faker_batch');
+  const [count, setCount] = useState(3);
+  const [seed, setSeed] = useState<number>();
+  const [fields, setFields] = useState(['name', 'phone', 'email']);
   const [previewText, setPreviewText] = useState('');
   const [poolModalOpen, setPoolModalOpen] = useState(false);
   const [poolForm] = Form.useForm();
@@ -40,11 +40,11 @@ export function DataFactoryPage() {
   });
 
   const invokeMutation = useMutation({
-    mutationFn: () => {
-      const parsed = safeJsonParse<Record<string, unknown>>(payloadText || '{}');
-      if (!parsed.ok) throw new Error('输入参数必须是合法 JSON');
-      return dataFactoryApi.invoke(projectId!, toolName, parsed.data);
-    },
+    mutationFn: () => dataFactoryApi.invoke(projectId!, toolName, {
+      count,
+      seed,
+      ...(toolName === 'faker_batch' ? { fields: Object.fromEntries(fields.map((field) => [field, field])) } : {}),
+    }),
     onSuccess: (res) => {
       setPreviewText(safeJsonStringify(res));
       message.success('生成预览成功');
@@ -53,8 +53,8 @@ export function DataFactoryPage() {
   });
 
   const generatePoolMutation = useMutation({
-    mutationFn: (v: { name: string; count: number }) =>
-      dataFactoryApi.generatePool(projectId!, { name: v.name, count: v.count, mode: 'normal' }),
+    mutationFn: (v: { name: string; count: number; seed?: number; template_id?: number; mode: 'normal' | 'boundary' | 'abnormal' }) =>
+      dataFactoryApi.generatePool(projectId!, v),
     onSuccess: () => {
       message.success('测试数据池已生成');
       setPoolModalOpen(false);
@@ -84,7 +84,7 @@ export function DataFactoryPage() {
     URL.revokeObjectURL(url);
   };
 
-  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+  if (!projectId) return <ProjectRequiredState />;
 
   return (
     <div className="atp-page-shell">
@@ -113,17 +113,15 @@ export function DataFactoryPage() {
                         onChange={setToolName}
                         style={{ width: 220 }}
                         options={[
-                          { value: 'generate_user', label: '用户信息生成器 (user)' },
-                          { value: 'generate_phone', label: '手机号生成器 (phone)' },
-                          { value: 'generate_email', label: '邮箱生成器 (email)' },
-                          { value: 'generate_id_card', label: '证件号生成器 (id_card)' },
-                          { value: 'generate_order', label: '订单数据生成器 (order)' },
+                          { value: 'faker_batch', label: '用户与身份数据' },
+                          { value: 'polyfactory_batch', label: '订单数据' },
                         ]}
                       />
                       <Button
                         type="primary"
                         icon={<PlayCircleOutlined />}
                         loading={invokeMutation.isPending}
+                        disabled={toolName === 'faker_batch' && !fields.length}
                         onClick={() => invokeMutation.mutate()}
                       >
                         生成预览
@@ -132,13 +130,21 @@ export function DataFactoryPage() {
                         导出 JSON
                       </Button>
                     </Space>
-                    <CodeEditor
-                      title="生成参数配置"
-                      language="json"
-                      height={220}
-                      value={payloadText}
-                      onChange={setPayloadText}
-                    />
+                    <Form layout="vertical">
+                      {toolName === 'faker_batch' && (
+                        <Form.Item label="生成字段">
+                          <Select aria-label="生成字段" mode="multiple" value={fields} onChange={setFields}
+                            options={Object.entries({ name: '姓名', phone: '手机号', email: '邮箱', id_card: '证件号', uuid: '唯一标识' })
+                              .map(([value, label]) => ({ value, label }))} />
+                        </Form.Item>
+                      )}
+                      <Form.Item label="生成数量">
+                        <InputNumber aria-label="生成数量" min={1} max={100} precision={0} value={count} onChange={(value) => setCount(value ?? 1)} />
+                      </Form.Item>
+                      <Form.Item label="随机种子">
+                        <InputNumber aria-label="随机种子" precision={0} value={seed} onChange={(value) => setSeed(value ?? undefined)} />
+                      </Form.Item>
+                    </Form>
                   </Space>
                   <CodeEditor
                     title="生成预览结果"
@@ -161,22 +167,23 @@ export function DataFactoryPage() {
                   dataSource={poolsQuery.data ?? []}
                   columns={[
                     { title: '数据池名称', dataIndex: 'name' },
-                    { title: '记录条数', dataIndex: 'item_count', width: 95 },
+                    { title: '记录条数', width: 95, render: (_, pool) => pool.records_json.length },
                     { title: '状态', dataIndex: 'status', width: 100, render: (v: string) => <StatusTag value={v} /> },
                     { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
                     {
                       title: '操作',
                       width: 110,
                       render: (_, r) => (
+                        <Popconfirm title="清理此数据池？" onConfirm={() => cleanupMutation.mutate(r.id)}>
                         <Button
                           size="small"
                           danger
                           icon={<ClearOutlined />}
                           loading={cleanupMutation.isPending}
-                          onClick={() => cleanupMutation.mutate(r.id)}
                         >
                           清理
                         </Button>
+                        </Popconfirm>
                       ),
                     },
                   ]}
@@ -194,7 +201,7 @@ export function DataFactoryPage() {
                   dataSource={templatesQuery.data ?? []}
                   columns={[
                     { title: '模板名称', dataIndex: 'name' },
-                    { title: '分类', dataIndex: 'category', width: 110, render: (v: string) => <Tag>{v}</Tag> },
+                    { title: '字段数', width: 110, render: (_, template) => <Tag>{Object.keys(template.schema_spec).length} 个字段</Tag> },
                     { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
                   ]}
                 />
@@ -217,7 +224,16 @@ export function DataFactoryPage() {
             <Input placeholder="例如：压测账号池-01" />
           </Form.Item>
           <Form.Item name="count" label="生成数量" initialValue={10}>
-            <InputNumber min={1} max={500} style={{ width: 160 }} />
+            <InputNumber min={1} max={200} precision={0} />
+          </Form.Item>
+          <Form.Item name="template_id" label="数据模板">
+            <Select allowClear options={(templatesQuery.data ?? []).map((item) => ({ value: item.id, label: item.name }))} />
+          </Form.Item>
+          <Form.Item name="mode" label="生成模式" initialValue="normal">
+            <Select options={[{ value: 'normal', label: '常规数据' }, { value: 'boundary', label: '边界数据' }, { value: 'abnormal', label: '异常数据' }]} />
+          </Form.Item>
+          <Form.Item name="seed" label="随机种子">
+            <InputNumber precision={0} />
           </Form.Item>
         </Form>
       </Modal>

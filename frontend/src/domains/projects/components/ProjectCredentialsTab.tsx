@@ -3,7 +3,7 @@
  */
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Form, Input, Select, Space, Table, Tag } from 'antd';
+import { App, Button, Form, Input, Popconfirm, Select, Space, Table, Tag } from 'antd';
 import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -67,23 +67,25 @@ export function ProjectCredentialsTab({ projectId, items }: ProjectCredentialsTa
         columns={[
           { title: '名称', dataIndex: 'name' },
           { title: '类型', dataIndex: 'kind', width: 110, render: (v: string) => <Tag>{v}</Tag> },
-          { title: '脱敏预览', dataIndex: 'masked_preview', width: 150 },
+          { title: '脱敏预览', dataIndex: 'masked_value', width: 150 },
           {
             title: '操作',
             width: 70,
             render: (_, r) => (
-              <Button
-                type="text"
-                danger
-                size="small"
-                icon={<DeleteOutlined />}
-                onClick={() =>
-                  void projectsApi.deleteCredential(projectId, r.id).then(() => {
-                    message.success('已删除');
-                    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.credentials(projectId) });
-                  })
+              <Popconfirm
+                title="确认删除该加密凭据？"
+                onConfirm={() =>
+                  void projectsApi
+                    .deleteCredential(projectId, r.id)
+                    .then(() => {
+                      message.success('已删除');
+                      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.credentials(projectId) });
+                    })
+                    .catch((e) => message.error(getErrorMessage(e)))
                 }
-              />
+              >
+                <Button type="text" danger size="small" icon={<DeleteOutlined />} />
+              </Popconfirm>
             ),
           },
         ]}

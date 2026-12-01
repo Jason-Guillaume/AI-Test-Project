@@ -3,24 +3,24 @@
  */
 import { PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Form, Input, InputNumber, Modal, Select, Switch, Table, Tabs, Tag } from 'antd';
+import { App, Button, Card, Descriptions, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { mockingApi } from '@/domains/mocking/api/mockingApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import { CodeEditor } from '@/shared/components/CodeEditor';
+import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { PageHeader } from '@/shared/components/PageHeader';
-import { ProjectRequiredState } from '@/shared/components/StateViews';
+import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { MethodTag } from '@/shared/components/StatusTag';
-import { formatDateTime, safeJsonParse } from '@/shared/lib/formatters';
+import { formatDateTime, safeJsonParse, safeJsonStringify } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function MockServicePage() {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
+  const [selectedRule, setSelectedRule] = useState<number>();
   const [modalOpen, setModalOpen] = useState(false);
   const [responseBody, setResponseBody] = useState('{\n  "code": 0,\n  "data": {"mocked": true}\n}');
   const [form] = Form.useForm();
@@ -56,7 +56,8 @@ export function MockServicePage() {
         enabled: true,
       });
     },
-    onSuccess: () => {
+    onSuccess: (rule) => {
+      setSelectedRule(rule.id);
       message.success('Mock 规则已创建');
       setModalOpen(false);
       form.resetFields();
@@ -74,7 +75,9 @@ export function MockServicePage() {
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
-  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+  if (!projectId) return <ProjectRequiredState />;
+  const rules = rulesQuery.data ?? [];
+  const activeRule = rules.find((item) => item.id === selectedRule) ?? rules[0];
 
   return (
     <div className="atp-page-shell">
@@ -94,34 +97,43 @@ export function MockServicePage() {
             {
               key: 'rules',
               label: `Mock 规则 (${rulesQuery.data?.length ?? 0})`,
-              children: (
-                <Table
-                  size="small"
-                  rowKey="id"
-                  loading={rulesQuery.isFetching}
-                  dataSource={rulesQuery.data ?? []}
-                  columns={[
-                    { title: '规则名称', dataIndex: 'name' },
-                    { title: '方法', dataIndex: 'method', width: 80, render: (v: string) => <MethodTag method={v} /> },
-                    { title: '路径模式', dataIndex: 'path_pattern' },
-                    { title: '状态码', dataIndex: 'response_status', width: 85, render: (v: number) => <Tag>{v}</Tag> },
-                    { title: '延迟 (ms)', dataIndex: 'delay_ms', width: 90 },
-                    {
-                      title: '启用状态',
-                      dataIndex: 'enabled',
-                      width: 90,
-                      render: (v: boolean, r) => (
-                        <Switch checked={v} size="small" onChange={() => toggleMutation.mutate(r.id)} />
-                      ),
-                    },
-                  ]}
-                />
-              ),
+              children: rulesQuery.isError ? <ErrorState error={rulesQuery.error} onRetry={rulesQuery.refetch} /> : rulesQuery.isPending ? (
+                <LoadingState />
+              ) : activeRule ? (
+                <SplitWorkspace sizes={[26, 36, 38]} minimums={[20, 29, 28]} label="调整 Mock 规则工作区宽度">
+                  <Card size="small" title="规则目录">
+                    <div className="atp-session-list">
+                      {rules.map((rule) => (
+                        <Button key={rule.id} type={rule.id === activeRule.id ? 'primary' : 'text'} onClick={() => setSelectedRule(rule.id)}>
+                          {rule.name}
+                        </Button>
+                      ))}
+                    </div>
+                  </Card>
+                  <Card size="small" title="匹配规则">
+                    <Descriptions size="small" column={1}>
+                      <Descriptions.Item label="名称">{activeRule.name}</Descriptions.Item>
+                      <Descriptions.Item label="方法"><MethodTag method={activeRule.method} /></Descriptions.Item>
+                      <Descriptions.Item label="路径">{activeRule.path_pattern}</Descriptions.Item>
+                      <Descriptions.Item label="延迟">{activeRule.delay_ms} ms</Descriptions.Item>
+                      <Descriptions.Item label="启用">
+                        <Switch checked={activeRule.enabled} size="small" aria-label="启用 Mock 规则"
+                          loading={toggleMutation.isPending} onChange={() => toggleMutation.mutate(activeRule.id)} />
+                      </Descriptions.Item>
+                    </Descriptions>
+                  </Card>
+                  <Card size="small" title="响应预览" extra={<Tag>{activeRule.response_status}</Tag>}>
+                    <Space direction="vertical" className="atp-full-width">
+                      <CodeEditor title="响应体" readOnly value={safeJsonStringify(activeRule.response_body)} height={180} />
+                    </Space>
+                  </Card>
+                </SplitWorkspace>
+              ) : <EmptyState description="暂无 Mock 规则，可新建路径匹配规则" />,
             },
             {
               key: 'logs',
               label: `命中日志 (${logsQuery.data?.length ?? 0})`,
-              children: (
+              children: logsQuery.isError ? <ErrorState error={logsQuery.error} onRetry={logsQuery.refetch} /> : (
                 <Table
                   size="small"
                   rowKey="id"

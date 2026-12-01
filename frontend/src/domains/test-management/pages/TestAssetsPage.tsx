@@ -9,26 +9,26 @@ import {
   UploadOutlined,
 } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Space, Tree, Upload } from 'antd';
+import { App, Button, Card, Space, Tabs, Tree, Upload } from 'antd';
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
 import {
   TestAssetCreateModal,
   type TestAssetCreateMode,
 } from '@/domains/test-management/components/TestAssetCreateModal';
+import { TestRequirementsPanel } from '../components/TestRequirementsPanel';
 import { TestCaseDetailDrawer } from '@/domains/test-management/components/TestCaseDetailDrawer';
 import { TestCaseTablePanel } from '@/domains/test-management/components/TestCaseTablePanel';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { TestCaseOut } from '@/shared/api/types';
+import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function TestAssetsPage() {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
 
@@ -76,7 +76,7 @@ export function TestAssetsPage() {
     ];
   }, [suitesQuery.data]);
 
-  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+  if (!projectId) return <ProjectRequiredState />;
   if (casesQuery.isPending) return <LoadingState tip="正在加载测试资产..." />;
   if (casesQuery.isError) return <ErrorState error={casesQuery.error} onRetry={casesQuery.refetch} />;
 
@@ -98,7 +98,7 @@ export function TestAssetsPage() {
     <div className="atp-page-shell">
       <PageHeader
         title="测试资产"
-        subtitle="树形套件目录管理、拖拽步骤编辑、断言与数据引用、审核流转、批量操作及 AI 辅助草稿入库"
+        subtitle="浏览套件和用例，编辑测试步骤并跟进审核状态。"
         extra={
           <Space size={8} wrap>
             <Button icon={<FolderAddOutlined />} onClick={() => setCreateModal('suite')}>
@@ -133,31 +133,38 @@ export function TestAssetsPage() {
         }
       />
 
-      <div className="atp-split-pane" style={{ gridTemplateColumns: '240px 1fr' }}>
-        <Card size="small" title="测试套件目录">
-          <Tree
-            defaultExpandAll
-            selectedKeys={[selectedSuiteId ? String(selectedSuiteId) : 'all']}
-            treeData={treeData}
-            onSelect={(keys) => {
-              const key = String(keys[0] ?? 'all');
-              setSelectedSuiteId(key === 'all' ? undefined : Number(key));
-            }}
-          />
-        </Card>
+      <Tabs
+        items={[
+          { key: 'cases', label: '测试用例', children: (
+              <SplitWorkspace sizes={[23, 77]} minimums={[16, 55]} label="调整测试资产目录宽度">
+                <Card size="small" title="测试套件目录">
+                  <Tree
+                    defaultExpandAll
+                    selectedKeys={[selectedSuiteId ? String(selectedSuiteId) : 'all']}
+                    treeData={treeData}
+                    onSelect={(keys) => {
+                      const key = String(keys[0] ?? 'all');
+                      setSelectedSuiteId(key === 'all' ? undefined : Number(key));
+                    }}
+                  />
+                </Card>
 
-        <TestCaseTablePanel
-          projectId={projectId}
-          items={casesQuery.data.items}
-          loading={casesQuery.isFetching}
-          reviewFilter={reviewFilter}
-          selectedIds={selectedIds}
-          onKeywordChange={setKeyword}
-          onReviewFilterChange={setReviewFilter}
-          onSelectedIdsChange={setSelectedIds}
-          onEditCase={setEditingCase}
-        />
-      </div>
+                <TestCaseTablePanel
+                  projectId={projectId}
+                  items={casesQuery.data.items}
+                  loading={casesQuery.isFetching}
+                  reviewFilter={reviewFilter}
+                  selectedIds={selectedIds}
+                  onKeywordChange={setKeyword}
+                  onReviewFilterChange={setReviewFilter}
+                  onSelectedIdsChange={setSelectedIds}
+                  onEditCase={setEditingCase}
+                />
+              </SplitWorkspace>
+          ) },
+          { key: 'requirements', label: '测试需求与测试点', children: <TestRequirementsPanel projectId={projectId} /> },
+        ]}
+      />
 
       <TestAssetCreateModal
         projectId={projectId}

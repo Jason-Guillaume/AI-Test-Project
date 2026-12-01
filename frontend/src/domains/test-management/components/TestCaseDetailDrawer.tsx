@@ -19,6 +19,7 @@ function normalizeSteps(raw: unknown[]): EditableTestStep[] {
       const obj = item as Record<string, unknown>;
       return {
         uid: `s-${idx}-${String(obj.action ?? '')}`,
+        original: obj,
         action: String(obj.action ?? obj.step ?? ''),
         expected: String(obj.expected ?? ''),
         data_ref: obj.data_ref ? String(obj.data_ref) : '',
@@ -81,7 +82,7 @@ export function TestCaseDetailDrawer({
         priority: values.priority,
         preconditions: values.preconditions ?? '',
         expected_result: values.expected_result ?? '',
-        steps: steps.map(({ action, expected, data_ref }) => ({ action, expected, data_ref })),
+        steps: steps.map(({ original, action, expected, data_ref }) => ({ ...original, action, expected, data_ref })),
         assertions: parsedAssertions.data,
         test_data: parsedData.data,
         change_note: values.change_note || '前端编辑器更新',
@@ -124,7 +125,7 @@ export function TestCaseDetailDrawer({
       }
       open={Boolean(testCase)}
       onClose={onClose}
-      width={780}
+      width="min(780px, 100vw)"
       destroyOnClose
       extra={
         <Space>
@@ -146,7 +147,7 @@ export function TestCaseDetailDrawer({
                   <Form.Item name="title" label="用例标题" rules={[{ required: true, message: '请输入用例标题' }]}>
                     <Input />
                   </Form.Item>
-                  <Space style={{ width: '100%' }} size={12}>
+                  <Space wrap size={12}>
                     <Form.Item name="suite_id" label="所属套件" style={{ width: 240 }}>
                       <Select
                         allowClear

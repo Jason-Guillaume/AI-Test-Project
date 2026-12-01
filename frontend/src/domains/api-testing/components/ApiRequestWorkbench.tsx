@@ -4,14 +4,16 @@
  */
 import { CopyOutlined, SaveOutlined, SendOutlined } from '@ant-design/icons';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Input, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { App, Button, Card, Input, Select, Space, Tabs, Tooltip } from 'antd';
 import { useEffect, useState } from 'react';
+import { ApiResponsePanel } from './ApiResponsePanel';
 import { apiTestingApi } from '@/domains/api-testing/api/apiTestingApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
-import type { ApiDebugResponse, ApiDefinitionOut, EnvironmentOut } from '@/shared/api/types';
+import type { ApiDebugResponse, ApiDefinitionOut, EnvironmentOut, Schemas } from '@/shared/api/types';
 import { CodeEditor } from '@/shared/components/CodeEditor';
-import { formatDuration, safeJsonParse, safeJsonStringify } from '@/shared/lib/formatters';
+import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
+import { safeJsonParse, safeJsonStringify } from '@/shared/lib/formatters';
 
 export function ApiRequestWorkbench({
   projectId,
@@ -34,7 +36,11 @@ export function ApiRequestWorkbench({
   const [queryJson, setQueryJson] = useState('{}');
   const [authJson, setAuthJson] = useState('{}');
   const [bodyText, setBodyText] = useState('{}');
-  const [extractJson, setExtractJson] = useState('[\n  {"variable": "token", "jsonpath": "$.data.token"}\n]');
+  const [extractJson, setExtractJson] = useState('[]');
+  const [assertionJson, setAssertionJson] = useState('[]');
+  const [variablesJson, setVariablesJson] = useState('{}');
+  const requestNeedsSave = method !== apiDef.method || path !== apiDef.path
+    || authJson !== safeJsonStringify(apiDef.auth_config ?? {});
   const [debugRes, setDebugRes] = useState<ApiDebugResponse | null>(null);
 
   useEffect(() => {
@@ -79,12 +85,21 @@ export function ApiRequestWorkbench({
       const h = safeJsonParse<Record<string, string>>(headersJson || '{}');
       const q = safeJsonParse<Record<string, string>>(queryJson || '{}');
       const b = safeJsonParse(bodyText || '{}');
+      const assertions = safeJsonParse<Schemas['ApiAssertionRule'][]>(assertionJson);
+      const extractRules = safeJsonParse<Schemas['ApiExtractRule'][]>(extractJson);
+      const variables = safeJsonParse<Record<string, unknown>>(variablesJson);
+      if (!h.ok || !q.ok || !assertions.ok || !extractRules.ok || !variables.ok) {
+        throw new Error('请检查请求参数、断言、提取规则和变量的 JSON 格式');
+      }
       return apiTestingApi.debugApi(projectId, apiDef.id, {
         environment_id: envId ?? null,
         base_url_override: baseUrlOverride.trim() || null,
-        headers_override: h.ok ? h.data : {},
-        query_override: q.ok ? q.data : {},
-        body_override: b.ok ? b.data : bodyText || undefined,
+        headers_override: h.data,
+        query_override: q.data,
+        body_override: apiDef.body_type === 'none' ? undefined : (b.ok ? b.data : bodyText || undefined),
+        assertions: assertions.data,
+        extract_rules: extractRules.data,
+        variables: variables.data,
         timeout_seconds: 15,
         is_idempotent: true,
         max_retries: 0,
@@ -108,14 +123,14 @@ export function ApiRequestWorkbench({
   };
 
   return (
-    <Space direction="vertical" style={{ width: '100%' }} size={12}>
+    <div className="atp-page-shell">
       <Card size="small">
         <Space direction="vertical" style={{ width: '100%' }} size={10}>
           <Space style={{ width: '100%', justifyContent: 'space-between' }} wrap>
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              style={{ width: 280, fontWeight: 600 }}
+              style={{ width: 200, fontWeight: 600 }}
               placeholder="接口名称"
             />
             <Space wrap>
@@ -136,32 +151,35 @@ export function ApiRequestWorkbench({
             </Space>
           </Space>
 
-          <Space.Compact style={{ width: '100%' }}>
-            <Select
-              value={method}
-              onChange={setMethod}
-              style={{ width: 105 }}
-              options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => ({ value: m, label: m }))}
-            />
+          <div className="atp-request-form">
             <Input
+              aria-label="覆盖基础地址"
               value={baseUrlOverride}
               onChange={(e) => setBaseUrlOverride(e.target.value)}
-              placeholder="可选：覆盖 Base URL（留空则使用所选环境）"
-              style={{ width: '34%' }}
+              placeholder="基础地址（选填，默认使用所选环境）"
             />
-            <Input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/api/v1/resource" />
-            <Button
-              type="primary"
-              icon={<SendOutlined />}
-              loading={debugMutation.isPending}
-              onClick={() => debugMutation.mutate()}
-            >
-              发送调试
-            </Button>
-          </Space.Compact>
+            <div className="atp-request-line">
+              <Select
+                aria-label="请求方法"
+                value={method}
+                options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => ({ value: m, label: m }))}
+                onChange={setMethod}
+              />
+              <Input aria-label="请求路径" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/api/v1/resource" />
+              <Tooltip title={requestNeedsSave ? '请先保存请求方法、路径或认证变更' : undefined}>
+                <span>
+                  <Button type="primary" icon={<SendOutlined />} loading={debugMutation.isPending}
+                    disabled={requestNeedsSave || saveMutation.isPending} onClick={() => debugMutation.mutate()}>
+                    发送调试
+                  </Button>
+                </span>
+              </Tooltip>
+            </div>
+          </div>
         </Space>
       </Card>
 
+      <SplitWorkspace sizes={[52, 48]} minimums={[40, 34]} label="调整请求与响应宽度" wide>
       <Card size="small" title="请求配置">
         <Tabs
           size="small"
@@ -188,51 +206,25 @@ export function ApiRequestWorkbench({
             },
             {
               key: 'extract',
-              label: '断言与变量提取',
-              children: <CodeEditor language="json" height={180} value={extractJson} onChange={setExtractJson} />,
+              label: '变量提取',
+              children: <CodeEditor language="json" height={180} value={extractJson} onChange={setExtractJson} title="规则数组：name、source、jsonpath" />,
+            },
+            {
+              key: 'assertions',
+              label: '响应断言',
+              children: <CodeEditor height={180} value={assertionJson} onChange={setAssertionJson} title="断言数组：type、target、expected" />,
+            },
+            {
+              key: 'variables',
+              label: '请求变量',
+              children: <CodeEditor height={180} value={variablesJson} onChange={setVariablesJson} />,
             },
           ]}
         />
       </Card>
 
-      <Card
-        size="small"
-        title="响应结果"
-        extra={
-          debugRes ? (
-            <Space size={8}>
-              <Tag color={debugRes.response_status && debugRes.response_status < 400 ? 'success' : 'error'}>
-                HTTP {debugRes.response_status ?? 'ERR'}
-              </Tag>
-              <Tag>{formatDuration(debugRes.duration_ms)}</Tag>
-            </Space>
-          ) : null
-        }
-      >
-        {debugRes ? (
-          <Space direction="vertical" style={{ width: '100%' }} size={8}>
-            {debugRes.error_message ? (
-              <Typography.Text type="danger">{debugRes.error_message}</Typography.Text>
-            ) : null}
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              请求地址：{debugRes.resolved_url}
-            </Typography.Text>
-            <CodeEditor
-              title="Response Body"
-              language="json"
-              readOnly
-              height={220}
-              value={
-                debugRes.response_json !== null && debugRes.response_json !== undefined
-                  ? safeJsonStringify(debugRes.response_json)
-                  : debugRes.response_body || ''
-              }
-            />
-          </Space>
-        ) : (
-          <Typography.Text type="secondary">点击「发送调试」后在此查看实时状态码、耗时与格式化响应体</Typography.Text>
-        )}
-      </Card>
-    </Space>
+        <ApiResponsePanel debugRes={debugRes} />
+      </SplitWorkspace>
+    </div>
   );
 }

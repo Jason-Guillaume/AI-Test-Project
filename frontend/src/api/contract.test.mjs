@@ -12,6 +12,7 @@ test('OpenAPI 契约与前端生成类型文件存在且包含核心 V2 端点',
   const doc = JSON.parse(fs.readFileSync(openapiPath, 'utf-8'));
   const paths = Object.keys(doc.paths || {});
   assert.ok(paths.includes('/api/v1/auth/login'), '缺少登录契约');
+  assert.ok(!paths.includes('/api/v1/auth/register'), '已删除的自助注册接口不得出现在 OpenAPI 中');
   assert.ok(paths.includes('/api/v1/projects/{project_id}/apis'), '缺少接口管理契约');
   assert.ok(paths.includes('/api/v1/projects/{project_id}/agent-sessions/{session_id}/stream'), '缺少 Agent SSE 契约');
   assert.ok(paths.includes('/api/v1/projects/{project_id}/pipelines'), '缺少本地流水线契约');

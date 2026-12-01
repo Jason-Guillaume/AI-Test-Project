@@ -3,24 +3,43 @@
  */
 import { FolderAddOutlined, HistoryOutlined, ImportOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Drawer, Form, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { App, Button, Card, Drawer, Form, Input, Modal, Select, Space, Table, Tag, Tree } from 'antd';
+import type { DataNode } from 'antd/es/tree';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { apiTestingApi } from '@/domains/api-testing/api/apiTestingApi';
 import { ApiRequestWorkbench } from '@/domains/api-testing/components/ApiRequestWorkbench';
 import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
-import type { ApiDefinitionOut } from '@/shared/api/types';
+import type { ApiCollectionOut, ApiDefinitionOut } from '@/shared/api/types';
+import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { MethodTag } from '@/shared/components/StatusTag';
 import { formatDateTime, formatDuration } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
+function buildApiDirectory(collections: ApiCollectionOut[], apis: ApiDefinitionOut[]): DataNode[] {
+  const byId = new Map(collections.map((item) => [item.id, { key: `collection-${item.id}`, title: item.name, selectable: false, children: [] as DataNode[] }]));
+  const roots: DataNode[] = [];
+  collections.forEach((item) => {
+    const node = byId.get(item.id)!;
+    const parent = item.parent_id ? byId.get(item.parent_id) : undefined;
+    (parent && parent !== node ? parent.children : roots).push(node);
+  });
+  apis.forEach((item) => {
+    const target = item.collection_id ? byId.get(item.collection_id)?.children : undefined;
+    (target ?? roots).push({
+      key: `api-${item.id}`,
+      title: <span title={item.path}><MethodTag method={item.method} />{item.name}</span>,
+      isLeaf: true,
+    });
+  });
+  return roots;
+}
+
 export function ApiTestingPage() {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
 
@@ -99,18 +118,19 @@ export function ApiTestingPage() {
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
-  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+  if (!projectId) return <ProjectRequiredState />;
   if (apisQuery.isPending) return <LoadingState tip="正在加载接口目录..." />;
   if (apisQuery.isError) return <ErrorState error={apisQuery.error} onRetry={apisQuery.refetch} />;
 
   const apis = apisQuery.data.items;
-  const activeApi = selectedApi ?? apis[0] ?? null;
+  const activeApi = apis.find((item) => item.id === selectedApi?.id) ?? (keyword ? apis[0] : selectedApi ?? apis[0]);
+  const directory = buildApiDirectory(collectionsQuery.data ?? [], apis);
 
   return (
     <div className="atp-page-shell">
       <PageHeader
         title="接口测试"
-        subtitle="目录树管理、多环境在线调试、OpenAPI/cURL/Postman 导入、变量提取与调试历史追踪"
+        subtitle="选择接口和环境，发送请求并检查响应。"
         extra={
           <Space wrap>
             <Button icon={<FolderAddOutlined />} onClick={() => setModalMode('collection')}>
@@ -129,48 +149,38 @@ export function ApiTestingPage() {
         }
       />
 
-      <div className="atp-split-pane" style={{ gridTemplateColumns: '300px 1fr' }}>
-        <Card size="small" title={`接口目录 (${apis.length})`}>
+      <SplitWorkspace sizes={[25, 75]} minimums={[18, 55]} label="调整接口目录宽度">
+        <Card size="small" title="接口目录">
           <Input.Search
             size="small"
             allowClear
             placeholder="过滤接口名称或路径"
             onSearch={setKeyword}
-            style={{ marginBottom: 10 }}
+            className="atp-directory-search"
           />
-          {apis.length === 0 ? (
-            <EmptyState description="暂无接口定义，请新建或导入" />
+          {collectionsQuery.isError ? (
+            <ErrorState error={collectionsQuery.error} onRetry={collectionsQuery.refetch} />
+          ) : directory.length ? (
+            <Tree
+              className="atp-api-directory"
+              key={collectionsQuery.dataUpdatedAt}
+              defaultExpandAll
+              blockNode
+              treeData={directory}
+              selectedKeys={activeApi ? [`api-${activeApi.id}`] : []}
+              onSelect={([key]) => {
+                const next = apis.find((item) => `api-${item.id}` === key);
+                if (next) setSelectedApi(next);
+              }}
+            />
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 580, overflowY: 'auto' }}>
-              {apis.map((item) => (
-                <div
-                  key={item.id}
-                  onClick={() => setSelectedApi(item)}
-                  style={{
-                    padding: '8px 10px',
-                    borderRadius: 6,
-                    cursor: 'pointer',
-                    border: activeApi?.id === item.id ? '1px solid #1d4ed8' : '1px solid #eef2f6',
-                    background: activeApi?.id === item.id ? '#eff6ff' : '#fff',
-                  }}
-                >
-                  <Space size={6} style={{ width: '100%' }}>
-                    <MethodTag method={item.method} />
-                    <Typography.Text strong ellipsis style={{ fontSize: 12.5 }}>
-                      {item.name}
-                    </Typography.Text>
-                  </Space>
-                  <Typography.Text type="secondary" ellipsis style={{ display: 'block', fontSize: 11.5, marginTop: 4 }}>
-                    {item.path}
-                  </Typography.Text>
-                </div>
-              ))}
-            </div>
+            <EmptyState description="暂无接口定义，请新建或导入" />
           )}
         </Card>
 
         {activeApi ? (
           <ApiRequestWorkbench
+            key={activeApi.id}
             projectId={projectId}
             apiDef={activeApi}
             environments={envsQuery.data ?? []}
@@ -180,7 +190,7 @@ export function ApiTestingPage() {
             <EmptyState description="请在左侧选择接口或点击「新建接口」开始调试" />
           </Card>
         )}
-      </div>
+      </SplitWorkspace>
 
       <Modal
         title={modalMode === 'collection' ? '新建接口目录' : modalMode === 'import' ? '导入接口定义' : '新建接口'}

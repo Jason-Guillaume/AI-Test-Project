@@ -7,7 +7,6 @@ import { DownloadOutlined, FolderOpenOutlined, PlayCircleOutlined, PlusOutlined 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Space, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { pipelinesApi } from '@/domains/pipelines/api/pipelinesApi';
 import { JobLogDrawer } from '@/domains/pipelines/components/JobLogDrawer';
 import {
@@ -18,21 +17,19 @@ import { PipelineDagEditor } from '@/domains/pipelines/components/PipelineDagEdi
 import { PipelineRunsTable } from '@/domains/pipelines/components/PipelineRunsTable';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
-import type { ExecutionJobOut } from '@/shared/api/types';
 import { PageHeader } from '@/shared/components/PageHeader';
-import { ProjectRequiredState } from '@/shared/components/StateViews';
+import { ErrorState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { formatBytes, formatDateTime } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function LocalPipelinesPage() {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
 
   const [modalMode, setModalMode] = useState<PipelineModalMode>(null);
   const [yamlConfig, setYamlConfig] = useState('');
-  const [logJob, setLogJob] = useState<ExecutionJobOut | null>(null);
+  const [runId, setRunId] = useState<number>();
 
   const workspacesQuery = useQuery({
     queryKey: queryKeys.pipelines.repos(projectId ?? 0),
@@ -46,7 +43,8 @@ export function LocalPipelinesPage() {
   });
   const jobsQuery = useQuery({
     queryKey: queryKeys.pipelines.jobs(projectId ?? 0),
-    queryFn: () => pipelinesApi.listJobs(projectId!, { page: 1, page_size: 50 }),
+    queryFn: () => pipelinesApi.listRuns(projectId!),
+    refetchInterval: (query) => query.state.data?.some((run) => ['queued', 'running'].includes(run.status)) ? 2000 : false,
     enabled: Boolean(projectId),
   });
   const artifactsQuery = useQuery({
@@ -80,7 +78,28 @@ export function LocalPipelinesPage() {
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
-  if (!projectId) return <ProjectRequiredState onGoProjects={() => navigate('/workspace/projects')} />;
+  const rerunMutation = useMutation({
+    mutationFn: (id: number) => pipelinesApi.rerun(projectId!, id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.jobs(projectId!) }),
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  if (!projectId) return <ProjectRequiredState />;
+
+  async function download(id: number, name: string) {
+    if (!projectId) return;
+    try {
+      const blob = await pipelinesApi.downloadArtifact(projectId, id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      message.error(getErrorMessage(error));
+    }
+  }
 
   return (
     <div className="atp-page-shell">
@@ -113,7 +132,7 @@ export function LocalPipelinesPage() {
                   dataSource={pipelinesQuery.data ?? []}
                   columns={[
                     { title: '流水线名称', dataIndex: 'name' },
-                    { title: '执行引擎', width: 120, render: () => <Tag color="blue">本地原生执行器</Tag> },
+                    { title: '已发布版本', width: 120, render: (_, pipeline) => pipeline.published_version ? `v${pipeline.published_version}` : '未发布' },
                     { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
                     {
                       title: '操作',
@@ -125,6 +144,7 @@ export function LocalPipelinesPage() {
                           ghost
                           icon={<PlayCircleOutlined />}
                           loading={triggerMutation.isPending}
+                          disabled={!r.published_version}
                           onClick={() => triggerMutation.mutate(r.id)}
                         >
                           触发运行
@@ -138,19 +158,18 @@ export function LocalPipelinesPage() {
             {
               key: 'dag',
               label: 'DAG 编排与 YAML 配置',
-              children: <PipelineDagEditor yamlValue={yamlConfig} onYamlChange={setYamlConfig} />,
+              children: <PipelineDagEditor projectId={projectId} pipelines={pipelinesQuery.data ?? []} yamlValue={yamlConfig} onYamlChange={setYamlConfig} />,
             },
             {
               key: 'runs',
-              label: `运行历史 (${jobsQuery.data?.total ?? 0})`,
-              children: (
+              label: `运行历史 (${jobsQuery.data?.length ?? 0})`,
+              children: jobsQuery.isError ? <ErrorState error={jobsQuery.error} onRetry={jobsQuery.refetch} /> : (
                 <PipelineRunsTable
-                  items={jobsQuery.data?.items ?? []}
+                  items={jobsQuery.data ?? []}
                   loading={jobsQuery.isFetching}
-                  defaultPipelineId={pipelinesQuery.data?.[0]?.id}
-                  onViewLog={setLogJob}
-                  onCancelJob={(jobId) => cancelJobMutation.mutate(jobId)}
-                  onRerunPipeline={(pipelineId) => triggerMutation.mutate(pipelineId)}
+                  onInspect={setRunId}
+                  onCancel={(jobId) => cancelJobMutation.mutate(jobId)}
+                  onRerun={(id) => { if (!rerunMutation.isPending) rerunMutation.mutate(id); }}
                 />
               ),
             },
@@ -211,8 +230,7 @@ export function LocalPipelinesPage() {
                           size="small"
                           type="link"
                           icon={<DownloadOutlined />}
-                          href={pipelinesApi.artifactDownloadUrl(projectId, r.id)}
-                          target="_blank"
+                          onClick={() => void download(r.id, r.name)}
                         >
                           下载 / 查看
                         </Button>
@@ -234,7 +252,7 @@ export function LocalPipelinesPage() {
         onClose={() => setModalMode(null)}
       />
 
-      <JobLogDrawer job={logJob} onClose={() => setLogJob(null)} />
+      {runId && <JobLogDrawer projectId={projectId} runId={runId} onClose={() => setRunId(undefined)} />}
     </div>
   );
 }

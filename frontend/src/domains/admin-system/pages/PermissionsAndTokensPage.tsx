@@ -12,10 +12,10 @@ import { PageHeader } from '@/shared/components/PageHeader';
 import { formatDateTime } from '@/shared/lib/formatters';
 
 const RBAC_MATRIX = [
-  { role: '平台管理员 (is_admin)', scope: '全局系统管理后台 + 全部组织/项目', perms: '用户管理、组织管理、AI 资产治理、审计日志、系统配置、项目全权限' },
-  { role: '组织管理员 (org owner/admin)', scope: '所属组织及下属项目', perms: '项目创建与归档、组织成员管理、模型配置管理' },
-  { role: '项目成员 (project member)', scope: '被授权的项目工作台', perms: '接口/用例/场景/流水线/缺陷/知识库读写与执行' },
-  { role: '项目只读 (project viewer)', scope: '被授权的项目工作台', perms: '仅查看测试资产、执行报告与缺陷状态' },
+  { role: '平台管理员 (is_admin)', scope: '系统管理后台 + 全部组织/项目', perms: '用户管理、组织管理、项目管理（含成员/环境/凭据/授权目标）、AI 资产治理、审计日志与系统配置' },
+  { role: '项目负责人 (project owner)', scope: '被授权的活跃项目工作台', perms: '测试资产/用例/接口/场景/流水线/缺陷/报告/知识库全量测试业务读写与执行（不含项目管理后台写操作）' },
+  { role: '测试成员 (project tester)', scope: '被授权的活跃项目工作台', perms: '接口/用例/场景/流水线/缺陷/知识库/Agent 工作台读写与测试执行' },
+  { role: '只读成员 (project viewer)', scope: '被授权的活跃项目工作台', perms: '仅查看当前项目测试资产、执行记录、报告与缺陷状态' },
 ];
 
 export function PermissionsAndTokensPage() {

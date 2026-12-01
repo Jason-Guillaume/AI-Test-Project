@@ -3,9 +3,10 @@
  */
 import { ApiOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Descriptions, Drawer, Form, Input, InputNumber, Modal, Select, Space, Switch, Tabs, Tag } from 'antd';
+import { App, Button, Descriptions, Form, Input, InputNumber, Modal, Select, Space, Switch, Tabs, Tag } from 'antd';
 import { useMemo, useState } from 'react';
 import { adminAiApi } from '@/domains/admin-ai/api/adminAiApi';
+import { AiResourceDetail, useAiResourceSelection } from '../components/AiResourceDetail';
 import { AiAssetCatalogView, type AiCatalogItem } from '@/domains/admin-ai/components/AiAssetCatalogView';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -24,7 +25,6 @@ export function ModelsManagementPage() {
   const activeOrgId = orgId ?? organizations[0]?.id ?? 0;
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [inspectModel, setInspectModel] = useState<ModelConfigOut | null>(null);
   const [form] = Form.useForm();
 
   const modelsQuery = useQuery({
@@ -94,6 +94,45 @@ export function ModelsManagementPage() {
     [modelsQuery.data],
   );
 
+  const { open, resource: inspectModel, select: setInspectModel } = useAiResourceSelection(catalogItems);
+
+  if (open) return (
+    <AiResourceDetail title={inspectModel ? `模型详情 · ${inspectModel.name}` : '模型详情'} loading={modelsQuery.isFetching} onBack={() => setInspectModel(null)}>
+        {inspectModel ? (
+          <Tabs
+            items={[
+              {
+                key: 'basic',
+                label: '基础信息与参数',
+                children: (
+                  <Descriptions bordered size="small" column={1}>
+                    <Descriptions.Item label="模型名称">{inspectModel.name}</Descriptions.Item>
+                    <Descriptions.Item label="提供商">{inspectModel.provider}</Descriptions.Item>
+                    <Descriptions.Item label="Model ID">{inspectModel.model_id}</Descriptions.Item>
+                    <Descriptions.Item label="Endpoint">{inspectModel.base_url || '-'}</Descriptions.Item>
+                    <Descriptions.Item label="API Key 脱敏">{inspectModel.masked_api_key || '******'}</Descriptions.Item>
+                    <Descriptions.Item label="用量与状态">
+                      {inspectModel.total_tokens_used} tokens · <StatusTag value={inspectModel.is_active ? 'enabled' : 'disabled'} />
+                    </Descriptions.Item>
+                    <Descriptions.Item label="创建时间">{formatDateTime(inspectModel.created_at)}</Descriptions.Item>
+                  </Descriptions>
+                ),
+              },
+              {
+                key: 'usage',
+                label: '调用示例与权限',
+                children: (
+                  <pre style={{ background: 'var(--atp-subtle)', padding: 12, borderRadius: 6, fontSize: 12 }}>
+                    {`# Pydantic AI Runtime 自动路由当前组织默认模型\nmodel_id: ${inspectModel.id}\nprovider: ${inspectModel.provider}\nmodel: ${inspectModel.model_id}\nscope: organization#${activeOrgId}`}
+                  </pre>
+                ),
+              },
+            ]}
+          />
+        ) : null}
+    </AiResourceDetail>
+  );
+
   return (
     <div className="atp-page-shell">
       <PageHeader
@@ -118,6 +157,8 @@ export function ModelsManagementPage() {
       <AiAssetCatalogView
         items={catalogItems}
         loading={modelsQuery.isFetching}
+        error={modelsQuery.error}
+        onRetry={modelsQuery.refetch}
         onInspect={setInspectModel}
         renderCardActions={(item) => (
           <Button
@@ -195,45 +236,6 @@ export function ModelsManagementPage() {
         </Form>
       </Modal>
 
-      <Drawer
-        title={inspectModel ? `模型详情 · ${inspectModel.name}` : '模型详情'}
-        open={Boolean(inspectModel)}
-        onClose={() => setInspectModel(null)}
-        width={620}
-      >
-        {inspectModel ? (
-          <Tabs
-            items={[
-              {
-                key: 'basic',
-                label: '基础信息与参数',
-                children: (
-                  <Descriptions bordered size="small" column={1}>
-                    <Descriptions.Item label="模型名称">{inspectModel.name}</Descriptions.Item>
-                    <Descriptions.Item label="提供商">{inspectModel.provider}</Descriptions.Item>
-                    <Descriptions.Item label="Model ID">{inspectModel.model_id}</Descriptions.Item>
-                    <Descriptions.Item label="Endpoint">{inspectModel.base_url || '-'}</Descriptions.Item>
-                    <Descriptions.Item label="API Key 脱敏">{inspectModel.masked_api_key || '******'}</Descriptions.Item>
-                    <Descriptions.Item label="用量与状态">
-                      {inspectModel.total_tokens_used} tokens · <StatusTag value={inspectModel.is_active ? 'enabled' : 'disabled'} />
-                    </Descriptions.Item>
-                    <Descriptions.Item label="创建时间">{formatDateTime(inspectModel.created_at)}</Descriptions.Item>
-                  </Descriptions>
-                ),
-              },
-              {
-                key: 'usage',
-                label: '调用示例与权限',
-                children: (
-                  <pre style={{ background: '#f8fafc', padding: 12, borderRadius: 6, fontSize: 12 }}>
-                    {`# Pydantic AI Runtime 自动路由当前组织默认模型\nmodel_id: ${inspectModel.id}\nprovider: ${inspectModel.provider}\nmodel: ${inspectModel.model_id}\nscope: organization#${activeOrgId}`}
-                  </pre>
-                ),
-              },
-            ]}
-          />
-        ) : null}
-      </Drawer>
     </div>
   );
 }

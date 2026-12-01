@@ -12,6 +12,7 @@ export interface EditableTestStep {
   action: string;
   expected: string;
   data_ref?: string;
+  original?: Record<string, unknown>;
 }
 
 function SortableStepRow({
@@ -38,16 +39,16 @@ function SortableStepRow({
         gap: 8,
         alignItems: 'center',
         padding: '6px 8px',
-        border: '1px solid #e2e8f0',
+        border: '1px solid var(--atp-border)',
         borderRadius: 6,
-        background: '#fff',
+        background: 'var(--atp-surface)',
       }}
     >
       <span
         {...attributes}
         {...listeners}
         title="拖拽调整步骤顺序"
-        style={{ cursor: 'grab', color: '#64748b', display: 'flex', alignItems: 'center', gap: 2 }}
+        style={{ cursor: 'grab', color: 'var(--atp-muted)', display: 'flex', alignItems: 'center', gap: 2 }}
       >
         <HolderOutlined />
         <span style={{ fontSize: 11 }}>{index + 1}</span>

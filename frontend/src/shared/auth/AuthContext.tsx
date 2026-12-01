@@ -1,15 +1,15 @@
 /**
  * 全局认证上下文：管理当前登录用户、登录/登出流程及 401 自动失效回调。
  */
+import { useQueryClient } from '@tanstack/react-query';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { httpClient, registerUnauthorizedHandler, tokenStore } from '@/shared/api/httpClient';
-import type { Schemas, TokenResponse, UserOut } from '@/shared/api/types';
+import type { TokenResponse, UserOut } from '@/shared/api/types';
 
 interface AuthContextValue {
   user: UserOut | null;
   ready: boolean;
   login: (username: string, password: string) => Promise<void>;
-  register: (body: Schemas['RegisterRequest']) => Promise<UserOut>;
   logout: () => Promise<void>;
   refreshMe: () => Promise<void>;
 }
@@ -17,6 +17,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<UserOut | null>(null);
   const [ready, setReady] = useState(false);
 
@@ -41,20 +42,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     registerUnauthorizedHandler(() => {
       setUser(null);
+      queryClient.clear();
     });
     void refreshMe();
-  }, [refreshMe]);
+  }, [queryClient, refreshMe]);
 
   const login = useCallback(async (username: string, password: string) => {
     const { data } = await httpClient.post<TokenResponse>('/auth/login', { username, password });
+    queryClient.clear();
     tokenStore.set(data.access_token);
     setUser(data.user);
-  }, []);
-
-  const register = useCallback(async (body: Schemas['RegisterRequest']) => {
-    const { data } = await httpClient.post<UserOut>('/auth/register', body);
-    return data;
-  }, []);
+  }, [queryClient]);
 
   const logout = useCallback(async () => {
     try {
@@ -64,12 +62,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       tokenStore.clear();
       setUser(null);
+      queryClient.clear();
     }
-  }, []);
+  }, [queryClient]);
 
   const value = useMemo(
-    () => ({ user, ready, login, register, logout, refreshMe }),
-    [user, ready, login, register, logout, refreshMe],
+    () => ({ user, ready, login, logout, refreshMe }),
+    [user, ready, login, logout, refreshMe],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

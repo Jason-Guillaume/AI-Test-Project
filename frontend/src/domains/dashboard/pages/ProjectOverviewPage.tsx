@@ -1,5 +1,5 @@
 /**
- * 项目概览工作台页面：展示组织与项目核心指标、质量趋势图表（ECharts）及近期测试执行记录。
+ * 项目概览工作台页面：仅展示当前选中项目的基本信息、测试资产统计、执行情况与质量趋势，不承担项目管理职责。
  */
 import {
   ApiOutlined,
@@ -9,37 +9,34 @@ import {
   RobotOutlined,
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Card, Col, Row, Space, Statistic, Table, Tag } from 'antd';
+import { Button, Card, Col, Descriptions, Row, Space, Statistic, Table, Tag } from 'antd';
 import type * as echarts from 'echarts';
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { dashboardApi } from '@/domains/dashboard/api/dashboardApi';
 import { queryKeys } from '@/shared/api/queryKeys';
 import { EChartBox } from '@/shared/components/EChartBox';
 import { PageHeader } from '@/shared/components/PageHeader';
-import { EmptyState, ErrorState, LoadingState } from '@/shared/components/StateViews';
+import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
 import { formatDateTime, formatDuration } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
+const roleLabels: Record<string, string> = { owner: '负责人', tester: '测试成员', viewer: '只读成员' };
+
 export function ProjectOverviewPage() {
   const navigate = useNavigate();
-  const { currentProject, projectId } = useWorkspace();
+  const { currentProject, projectId, loading: workspaceLoading } = useWorkspace();
 
-  const overviewQuery = useQuery({
-    queryKey: queryKeys.dashboard.overview,
-    queryFn: dashboardApi.overview,
+  const summaryQuery = useQuery({
+    queryKey: queryKeys.dashboard.projectSummary(projectId ?? 0),
+    queryFn: () => dashboardApi.projectSummary(projectId!),
+    enabled: Boolean(projectId),
   });
 
   const trendQuery = useQuery({
     queryKey: queryKeys.reports.trend(projectId ?? 0),
     queryFn: () => dashboardApi.trend(projectId!),
-    enabled: Boolean(projectId),
-  });
-
-  const runsQuery = useQuery({
-    queryKey: queryKeys.testManagement.runs(projectId ?? 0),
-    queryFn: () => dashboardApi.recentRuns(projectId!),
     enabled: Boolean(projectId),
   });
 
@@ -51,14 +48,13 @@ export function ProjectOverviewPage() {
       xAxis: {
         type: 'category',
         data: points.map((p) => p.name || `#${p.run_id}`),
-        axisLabel: { fontSize: 11, color: '#64748b' },
+        axisLabel: { fontSize: 12 },
       },
       yAxis: {
         type: 'value',
         min: 0,
         max: 100,
-        axisLabel: { formatter: '{value}%', fontSize: 11, color: '#64748b' },
-        splitLine: { lineStyle: { color: '#f1f5f9' } },
+        axisLabel: { formatter: '{value}%', fontSize: 12 },
       },
       series: [
         {
@@ -66,29 +62,31 @@ export function ProjectOverviewPage() {
           type: 'line',
           smooth: true,
           symbolSize: 6,
-          itemStyle: { color: '#1d4ed8' },
-          areaStyle: { color: 'rgba(29, 78, 216, 0.08)' },
-          data: points.map((p) => Number((p.pass_rate * (p.pass_rate <= 1 ? 100 : 1)).toFixed(1))),
+          areaStyle: { opacity: 0.10 },
+          data: points.map((p) => p.total_count > 0 ? Number((100 * p.passed_count / p.total_count).toFixed(1)) : null),
         },
       ],
     };
   }, [trendQuery.data]);
 
-  if (overviewQuery.isPending) return <LoadingState tip="正在加载项目概览..." />;
-  if (overviewQuery.isError) return <ErrorState error={overviewQuery.error} onRetry={overviewQuery.refetch} />;
+  if (workspaceLoading) return <LoadingState tip="正在加载工作台项目..." />;
+  if (!projectId || !currentProject) return <ProjectRequiredState />;
+  if (summaryQuery.isPending) return <LoadingState tip="正在加载项目概览..." />;
+  if (summaryQuery.isError) return <ErrorState error={summaryQuery.error} onRetry={summaryQuery.refetch} />;
 
-  const overview = overviewQuery.data;
+  const summary = summaryQuery.data;
 
   return (
     <div className="atp-page-shell">
       <PageHeader
         title="项目概览"
-        subtitle={
-          currentProject
-            ? `当前项目：${currentProject.name}（${currentProject.key}）· 质量与研发测试运行总览`
-            : '全局可见组织、项目与测试运行概览'
+        subtitle={currentProject.name}
+        tags={
+          <Space size={6}>
+            <Tag color="blue">{currentProject.key}</Tag>
+            {currentProject.my_role ? <Tag color="geekblue">角色：{roleLabels[currentProject.my_role] ?? currentProject.my_role}</Tag> : null}
+          </Space>
         }
-        tags={currentProject ? <Tag color="blue">{currentProject.key}</Tag> : undefined}
         extra={
           <Space size={8} wrap>
             <Button icon={<CheckSquareOutlined />} onClick={() => navigate('/workspace/test-assets')}>
@@ -107,33 +105,31 @@ export function ProjectOverviewPage() {
         }
       />
 
-      <Row gutter={[14, 14]}>
-        <Col xs={12} md={6}>
-          <Card size="small">
-            <Statistic title="可见组织数" value={overview.organization_count} />
-          </Card>
-        </Col>
-        <Col xs={12} md={6}>
-          <Card size="small">
-            <Statistic title="活跃项目数" value={overview.project_count} />
-          </Card>
-        </Col>
-        <Col xs={12} md={6}>
-          <Card size="small">
-            <Statistic title="活跃用户数" value={overview.active_user_count ?? 0} />
-          </Card>
-        </Col>
-        <Col xs={12} md={6}>
-          <Card size="small">
-            <Statistic title="近期审计事件" value={overview.recent_audits.length} />
-          </Card>
-        </Col>
-      </Row>
+      <Card size="small" title="当前项目基本信息">
+        <Descriptions size="small" column={{ xs: 1, sm: 2, md: 4 }}>
+          <Descriptions.Item label="项目名称">{currentProject.name}</Descriptions.Item>
+          <Descriptions.Item label="项目标识">
+            <Tag>{currentProject.key}</Tag>
+          </Descriptions.Item>
+          <Descriptions.Item label="我的项目角色">{roleLabels[currentProject.my_role ?? ''] ?? '—'}</Descriptions.Item>
+          <Descriptions.Item label="最近更新">{formatDateTime(currentProject.updated_at)}</Descriptions.Item>
+          <Descriptions.Item label="项目描述" span={4}>
+            {currentProject.description || '暂无项目描述'}
+          </Descriptions.Item>
+        </Descriptions>
+      </Card>
 
-      <Row gutter={[14, 14]}>
+      <div className="atp-metrics atp-surface">
+        <Statistic title="测试用例" value={summary.testCaseTotal} />
+        <Statistic title="接口定义" value={summary.apiTotal} />
+        <Statistic title="累计执行" value={summary.runTotal} />
+        <Statistic title="待处理缺陷" value={summary.defects.open_count} />
+      </div>
+
+      <Row gutter={[16, 16]}>
         <Col xs={24} lg={14}>
-          <Card size="small" title="项目测试通过率趋势" extra={<Tag color="geekblue">ECharts</Tag>}>
-            {(trendQuery.data ?? []).length > 0 ? (
+          <Card size="small" title="测试通过率趋势">
+            {trendQuery.isError ? <ErrorState error={trendQuery.error} onRetry={trendQuery.refetch} /> : trendQuery.isPending ? <LoadingState /> : trendQuery.data.length > 0 ? (
               <EChartBox option={chartOption} height={240} />
             ) : (
               <EmptyState description="当前项目暂无测试执行趋势数据，执行测试计划后将自动绘制趋势图" />
@@ -150,36 +146,50 @@ export function ProjectOverviewPage() {
               </Button>
             }
           >
-            <Space direction="vertical" style={{ width: '100%' }} size={10}>
+            <div className="atp-quick-links">
               {[
-                { title: '测试资产与用例审核', desc: '树形目录、版本对比、拖拽步骤、导入导出', path: '/workspace/test-assets' },
-                { title: '接口调试与契约管理', desc: '目录树、多环境、变量提取、cURL 导出', path: '/workspace/api-testing' },
-                { title: '业务场景可视化编排', desc: 'React Flow 流程编排、依赖检查与参数映射', path: '/workspace/scenarios' },
-                { title: '本地流水线与制品报告', desc: 'DAG 编排、YAML 编辑、只读日志与 Allure', path: '/workspace/pipelines' },
-              ].map((entry) => (
-                <div
-                  key={entry.path}
-                  onClick={() => navigate(entry.path)}
-                  style={{
-                    padding: '10px 12px',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 6,
-                    cursor: 'pointer',
-                    background: '#f8fafc',
-                  }}
-                >
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>{entry.title}</div>
-                  <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>{entry.desc}</div>
-                </div>
-              ))}
-            </Space>
+                { title: '测试资产与用例审核', path: '/workspace/test-assets' },
+                { title: '接口调试与契约管理', path: '/workspace/api-testing' },
+                { title: '业务场景编排', path: '/workspace/scenarios' },
+                { title: '本地流水线与报告', path: '/workspace/pipelines' },
+              ].map((entry) => <Link key={entry.path} to={entry.path}>{entry.title}</Link>)}
+            </div>
+          </Card>
+        </Col>
+      </Row>
+
+      <Row gutter={[16, 16]}>
+        <Col xs={24} lg={14}>
+          <Card size="small" title="近 14 天缺陷变化">
+            <EChartBox height={210} option={{
+              tooltip: { trigger: 'axis' },
+              legend: { top: 0 },
+              grid: { left: 40, right: 20, top: 36, bottom: 28 },
+              xAxis: { type: 'category', data: summary.defects.trend.map((item) => item.date) },
+              yAxis: { type: 'value', minInterval: 1 },
+              series: [
+                { name: '新增', type: 'bar', data: summary.defects.trend.map((item) => item.created_count) },
+                { name: '已修复', type: 'bar', data: summary.defects.trend.map((item) => item.resolved_count) },
+              ],
+            }} />
+          </Card>
+        </Col>
+        <Col xs={24} lg={10}>
+          <Card size="small" title="最近一次本地流水线">
+            {summary.latestPipeline ? (
+              <Space wrap>
+                <Link to="/workspace/pipelines">{summary.latestPipeline.name}</Link>
+                <StatusTag value={summary.latestPipeline.status} />
+                <span>{formatDuration(summary.latestPipeline.duration_ms)}</span>
+              </Space>
+            ) : <EmptyState description="当前项目暂无本地流水线记录" />}
           </Card>
         </Col>
       </Row>
 
       <Card
         size="small"
-        title="近期测试运行记录"
+        title="近期测试执行记录"
         extra={
           <Button type="link" size="small" onClick={() => navigate('/workspace/reports')}>
             全部报告
@@ -190,8 +200,9 @@ export function ProjectOverviewPage() {
           rowKey="id"
           size="small"
           pagination={false}
-          loading={runsQuery.isFetching}
-          dataSource={runsQuery.data?.items ?? []}
+          scroll={{ x: 680 }}
+          loading={summaryQuery.isFetching}
+          dataSource={summary.recentRuns}
           locale={{ emptyText: '当前项目暂无运行记录' }}
           columns={[
             { title: '运行名称', dataIndex: 'name', ellipsis: true },
