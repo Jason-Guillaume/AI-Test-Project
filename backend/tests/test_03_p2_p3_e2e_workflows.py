@@ -270,8 +270,7 @@ paths:
         assert client.post(f"/api/v1/projects/{pid}/defect-shares/{share_batch['id']}/revoke", headers=h).status_code == 204
         assert client.get(f"/api/v1/public/defect-shares/{stoken}").status_code == 404
 
-        # ── 闭环 6：Git HTTP 分支查询 + Jenkins MCP SSE 兼容 + 流水线触发 + Allure ─
-        assert parse_jenkins_mcp_payload('event: msg\ndata: [{"buildNumber": 88}]\n\n')["build_number"] == 88
+        # ── 闭环 6：可选远端 Git HTTP 分支查询 + 外部 CI 下线验证 + 原生本地流水线 ─
         assert parse_git_smart_http_refs("003f1111 refs/heads/main\n00402222 refs/heads/rebuild/v2\n") == ["main", "rebuild/v2"]
 
         repo_id = client.post(
@@ -282,20 +281,38 @@ paths:
         branches_res = client.post(f"/api/v1/projects/{pid}/git-repositories/{repo_id}/sync-branches", headers=h)
         assert branches_res.status_code == 200 and "rebuild/v2" in branches_res.json()["branches"]
 
-        conn_id = client.post(
-            f"/api/v1/projects/{pid}/ci-connections",
-            headers=h,
-            json={"name": "Jenkins MCP", "provider": "jenkins", "base_url": f"{base_url}/jenkins-mcp"},
-        ).json()["id"]
-        pipe_id = client.post(
-            f"/api/v1/projects/{pid}/pipelines",
-            headers=h,
-            json={"name": "夜间回归流水线", "connection_id": conn_id, "repository_id": repo_id},
-        ).json()["id"]
-        ci_run = client.post(f"/api/v1/projects/{pid}/pipelines/{pipe_id}/trigger", headers=h, json={"branch": "rebuild/v2"})
-        assert ci_run.status_code == 200
-        assert ci_run.json()["summary_json"]["build_number"] == 42
-        assert ci_run.json()["summary_json"]["log_artifact_id"] is not None
+        # 外部 CI 连接路由已彻底下线（返回 404）
+        assert client.get(f"/api/v1/projects/{pid}/ci-connections", headers=h).status_code == 404
+
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="atp_e2e_ws_") as ws_dir:
+            lp_id = client.post(
+                f"/api/v1/projects/{pid}/local-projects",
+                headers=h,
+                json={"name": "demo-local-ws", "root_path": ws_dir, "default_branch": "main"},
+            ).json()["id"]
+            pipe_id = client.post(
+                f"/api/v1/projects/{pid}/pipelines",
+                headers=h,
+                json={
+                    "name": "原生本地回归流水线",
+                    "local_project_id": lp_id,
+                    "repository_id": repo_id,
+                    "definition_format": "yaml",
+                    "definition_yaml": "steps:\n  - id: hello\n    name: 本地回显\n    command: echo local-ok\n",
+                },
+            ).json()["id"]
+            assert client.post(f"/api/v1/projects/{pid}/pipelines/{pipe_id}/publish", headers=h, json={"change_note": "首次发布"}).status_code == 200
+            ci_run = client.post(f"/api/v1/projects/{pid}/pipelines/{pipe_id}/trigger", headers=h, json={"branch": "main"})
+            assert ci_run.status_code == 200
+            prun_id = ci_run.json()["id"]
+            import time
+            for _ in range(40):
+                st = client.get(f"/api/v1/projects/{pid}/pipeline-runs/{prun_id}", headers=h).json()
+                if st["status"] in {"succeeded", "failed", "cancelled", "timed_out"}:
+                    break
+                time.sleep(0.1)
+            assert st["status"] == "succeeded" and st["duration_ms"] > 0 and st["log_artifact_id"] is not None
 
         # ── 闭环 7：数据工厂（GeniusQA 工具 + Faker 批量造数 + 生产保护 + 清理） ─
         b64 = client.post(

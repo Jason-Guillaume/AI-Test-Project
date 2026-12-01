@@ -46,6 +46,8 @@
 | Ant Design 5 & ProComponents | https://github.com/ant-design/pro-components | **已集成** | MIT | 前端统一布局/表格/表单标准组件 |
 | openapi-typescript | https://github.com/openapi-ts/openapi-typescript | **已集成** | MIT | 从后端 OpenAPI 自动生成前端 TypeScript 类型 |
 | TanStack React Query | https://github.com/TanStack/query | **已集成** | MIT | 前端服务端状态与请求缓存管理 |
+| RQ (Redis Queue) | https://github.com/rq/rq | **已集成** | BSD-2-Clause | 原生任务调度异步队列分发 SDK（经与 DBOS Transact PoC 对比后唯一选型） |
+| APScheduler | https://github.com/agronholm/apscheduler | **已集成** | MIT | 本地流水线按需 Cron 定时调度 |
 
 > 说明：P0 阶段曾评估的 `LiteLLM`、`DeepEval` 与 `pyannote.metrics` 在 P4-P5 实际落地时为保持依赖精简与 Python 3.14 兼容性未强制引入（模型适配已由 Pydantic AI OpenAI-Compatible 协议层覆盖，说话人 DER 采用确定性 10ms 网格 RTTM 计算）。
 
@@ -59,6 +61,8 @@
 | OWASP ZAP | https://github.com/zaproxy/zaproxy | Apache-2.0 | 适配器就绪（需独立部署 ZAP 实例联调） |
 | Allure Framework (`allure2`) | https://github.com/allure-framework/allure2 | Apache-2.0 | 已对接真实 Allure Results 与静态报告归档托管（严禁伪造 HTML） |
 | Promptfoo | https://github.com/promptfoo/promptfoo | MIT | 预留扩展（V2 已内置 AI 安全探针集评测） |
+| Allure 2 CLI | https://github.com/allure-framework/allure2 | Apache-2.0 | **已实测集成**（真实静态报告生成，禁止伪造 HTML） |
+| Git CLI | https://git-scm.com | GPL-2.0（独立 CLI 子进程调用，非源码链接） | **已实测集成**（受控本地工作区状态与分支切换） |
 
 ---
 

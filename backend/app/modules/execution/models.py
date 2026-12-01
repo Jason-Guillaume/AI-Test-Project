@@ -1,6 +1,7 @@
-"""统一执行与产物协议模型（全平台唯一：Job / TestRun / TestResult / Artifact）。
+"""统一执行与产物协议模型（全平台唯一：Job / JobEvent / ProjectExecutionQuota / TestRun / TestResult / Artifact）。
 
 严禁为 API/UI/CI/安全/AI 评测各自建立独立的任务状态机与结果表。
+统一任务状态：queued / running / waiting_approval / succeeded / failed / cancelled / timed_out。
 """
 from __future__ import annotations
 
@@ -10,6 +11,17 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+
+JOB_STATUSES = (
+    "queued",
+    "running",
+    "waiting_approval",
+    "succeeded",
+    "failed",
+    "cancelled",
+    "timed_out",
+)
+TERMINAL_JOB_STATUSES = frozenset({"succeeded", "failed", "cancelled", "timed_out"})
 
 
 def utcnow() -> datetime:
@@ -22,25 +34,75 @@ class Job(Base):
     __tablename__ = "jobs"
     __table_args__ = (
         Index("ix_jobs_project_status", "project_id", "status"),
+        Index("ix_jobs_status_priority_created", "status", "priority", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
-    job_type: Mapped[str] = mapped_column(String(40), nullable=False, index=True)  # api / scenario / suite / plan / web / ci / security / data_factory
-    status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued", index=True)  # queued/running/succeeded/failed/cancelled/timeout
+    job_type: Mapped[str] = mapped_column(String(40), nullable=False, index=True)  # api/scenario/suite/plan/web/pipeline/security/data_factory
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued", index=True)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=50)  # 1-100，越大越优先
+    concurrency_key: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    depends_on_job_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     idempotency_key: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True)
     is_idempotent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     max_retries: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=300)
+    lease_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    worker_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    pid: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    require_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    approval_status: Mapped[str] = mapped_column(String(24), nullable=False, default="none")  # none/pending/approved/rejected
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approval_comment: Mapped[str] = mapped_column(Text, nullable=False, default="")
     payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    result_summary: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
     triggered_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class JobEvent(Base):
+    """统一任务执行事件流表（支撑实时 SSE 推送、进度审计与故障排查）。"""
+
+    __tablename__ = "job_events"
+    __table_args__ = (
+        Index("ix_job_events_job_id", "job_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    progress: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    data_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class ProjectExecutionQuota(Base):
+    """项目级任务并发与资源配额配置表。"""
+
+    __tablename__ = "project_execution_quotas"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    max_concurrent_jobs: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
+    max_daily_jobs: Mapped[int] = mapped_column(Integer, nullable=False, default=500)
+    max_timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=3600)
+    max_memory_mb: Mapped[int] = mapped_column(Integer, nullable=False, default=2048)
+    max_cpu_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=1800)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
 
 class TestRun(Base):
@@ -58,7 +120,7 @@ class TestRun(Base):
     plan_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     suite_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id", ondelete="SET NULL"), nullable=True)
-    run_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # manual/api/scenario/web/ci/security/ci_import
+    run_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # manual/api/scenario/web/pipeline/security/ci_import
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="running", index=True)
     total_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

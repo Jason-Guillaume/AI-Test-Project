@@ -1,0 +1,224 @@
+"""真实测试结果解析（JUnit XML / Allure Results）、真实 Allure CLI 报告生成与日志流服务。
+
+严格禁止字符串拼接伪造 Allure HTML 报告；所有报告均由真实 Allure CLI 生成。
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, AsyncIterator
+
+import defusedxml.ElementTree as ET
+
+from app.core.storage import get_storage_root, resolve_artifact_path
+from app.modules.automation.runner import mask_sensitive_text
+
+
+@dataclass(slots=True)
+class ParsedTestCaseResult:
+    case_title: str
+    status: str  # passed / failed / skipped / error
+    duration_ms: int
+    error_message: str = ""
+    actual_result: str = ""
+    metrics_json: dict[str, Any] | None = None
+
+
+@dataclass(slots=True)
+class AllureReportBundle:
+    index_rel_path: str
+    report_dir_rel_path: str
+    size_bytes: int
+    sha256: str
+    file_count: int
+    allure_version: str
+
+
+def find_allure_cli() -> str | None:
+    """定位可用的真实 Allure CLI 可执行文件。"""
+    candidates = [
+        os.getenv("ALLURE_CLI_PATH", "").strip(),
+        shutil.which("allure") or "",
+        str(Path.home() / ".local/opt/allure/node_modules/.bin/allure"),
+        "/usr/local/bin/allure",
+        "/opt/homebrew/bin/allure",
+    ]
+    for cand in candidates:
+        if cand and Path(cand).exists() and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def parse_junit_xml_file(xml_path: Path) -> list[ParsedTestCaseResult]:
+    """使用 defusedxml 安全解析 JUnit XML（pytest --junitxml 输出）。"""
+    if not xml_path.exists() or not xml_path.is_file():
+        return []
+    tree = ET.parse(str(xml_path))
+    root = tree.getroot()
+    cases: list[ParsedTestCaseResult] = []
+
+    for tc in root.iter("testcase"):
+        classname = tc.attrib.get("classname", "")
+        name = tc.attrib.get("name", "unnamed")
+        title = f"{classname}::{name}" if classname else name
+        duration_ms = int(float(tc.attrib.get("time", "0") or 0) * 1000)
+
+        failure = tc.find("failure")
+        error = tc.find("error")
+        skipped = tc.find("skipped")
+
+        if failure is not None:
+            msg = failure.attrib.get("message", "") or (failure.text or "").strip()
+            cases.append(ParsedTestCaseResult(case_title=title, status="failed", duration_ms=duration_ms, error_message=msg[:2000]))
+        elif error is not None:
+            msg = error.attrib.get("message", "") or (error.text or "").strip()
+            cases.append(ParsedTestCaseResult(case_title=title, status="error", duration_ms=duration_ms, error_message=msg[:2000]))
+        elif skipped is not None:
+            msg = skipped.attrib.get("message", "") or (skipped.text or "").strip()
+            cases.append(ParsedTestCaseResult(case_title=title, status="skipped", duration_ms=duration_ms, actual_result=msg[:1000]))
+        else:
+            cases.append(ParsedTestCaseResult(case_title=title, status="passed", duration_ms=duration_ms))
+    return cases
+
+
+def parse_allure_results_dir(results_dir: Path) -> list[ParsedTestCaseResult]:
+    """解析 Allure Results 目录下的 *-result.json 真实测试结果文件。"""
+    if not results_dir.exists() or not results_dir.is_dir():
+        return []
+    cases: list[ParsedTestCaseResult] = []
+    status_map = {
+        "passed": "passed",
+        "failed": "failed",
+        "broken": "error",
+        "skipped": "skipped",
+        "unknown": "error",
+    }
+    for json_file in sorted(results_dir.glob("*-result.json")):
+        try:
+            data = json.loads(json_file.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        title = str(data.get("fullName") or data.get("name") or json_file.stem)
+        raw_status = str(data.get("status") or "unknown").lower()
+        mapped_status = status_map.get(raw_status, "error")
+        start_ms = int(data.get("start") or 0)
+        stop_ms = int(data.get("stop") or 0)
+        duration_ms = max(0, stop_ms - start_ms)
+        details = data.get("statusDetails") or {}
+        err_msg = str(details.get("message") or details.get("trace") or "")[:2000]
+        cases.append(
+            ParsedTestCaseResult(
+                case_title=title,
+                status=mapped_status,
+                duration_ms=duration_ms,
+                error_message=err_msg,
+                metrics_json={"allure_uuid": data.get("uuid", ""), "allure_status": raw_status},
+            )
+        )
+    return cases
+
+
+def generate_real_allure_report(
+    *,
+    results_dir: Path,
+    project_id: int,
+    run_id: int,
+    timeout_seconds: int = 120,
+) -> AllureReportBundle:
+    """调用真实 Allure CLI 生成静态 HTML 报告目录，严禁伪造 HTML。"""
+    if not results_dir.exists() or not results_dir.is_dir():
+        raise RuntimeError(f"Allure 结果目录不存在：{results_dir}")
+    result_files = list(results_dir.glob("*-result.json"))
+    if not result_files:
+        raise RuntimeError(f"Allure 结果目录中未找到 *-result.json：{results_dir}")
+
+    allure_bin = find_allure_cli()
+    if not allure_bin:
+        raise RuntimeError("未检测到已安装的 Allure CLI（请安装 allure 或配置 ALLURE_CLI_PATH）")
+
+    ver_proc = subprocess.run([allure_bin, "--version"], capture_output=True, text=True, timeout=15, check=False)
+    allure_version = ver_proc.stdout.strip() or "unknown"
+
+    storage_root = get_storage_root()
+    report_rel_dir = Path(f"project_{project_id}") / "allure" / f"run_{run_id}"
+    report_abs_dir = (storage_root / report_rel_dir).resolve()
+    if not str(report_abs_dir).startswith(str(storage_root)):
+        raise ValueError("非法 Allure 报告输出路径")
+    report_abs_dir.parent.mkdir(parents=True, exist_ok=True)
+
+    proc = subprocess.run(
+        [allure_bin, "generate", str(results_dir), "-o", str(report_abs_dir), "--clean"],
+        capture_output=True,
+        text=True,
+        timeout=timeout_seconds,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"Allure CLI 生成报告失败（exit={proc.returncode}）：{proc.stderr.strip() or proc.stdout.strip()}")
+
+    index_file = report_abs_dir / "index.html"
+    if not index_file.exists():
+        raise RuntimeError("Allure CLI 未生成 index.html")
+
+    index_bytes = index_file.read_bytes()
+    file_count = sum(1 for p in report_abs_dir.rglob("*") if p.is_file())
+    return AllureReportBundle(
+        index_rel_path=(report_rel_dir / "index.html").as_posix(),
+        report_dir_rel_path=report_rel_dir.as_posix(),
+        size_bytes=len(index_bytes),
+        sha256=hashlib.sha256(index_bytes).hexdigest(),
+        file_count=file_count,
+        allure_version=allure_version,
+    )
+
+
+def read_log_page(storage_path: str, *, offset: int = 0, limit_bytes: int = 32768) -> dict[str, Any]:
+    """按字节偏移分页读取已脱敏日志文件。"""
+    path = resolve_artifact_path(storage_path)
+    if not path.exists():
+        return {"offset": offset, "next_offset": offset, "total_bytes": 0, "has_more": False, "content": ""}
+
+    total_bytes = path.stat().st_size
+    safe_offset = max(0, min(offset, total_bytes))
+    safe_limit = max(256, min(limit_bytes, 512 * 1024))
+    with path.open("rb") as fp:
+        fp.seek(safe_offset)
+        chunk = fp.read(safe_limit)
+    text = mask_sensitive_text(chunk.decode("utf-8", errors="replace"))
+    next_offset = safe_offset + len(chunk)
+    return {
+        "offset": safe_offset,
+        "next_offset": next_offset,
+        "total_bytes": total_bytes,
+        "has_more": next_offset < total_bytes,
+        "content": text,
+    }
+
+
+async def stream_log_sse(
+    *,
+    storage_path: str,
+    is_finished_fn,
+    offset: int = 0,
+    poll_interval: float = 0.25,
+    max_seconds: float = 60.0,
+) -> AsyncIterator[str]:
+    """实时 SSE 增量日志流，支持运行中增量读取并在任务结束后优雅关闭。"""
+    cursor = max(0, offset)
+    elapsed = 0.0
+    while elapsed < max_seconds:
+        page = read_log_page(storage_path, offset=cursor, limit_bytes=65536)
+        if page["content"]:
+            cursor = page["next_offset"]
+            yield f"event: log\ndata: {json.dumps(page, ensure_ascii=False)}\n\n"
+        if is_finished_fn() and not page["has_more"]:
+            yield f"event: done\ndata: {json.dumps({'offset': cursor, 'total_bytes': page['total_bytes']}, ensure_ascii=False)}\n\n"
+            return
+        await asyncio.sleep(poll_interval)
+        elapsed += poll_interval
