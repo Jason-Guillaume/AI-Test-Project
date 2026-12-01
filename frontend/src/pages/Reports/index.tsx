@@ -6,7 +6,7 @@ import { ProTable, type ActionType, type ProColumns } from '@ant-design/pro-comp
 import { App, Tag } from 'antd';
 import dayjs from 'dayjs';
 import { useRef, useState } from 'react';
-import { reportsApi, type ReportItem } from '@/api/p2p3';
+import { reportsApi, type ReportItem } from '@/api/testing';
 import { PageShell } from '@/components/PageShell';
 import { ProjectSelector } from '@/components/ProjectSelector';
 import { EmptyView } from '@/components/StatusView';

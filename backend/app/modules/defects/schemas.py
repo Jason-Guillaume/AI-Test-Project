@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 DefectStatus = Literal["待确认", "处理中", "已修复", "已关闭", "已拒绝"]

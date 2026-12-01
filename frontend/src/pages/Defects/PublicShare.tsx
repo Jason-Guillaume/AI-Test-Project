@@ -6,7 +6,7 @@ import { App, Button, Card, Form, Input, Select, Space, Tag, Typography } from '
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { getErrorMessage } from '@/api/client';
-import { defectsApi } from '@/api/p2p3';
+import { defectsApi } from '@/api/testing';
 import { ErrorView, LoadingView } from '@/components/StatusView';
 
 export function PublicDefectSharePage() {

@@ -16,11 +16,8 @@ from app.core.deps import AuthContext, get_auth_context, require_project_role
 from app.core.errors import AppError
 from app.modules.agents.models import (
     AgentApproval,
-    AgentConfig,
     AgentMessage,
     AgentSession,
-    AgentSkill,
-    McpServer,
     ModelConfig,
 )
 from app.modules.agents.runtime import run_agent_turn

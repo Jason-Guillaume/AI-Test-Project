@@ -14,7 +14,7 @@ import { useQuery } from '@tanstack/react-query';
 import { App, Button, Space, Table, Tabs, Tag } from 'antd';
 import { useRef, useState } from 'react';
 import { getErrorMessage } from '@/api/client';
-import { testMgmtApi, type ScenarioItem, type TestCaseItem, type TestPlanItem, type TestSuiteItem } from '@/api/p2p3';
+import { testMgmtApi, type ScenarioItem, type TestCaseItem, type TestPlanItem, type TestSuiteItem } from '@/api/testing';
 import { PageShell } from '@/components/PageShell';
 import { ProjectSelector } from '@/components/ProjectSelector';
 import { EmptyView } from '@/components/StatusView';

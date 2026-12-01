@@ -41,8 +41,9 @@
 | defusedxml | https://github.com/tiran/defusedxml | **已集成** | PSF-2.0 | 防 XXE 安全 XML 解析 |
 | Playwright Python | https://github.com/microsoft/playwright-python | **已集成** | Apache-2.0 | Web UI 自动化执行与前端 E2E 回归 |
 | MCP Python SDK | https://github.com/modelcontextprotocol/python-sdk | **已集成** | MIT | MCP 协议客户端接入 |
-| JiWER | https://github.com/jitsi/jiwer | **已集成** | Apache-2.0 | ASR 语音评测 CER / WER 指标计算 |
 | Langfuse | https://github.com/langfuse/langfuse | **已集成** | MIT（核心） | LLM 调用可观测与 Trace 采集（配置驱动） |
+| Ruff | https://github.com/astral-sh/ruff | **已集成** | MIT | Python 代码格式化、静态 Lint 与圈复杂度门禁 |
+| Import Linter | https://github.com/seddonym/import-linter | **已集成** | BSD-2-Clause | Python 模块化单体依赖边界与循环依赖门禁 |
 | Ant Design 5 & ProComponents | https://github.com/ant-design/pro-components | **已集成** | MIT | 前端统一布局/表格/表单标准组件 |
 | openapi-typescript | https://github.com/openapi-ts/openapi-typescript | **已集成** | MIT | 从后端 OpenAPI 自动生成前端 TypeScript 类型 |
 | TanStack React Query | https://github.com/TanStack/query | **已集成** | MIT | 前端服务端状态与请求缓存管理 |

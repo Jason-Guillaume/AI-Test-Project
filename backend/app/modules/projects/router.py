@@ -26,9 +26,11 @@ from app.modules.projects.schemas import (
 from app.modules.projects.service import (
     AuthorizedTargetService,
     CredentialService,
+    DashboardOverviewService,
     EnvironmentService,
     ProjectService,
 )
+from app.modules.system.schemas import DashboardOverviewOut
 
 router = APIRouter(tags=["projects"])
 
@@ -107,6 +109,23 @@ def delete_project(
     db: Session = Depends(get_db),
 ) -> None:
     ProjectService.delete_project(db, auth, project_id)
+
+
+@router.post("/projects/{project_id}/undelete", response_model=ProjectOut)
+def undelete_project(
+    project_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ProjectOut:
+    return ProjectService.restore_deleted_project(db, auth, project_id)
+
+
+@router.get("/dashboard/overview", response_model=DashboardOverviewOut, tags=["system"])
+def dashboard_overview(
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> DashboardOverviewOut:
+    return DashboardOverviewService.get_overview(db, auth)
 
 
 # ─── 项目成员 ─────────────────────────────────────────────────────────────────

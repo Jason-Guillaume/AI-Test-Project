@@ -14,7 +14,7 @@ import {
 import { App, Button, Drawer, Input, Space, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import { getErrorMessage } from '@/api/client';
-import { apiTestingApi, type ApiDef } from '@/api/p2p3';
+import { apiTestingApi, type ApiDef } from '@/api/testing';
 import { PageShell } from '@/components/PageShell';
 import { ProjectSelector } from '@/components/ProjectSelector';
 import { EmptyView } from '@/components/StatusView';

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import io
-import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -25,7 +24,6 @@ from app.modules.api_testing.service import (
     render_template,
     send_controlled_http_request,
 )
-from app.modules.execution.models import TestRun
 from app.modules.execution.schemas import TestRunOut
 from app.modules.execution.service import ExecutionService
 from app.modules.projects.models import Environment

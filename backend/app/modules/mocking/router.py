@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Literal
+
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -75,7 +76,7 @@ def toggle_mock_rule(project_id: int, rule_id: int, enabled: bool, auth: AuthCon
 
 @router.get("/projects/{project_id}/mock-logs", response_model=list[MockLogOut])
 def list_mock_logs(project_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[MockLogOut]:
-    return [MockLogOut.model_validate(l) for l in MockingService.list_logs(db, auth, project_id)]
+    return [MockLogOut.model_validate(log_item) for log_item in MockingService.list_logs(db, auth, project_id)]
 
 
 @router.api_route("/mock/{project_id}/{subpath:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)

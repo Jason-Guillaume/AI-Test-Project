@@ -94,7 +94,7 @@ def build_pydantic_ai_model(model_cfg: ModelConfig | None):
                 return ModelResponse(
                     parts=[
                         TextPart(
-                            content=f"[test_double] 已完成工具调用与安全策略检查，结果摘要：\n"
+                            content="[test_double] 已完成工具调用与安全策略检查，结果摘要：\n"
                             + "\n".join(f"- {s}" for s in tool_summaries)
                         )
                     ]

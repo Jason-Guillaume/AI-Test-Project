@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { App, Button, Card, Input, Space, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
 import { organizationsApi } from '@/api/endpoints';
-import { p4p5Api } from '@/api/p4p5';
+import { aiWorkspaceApi } from '@/api/aiWorkspace';
 import { PageShell } from '@/components/PageShell';
 import { ProjectSelector } from '@/components/ProjectSelector';
 import { EmptyView } from '@/components/StatusView';
@@ -21,10 +21,10 @@ export function AiCenterPage() {
   const orgsQuery = useQuery({ queryKey: ['orgs-ai'], queryFn: () => organizationsApi.list({ page: 1, page_size: 20 }) });
   const orgId = orgsQuery.data?.items?.[0]?.id ?? null;
 
-  const modelsQuery = useQuery({ queryKey: ['llm-models', orgId], queryFn: () => p4p5Api.listModels(orgId!), enabled: orgId !== null });
-  const skillsQuery = useQuery({ queryKey: ['skills', projectId], queryFn: () => p4p5Api.listSkills(projectId!), enabled: projectId !== null });
-  const mcpQuery = useQuery({ queryKey: ['mcp', projectId], queryFn: () => p4p5Api.listMcpServers(projectId!), enabled: projectId !== null });
-  const docsQuery = useQuery({ queryKey: ['kb-docs', projectId], queryFn: () => p4p5Api.listKnowledgeDocs(projectId!), enabled: projectId !== null });
+  const modelsQuery = useQuery({ queryKey: ['llm-models', orgId], queryFn: () => aiWorkspaceApi.listModels(orgId!), enabled: orgId !== null });
+  const skillsQuery = useQuery({ queryKey: ['skills', projectId], queryFn: () => aiWorkspaceApi.listSkills(projectId!), enabled: projectId !== null });
+  const mcpQuery = useQuery({ queryKey: ['mcp', projectId], queryFn: () => aiWorkspaceApi.listMcpServers(projectId!), enabled: projectId !== null });
+  const docsQuery = useQuery({ queryKey: ['kb-docs', projectId], queryFn: () => aiWorkspaceApi.listKnowledgeDocs(projectId!), enabled: projectId !== null });
 
   return (
     <PageShell
@@ -48,7 +48,7 @@ export function AiCenterPage() {
                       trigger={<Button type="primary" icon={<PlusOutlined />}>新增模型</Button>}
                       modalProps={{ destroyOnClose: true }}
                       onFinish={async (v) => {
-                        await p4p5Api.createModel(orgId, v);
+                        await aiWorkspaceApi.createModel(orgId, v);
                         message.success('模型配置已保存（API Key 已 Fernet 加密）');
                         void modelsQuery.refetch();
                         return true;
@@ -88,7 +88,7 @@ export function AiCenterPage() {
                           <a
                             onClick={async () => {
                               if (!orgId) return;
-                              const res = await p4p5Api.testModel(orgId, m.id);
+                              const res = await aiWorkspaceApi.testModel(orgId, m.id);
                               if (res.ok) message.success(res.detail);
                               else message.error(res.detail);
                             }}
@@ -110,7 +110,7 @@ export function AiCenterPage() {
                   <Button
                     type="primary"
                     onClick={async () => {
-                      await p4p5Api.importLocalSkills(projectId);
+                      await aiWorkspaceApi.importLocalSkills(projectId);
                       message.success('已从 skills/*/SKILL.md 导入（不自动执行脚本）');
                       void skillsQuery.refetch();
                     }}
@@ -141,7 +141,7 @@ export function AiCenterPage() {
                     trigger={<Button type="primary" icon={<PlusOutlined />}>新增 MCP</Button>}
                     modalProps={{ destroyOnClose: true }}
                     onFinish={async (v) => {
-                      await p4p5Api.createMcpServer(projectId, v);
+                      await aiWorkspaceApi.createMcpServer(projectId, v);
                       message.success('MCP Server 已配置');
                       void mcpQuery.refetch();
                       return true;
@@ -175,7 +175,7 @@ export function AiCenterPage() {
                     trigger={<Button type="primary" icon={<PlusOutlined />}>新增文档</Button>}
                     modalProps={{ destroyOnClose: true }}
                     onFinish={async (v) => {
-                      await p4p5Api.createKnowledgeDoc(projectId, { title: v.title as string, content: v.content as string });
+                      await aiWorkspaceApi.createKnowledgeDoc(projectId, { title: v.title as string, content: v.content as string });
                       message.success('文档已分块入库');
                       void docsQuery.refetch();
                       return true;
@@ -214,7 +214,7 @@ export function AiCenterPage() {
                         type="primary"
                         onClick={async () => {
                           if (!reqText.trim()) return;
-                          const res = await p4p5Api.draftCases(projectId, reqText.trim());
+                          const res = await aiWorkspaceApi.draftCases(projectId, reqText.trim());
                           setDrafts(res.draft_cases || []);
                           message.success(`已生成 ${res.draft_cases?.length || 0} 条待审核草稿（尚未入库）`);
                         }}
@@ -224,7 +224,7 @@ export function AiCenterPage() {
                       <Button
                         disabled={drafts.length === 0}
                         onClick={async () => {
-                          const committed = await p4p5Api.commitCases(projectId, drafts);
+                          const committed = await aiWorkspaceApi.commitCases(projectId, drafts);
                           message.success(`人工审核确认，已正式入库 ${committed.length} 条用例`);
                           setDrafts([]);
                         }}

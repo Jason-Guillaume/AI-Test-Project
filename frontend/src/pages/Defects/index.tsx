@@ -16,7 +16,7 @@ import { App, Button, Popconfirm, Table, Tabs, Tag, Typography } from 'antd';
 import dayjs from 'dayjs';
 import { useRef, useState } from 'react';
 import { getErrorMessage } from '@/api/client';
-import { defectsApi, type DefectItem, type DefectShareBatch } from '@/api/p2p3';
+import { defectsApi, type DefectItem, type DefectShareBatch } from '@/api/testing';
 import { PageShell } from '@/components/PageShell';
 import { ProjectSelector } from '@/components/ProjectSelector';
 import { EmptyView } from '@/components/StatusView';

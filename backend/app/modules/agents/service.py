@@ -16,14 +16,11 @@ from app.core.errors import AppError
 from app.modules.agents.models import (
     AgentApproval,
     AgentConfig,
-    AgentMessage,
-    AgentSession,
     AgentSkill,
     McpServer,
     ModelConfig,
 )
 from app.modules.agents.tools import PLATFORM_TOOLS, compute_args_hash
-from app.modules.automation.service import parse_jenkins_mcp_payload
 from app.modules.system.service import record_audit
 from app.modules.test_management.schemas import TestCaseCreate
 from app.modules.test_management.service import TestManagementService
@@ -34,7 +31,6 @@ PRESET_AGENTS = [
     ("api-tester", "接口测试 Agent", "接口契约分析、执行套件/计划与缺陷草稿创建", ["query_apis", "get_api_definition", "execute_test_suite", "execute_test_plan", "get_run_results", "create_defect_draft"]),
     ("ui-tester", "UI 自动化 Agent", "受控结构化 Web UI 用例辅助与结果排查", ["query_project", "query_test_cases", "get_run_results", "create_defect_draft"]),
     ("result-analyst", "测试结果分析 Agent", "汇总执行结果、报告与流水线日志定位失败根因", ["get_run_results", "query_reports", "list_jobs", "create_defect_draft"]),
-    ("ai-evaluator", "AI 评测 Agent", "协助组织 LLM/RAG/ASR/安全评测与指标分析", ["query_project", "query_reports", "list_jobs", "search_knowledge"]),
 ]
 
 
@@ -160,7 +156,25 @@ class AgentPlatformService:
         db.commit()
         return AgentPlatformService.list_skills(db, auth, project_id)
 
-    # ─── MCP Server 管理（官方 MCP SDK + Jenkins MCP 兼容） ────────────────────
+    # ─── MCP Server 管理（官方 MCP SDK Streamable HTTP / SSE 协议） ──────────────
+
+    @staticmethod
+    def _parse_mcp_response_payload(raw_text: str) -> dict[str, Any]:
+        """解析标准 MCP JSON-RPC 或 SSE 响应帧。"""
+        text = raw_text.strip()
+        if "data:" in text:
+            for line in reversed(text.splitlines()):
+                line = line.strip()
+                if line.startswith("data:"):
+                    candidate = line[5:].strip()
+                    if candidate and candidate != "[DONE]":
+                        try:
+                            data = json.loads(candidate)
+                            return data if isinstance(data, dict) else {"items": data}
+                        except json.JSONDecodeError:
+                            continue
+        data = json.loads(text)
+        return data if isinstance(data, dict) else {"items": data}
 
     @staticmethod
     def list_mcp_servers(db: Session, auth: AuthContext, project_id: int) -> list[McpServer]:
@@ -195,7 +209,7 @@ class AgentPlatformService:
                 )
             if resp.status_code >= 400:
                 return {"ok": False, "detail": f"MCP 返回 HTTP {resp.status_code}", "tools": []}
-            parsed = parse_jenkins_mcp_payload(resp.text)["payload"]
+            parsed = AgentPlatformService._parse_mcp_response_payload(resp.text)
             tools = parsed.get("result", {}).get("tools") or parsed.get("tools") or []
             if srv.allowed_tools:
                 tools = [t for t in tools if isinstance(t, dict) and t.get("name") in srv.allowed_tools]

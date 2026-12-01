@@ -4,8 +4,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
+from app.core.auth_deps import AuthContext, get_auth_context, require_platform_admin
 from app.core.database import get_db
-from app.core.deps import AuthContext, get_auth_context, require_platform_admin
 from app.core.pagination import PaginatedResponse
 from app.modules.system.models import User
 from app.modules.system.schemas import (
@@ -14,14 +14,13 @@ from app.modules.system.schemas import (
     ApiTokenOut,
     AuditLogOut,
     ChangePasswordRequest,
-    DashboardOverviewOut,
     LoginRequest,
-    OrgMemberAddRequest,
-    OrgMemberOut,
-    OrgMemberUpdateRequest,
     OrganizationCreateRequest,
     OrganizationOut,
     OrganizationUpdateRequest,
+    OrgMemberAddRequest,
+    OrgMemberOut,
+    OrgMemberUpdateRequest,
     RegisterRequest,
     ResetPasswordRequest,
     TokenResponse,
@@ -172,6 +171,15 @@ def delete_organization(
     OrganizationService.delete_organization(db, auth, organization_id)
 
 
+@router.post("/organizations/{organization_id}/restore", response_model=OrganizationOut)
+def restore_organization(
+    organization_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> OrganizationOut:
+    return OrganizationService.restore_organization(db, auth, organization_id)
+
+
 @router.get("/organizations/{organization_id}/members", response_model=list[OrgMemberOut])
 def list_organization_members(
     organization_id: int,
@@ -257,11 +265,3 @@ def list_audit_logs(
     return AuditService.list_audits(
         db, auth, page=page, page_size=page_size, organization_id=organization_id, action=action, keyword=keyword
     )
-
-
-@router.get("/dashboard/overview", response_model=DashboardOverviewOut)
-def dashboard_overview(
-    auth: AuthContext = Depends(get_auth_context),
-    db: Session = Depends(get_db),
-) -> DashboardOverviewOut:
-    return AuditService.get_overview(db, auth)

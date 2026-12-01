@@ -37,7 +37,6 @@ test('V2 P6-P7 全平台菜单与核心闭环真实浏览器 E2E 回归', async 
     { path: '/toolbox', keyword: '数据工厂' },
     { path: '/agent-workbench', keyword: 'Agent' },
     { path: '/ai-center', keyword: '模型' },
-    { path: '/ai-evaluation', keyword: '评测' },
     { path: '/audit-logs', keyword: '操作审计' },
     { path: '/admin/users', keyword: '用户' },
   ];

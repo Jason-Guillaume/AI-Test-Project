@@ -30,13 +30,12 @@
 | P3 | Web UI 自动化 | `SDK_INTEGRATION` | `microsoft/playwright-python` | `1.64.0+` | Apache-2.0 | 受控结构化步骤执行、截图/Trace 产物归档 | 仅允许白名单动作集、隔离 BrowserContext、校验项目授权域名 |
 | P3 | HTTP Mock 服务 | `SERVICE_INTEGRATION` | `wiremock/wiremock` | Docker 官方镜像 | Apache-2.0 | 通过 WireMock Admin API 管理项目级 Stub 映射与请求日志 | 平台仅保存元数据与路由前缀隔离，不自研 HTTP Mock 代理服务器 |
 | P3 | 授权范围内安全测试 | `SERVICE_INTEGRATION` | `zaproxy/zaproxy` | Docker 官方镜像 | Apache-2.0 | 通过 ZAP API 调度被动/授权主动扫描，导入告警为统一 `TestResult`/`Defect` | 强制校验项目授权目标与非生产环境标识，严禁未授权主动扫描 |
-| P3 | 自动化流水线与 Allure 报告 | `SERVICE_INTEGRATION` | Dagu / Jenkins / 云效 / Allure | 外部服务 / CLI | Apache-2.0 / 外部 | 统一作业调度与 CI 触发、Allure 静态报告生成与元数据托管 | 通过 `integrations/` 统一回调与产物归档，不维护多套调度器 |
+| 工程治理 | 本地流水线与工程质量门禁 | `SDK_INTEGRATION` + `CUSTOM_REQUIRED` | `astral-sh/ruff` + `seddonym/import-linter` | 稳定版 | MIT / BSD-2-Clause | 本地 Runner 流水线执行 + Ruff/Import Linter/ESLint/Alembic 全本地自动化质量门禁 | 已彻底移除外部 CI 平台（Jenkins/Dagu/云效）与 AI/ASR/说话人评测模块 |
 | P4 | Agent Runtime（唯一 Agent 框架，禁用 LangGraph） | `SDK_INTEGRATION` | `pydantic/pydantic-ai` (`pydantic-ai-slim`) | `2.77.0` (`8085ad74`) | MIT | 工具调用、依赖注入（项目权限上下文）、结构化输出、SSE 流式事件 | 彻底删除 `langgraph`；持久化会话/消息/审批记录使用平台统一 PostgreSQL 表；工作台交互参考 ARTEX（禁止复制 ARTEX 代码） |
 | P4 | 多模型网关与可观测性 | `SDK_INTEGRATION` | `BerriAI/litellm`（MIT 核心）、`langfuse/langfuse`（MIT 核心） | 稳定版 | MIT（核心） | 统一 OpenAI/Anthropic/兼容接口调用与 Trace 埋点 | 未配置 Langfuse Key 时自动 no-op；API Key 加密落库，绝不进入日志与 Prompt |
 | P4 | MCP 协议接入与 Agent 浏览器操作 | `SDK_INTEGRATION` + `SERVICE_INTEGRATION` | `modelcontextprotocol/python-sdk` + `microsoft/playwright-mcp` | 稳定版 | MIT / Apache-2.0 | MCP Server 配置管理、受控工具暴露、受控浏览器操作 | 所有 MCP 返回值视为不可信数据；写操作/高风险工具强制策略校验与人工确认 |
 | P4 | 知识库检索（RAG） | `SDK_INTEGRATION` + `CUSTOM_REQUIRED` | `pgvector` + `pypdf` | 稳定版 | PostgreSQL / BSD | 文档分块入库、向量+关键词检索，挂接 Agent 只读工具 | 文档内容视为不可信数据（防 Prompt Injection） |
-| P5 | LLM / RAG / ASR / 说话人 / AI 安全评测 | `SDK_INTEGRATION` + `SERVICE_INTEGRATION` | `DeepEval`、`JiWER`、`pyannote.metrics`、`Promptfoo` | 稳定版 | Apache-2.0 / MIT | 统一通过 `ai_evaluation` 模块调用专业评测库/CLI，写入统一 `TestResult` 与扩展指标 JSONB | 不再为单一评测域建 36 张表（旧 `asr_evaluation` 36 张表收敛为统一评测协议） |
-| P1–P6 | 前端统一组件与中后台页面 | `SDK_INTEGRATION` | `antd` 5 + `@ant-design/pro-components` + React Query + React Router + Axios | 稳定版 | MIT | `ProLayout`、`ProTable`、`ModalForm`/`DrawerForm`、`ProDescriptions` | 仅引入 ProComponents，**不引入 Umi 工程**；全部采用 TypeScript strict |
+| — | 前端统一组件与中后台页面 | `SDK_INTEGRATION` | `antd` 5 + `@ant-design/pro-components` + React Query + React Router + Axios | 稳定版 | MIT | `ProLayout`、`ProTable`、`ModalForm`/`DrawerForm`、`ProDescriptions` | 仅引入 ProComponents，**不引入 Umi 工程**；全部采用 TypeScript strict |
 
 ---
 

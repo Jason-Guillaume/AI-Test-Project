@@ -9,7 +9,7 @@ import { useQuery } from '@tanstack/react-query';
 import { App, Button, Card, Col, Input, List, Row, Select, Space, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import { getErrorMessage } from '@/api/client';
-import { p4p5Api, type AgentMessageItem, type AgentSessionItem, type ApprovalItem } from '@/api/p4p5';
+import { aiWorkspaceApi, type AgentMessageItem, type AgentSessionItem, type ApprovalItem } from '@/api/aiWorkspace';
 import { PageShell } from '@/components/PageShell';
 import { ProjectSelector } from '@/components/ProjectSelector';
 import { EmptyView } from '@/components/StatusView';
@@ -22,20 +22,20 @@ export function AgentWorkbenchPage() {
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
 
-  const agentsQuery = useQuery({ queryKey: ['agents', projectId], queryFn: () => p4p5Api.listAgents(projectId!), enabled: projectId !== null });
-  const sessionsQuery = useQuery({ queryKey: ['agent-sessions', projectId], queryFn: () => p4p5Api.listSessions(projectId!), enabled: projectId !== null });
+  const agentsQuery = useQuery({ queryKey: ['agents', projectId], queryFn: () => aiWorkspaceApi.listAgents(projectId!), enabled: projectId !== null });
+  const sessionsQuery = useQuery({ queryKey: ['agent-sessions', projectId], queryFn: () => aiWorkspaceApi.listSessions(projectId!), enabled: projectId !== null });
   const messagesQuery = useQuery({
     queryKey: ['agent-messages', projectId, activeSession?.id],
-    queryFn: () => p4p5Api.listMessages(projectId!, activeSession!.id),
+    queryFn: () => aiWorkspaceApi.listMessages(projectId!, activeSession!.id),
     enabled: projectId !== null && activeSession !== null,
   });
-  const approvalsQuery = useQuery({ queryKey: ['agent-approvals', projectId], queryFn: () => p4p5Api.listApprovals(projectId!), enabled: projectId !== null });
+  const approvalsQuery = useQuery({ queryKey: ['agent-approvals', projectId], queryFn: () => aiWorkspaceApi.listApprovals(projectId!), enabled: projectId !== null });
 
   const currentAgent = (agentsQuery.data || []).find((a) => a.id === (activeSession?.agent_id || selectedAgentId)) || agentsQuery.data?.[0];
 
   const handleNewSession = async () => {
     if (!projectId) return;
-    const sess = await p4p5Api.createSession(projectId, { agent_id: currentAgent?.id, title: `对话 ${new Date().toLocaleTimeString()}` });
+    const sess = await aiWorkspaceApi.createSession(projectId, { agent_id: currentAgent?.id, title: `对话 ${new Date().toLocaleTimeString()}` });
     setActiveSession(sess);
     void sessionsQuery.refetch();
   };
@@ -46,10 +46,10 @@ export function AgentWorkbenchPage() {
     try {
       let sess = activeSession;
       if (!sess) {
-        sess = await p4p5Api.createSession(projectId, { agent_id: currentAgent?.id, title: inputText.trim().slice(0, 20) });
+        sess = await aiWorkspaceApi.createSession(projectId, { agent_id: currentAgent?.id, title: inputText.trim().slice(0, 20) });
         setActiveSession(sess);
       }
-      await p4p5Api.chatTurn(projectId, sess.id, { message: inputText.trim() });
+      await aiWorkspaceApi.chatTurn(projectId, sess.id, { message: inputText.trim() });
       setInputText('');
       void messagesQuery.refetch();
       void sessionsQuery.refetch();
@@ -158,7 +158,7 @@ export function AgentWorkbenchPage() {
                           size="small"
                           type="primary"
                           onClick={async () => {
-                            await p4p5Api.decideApproval(projectId, ap.id, true);
+                            await aiWorkspaceApi.decideApproval(projectId, ap.id, true);
                             message.success('已批准并执行');
                             void approvalsQuery.refetch();
                           }}
@@ -169,7 +169,7 @@ export function AgentWorkbenchPage() {
                           size="small"
                           danger
                           onClick={async () => {
-                            await p4p5Api.decideApproval(projectId, ap.id, false);
+                            await aiWorkspaceApi.decideApproval(projectId, ap.id, false);
                             message.info('已拒绝');
                             void approvalsQuery.refetch();
                           }}

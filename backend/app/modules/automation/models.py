@@ -1,7 +1,8 @@
-"""自动化中心 ORM 模型（统一接入 Jenkins / Dagu / 云效 / 本地项目 + Git HTTP 仓库）。"""
+"""自动化中心 ORM 模型（仅支持平台内部本地流水线执行 + Git HTTP 仓库管理）。"""
 from __future__ import annotations
 
 from datetime import UTC, datetime
+
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -14,14 +15,14 @@ def utcnow() -> datetime:
 
 
 class CiConnection(Base):
-    """统一外部 CI/CD 服务连接配置（provider: jenkins / dagu / yunxiao / local）。"""
+    """本地自动化执行器配置表（强制仅支持 provider='local'）。"""
 
     __tablename__ = "ci_connections"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
-    provider: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # jenkins/dagu/yunxiao/local
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, default="local", index=True)
     base_url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
     credential_id: Mapped[int | None] = mapped_column(ForeignKey("credentials.id", ondelete="SET NULL"), nullable=True)
     extra_config: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
@@ -48,7 +49,7 @@ class GitRepository(Base):
 
 
 class Pipeline(Base):
-    """自动化流水线定义表（执行统一走 jobs + test_runs + reports）。"""
+    """平台内部本地自动化流水线定义表（执行统一走 jobs + test_runs + reports）。"""
 
     __tablename__ = "pipelines"
 

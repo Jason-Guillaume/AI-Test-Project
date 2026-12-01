@@ -1,12 +1,12 @@
 /**
- * 自动化中心页面：统一接入 Jenkins/Dagu/云效/本地项目、Git HTTP 仓库与流水线触发。
+ * 自动化中心页面：平台内部本地流水线执行、Git HTTP 仓库与统一任务记录。
  */
 import { PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { ModalForm, ProFormSelect, ProFormText } from '@ant-design/pro-components';
 import { useQuery } from '@tanstack/react-query';
 import { App, Button, Space, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
-import { automationApi } from '@/api/p2p3';
+import { automationApi } from '@/api/testing';
 import { PageShell } from '@/components/PageShell';
 import { ProjectSelector } from '@/components/ProjectSelector';
 import { EmptyView } from '@/components/StatusView';
@@ -23,7 +23,7 @@ export function AutomationPage() {
   return (
     <PageShell
       title="自动化中心"
-      subTitle="统一 CI/CD 流水线接入（Jenkins / Dagu / 云效 / 本地）与 Git HTTP 仓库管理"
+      subTitle="平台内部本地流水线 Runner 与 Git HTTP 仓库管理"
       extra={[<ProjectSelector key="ps" value={projectId} onChange={setProjectId} />]}
     >
       {!projectId ? (
@@ -113,13 +113,10 @@ export function AutomationPage() {
                     <ProFormText name="name" label="连接名称" rules={[{ required: true }]} />
                     <ProFormSelect
                       name="provider"
-                      label="服务类型"
-                      initialValue="jenkins"
+                      label="执行器类型"
+                      initialValue="local"
                       options={[
-                        { label: 'Jenkins', value: 'jenkins' },
-                        { label: 'Dagu', value: 'dagu' },
-                        { label: '云效流水线', value: 'yunxiao' },
-                        { label: '本地自动化', value: 'local' },
+                        { label: '平台本地执行器 (local)', value: 'local' },
                       ]}
                     />
                     <ProFormText name="base_url" label="服务地址" placeholder="https://ci.example.com" />

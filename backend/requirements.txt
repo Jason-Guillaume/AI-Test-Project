@@ -1,4 +1,4 @@
-# AI-Test-Project V2 后端依赖（P1-P5，严禁直接或间接引入 langgraph）
+# AI-Test-Project V2 后端依赖（严禁直接或间接引入 langgraph、jiwer、funasr 或外部 CI SDK）
 fastapi>=0.115.0,<1.0
 uvicorn[standard]>=0.32.0,<1.0
 sqlalchemy>=2.0.36,<2.2
@@ -12,7 +12,7 @@ cryptography>=43.0.0,<51.0
 httpx>=0.28.0,<1.0
 redis>=5.2.0,<6.0
 python-multipart>=0.0.20,<1.0
-# P2-P3 测试业务与自动化依赖
+# 测试业务与自动化执行依赖
 PyYAML>=6.0,<7.0
 openpyxl>=3.1.0,<4.0
 defusedxml>=0.7.1,<1.0
@@ -21,11 +21,12 @@ schemathesis>=4.0.0,<5.0
 jsonpath-ng>=1.6.0,<2.0
 jsonschema>=4.20.0,<5.0
 playwright>=1.50.0,<2.0
-# P4-P5 Agent（唯一框架 Pydantic AI）、MCP、ASR 评测与可观测
+# Agent（唯一框架 Pydantic AI）、MCP 与可观测
 pydantic-ai-slim[openai]>=1.0.0
 mcp>=1.0.0
-jiwer>=3.0.0,<5.0
 langfuse>=2.0.0,<6.0
-# 测试依赖
+# 测试与本地质量门禁依赖
 pytest>=8.3.0,<10.0
 pytest-asyncio>=0.25.0,<2.0
+ruff>=0.11.0,<1.0
+import-linter>=2.0.0,<3.0

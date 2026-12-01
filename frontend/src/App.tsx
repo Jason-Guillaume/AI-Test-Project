@@ -23,7 +23,6 @@ const AutomationPage = lazy(() => import('@/pages/Automation').then((m) => ({ de
 const ToolboxPage = lazy(() => import('@/pages/Toolbox').then((m) => ({ default: m.ToolboxPage })));
 const AgentWorkbenchPage = lazy(() => import('@/pages/AgentWorkbench').then((m) => ({ default: m.AgentWorkbenchPage })));
 const AiCenterPage = lazy(() => import('@/pages/AiCenter').then((m) => ({ default: m.AiCenterPage })));
-const AiEvaluationPage = lazy(() => import('@/pages/AiEvaluation').then((m) => ({ default: m.AiEvaluationPage })));
 const AuditLogsPage = lazy(() => import('@/pages/AuditLogs').then((m) => ({ default: m.AuditLogsPage })));
 const AdminUsersPage = lazy(() => import('@/pages/AdminUsers').then((m) => ({ default: m.AdminUsersPage })));
 
@@ -75,7 +74,6 @@ export function App() {
                     <Route path="toolbox" element={<ToolboxPage />} />
                     <Route path="agent-workbench" element={<AgentWorkbenchPage />} />
                     <Route path="ai-center" element={<AiCenterPage />} />
-                    <Route path="ai-evaluation" element={<AiEvaluationPage />} />
                     <Route path="audit-logs" element={<AuditLogsPage />} />
                     <Route
                       path="admin/users"

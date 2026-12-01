@@ -1,0 +1,10 @@
+# 本地 pre-commit 工程质量门禁配置（全本地执行，不依赖外部 CI 平台）
+repos:
+  - repo: local
+    hooks:
+      - id: platform-quality-gate-fast
+        name: AI-Test-Project 本地静态与架构门禁
+        entry: python3 scripts/quality_gate.py --fast
+        language: system
+        pass_filenames: false
+        always_run: true
