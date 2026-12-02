@@ -68,6 +68,8 @@ class AllureReportVersion(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
     report_id: Mapped[int | None] = mapped_column(ForeignKey("reports.id", ondelete="SET NULL"), nullable=True, index=True)
     run_id: Mapped[int | None] = mapped_column(ForeignKey("test_runs.id", ondelete="SET NULL"), nullable=True, index=True)
+    pipeline_id: Mapped[int | None] = mapped_column(ForeignKey("pipelines.id", ondelete="SET NULL"), nullable=True, index=True)
+    environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id", ondelete="SET NULL"), nullable=True)
     version_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     source_type: Mapped[str] = mapped_column(String(32), nullable=False)  # allure_results / allure_static_bundle
     results_artifact_id: Mapped[int | None] = mapped_column(ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True)
@@ -75,6 +77,7 @@ class AllureReportVersion(Base):
     extracted_rel_dir: Mapped[str] = mapped_column(String(500), nullable=False, default="")
     entry_file: Mapped[str] = mapped_column(String(120), nullable=False, default="index.html")
     summary_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    canonical_summary_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_cleaned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
     cleaned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

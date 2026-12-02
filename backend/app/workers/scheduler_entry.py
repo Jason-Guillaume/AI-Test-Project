@@ -70,12 +70,20 @@ class RedisDistributedLock:
             return False
 
 
-def sync_published_pipeline_schedules() -> int:
-    """从数据库加载已发布且启用定时调度的流水线，同步至 APScheduler。"""
-    from app.modules.automation.models import Pipeline
-    from app.modules.automation.service import AutomationService
+def _scheduled_pipeline_callback(pipeline_id: int) -> None:
+    """独立调度主节点触发回调：调用原子派发服务（去重 + 防重叠 + 服务身份鉴权）。"""
+    from app.modules.automation.schedule_dispatcher import dispatch_scheduled_occurrence
 
-    count = 0
+    with SessionLocal() as sdb:
+        dispatch_scheduled_occurrence(sdb, pipeline_id)
+
+
+def sync_published_pipeline_schedules() -> int:
+    """从数据库加载已发布且启用定时调度的流水线，幂等同步至独立 APScheduler 并清理失效任务。"""
+    from app.modules.automation.models import Pipeline
+    from app.modules.automation.scheduler import pipeline_scheduler
+
+    active_ids: set[int] = set()
     with SessionLocal() as db:
         pipelines = db.scalars(
             select(Pipeline).where(
@@ -85,9 +93,21 @@ def sync_published_pipeline_schedules() -> int:
         ).all()
         for pipe in pipelines:
             if pipe.schedule_cron and pipe.schedule_cron.strip():
-                AutomationService._sync_schedule(pipe)
-                count += 1
-    return count
+                try:
+                    pipeline_scheduler.sync_pipeline_schedule(
+                        pipeline_id=pipe.id,
+                        cron_expr=pipe.schedule_cron,
+                        enabled=True,
+                        callback=_scheduled_pipeline_callback,
+                        timezone_name=pipe.schedule_timezone or "UTC",
+                        schedule_revision=pipe.schedule_revision or 1,
+                        misfire_grace_seconds=pipe.schedule_misfire_grace_seconds or 300,
+                    )
+                    active_ids.add(pipe.id)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("同步流水线 #%s 定时配置失败：%s", pipe.id, exc)
+    pipeline_scheduler.prune_stale_pipeline_jobs(active_ids)
+    return len(active_ids)
 
 
 def _register_maintenance_jobs(scheduler: Any) -> None:

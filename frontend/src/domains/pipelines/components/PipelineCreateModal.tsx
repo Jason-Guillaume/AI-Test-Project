@@ -1,28 +1,42 @@
 /**
- * 本地流水线与工作区创建弹窗：支持绑定本地项目工作区和新建原生本地流水线。
+ * 本地流水线、授权本地项目与远端 Git 仓库创建弹窗。
+ * 修复原实现未绑定真实 LocalProject 且硬编码关闭调度/通知的问题。
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { App, Form, Input, Modal, Select } from 'antd';
+import { App, Form, Input, Modal, Select, Switch } from 'antd';
 import { pipelinesApi } from '@/domains/pipelines/api/pipelinesApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
-import type { GitRepoOut } from '@/shared/api/types';
+import type { GitRepoOut, Schemas } from '@/shared/api/types';
 
-export type PipelineModalMode = 'pipeline' | 'workspace' | null;
+export type PipelineModalMode = 'pipeline' | 'workspace' | 'local_project' | null;
 
 interface PipelineCreateModalProps {
   projectId: number;
   mode: PipelineModalMode;
   yamlConfig: string;
   workspaces: GitRepoOut[];
+  localProjects: Schemas['LocalProjectOut'][];
+  channels: Schemas['NotificationChannelOut'][];
   onClose: () => void;
 }
+
+const DEFAULT_PIPELINE_YAML = `steps:
+  - id: api_test
+    name: API 回归测试
+    command: [python, -m, pytest, --junitxml=junit.xml, --alluredir=allure-results]
+    timeout_seconds: 1800
+    junit_xml_paths: [junit.xml]
+    allure_results_dir: allure-results
+`;
 
 export function PipelineCreateModal({
   projectId,
   mode,
   yamlConfig,
   workspaces,
+  localProjects,
+  channels,
   onClose,
 }: PipelineCreateModalProps) {
   const { message } = App.useApp();
@@ -38,29 +52,69 @@ export function PipelineCreateModal({
     mutationFn: (v: { name: string; repo_url: string; default_branch: string }) =>
       pipelinesApi.createWorkspace(projectId, v),
     onSuccess: () => {
-      message.success('本地项目工作区已登记');
+      message.success('远端 Git 仓库已登记');
       handleClose();
       void queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.repos(projectId) });
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
+  const createLocalProjectMutation = useMutation({
+    mutationFn: (v: { name: string; root_path: string; default_branch: string; remote_git_url?: string }) =>
+      pipelinesApi.createLocalProject(projectId, {
+        name: v.name,
+        root_path: v.root_path,
+        default_branch: v.default_branch || 'main',
+        remote_git_url: v.remote_git_url || '',
+        env_vars: {},
+        secret_env_vars: {},
+        runtime_config: {},
+        artifact_globs: [],
+        description: '',
+      }),
+    onSuccess: () => {
+      message.success('授权本地项目已注册');
+      handleClose();
+      void queryClient.invalidateQueries({ queryKey: ['local-projects', projectId] });
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
   const createPipelineMutation = useMutation({
-    mutationFn: (v: { name: string; repository_id?: number; description?: string }) =>
+    mutationFn: (v: {
+      name: string;
+      local_project_id?: number;
+      repository_id?: number;
+      schedule_enabled?: boolean;
+      schedule_cron?: string;
+      schedule_timezone?: string;
+      schedule_branch?: string;
+      notify_channel_id?: number;
+      description?: string;
+    }) =>
       pipelinesApi.createPipeline(projectId, {
         name: v.name,
+        local_project_id: v.local_project_id ?? null,
         repository_id: v.repository_id ?? null,
         definition_format: 'yaml',
-        definition_yaml: yamlConfig,
+        definition_yaml: yamlConfig.trim() || DEFAULT_PIPELINE_YAML,
         default_params: {},
         fail_fast: true,
-        timeout_seconds: 600,
+        timeout_seconds: 1800,
         max_retries: 0,
         is_idempotent: true,
         require_approval: false,
-        schedule_cron: '',
-        schedule_enabled: false,
+        schedule_cron: v.schedule_cron?.trim() ?? '',
+        schedule_enabled: Boolean(v.schedule_enabled),
+        schedule_timezone: v.schedule_timezone || 'Asia/Shanghai',
+        schedule_branch: v.schedule_branch?.trim() ?? '',
+        schedule_overlap_policy: 'skip',
+        schedule_misfire_grace_seconds: 300,
         notify_webhook_url: '',
+        notify_channel_id: v.notify_channel_id ?? null,
+        notify_on_events: ['succeeded', 'failed', 'timed_out'],
+        notify_mention_all: false,
+        report_share_ttl_hours: 168,
         description: v.description ?? '',
       }),
     onSuccess: () => {
@@ -71,34 +125,81 @@ export function PipelineCreateModal({
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
+  const title =
+    mode === 'workspace' ? '登记远端 Git / Codeup 仓库' : mode === 'local_project' ? '注册授权本地项目' : '新建本地流水线';
+
   return (
     <Modal
-      title={mode === 'workspace' ? '绑定本地项目工作区' : '新建本地流水线'}
+      title={title}
       open={mode !== null}
       onCancel={handleClose}
       onOk={() => form.submit()}
-      confirmLoading={createWorkspaceMutation.isPending || createPipelineMutation.isPending}
+      confirmLoading={
+        createWorkspaceMutation.isPending || createLocalProjectMutation.isPending || createPipelineMutation.isPending
+      }
       destroyOnHidden
     >
       {mode === 'workspace' ? (
         <Form form={form} layout="vertical" onFinish={(v) => createWorkspaceMutation.mutate(v)}>
-          <Form.Item name="name" label="工作区名称" rules={[{ required: true, message: '请输入名称' }]}>
-            <Input placeholder="例如：api-automation-workspace" />
+          <Form.Item name="name" label="仓库名称" rules={[{ required: true, message: '请输入名称' }]}>
+            <Input placeholder="例如：codeup-api-regression" />
           </Form.Item>
-          <Form.Item name="repo_url" label="仓库地址或本地路径" rules={[{ required: true, message: '请输入地址' }]}>
-            <Input placeholder="https://github.com/org/repo.git" />
+          <Form.Item name="repo_url" label="远端仓库地址（禁止内嵌凭据）" rules={[{ required: true, message: '请输入地址' }]}>
+            <Input placeholder="https://codeup.aliyun.com/org/api-tests.git" />
           </Form.Item>
           <Form.Item name="default_branch" label="默认分支" initialValue="main">
             <Input />
           </Form.Item>
         </Form>
+      ) : mode === 'local_project' ? (
+        <Form form={form} layout="vertical" onFinish={(v) => createLocalProjectMutation.mutate(v)}>
+          <Form.Item name="name" label="本地项目名称" rules={[{ required: true, message: '请输入名称' }]}>
+            <Input placeholder="例如：api-automation-local" />
+          </Form.Item>
+          <Form.Item name="root_path" label="授权本地目录路径" rules={[{ required: true, message: '请输入路径' }]}>
+            <Input placeholder="/data/workspaces/api-tests" />
+          </Form.Item>
+          <Form.Item name="default_branch" label="默认分支" initialValue="main">
+            <Input />
+          </Form.Item>
+          <Form.Item name="remote_git_url" label="可选远端 Git 地址">
+            <Input placeholder="https://codeup.aliyun.com/org/api-tests.git" />
+          </Form.Item>
+        </Form>
       ) : (
         <Form form={form} layout="vertical" onFinish={(v) => createPipelineMutation.mutate(v)}>
           <Form.Item name="name" label="流水线名称" rules={[{ required: true, message: '请输入名称' }]}>
-            <Input placeholder="例如：每日回归本地流水线" />
+            <Input placeholder="例如：每日接口回归流水线" />
           </Form.Item>
-          <Form.Item name="repository_id" label="关联本地工作区">
-            <Select allowClear options={workspaces.map((w) => ({ value: w.id, label: w.name }))} />
+          <Form.Item name="local_project_id" label="绑定授权本地项目">
+            <Select
+              allowClear
+              placeholder="选择授权本地项目（与远端仓库至少选其一）"
+              options={localProjects.map((lp) => ({ value: lp.id, label: `${lp.name} (${lp.default_branch})` }))}
+            />
+          </Form.Item>
+          <Form.Item name="repository_id" label="绑定远端 Git / Codeup 仓库">
+            <Select
+              allowClear
+              placeholder="选择远端 Git 仓库"
+              options={workspaces.map((w) => ({ value: w.id, label: `${w.name} (${w.default_branch})` }))}
+            />
+          </Form.Item>
+          <Form.Item name="schedule_branch" label="默认构建分支" initialValue="main">
+            <Input placeholder="例如：test 或 main" />
+          </Form.Item>
+          <Form.Item name="schedule_enabled" label="启用定时构建" valuePropName="checked" initialValue={false}>
+            <Switch />
+          </Form.Item>
+          <Form.Item name="schedule_cron" label="Cron 表达式（5 段，可选）">
+            <Input placeholder="例如：0 9 * * *（每日 09:00）" />
+          </Form.Item>
+          <Form.Item name="notify_channel_id" label="飞书通知渠道（可选）">
+            <Select
+              allowClear
+              placeholder="选择已配置的飞书通知渠道"
+              options={channels.map((ch) => ({ value: ch.id, label: ch.name }))}
+            />
           </Form.Item>
           <Form.Item name="description" label="描述">
             <Input.TextArea rows={2} />

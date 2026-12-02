@@ -298,7 +298,6 @@ paths:
                 json={
                     "name": "原生本地回归流水线",
                     "local_project_id": lp_id,
-                    "repository_id": repo_id,
                     "definition_format": "yaml",
                     "definition_yaml": "steps:\n  - id: hello\n    name: 本地回显\n    command: echo local-ok\n",
                 },

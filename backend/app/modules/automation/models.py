@@ -85,7 +85,26 @@ class Pipeline(Base):
     require_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     schedule_cron: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     schedule_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    schedule_timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")
+    schedule_branch: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    schedule_environment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("environments.id", ondelete="SET NULL"), nullable=True
+    )
+    schedule_overlap_policy: Mapped[str] = mapped_column(String(24), nullable=False, default="skip")  # skip/queue
+    schedule_misfire_grace_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=300)
+    schedule_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    schedule_last_triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    schedule_last_skip_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    schedule_service_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     notify_webhook_url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    notify_channel_id: Mapped[int | None] = mapped_column(
+        ForeignKey("notification_channels.id", ondelete="SET NULL"), nullable=True
+    )
+    notify_on_events: Mapped[list] = mapped_column(JSONB, nullable=False, default=lambda: ["succeeded", "failed", "timed_out"])
+    notify_mention_all: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    report_share_ttl_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=168)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
@@ -131,13 +150,32 @@ class PipelineRun(Base):
     trigger_source: Mapped[str] = mapped_column(String(24), nullable=False, default="manual")  # manual/agent/schedule/rerun
     parent_run_id: Mapped[int | None] = mapped_column(ForeignKey("pipeline_runs.id", ondelete="SET NULL"), nullable=True)
     branch: Mapped[str] = mapped_column(String(120), nullable=False, default="main")
+    environment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("environments.id", ondelete="SET NULL"), nullable=True
+    )
+    repository_id: Mapped[int | None] = mapped_column(
+        ForeignKey("git_repositories.id", ondelete="SET NULL"), nullable=True
+    )
+    requested_commit_sha: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    resolved_commit_sha: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    schedule_occurrence_key: Mapped[str | None] = mapped_column(String(200), nullable=True, unique=True, index=True)
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     params_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     workspace_run_dir: Mapped[str] = mapped_column(String(600), nullable=False, default="")
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued", index=True)
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     log_artifact_id: Mapped[int | None] = mapped_column(ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True)
     allure_artifact_id: Mapped[int | None] = mapped_column(ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True)
+    allure_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("allure_report_versions.id", ondelete="SET NULL"), nullable=True
+    )
+    allure_report_status: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    allure_report_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
     report_id: Mapped[int | None] = mapped_column(ForeignKey("reports.id", ondelete="SET NULL"), nullable=True)
+    report_share_id: Mapped[int | None] = mapped_column(
+        ForeignKey("public_reports.id", ondelete="SET NULL"), nullable=True
+    )
+    canonical_summary_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     error_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
     triggered_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -189,4 +227,23 @@ class ScriptFileRevision(Base):
     content_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     author_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     change_note: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class PipelineScheduleEvent(Base):
+    """流水线定时调度触发/跳过/错过审计记录表（提供可观测原因与防重复凭据）。"""
+
+    __tablename__ = "pipeline_schedule_events"
+    __table_args__ = (
+        Index("ix_pipeline_schedule_events_pipeline_created", "pipeline_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    pipeline_id: Mapped[int] = mapped_column(ForeignKey("pipelines.id", ondelete="CASCADE"), nullable=False, index=True)
+    occurrence_key: Mapped[str] = mapped_column(String(200), nullable=False, unique=True, index=True)
+    scheduled_for: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # triggered/skipped_overlap/skipped_unauthorized/skipped_unpublished/missed/failed
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    pipeline_run_id: Mapped[int | None] = mapped_column(ForeignKey("pipeline_runs.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

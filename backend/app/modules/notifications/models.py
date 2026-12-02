@@ -74,9 +74,16 @@ class NotificationDelivery(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
     channel_id: Mapped[int | None] = mapped_column(ForeignKey("notification_channels.id", ondelete="SET NULL"), nullable=True, index=True)
+    pipeline_run_id: Mapped[int | None] = mapped_column(ForeignKey("pipeline_runs.id", ondelete="SET NULL"), nullable=True, index=True)
+    delivery_key: Mapped[str | None] = mapped_column(String(200), nullable=True, unique=True, index=True)
     event_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
     payload_preview: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # sent/failed/blocked_ssrf/skipped_no_credentials
+    payload_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # sent/failed/uncertain/blocked_ssrf/skipped_no_credentials
     http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    business_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    business_message: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     error_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

@@ -272,12 +272,19 @@ class AllureReportService:
         if version.source_type != "allure_static_bundle" or not version.extracted_rel_dir:
             raise AppError(400, "ALLURE_NOT_STATIC_BUNDLE", "该版本为原始 Allure Results，无可在线预览的静态 HTML 包")
 
-        base_dir = resolve_artifact_path(version.extracted_rel_dir)
+        base_dir = resolve_artifact_path(version.extracted_rel_dir).resolve()
         rel_asset = asset_path.strip("/") or version.entry_file
-        if ".." in Path(rel_asset).parts:
+        if "\x00" in rel_asset or Path(rel_asset).is_absolute() or ".." in Path(rel_asset).parts:
             raise AppError(400, "UNSAFE_ASSET_PATH", "非法静态资源路径")
-        target = (base_dir / rel_asset).resolve()
-        if not str(target).startswith(str(base_dir)) or not target.exists() or not target.is_file():
+        candidate = base_dir / rel_asset
+        # 逐级检查符号链接，防止目录或文件符号链接逃逸
+        cur = base_dir
+        for part in Path(rel_asset).parts:
+            cur = cur / part
+            if cur.is_symlink() and not cur.resolve().is_relative_to(base_dir):
+                raise AppError(403, "SYMLINK_ESCAPE_BLOCKED", "检测到非法符号链接逃逸")
+        target = candidate.resolve()
+        if not target.is_relative_to(base_dir) or not target.exists() or not target.is_file():
             raise AppError(404, "ALLURE_ASSET_NOT_FOUND", "Allure 静态报告资源不存在")
         mime, _ = mimetypes.guess_type(str(target))
         return target, mime or "application/octet-stream"
@@ -327,6 +334,17 @@ class AllureReportService:
         for v in candidates:
             if body.older_than_days > 0 and v.created_at > cutoff:
                 continue
+            # 保护存在有效公开分享链接的静态报告版本，防止在线链接失效
+            if v.report_id is not None and v.source_type == "allure_static_bundle":
+                active_share = db.scalar(
+                    select(PublicReport.id).where(
+                        PublicReport.report_id == v.report_id,
+                        PublicReport.revoked_at.is_(None),
+                        PublicReport.expires_at > now,
+                    )
+                )
+                if active_share is not None:
+                    continue
             if v.extracted_rel_dir:
                 try:
                     extracted_dir = resolve_artifact_path(v.extracted_rel_dir)

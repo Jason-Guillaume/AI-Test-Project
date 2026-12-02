@@ -9,8 +9,6 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.core.database import SessionLocal
-from app.core.storage import resolve_artifact_path
 from app.modules.automation.workspace import validate_subpath_within_workspace
 from tests.helpers.execution_helpers import setup_execution_project, wait_job_status, wait_pipeline_run
 
@@ -202,22 +200,26 @@ def test_local_workspace_security_git_dag_and_real_pytest_allure_pipeline(client
         statuses = sorted(r["status"] for r in results)
         assert statuses == ["passed", "passed", "skipped"], results
 
-        # 验证真实 Allure CLI 生成的静态报告（非伪造 HTML，含真实静态资源与 data/suites.json）
+        # 验证真实 Allure CLI 生成的完整 ZIP 归档与在线静态版本（非伪造 HTML）
+        import io
+        import zipfile
+
         arts = client.get(f"/api/v1/projects/{pid}/artifacts?run_id={prun['test_run_id']}", headers=h).json()
         allure_arts = [a for a in arts if a["kind"] == "allure"]
         assert len(allure_arts) == 1
         dl_allure = client.get(f"/api/v1/projects/{pid}/artifacts/{allure_arts[0]['id']}/download", headers=h)
-        assert dl_allure.status_code == 200 and "Allure Report" in dl_allure.text
-        # 确认真实 Allure 静态目录包含 app.js 与 data/suites.json
-        with SessionLocal() as db:
-            from app.modules.execution.models import Artifact
+        assert dl_allure.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(dl_allure.content)) as zf:
+            names = set(zf.namelist())
+            assert "index.html" in names and "widgets/summary.json" in names
+            assert "Allure Report" in zf.read("index.html").decode("utf-8", errors="ignore")
 
-            art_row = db.get(Artifact, allure_arts[0]["id"])
-            assert art_row is not None
-            report_dir = resolve_artifact_path(art_row.storage_path).parent
-            assert (report_dir / "data").is_dir()
-            assert (report_dir / "widgets").is_dir()
-            assert sum(1 for p in report_dir.rglob("*") if p.is_file()) >= 5
+        assert prun["allure_version_id"] is not None
+        view_resp = client.get(
+            f"/api/v1/projects/{pid}/allure-reports/{prun['allure_version_id']}/view/index.html",
+            headers=h,
+        )
+        assert view_resp.status_code == 200 and "Allure Report" in view_resp.text
 
         # 验证日志脱敏、分页读取、日志下载与 SSE 日志流
         log_page = client.get(

@@ -1,22 +1,35 @@
-"""流水线执行结果、日志、构建产物与真实 Allure 报告归档模块。"""
+"""流水线执行结果、日志、构建产物、真实 Allure 2 报告版本发布与飞书卡片通知归档模块。"""
 from __future__ import annotations
 
+import logging
 import mimetypes
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.core.storage import resolve_artifact_path
-from app.modules.automation.models import PipelineRun, PipelineStepRun
-from app.modules.automation.reporters import ParsedTestCaseResult, generate_real_allure_report
+from app.modules.automation.allure_publisher import (
+    PublishedAllurePackage,
+    build_canonical_summary,
+    generate_and_package_allure,
+)
+from app.modules.automation.models import Pipeline, PipelineRun, PipelineStepRun
+from app.modules.automation.pipeline_delivery import (
+    deliver_pipeline_run_notification,
+    ensure_run_public_share,
+    find_prior_allure_history_dir,
+)
+from app.modules.automation.reporters import ParsedTestCaseResult
 from app.modules.automation.runner import collect_workspace_artifacts
 from app.modules.execution.models import TestRun
 from app.modules.execution.service import ExecutionService
-from app.modules.reports.models import Report
+from app.modules.reports.models import AllureReportVersion, Report
+
+logger = logging.getLogger(__name__)
 
 
 def _save_combined_log(
@@ -109,45 +122,124 @@ def _archive_workspace_artifacts(
     return ids
 
 
-def _archive_allure_report(
+def _generate_allure_package(
     db: Session,
     *,
+    p_run: PipelineRun,
     project_id: int,
     test_run_id: int,
     allure_results_dirs: list[Path],
-) -> tuple[int | None, dict[str, Any]]:
-    for adir in allure_results_dirs:
-        if list(adir.glob("*-result.json")):
-            bundle = generate_real_allure_report(results_dir=adir, project_id=project_id, run_id=test_run_id)
-            allure_art = ExecutionService.register_existing_artifact(
-                db,
-                project_id=project_id,
-                run_id=test_run_id,
-                kind="allure",
-                name="index.html",
-                storage_path=bundle.index_rel_path,
-                size_bytes=bundle.size_bytes,
-                sha256=bundle.sha256,
-                content_type="text/html; charset=utf-8",
-            )
-            return allure_art.id, {
-                "allure_artifact_id": allure_art.id,
-                "allure_report_dir": bundle.report_dir_rel_path,
-                "allure_file_count": bundle.file_count,
-                "allure_cli_version": bundle.allure_version,
-            }
-    return None, {}
+) -> tuple[PublishedAllurePackage | None, str, str]:
+    """尝试聚合全部结果目录并调用真实 Allure 2 CLI，失败时如实记录错误不阻断归档。"""
+    non_empty = [d for d in allure_results_dirs if d.exists() and list(d.glob("*-result.json"))]
+    if not non_empty:
+        return None, "skipped", ""
+
+    prior_rel = find_prior_allure_history_dir(
+        db,
+        project_id=project_id,
+        pipeline_id=p_run.pipeline_id,
+        environment_id=p_run.environment_id,
+    )
+    prior_history_dir: Path | None = None
+    if prior_rel:
+        try:
+            candidate = resolve_artifact_path(prior_rel) / "history"
+            if candidate.is_dir():
+                prior_history_dir = candidate
+        except ValueError:
+            prior_history_dir = None
+
+    try:
+        pkg = generate_and_package_allure(
+            results_dirs=non_empty,
+            project_id=project_id,
+            run_id=test_run_id,
+            prior_history_dir=prior_history_dir,
+        )
+        return pkg, "published", ""
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("流水线运行 #%s 生成 Allure 报告失败：%s", p_run.id, exc)
+        return None, "failed", str(exc)[:1000]
 
 
-def _finalize_and_create_report(
+def _register_allure_version(
+    db: Session,
+    *,
+    pkg: PublishedAllurePackage,
+    p_run: PipelineRun,
+    report: Report,
+    project_id: int,
+    test_run_id: int,
+    triggered_by: int | None,
+    canonical_summary: dict[str, Any],
+) -> tuple[int, int]:
+    """注册原始 Results ZIP、完整静态报告 ZIP 与不可变 AllureReportVersion。"""
+    results_art = ExecutionService.save_artifact(
+        db,
+        project_id=project_id,
+        run_id=test_run_id,
+        kind="allure_results",
+        filename=f"allure_results_run_{test_run_id}.zip",
+        content=pkg.results_zip_bytes,
+        content_type="application/zip",
+    )
+    bundle_art = ExecutionService.save_artifact(
+        db,
+        project_id=project_id,
+        run_id=test_run_id,
+        kind="allure",
+        filename=f"allure_report_run_{test_run_id}.zip",
+        content=pkg.bundle_zip_bytes,
+        content_type="application/zip",
+    )
+    current_max = (
+        db.scalar(
+            select(func.max(AllureReportVersion.version_no)).where(AllureReportVersion.project_id == project_id)
+        )
+        or 0
+    )
+    version = AllureReportVersion(
+        project_id=project_id,
+        report_id=report.id,
+        run_id=test_run_id,
+        pipeline_id=p_run.pipeline_id,
+        environment_id=p_run.environment_id,
+        version_no=int(current_max) + 1,
+        source_type="allure_static_bundle",
+        results_artifact_id=results_art.id,
+        bundle_artifact_id=bundle_art.id,
+        extracted_rel_dir=pkg.report_dir_rel_path,
+        entry_file="index.html",
+        summary_json={
+            **pkg.widgets_summary,
+            "file_count": pkg.file_count,
+            "allure_cli_version": pkg.allure_version,
+        },
+        canonical_summary_json=canonical_summary,
+        size_bytes=bundle_art.size_bytes,
+        created_by=triggered_by,
+    )
+    db.add(version)
+    db.flush()
+    report.allure_artifact_id = bundle_art.id
+    return bundle_art.id, version.id
+
+
+def _finalize_run_and_publish_report(
     db: Session,
     *,
     project_id: int,
     pipeline_run_id: int,
     test_run_id: int,
     triggered_by: int | None,
+    pipe: Pipeline | None,
     p_run: PipelineRun,
     t_run: TestRun,
+    pkg: PublishedAllurePackage | None,
+    allure_status: str,
+    allure_error: str,
+    canonical_summary: dict[str, Any],
     final_status: str,
     first_error: str,
     total_duration_ms: int,
@@ -155,42 +247,62 @@ def _finalize_and_create_report(
     collected_ids: list[int],
     step_statuses: dict[str, str],
     step_isolation_summary: dict[str, dict[str, str]],
-    allure_art_id: int | None,
-    allure_meta: dict[str, Any],
-) -> None:
-    p_run.allure_artifact_id = allure_art_id
+) -> int | None:
+    allure_meta: dict[str, Any] = {
+        "allure_report_status": allure_status,
+        "allure_report_error": allure_error,
+        "canonical_summary": canonical_summary,
+        "resolved_commit_sha": p_run.resolved_commit_sha,
+        "branch": p_run.branch,
+    }
+    if pkg is not None:
+        allure_meta.update(
+            {
+                "allure_report_dir": pkg.report_dir_rel_path,
+                "allure_file_count": pkg.file_count,
+                "allure_cli_version": pkg.allure_version,
+            }
+        )
     run_status = "passed" if final_status == "succeeded" else "cancelled" if final_status == "cancelled" else "failed"
     ExecutionService.finalize_run(
-        db,
-        t_run,
-        override_status=run_status,
-        override_duration_ms=total_duration_ms,
+        db, t_run, override_status=run_status, override_duration_ms=total_duration_ms,
         summary_extra={
-            "pipeline_run_id": pipeline_run_id,
-            "log_artifact_id": combined_log_id,
-            "collected_artifact_ids": collected_ids,
-            "step_statuses": step_statuses,
-            "step_isolation": step_isolation_summary,
-            **allure_meta,
+            "pipeline_run_id": pipeline_run_id, "log_artifact_id": combined_log_id,
+            "collected_artifact_ids": collected_ids, "step_statuses": step_statuses,
+            "step_isolation": step_isolation_summary, **allure_meta,
         },
     )
     report = Report(
-        project_id=project_id,
-        run_id=test_run_id,
-        report_type="pipeline",
-        title=f"本地流水线报告：{t_run.name}",
-        summary_json=t_run.summary_json,
-        allure_artifact_id=allure_art_id,
-        created_by=triggered_by,
+        project_id=project_id, run_id=test_run_id, report_type="pipeline",
+        title=f"本地流水线报告：{t_run.name}", summary_json=t_run.summary_json, created_by=triggered_by,
     )
     db.add(report)
     db.flush()
 
+    allure_art_id: int | None = None
+    allure_version_id: int | None = None
+    if pkg is not None:
+        allure_art_id, allure_version_id = _register_allure_version(
+            db, pkg=pkg, p_run=p_run, report=report, project_id=project_id,
+            test_run_id=test_run_id, triggered_by=triggered_by, canonical_summary=canonical_summary,
+        )
+        if pipe is not None:
+            ensure_run_public_share(db, pipe=pipe, p_run=p_run, report=report)
+
+    p_run.allure_artifact_id = allure_art_id
+    p_run.allure_version_id = allure_version_id
+    p_run.allure_report_status = allure_status
+    p_run.allure_report_error = allure_error
+    p_run.canonical_summary_json = canonical_summary
     p_run.report_id = report.id
     p_run.status = final_status
     p_run.duration_ms = total_duration_ms
     p_run.error_message = first_error
     p_run.finished_at = datetime.now(UTC)
+    if allure_art_id is not None:
+        t_run.summary_json = {**(t_run.summary_json or {}), "allure_artifact_id": allure_art_id, "allure_version_id": allure_version_id}
+        report.summary_json = t_run.summary_json
+    return allure_art_id
 
 
 def archive_pipeline_execution(
@@ -210,52 +322,44 @@ def archive_pipeline_execution(
     allure_results_dirs: list[Path],
     artifact_globs: list[str],
 ) -> int | None:
-    """汇总并落库流水线总日志、测试结果、构建产物、Allure 报告与 Report 记录。"""
+    """汇总并落库流水线总日志、测试结果、构建产物、Allure 报告版本与飞书卡片投递。"""
     with SessionLocal() as db:
         p_run = db.get(PipelineRun, pipeline_run_id)
         t_run = db.get(TestRun, test_run_id)
         assert p_run is not None and t_run is not None
+        pipe = db.get(Pipeline, p_run.pipeline_id)
 
         combined_log_id = _save_combined_log(
-            db,
-            project_id=project_id,
-            test_run_id=test_run_id,
-            pipeline_run_id=pipeline_run_id,
-            step_log_paths=step_log_paths,
+            db, project_id=project_id, test_run_id=test_run_id,
+            pipeline_run_id=pipeline_run_id, step_log_paths=step_log_paths,
         )
         p_run.log_artifact_id = combined_log_id
-
         _persist_test_results(db, t_run=t_run, pipeline_run_id=pipeline_run_id, parsed_cases=parsed_cases)
         collected_ids = _archive_workspace_artifacts(
-            db,
-            project_id=project_id,
-            test_run_id=test_run_id,
-            run_dir=run_dir,
-            artifact_globs=artifact_globs,
+            db, project_id=project_id, test_run_id=test_run_id, run_dir=run_dir, artifact_globs=artifact_globs
         )
-        allure_art_id, allure_meta = _archive_allure_report(
-            db,
-            project_id=project_id,
-            test_run_id=test_run_id,
-            allure_results_dirs=allure_results_dirs,
+        pkg, allure_status, allure_error = _generate_allure_package(
+            db, p_run=p_run, project_id=project_id, test_run_id=test_run_id, allure_results_dirs=allure_results_dirs
         )
-        _finalize_and_create_report(
-            db,
-            project_id=project_id,
-            pipeline_run_id=pipeline_run_id,
-            test_run_id=test_run_id,
-            triggered_by=triggered_by,
-            p_run=p_run,
-            t_run=t_run,
-            final_status=final_status,
-            first_error=first_error,
-            total_duration_ms=total_duration_ms,
-            combined_log_id=combined_log_id,
-            collected_ids=collected_ids,
-            step_statuses=step_statuses,
-            step_isolation_summary=step_isolation_summary,
-            allure_art_id=allure_art_id,
-            allure_meta=allure_meta,
+        canonical_summary = build_canonical_summary(
+            widgets_summary=pkg.widgets_summary if pkg else None,
+            parsed_cases=parsed_cases,
+            raw_attempt_count=pkg.raw_result_file_count if pkg else len(parsed_cases),
+            pipeline_status=final_status,
+        )
+        allure_art_id = _finalize_run_and_publish_report(
+            db, project_id=project_id, pipeline_run_id=pipeline_run_id, test_run_id=test_run_id,
+            triggered_by=triggered_by, pipe=pipe, p_run=p_run, t_run=t_run, pkg=pkg,
+            allure_status=allure_status, allure_error=allure_error, canonical_summary=canonical_summary,
+            final_status=final_status, first_error=first_error, total_duration_ms=total_duration_ms,
+            combined_log_id=combined_log_id, collected_ids=collected_ids,
+            step_statuses=step_statuses, step_isolation_summary=step_isolation_summary,
         )
         db.commit()
+
+        if pipe is not None:
+            try:
+                deliver_pipeline_run_notification(db, pipe=pipe, p_run=p_run)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("流水线 #%s 通知投递异常（已隔离）：%s", p_run.id, exc)
         return allure_art_id

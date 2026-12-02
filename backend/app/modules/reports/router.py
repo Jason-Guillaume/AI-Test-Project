@@ -179,6 +179,16 @@ async def upload_allure_archive(
     )
 
 
+_ALLURE_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": (
+        "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; "
+        "object-src 'none'; frame-ancestors 'self';"
+    ),
+}
+
+
 @router.get("/projects/{project_id}/allure-reports/{version_id}/view/{asset_path:path}")
 def view_allure_static_asset(
     project_id: int,
@@ -190,7 +200,7 @@ def view_allure_static_asset(
     path, mime = AllureReportService.resolve_static_asset(
         db, auth, project_id=project_id, version_id=version_id, asset_path=asset_path
     )
-    return FileResponse(path=path, media_type=mime)
+    return FileResponse(path=path, media_type=mime, headers=_ALLURE_SECURITY_HEADERS)
 
 
 @router.get("/public/reports/{share_token}/allure/{version_id}/view/{asset_path:path}")
@@ -203,7 +213,7 @@ def view_public_allure_static_asset(
     path, mime = AllureReportService.resolve_static_asset(
         db, None, version_id=version_id, asset_path=asset_path, public_share_token=share_token
     )
-    return FileResponse(path=path, media_type=mime)
+    return FileResponse(path=path, media_type=mime, headers=_ALLURE_SECURITY_HEADERS)
 
 
 @router.get("/projects/{project_id}/allure-reports/{version_id}/download")

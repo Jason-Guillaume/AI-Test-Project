@@ -33,6 +33,25 @@ export function ReportsPage() {
     [activeReport?.id, activeReport?.title],
   );
 
+  const handleOpenAllureOnline = async (reportId: number) => {
+    try {
+      const share = await reportsApi.share(projectId!, reportId);
+      const versionsResp = await httpClient.get<{ id: number }[]>(
+        `/projects/${projectId}/allure-reports`,
+        { params: { report_id: reportId } },
+      );
+      const latest = versionsResp.data[0];
+      if (!latest) {
+        message.warning('该报告暂无可在线查看的 Allure 静态版本');
+        return;
+      }
+      const url = `${window.location.origin}/api/v1/public/reports/${share.share_token}/allure/${latest.id}/view/index.html`;
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (cause) {
+      message.error(getErrorMessage(cause, '打开在线 Allure 报告失败'));
+    }
+  };
+
   const handleDownloadAllure = async (artifactId: number, reportId: number) => {
     try {
       const resp = await httpClient.get<Blob>(
@@ -145,14 +164,23 @@ export function ReportsPage() {
                     查看详情
                   </Button>
                   {r.allure_artifact_id ? (
-                    <Button
-                      size="small"
-                      type="link"
-                      icon={<LinkOutlined />}
-                      onClick={() => void handleDownloadAllure(r.allure_artifact_id!, r.id)}
-                    >
-                      Allure
-                    </Button>
+                    <>
+                      <Button
+                        size="small"
+                        type="link"
+                        icon={<LinkOutlined />}
+                        onClick={() => void handleOpenAllureOnline(r.id)}
+                      >
+                        在线 Allure
+                      </Button>
+                      <Button
+                        size="small"
+                        type="link"
+                        onClick={() => void handleDownloadAllure(r.allure_artifact_id!, r.id)}
+                      >
+                        下载 ZIP
+                      </Button>
+                    </>
                   ) : null}
                   <Button
                     size="small"

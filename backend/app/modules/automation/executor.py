@@ -1,18 +1,15 @@
 """原生本地流水线 DAG 异步执行器（注册至统一 ExecutionEngine，绝不阻塞 FastAPI 请求线程）。"""
 from __future__ import annotations
 
-import json
 import logging
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.core.crypto import decrypt_secret
 from app.core.database import SessionLocal
 from app.modules.automation.dag import (
     ValidatedPipelineDAG,
@@ -20,7 +17,14 @@ from app.modules.automation.dag import (
     parse_pipeline_definition,
     validate_pipeline_dag,
 )
-from app.modules.automation.models import LocalProject, Pipeline, PipelineRun
+from app.modules.automation.executor_snapshot import (
+    PipelineJobSnapshot,
+    fail_checkout,
+    load_job_snapshot,
+)
+from app.modules.automation.git_checkout import resolve_pipeline_run_checkout
+from app.modules.automation.models import PipelineRun
+from app.modules.automation.preflight import prepare_cached_venv_env
 from app.modules.automation.reporters import ParsedTestCaseResult
 from app.modules.automation.result_archiver import archive_pipeline_execution
 from app.modules.automation.step_executor import (
@@ -29,40 +33,13 @@ from app.modules.automation.step_executor import (
     execute_single_step,
     mark_steps_skipped,
 )
-from app.modules.automation.workspace import (
-    cleanup_isolated_run_dir,
-    prepare_isolated_run_dir,
-    validate_authorized_path,
-)
+from app.modules.automation.workspace import cleanup_isolated_run_dir
 from app.modules.execution.engine import ExecutionContext, JobExecutionOutcome, execution_engine
-from app.modules.execution.models import Job
 
 logger = logging.getLogger(__name__)
 
 # 向后兼容别名
 _mark_steps_skipped = mark_steps_skipped
-
-
-@dataclass(slots=True)
-class _PipelineJobSnapshot:
-    project_id: int
-    pipeline_run_id: int
-    test_run_id: int
-    triggered_by: int | None
-    definition_format: str
-    definition_yaml: str
-    definition_json: Any
-    rerun_step_keys: set[str]
-    carried_outputs: dict[str, dict[str, Any]]
-    fail_fast: bool
-    params: dict[str, Any]
-    base_env: dict[str, str]
-    secret_env: dict[str, str]
-    runtime_cfg: dict[str, Any]
-    project_artifact_globs: list[str]
-    source_root: Path
-    max_cpu_seconds: int | None
-    max_memory_mb: int | None
 
 
 @dataclass(slots=True)
@@ -81,66 +58,10 @@ class _DagRunState:
     completed_steps: int = 0
 
 
-def _load_secret_env(local_project: LocalProject | None) -> dict[str, str]:
-    if local_project is None or not local_project.secret_env_encrypted:
-        return {}
-    try:
-        raw = decrypt_secret(local_project.secret_env_encrypted)
-        data = json.loads(raw)
-        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
-    except Exception:  # noqa: BLE001
-        return {}
-
-
-def _load_job_snapshot(job_id: int) -> tuple[_PipelineJobSnapshot | None, str]:
-    with SessionLocal() as db:
-        job = db.get(Job, job_id)
-        if job is None:
-            return None, "任务不存在"
-        pipeline_run_id = int((job.payload or {}).get("pipeline_run_id") or 0)
-        p_run = db.get(PipelineRun, pipeline_run_id)
-        if p_run is None:
-            return None, "流水线执行记录不存在"
-        pipeline = db.get(Pipeline, p_run.pipeline_id)
-        if pipeline is None:
-            return None, "流水线定义不存在"
-        local_proj = db.get(LocalProject, p_run.local_project_id) if p_run.local_project_id else None
-        if local_proj is None:
-            return None, "流水线未绑定授权本地项目工作区"
-
-        quota = execution_engine.get_or_default_quota(db, job.project_id)
-        source_root = validate_authorized_path(local_proj.root_path, must_exist=True)
-        payload = job.payload or {}
-        snapshot = _PipelineJobSnapshot(
-            project_id=job.project_id,
-            pipeline_run_id=pipeline_run_id,
-            test_run_id=p_run.test_run_id,
-            triggered_by=p_run.triggered_by,
-            definition_format=str(payload.get("definition_format") or pipeline.definition_format),
-            definition_yaml=str(payload.get("definition_yaml") or pipeline.definition_yaml),
-            definition_json=payload.get("definition_json") or pipeline.definition_json,
-            rerun_step_keys=set(payload.get("rerun_step_keys") or []),
-            carried_outputs=dict(payload.get("carried_outputs") or {}),
-            fail_fast=bool(pipeline.fail_fast),
-            params=dict(p_run.params_json or {}),
-            base_env={str(k): str(v) for k, v in (local_proj.env_vars or {}).items()},
-            secret_env=_load_secret_env(local_proj),
-            runtime_cfg=dict(local_proj.runtime_config or {}),
-            project_artifact_globs=list(local_proj.artifact_globs or []),
-            source_root=source_root,
-            max_cpu_seconds=quota.max_cpu_seconds,
-            max_memory_mb=quota.max_memory_mb,
-        )
-        p_run.status = "running"
-        p_run.started_at = datetime.now(UTC)
-        db.commit()
-        return snapshot, ""
-
-
 def _filter_runnable_layer(
     layer: list[str],
     dag: ValidatedPipelineDAG,
-    snap: _PipelineJobSnapshot,
+    snap: PipelineJobSnapshot,
     state: _DagRunState,
 ) -> list[str]:
     runnable: list[str] = []
@@ -239,7 +160,7 @@ def _derive_final_status(state: _DagRunState) -> str:
 
 def _run_dag_layers(
     dag: ValidatedPipelineDAG,
-    snap: _PipelineJobSnapshot,
+    snap: PipelineJobSnapshot,
     rt: StepRuntimeEnv,
     state: _DagRunState,
     ctx: ExecutionContext,
@@ -271,10 +192,42 @@ def _run_dag_layers(
             _run_layer_steps(runnable, dag, rt, state, ctx, hooks_lock, active_cancel_hooks)
 
 
+def _prepare_runtime_env(snap: PipelineJobSnapshot, checkout: Any) -> StepRuntimeEnv:
+    run_dir = checkout.run_dir
+    with SessionLocal() as db:
+        p_run = db.get(PipelineRun, snap.pipeline_run_id)
+        if p_run:
+            p_run.workspace_run_dir = str(run_dir)
+            p_run.branch = checkout.branch
+            p_run.resolved_commit_sha = checkout.resolved_commit_sha
+            db.commit()
+    venv_env = prepare_cached_venv_env(run_dir, snap.runtime_cfg)
+    merged_base_env = {
+        **snap.base_env,
+        **venv_env,
+        "ATP_PIPELINE_ID": str(snap.pipeline_id),
+        "ATP_GIT_BRANCH": checkout.branch,
+        "ATP_GIT_COMMIT_SHA": checkout.resolved_commit_sha,
+    }
+    return StepRuntimeEnv(
+        project_id=snap.project_id,
+        pipeline_run_id=snap.pipeline_run_id,
+        test_run_id=snap.test_run_id,
+        run_dir=run_dir,
+        params=snap.params,
+        base_env=merged_base_env,
+        secret_env=snap.secret_env,
+        runtime_cfg=snap.runtime_cfg,
+        network_policy=str(snap.runtime_cfg.get("network_policy", "default")),
+        max_cpu_seconds=snap.max_cpu_seconds,
+        max_memory_mb=snap.max_memory_mb,
+    )
+
+
 def execute_pipeline_job(job_id: int, ctx: ExecutionContext) -> JobExecutionOutcome:
-    """统一执行引擎回调：在后台 Worker 中真实执行本地流水线 DAG。"""
+    """统一执行引擎回调：在后台 Worker 中真实检出代码、执行 DAG、发布 Allure 报告并投递通知。"""
     t0 = time.monotonic()
-    snap, err = _load_job_snapshot(job_id)
+    snap, err = load_job_snapshot(job_id)
     if snap is None:
         return JobExecutionOutcome(status="failed", error_message=err)
 
@@ -285,67 +238,55 @@ def execute_pipeline_job(job_id: int, ctx: ExecutionContext) -> JobExecutionOutc
     )
     dag = validate_pipeline_dag(steps)
     use_isolated = bool(snap.runtime_cfg.get("use_isolated_run_dir", True))
-    network_policy = str(snap.runtime_cfg.get("network_policy", "default"))
-    run_dir = prepare_isolated_run_dir(snap.source_root, run_id=snap.pipeline_run_id, use_isolated_copy=use_isolated)
+    try:
+        checkout = resolve_pipeline_run_checkout(
+            project_id=snap.project_id,
+            run_id=snap.pipeline_run_id,
+            source_root=snap.source_root,
+            repo_url=snap.repo_url,
+            branch=snap.branch,
+            requested_commit_sha=snap.requested_commit_sha,
+            auth=snap.git_auth,
+            authorized_hosts=snap.authorized_git_hosts,
+            use_isolated_copy=use_isolated,
+        )
+    except Exception as exc:  # noqa: BLE001
+        err_msg = f"代码检出失败：{exc}"
+        ctx.emit_event("pipeline.checkout_failed", err_msg, progress=5)
+        return fail_checkout(snap, err_msg, max(1, int((time.monotonic() - t0) * 1000)))
 
-    with SessionLocal() as db:
-        p_run = db.get(PipelineRun, snap.pipeline_run_id)
-        if p_run:
-            p_run.workspace_run_dir = str(run_dir)
-            db.commit()
-
-    ctx.emit_event("pipeline.started", f"开始在本地目录 {run_dir} 执行流水线（{len(dag.steps)} 步骤）", progress=5)
-    state = _DagRunState(
-        step_outputs=dict(snap.carried_outputs),
-        artifact_globs=list(snap.project_artifact_globs),
+    rt = _prepare_runtime_env(snap, checkout)
+    ctx.emit_event(
+        "pipeline.started",
+        f"已完成检出（{checkout.branch}@{checkout.resolved_commit_sha[:8] or 'local'}），开始执行 {len(dag.steps)} 步骤",
+        progress=5,
+        data={"branch": checkout.branch, "commit_sha": checkout.resolved_commit_sha, "source_kind": checkout.source_kind},
     )
-    rt = StepRuntimeEnv(
-        project_id=snap.project_id,
-        pipeline_run_id=snap.pipeline_run_id,
-        test_run_id=snap.test_run_id,
-        run_dir=run_dir,
-        params=snap.params,
-        base_env=snap.base_env,
-        secret_env=snap.secret_env,
-        runtime_cfg=snap.runtime_cfg,
-        network_policy=network_policy,
-        max_cpu_seconds=snap.max_cpu_seconds,
-        max_memory_mb=snap.max_memory_mb,
-    )
+    state = _DagRunState(step_outputs=dict(snap.carried_outputs), artifact_globs=list(snap.project_artifact_globs))
     try:
         _run_dag_layers(dag, snap, rt, state, ctx)
         total_duration_ms = max(1, int((time.monotonic() - t0) * 1000))
         final_status = _derive_final_status(state)
         allure_art_id = archive_pipeline_execution(
-            project_id=snap.project_id,
-            pipeline_run_id=snap.pipeline_run_id,
-            test_run_id=snap.test_run_id,
-            triggered_by=snap.triggered_by,
-            run_dir=run_dir,
-            final_status=final_status,
-            first_error=state.first_error,
-            total_duration_ms=total_duration_ms,
-            step_statuses=state.step_statuses,
-            step_isolation_summary=state.step_isolation,
-            step_log_paths=state.step_log_paths,
-            parsed_cases=state.parsed_cases,
-            allure_results_dirs=state.allure_results_dirs,
-            artifact_globs=state.artifact_globs,
+            project_id=snap.project_id, pipeline_run_id=snap.pipeline_run_id, test_run_id=snap.test_run_id,
+            triggered_by=snap.triggered_by, run_dir=checkout.run_dir, final_status=final_status,
+            first_error=state.first_error, total_duration_ms=total_duration_ms,
+            step_statuses=state.step_statuses, step_isolation_summary=state.step_isolation,
+            step_log_paths=state.step_log_paths, parsed_cases=state.parsed_cases,
+            allure_results_dirs=state.allure_results_dirs, artifact_globs=state.artifact_globs,
         )
         return JobExecutionOutcome(
             status=final_status,
             error_message=state.first_error,
             result_summary={
-                "pipeline_run_id": snap.pipeline_run_id,
-                "test_run_id": snap.test_run_id,
-                "duration_ms": total_duration_ms,
-                "step_statuses": state.step_statuses,
-                "step_isolation": state.step_isolation,
-                "allure_artifact_id": allure_art_id,
+                "pipeline_run_id": snap.pipeline_run_id, "test_run_id": snap.test_run_id,
+                "branch": checkout.branch, "resolved_commit_sha": checkout.resolved_commit_sha,
+                "duration_ms": total_duration_ms, "step_statuses": state.step_statuses,
+                "step_isolation": state.step_isolation, "allure_artifact_id": allure_art_id,
             },
         )
     finally:
-        cleanup_isolated_run_dir(run_dir, snap.source_root)
+        cleanup_isolated_run_dir(checkout.run_dir, snap.source_root or checkout.run_dir.parent)
 
 
 # 向全局统一执行引擎注册原生流水线执行器

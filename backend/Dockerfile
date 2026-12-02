@@ -1,15 +1,25 @@
 FROM python:3.12-slim
 
 ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG ALLURE_VERSION=2.32.2
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    ALLURE_CLI_PATH=/opt/allure/bin/allure
 
-# 安装受控本地执行所需的最小系统工具（Git CLI 与基础运行时库）
+# 安装受控本地执行所需的最小系统工具（Git CLI、OpenSSH 客户端、Java 17 运行时与固定版本 Allure 2 CLI）
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
+    openssh-client \
     ca-certificates \
+    curl \
+    openjdk-17-jre-headless \
+    && curl -fsSL "https://github.com/allure-framework/allure2/releases/download/${ALLURE_VERSION}/allure-${ALLURE_VERSION}.tgz" -o /tmp/allure.tgz \
+    && mkdir -p /opt/allure \
+    && tar -xzf /tmp/allure.tgz --strip-components=1 -C /opt/allure \
+    && ln -sf /opt/allure/bin/allure /usr/local/bin/allure \
+    && rm -f /tmp/allure.tgz \
     && rm -rf /var/lib/apt/lists/*
 
 # 创建独立低权限业务用户，禁止以 root 运行普通任务

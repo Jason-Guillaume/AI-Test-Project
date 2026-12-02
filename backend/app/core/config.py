@@ -41,6 +41,16 @@ class Settings(BaseSettings):
 
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5180,http://127.0.0.1:5180"
     OUTBOUND_ALLOWED_HOSTS: str = ""
+    PUBLIC_APP_BASE_URL: str = ""
+    PUBLIC_REPORT_BASE_URL: str = ""
+    ALLURE_CLI_PATH: str = ""
+    ALLOWED_GIT_HOSTS: str = "codeup.aliyun.com,github.com,gitlab.com"
+    PIPELINE_GIT_CACHE_ROOT: str = ""
+    PIPELINE_VENV_CACHE_ROOT: str = ""
+    DEFAULT_SCHEDULE_TIMEZONE: str = "Asia/Shanghai"
+    DEFAULT_REPORT_SHARE_TTL_HOURS: int = 168
+    ALLURE_RETENTION_DAYS: int = 30
+    ALLURE_KEEP_LATEST_VERSIONS: int = 20
     SCRIPT_ISOLATION_BACKEND: str = ""
     SUPERAGENT_PROVIDER_INFLIGHT_LIMIT: int = 0
 
@@ -51,6 +61,15 @@ class Settings(BaseSettings):
     @property
     def outbound_allowed_host_list(self) -> list[str]:
         return [item.strip().lower() for item in self.OUTBOUND_ALLOWED_HOSTS.split(",") if item.strip()]
+
+    @property
+    def allowed_git_host_list(self) -> list[str]:
+        return [item.strip().lower() for item in self.ALLOWED_GIT_HOSTS.split(",") if item.strip()]
+
+    @property
+    def effective_report_base_url(self) -> str:
+        """返回用于对外公开 Allure 报告链接的基准 URL（优先独立报告域，其次平台外部域名）。"""
+        return (self.PUBLIC_REPORT_BASE_URL or self.PUBLIC_APP_BASE_URL or "").strip().rstrip("/")
 
     @model_validator(mode="after")
     def _validate_production_security(self) -> Settings:
