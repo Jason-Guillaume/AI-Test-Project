@@ -111,7 +111,8 @@ def build_pipeline_feishu_card(
     stat_lines.append(f"通过率：**{pass_rate_display}**（不含跳过）")
     if retry_count > 0:
         stat_lines.append(f"原始尝试：{canonical_summary.get('raw_attempt_count', total)}（含重试 {retry_count} 次）")
-    stat_lines.append(f"执行耗时：**{_format_duration(duration_ms)}**")
+    display_duration_ms = int(canonical_summary.get("test_duration_ms") or 0) or duration_ms
+    stat_lines.append(f"执行耗时：**{_format_duration(display_duration_ms)}**")
     if allure_report_status == "failed":
         stat_lines.append(f"⚠️ 报告生成异常：{sanitize_message_text(allure_report_error or 'Allure 报告生成失败', max_length=180)}")
 

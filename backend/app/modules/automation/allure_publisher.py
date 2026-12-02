@@ -69,6 +69,8 @@ def build_canonical_summary(
 
     attempts = raw_attempt_count if raw_attempt_count is not None else len(parsed_cases)
     retry_count = max(0, attempts - total) if attempts > 0 and total > 0 else 0
+    time_block = (widgets_summary or {}).get("time") if isinstance(widgets_summary, dict) else None
+    test_duration_ms = int(time_block.get("duration") or 0) if isinstance(time_block, dict) else 0
     return {
         "source": source,
         "total": total,
@@ -84,6 +86,7 @@ def build_canonical_summary(
         "raw_attempt_count": attempts,
         "retry_count": retry_count,
         "junit_case_count": len(parsed_cases),
+        "test_duration_ms": test_duration_ms,
         "pipeline_status": pipeline_status,
     }
 
