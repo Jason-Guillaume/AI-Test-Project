@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
+from app.modules.recycle_bin.recycle_service import RecycleBinService as UnifiedRecycleBinService
 from app.modules.system.service import record_audit
 from app.modules.test_management.models import (
     BusinessScenario,
@@ -34,6 +35,14 @@ _MODEL_MAP: dict[RecycleResourceType, tuple[type[Any], str]] = {
     "test_suite": (TestSuite, "name"),
     "test_plan": (TestPlan, "name"),
     "business_scenario": (BusinessScenario, "name"),
+}
+
+
+_UNIFIED_TYPE_MAP: dict[RecycleResourceType, str] = {
+    "requirement": "test_requirement",
+    "test_point": "test_point",
+    "test_case": "test_case",
+    "business_scenario": "business_scenario",
 }
 
 
@@ -84,9 +93,18 @@ class RecycleBinService:
             )
         ).all()
         affected_ids: list[int] = []
+        unified_type = _UNIFIED_TYPE_MAP.get(body.resource_type)
         for row in rows:
             row.deleted_at = None
             affected_ids.append(row.id)
+            if unified_type is not None:
+                UnifiedRecycleBinService.mark_restored_by_resource(
+                    db,
+                    project_id=project_id,
+                    resource_type=unified_type,
+                    resource_id=row.id,
+                    restored_by=auth.user_id,
+                )
         record_audit(
             db,
             action="recycle_bin.restore",

@@ -94,22 +94,22 @@ def recover_stale_job_records(
     db: Session | None = None,
     *,
     check_rq: bool = False,
+    project_id: int | None = None,
 ) -> dict[str, list[int]]:
-    """扫描租约过期的 running 任务，按幂等策略安全恢复或标失败。"""
+    """扫描租约过期的 running 任务，按幂等策略安全恢复或标失败（指定 project_id 时严格租户隔离）。"""
     owns_session = db is None
     session = db or SessionLocal()
     buckets: dict[str, list[int]] = {"requeued": [], "failed": [], "cancelled": []}
     try:
         now = datetime.now(UTC)
-        stale_jobs = session.scalars(
-            select(Job)
-            .where(
-                Job.status == "running",
-                Job.lease_expires_at.is_not(None),
-                Job.lease_expires_at < now,
-            )
-            .with_for_update(skip_locked=True)
-        ).all()
+        stmt = select(Job).where(
+            Job.status == "running",
+            Job.lease_expires_at.is_not(None),
+            Job.lease_expires_at < now,
+        )
+        if project_id is not None:
+            stmt = stmt.where(Job.project_id == project_id)
+        stale_jobs = session.scalars(stmt.with_for_update(skip_locked=True)).all()
         for job in stale_jobs:
             bucket = _recover_single_stale_job(session, job, now=now, check_rq=check_rq)
             if bucket is not None:
@@ -138,12 +138,18 @@ def check_job_dependencies(db: Session, job: Job) -> str:
 
 
 def _has_concurrency_slot(db: Session, job: Job) -> bool:
+    if job.job_type == "superagent_parent":
+        return True
     quota = get_or_default_quota(db, job.project_id)
     project_running = (
         db.scalar(
             select(func.count())
             .select_from(Job)
-            .where(Job.project_id == job.project_id, Job.status == "running")
+            .where(
+                Job.project_id == job.project_id,
+                Job.status == "running",
+                Job.job_type != "superagent_parent",
+            )
         )
         or 0
     )

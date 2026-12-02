@@ -1,6 +1,7 @@
 """测试管理与业务场景领域服务包导出。"""
 from __future__ import annotations
 
+from app.modules.test_management.services import soft_delete_handlers as _soft_delete_handlers  # noqa: F401
 from app.modules.test_management.services.case_service import CaseService
 from app.modules.test_management.services.generation_service import GenerationService
 from app.modules.test_management.services.import_export_service import ImportExportService

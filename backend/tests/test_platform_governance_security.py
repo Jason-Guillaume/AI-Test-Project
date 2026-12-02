@@ -11,7 +11,7 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.storage import resolve_artifact_path
 from app.modules.execution.service import ExecutionService
 from app.modules.system.models import Organization
-from tests.conftest import register_and_login
+from tests.conftest import create_admin_and_login, register_and_login
 
 
 def test_database_governance_physical_vs_orm_exact_match() -> None:
@@ -41,7 +41,7 @@ def test_database_governance_physical_vs_orm_exact_match() -> None:
     assert (physical_tables - pending_archive_drop_tables) == orm_tables, (
         f"物理表与 ORM 不一致：diff={(physical_tables - pending_archive_drop_tables) ^ orm_tables}"
     )
-    assert len(physical_tables) == 75
+    assert len(physical_tables) == 85
     assert fk_count >= 50
     assert idx_count >= 80
 
@@ -58,7 +58,7 @@ def test_transaction_rollback_and_concurrent_writes(client: TestClient) -> None:
         assert found == 0
 
     # 2. 并发写入同一组织下的唯一项目 Key：仅允许 1 次成功，其余安全返回 409/冲突
-    _, tok = register_and_login(client, "conc_user", "conc@example.com")
+    _, tok = create_admin_and_login(client, "conc_user", "conc@example.com")
     h = {"Authorization": f"Bearer {tok}"}
     org_id = client.post("/api/v1/organizations", headers=h, json={"name": "并发组织", "slug": "conc-org"}).json()["id"]
 

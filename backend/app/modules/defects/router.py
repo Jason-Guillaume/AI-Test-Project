@@ -25,6 +25,7 @@ from app.modules.defects.schemas import (
     DefectShareAccessLogOut,
     DefectShareBatchOut,
     DefectShareCreate,
+    DefectShareItemOut,
     DefectTransitionRequest,
     DefectUpdate,
     PublicShareBatchView,
@@ -281,6 +282,16 @@ def create_share_batch(
     db: Session = Depends(get_db),
 ) -> DefectShareBatchOut:
     return DefectShareService.create_share_batch(db, auth, project_id, body)
+
+
+@router.get("/projects/{project_id}/defect-shares/{batch_id}/items", response_model=list[DefectShareItemOut])
+def list_share_batch_items(
+    project_id: int,
+    batch_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[DefectShareItemOut]:
+    return DefectShareService.list_share_items(db, auth, project_id, batch_id)
 
 
 @router.get("/projects/{project_id}/defect-shares/{batch_id}/access-logs", response_model=list[DefectShareAccessLogOut])

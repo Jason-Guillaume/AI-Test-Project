@@ -94,6 +94,15 @@ class PublicReportOut(BaseModel):
     created_at: datetime
 
 
+class PublicReportListItemOut(PublicReportOut):
+    """项目公开报告分享管理列表项（附带关联报告标题与有效性摘要）。"""
+
+    report_title: str = ""
+    report_type: str = ""
+    is_expired: bool = False
+    is_revoked: bool = False
+
+
 class ReportTrendPoint(BaseModel):
     run_id: int
     name: str

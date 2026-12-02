@@ -1,7 +1,7 @@
 """统一执行协议 API 路由（Jobs / Events SSE / Quota / TestRuns / TestResults / Artifacts）。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Header, Query, status
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -97,12 +97,16 @@ def stream_job_events(
     project_id: int,
     job_id: int,
     after_id: int = Query(0, ge=0),
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
     require_project_role(db, auth, project_id, min_role="viewer")
+    cursor = after_id
+    if last_event_id and last_event_id.isdigit():
+        cursor = max(cursor, int(last_event_id))
     return StreamingResponse(
-        ExecutionService.stream_job_events_sse(project_id, job_id, after_id=after_id),
+        ExecutionService.stream_job_events_sse(project_id, job_id, after_id=cursor),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

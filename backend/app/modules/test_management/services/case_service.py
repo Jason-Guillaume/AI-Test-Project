@@ -1,12 +1,15 @@
 """测试用例管理、版本快照/回滚、复制、批量操作与归档服务。"""
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.core.pagination import PaginatedResponse
+from app.modules.recycle_bin.recycle_service import RecycleBinService as UnifiedRecycleBinService
 from app.modules.system.service import record_audit
 from app.modules.test_management.models import TestCase, TestCaseRevision
 from app.modules.test_management.schemas.cases import (
@@ -14,6 +17,7 @@ from app.modules.test_management.schemas.cases import (
     TestCaseBatchUpdate,
     TestCaseCloneRequest,
     TestCaseCreate,
+    TestCaseDiffOut,
     TestCaseOut,
     TestCaseReviewRequest,
     TestCaseRevisionOut,
@@ -177,6 +181,13 @@ class CaseService:
         if case is None:
             raise AppError(404, "CASE_NOT_FOUND", "测试用例不存在")
         data = body.model_dump(exclude_unset=True)
+        expected_version = data.pop("expected_version", None)
+        if expected_version is not None and case.version != expected_version:
+            raise AppError(
+                409,
+                "TARGET_RESOURCE_CONFLICT",
+                f"测试用例已被更新至版本 v{case.version}，请刷新合并后再提交",
+            )
         change_note = data.pop("change_note", "")
         validate_case_refs(
             db,
@@ -216,10 +227,68 @@ class CaseService:
         return TestCaseOut.model_validate(case)
 
     @staticmethod
+    def delete_case(db: Session, auth: AuthContext, project_id: int, case_id: int) -> dict[str, int]:
+        """软删除单条测试用例并同步登记至统一回收站与操作审计。"""
+        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
+        case = db.scalar(
+            select(TestCase).where(
+                TestCase.id == case_id, TestCase.project_id == project_id, TestCase.deleted_at.is_(None)
+            )
+        )
+        if case is None:
+            raise AppError(404, "CASE_NOT_FOUND", "测试用例不存在")
+        case.deleted_at = datetime.now(UTC)
+        UnifiedRecycleBinService.record_soft_delete(
+            db,
+            organization_id=org_id,
+            project_id=project_id,
+            resource_type="test_case",
+            resource_id=case.id,
+            resource_key=case.external_id or f"TC-{case.id}",
+            resource_name=case.title,
+            deleted_by=auth.user_id,
+            deleted_by_name=auth.username,
+            delete_source="test_case_delete",
+            snapshot_json={
+                "case_type": case.case_type,
+                "priority": case.priority,
+                "version": case.version,
+                "suite_id": case.suite_id,
+            },
+        )
+        record_audit(
+            db,
+            action="test_case.delete",
+            resource_type="test_case",
+            resource_id=case.id,
+            summary=f"软删除测试用例：{case.title}",
+            actor_user_id=auth.user_id,
+            actor_username=auth.username,
+            organization_id=org_id,
+            project_id=project_id,
+        )
+        db.commit()
+        return {"deleted": 1}
+
+    @staticmethod
     def list_revisions(
         db: Session, auth: AuthContext, project_id: int, case_id: int
     ) -> list[TestCaseRevisionOut]:
         return CaseRevisionService.list_revisions(db, auth, project_id, case_id)
+
+    @staticmethod
+    def diff_revisions(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        case_id: int,
+        *,
+        from_version: int,
+        to_version: int,
+    ) -> TestCaseDiffOut:
+        return CaseRevisionService.diff_revisions(
+            db, auth, project_id, case_id, from_version=from_version, to_version=to_version
+        )
 
     @staticmethod
     def rollback_case(

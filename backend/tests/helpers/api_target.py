@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import register_and_login
+from tests.conftest import ensure_admin_headers, register_and_login
 
 
 class ApiTargetHandler(http.server.BaseHTTPRequestHandler):
@@ -90,25 +90,28 @@ class ApiTargetHandler(http.server.BaseHTTPRequestHandler):
 def setup_api_project(
     client: TestClient, username: str, slug: str, key: str, target_port: int | None = None
 ) -> tuple[dict[str, str], int, int, int]:
-    _, tok = register_and_login(client, username, f"{username}@example.com")
+    uid, tok = register_and_login(client, username, f"{username}@example.com")
     h = {"Authorization": f"Bearer {tok}"}
-    org_id = client.post("/api/v1/organizations", headers=h, json={"name": f"Org-{slug}", "slug": slug}).json()["id"]
-    pid = client.post("/api/v1/projects", headers=h, json={"organization_id": org_id, "name": f"Proj-{key}", "key": key}).json()["id"]
+    h_admin = ensure_admin_headers(client)
+    org_id = client.post("/api/v1/organizations", headers=h_admin, json={"name": f"Org-{slug}", "slug": slug}).json()["id"]
+    pid = client.post("/api/v1/projects", headers=h_admin, json={"organization_id": org_id, "name": f"Proj-{key}", "key": key}).json()["id"]
+    client.post(f"/api/v1/organizations/{org_id}/members", headers=h_admin, json={"user_id": uid, "role": "member"})
+    client.post(f"/api/v1/projects/{pid}/members", headers=h_admin, json={"user_id": uid, "role": "owner"})
     base_url = f"http://127.0.0.1:{target_port}" if target_port else "http://127.0.0.1:9999"
     env_id = client.post(
         f"/api/v1/projects/{pid}/environments",
-        headers=h,
+        headers=h_admin,
         json={"name": "staging", "base_url": base_url, "variables": {"env_tag": "stg"}, "is_default": True, "is_production": False},
     ).json()["id"]
     prod_env_id = client.post(
         f"/api/v1/projects/{pid}/environments",
-        headers=h,
+        headers=h_admin,
         json={"name": "prod", "base_url": base_url, "is_default": False, "is_production": True},
     ).json()["id"]
     if target_port is not None:
         client.post(
             f"/api/v1/projects/{pid}/targets",
-            headers=h,
+            headers=h_admin,
             json={"scheme": "http", "host": "127.0.0.1", "port": target_port, "allow_active_scan": False, "note": "本地靶机"},
         )
     return h, pid, env_id, prod_env_id

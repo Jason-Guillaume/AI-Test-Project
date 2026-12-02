@@ -32,7 +32,7 @@ class EnvironmentService:
     def create_environment(
         db: Session, auth: AuthContext, project_id: int, body: EnvironmentCreateRequest
     ) -> EnvironmentOut:
-        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
+        org_id, _ = require_project_role(db, auth, project_id, min_role="owner")
         dup = db.scalar(
             select(Environment.id).where(
                 Environment.project_id == project_id, Environment.name == body.name.strip()
@@ -75,7 +75,7 @@ class EnvironmentService:
     def update_environment(
         db: Session, auth: AuthContext, project_id: int, env_id: int, body: EnvironmentUpdateRequest
     ) -> EnvironmentOut:
-        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
+        org_id, _ = require_project_role(db, auth, project_id, min_role="owner")
         env = db.scalar(
             select(Environment).where(Environment.id == env_id, Environment.project_id == project_id)
         )

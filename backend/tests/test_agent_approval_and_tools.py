@@ -3,12 +3,12 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import register_and_login
+from tests.conftest import create_admin_and_login
 
 
 def test_real_streaming_deferred_approval_resume_and_replay_protection(client: TestClient) -> None:
     """验收真正实时分块 SSE、Deferred Tools 人工审批恢复、防参数篡改、防重放消费与重新申请。"""
-    _, tok = register_and_login(client, "rt_owner", "rt_owner@example.com")
+    _, tok = create_admin_and_login(client, "rt_owner", "rt_owner@example.com")
     h = {"Authorization": f"Bearer {tok}"}
     org_id = client.post("/api/v1/organizations", headers=h, json={"name": "运行时部", "slug": "rt-org"}).json()["id"]
     pid = client.post("/api/v1/projects", headers=h, json={"organization_id": org_id, "name": "核心运行时", "key": "CORE"}).json()["id"]

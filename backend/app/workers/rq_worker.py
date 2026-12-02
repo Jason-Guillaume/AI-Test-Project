@@ -1,7 +1,7 @@
 """独立 RQ Worker 启动入口模块（供 Docker `rq-worker` 服务直接启动）。
 
 启动方式：
-    python -m app.modules.execution.rq_worker
+    python -m app.workers.rq_worker
 """
 from __future__ import annotations
 

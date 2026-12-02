@@ -25,12 +25,14 @@ import type { TestCaseOut } from '@/shared/api/types';
 import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
+import { usePageContext, useRegisterPageContext } from '@/shared/context/PageContext';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function TestAssetsPage() {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
+  const { setPanelOpen } = usePageContext();
 
   const [selectedSuiteId, setSelectedSuiteId] = useState<number | undefined>(undefined);
   const [keyword, setKeyword] = useState('');
@@ -38,6 +40,20 @@ export function TestAssetsPage() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [editingCase, setEditingCase] = useState<TestCaseOut | null>(null);
   const [createModal, setCreateModal] = useState<TestAssetCreateMode>(null);
+
+  useRegisterPageContext(
+    {
+      resource_type: 'test_case',
+      resource_ids: editingCase ? [editingCase.id] : [],
+      selected_resource_ids: selectedIds,
+      resource_revision: editingCase?.version ?? null,
+      allowed_actions: ['read', 'propose_draft'],
+      summary: selectedIds.length > 0
+        ? `已选中 ${selectedIds.length} 条测试用例（可发起缺口分析与纠偏）`
+        : '测试用例目录与列表',
+    },
+    [editingCase?.id, editingCase?.version, selectedIds],
+  );
 
   const suitesQuery = useQuery({
     queryKey: queryKeys.testManagement.suites(projectId ?? 0),
@@ -104,7 +120,10 @@ export function TestAssetsPage() {
             <Button icon={<FolderAddOutlined />} onClick={() => setCreateModal('suite')}>
               新建套件
             </Button>
-            <Button icon={<RobotOutlined />} onClick={() => setCreateModal('ai')}>
+            <Button icon={<RobotOutlined />} onClick={() => setPanelOpen(true)}>
+              AI 协作{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
+            </Button>
+            <Button onClick={() => setCreateModal('ai')}>
               AI 生成草稿
             </Button>
             <Upload

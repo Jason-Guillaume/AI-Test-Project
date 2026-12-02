@@ -14,6 +14,7 @@ import { MarkdownViewer } from '@/shared/components/MarkdownViewer';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { EmptyState, ErrorState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
+import { usePageContext, useRegisterPageContext } from '@/shared/context/PageContext';
 import { formatDateTime } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
@@ -21,6 +22,7 @@ export function KnowledgeBasePage() {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
+  const { addExtraRef, setPanelOpen } = usePageContext();
 
   const [document, setDocument] = useState<KnowledgeDocumentOut>();
   const [baseId, setBaseId] = useState<number>();
@@ -30,6 +32,16 @@ export function KnowledgeBasePage() {
   const [topK, setTopK] = useState(5);
   const [hits, setHits] = useState<KnowledgeSearchHit[]>([]);
   const [form] = Form.useForm();
+
+  useRegisterPageContext(
+    {
+      resource_type: 'knowledge_base',
+      resource_ids: baseId ? [baseId] : [],
+      allowed_actions: ['read', 'propose_draft'],
+      summary: baseId ? `知识库 #${baseId} 混合检索与切片引用` : '项目全部知识库',
+    },
+    [baseId],
+  );
 
   const basesQuery = useQuery({
     queryKey: ['project', projectId, 'knowledge-bases'],
@@ -181,6 +193,21 @@ export function KnowledgeBasePage() {
                                 {typeof hit.score === 'number' ? <Tag color="geekblue">综合分 {hit.score.toFixed(3)}</Tag> : null}
                                 {typeof hit.vector_score === 'number' ? <Tag color="purple">向量 {hit.vector_score.toFixed(3)}</Tag> : null}
                                 {typeof hit.keyword_score === 'number' ? <Tag color="cyan">关键词 {hit.keyword_score.toFixed(3)}</Tag> : null}
+                                <Button
+                                  size="small"
+                                  onClick={() => {
+                                    addExtraRef({
+                                      key: `kb-${hit.document_id ?? idx}-${idx}`,
+                                      resource_type: 'knowledge_document',
+                                      resource_id: hit.document_id,
+                                      label: hit.title || `文档 #${hit.document_id ?? idx + 1}`,
+                                    });
+                                    setPanelOpen(true);
+                                    message.success('已引用该知识切片至 SuperAgent 上下文');
+                                  }}
+                                >
+                                  引用到 AI 任务
+                                </Button>
                               </Space>
                             </Space>
                             <MarkdownViewer content={hit.content || hit.chunk_text || ''} />

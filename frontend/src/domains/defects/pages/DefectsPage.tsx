@@ -15,6 +15,7 @@ import type { DefectOut } from '@/shared/api/types';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { ProjectRequiredState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
+import { useRegisterPageContext } from '@/shared/context/PageContext';
 import { formatDateTime } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
@@ -28,6 +29,17 @@ export function DefectsPage() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [activeDefect, setActiveDefect] = useState<DefectOut | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+
+  useRegisterPageContext(
+    {
+      resource_type: 'defect',
+      resource_ids: activeDefect ? [activeDefect.id] : [],
+      selected_resource_ids: selectedIds,
+      allowed_actions: ['read', 'propose_draft'],
+      summary: selectedIds.length > 0 ? `已选中 ${selectedIds.length} 条缺陷` : '缺陷管理列表',
+    },
+    [activeDefect?.id, selectedIds],
+  );
 
   const listQuery = useQuery({
     queryKey: queryKeys.defects.list(projectId ?? 0, { keyword, status: statusFilter }),
@@ -126,11 +138,14 @@ export function DefectsPage() {
                         value={statusFilter}
                         onChange={setStatusFilter}
                         options={[
-                          { value: 'open', label: '待确认' },
-                          { value: 'in_progress', label: '处理中' },
-                          { value: 'fixed', label: '已修复' },
-                          { value: 'verified', label: '已验证' },
-                          { value: 'closed', label: '已关闭' },
+                          { value: '待确认', label: '待确认' },
+                          { value: '已确认', label: '已确认' },
+                          { value: '处理中', label: '处理中' },
+                          { value: '待复测', label: '待复测' },
+                          { value: '已修复', label: '已修复' },
+                          { value: '已关闭', label: '已关闭' },
+                          { value: '已拒绝', label: '已拒绝' },
+                          { value: '重新打开', label: '重新打开' },
                         ]}
                       />
                     </Space>

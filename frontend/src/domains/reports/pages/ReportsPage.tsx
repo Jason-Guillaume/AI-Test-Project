@@ -7,13 +7,14 @@ import { App, Button, Card, Descriptions, Drawer, Space, Table, Tag } from 'antd
 import type * as echarts from 'echarts';
 import { useMemo, useState } from 'react';
 import { reportsApi } from '@/domains/reports/api/reportsApi';
-import { getErrorMessage } from '@/shared/api/httpClient';
+import { getErrorMessage, httpClient } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { ReportOut } from '@/shared/api/types';
 import { EChartBox } from '@/shared/components/EChartBox';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
+import { useRegisterPageContext } from '@/shared/context/PageContext';
 import { formatDateTime, formatDuration, safeJsonStringify } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
@@ -21,6 +22,33 @@ export function ReportsPage() {
   const { message } = App.useApp();
   const { projectId } = useWorkspace();
   const [activeReport, setActiveReport] = useState<ReportOut | null>(null);
+
+  useRegisterPageContext(
+    {
+      resource_type: 'report',
+      resource_ids: activeReport ? [activeReport.id] : [],
+      allowed_actions: ['read', 'propose_draft'],
+      summary: activeReport ? `测试报告：${activeReport.title}` : '测试报告与趋势中心',
+    },
+    [activeReport?.id, activeReport?.title],
+  );
+
+  const handleDownloadAllure = async (artifactId: number, reportId: number) => {
+    try {
+      const resp = await httpClient.get<Blob>(
+        `/projects/${projectId}/artifacts/${artifactId}/download`,
+        { responseType: 'blob' },
+      );
+      const url = URL.createObjectURL(resp.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `allure-report-${reportId}.zip`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (cause) {
+      message.error(getErrorMessage(cause, '下载 Allure 归档失败'));
+    }
+  };
 
   const listQuery = useQuery({
     queryKey: queryKeys.reports.list(projectId ?? 0),
@@ -121,8 +149,7 @@ export function ReportsPage() {
                       size="small"
                       type="link"
                       icon={<LinkOutlined />}
-                      href={`/api/v1/projects/${projectId}/artifacts/${r.allure_artifact_id}/download`}
-                      target="_blank"
+                      onClick={() => void handleDownloadAllure(r.allure_artifact_id!, r.id)}
                     >
                       Allure
                     </Button>

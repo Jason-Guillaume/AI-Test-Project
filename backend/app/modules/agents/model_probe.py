@@ -118,6 +118,148 @@ def probe_models_endpoint(
         }
 
 
+def _probe_chat_capability(
+    *,
+    provider_type: str,
+    base_url: str,
+    model_id: str,
+    api_key: str,
+    extra_headers: dict[str, str],
+    timeout_seconds: int,
+    mode: str,
+    declared_supported: bool,
+) -> dict[str, Any]:
+    """针对 chat 模型执行 Tool Calling 或 Structured Output 实测探针。"""
+    base = base_url.rstrip("/")
+    headers = dict(extra_headers)
+    if provider_type == "anthropic":
+        url = f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages"
+        headers["x-api-key"] = api_key
+        headers.setdefault("anthropic-version", "2023-06-01")
+        body: dict[str, Any] = {
+            "model": model_id,
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "Return ping JSON or call ping tool"}],
+        }
+        if mode == "tool_calling":
+            body["tools"] = [
+                {
+                    "name": "probe_ping",
+                    "description": "健康检查探针工具",
+                    "input_schema": {"type": "object", "properties": {"ping": {"type": "string"}}, "required": ["ping"]},
+                }
+            ]
+    else:
+        url = f"{base}/chat/completions"
+        headers["Authorization"] = f"Bearer {api_key}"
+        body = {
+            "model": model_id,
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "Return {\"ok\": true} or call probe_ping"}],
+        }
+        if mode == "tool_calling":
+            body["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "probe_ping",
+                        "description": "健康检查探针工具",
+                        "parameters": {"type": "object", "properties": {"ping": {"type": "string"}}, "required": ["ping"]},
+                    },
+                }
+            ]
+        else:
+            body["response_format"] = {"type": "json_object"}
+    try:
+        with httpx.Client(timeout=min(timeout_seconds, 8), trust_env=False) as client:
+            resp = client.post(url, headers=headers, json=body)
+        if resp.status_code < 400:
+            return {"ok": True, "supported": True, "verified": True, "status_code": resp.status_code, "detail": f"{mode} 实测探针通过"}
+        if resp.status_code in {404, 405, 501}:
+            return {
+                "ok": False,
+                "supported": declared_supported,
+                "verified": False,
+                "status_code": resp.status_code,
+                "detail": f"端点未提供 {mode} 对话探针接口（HTTP {resp.status_code}），保留配置声明值",
+            }
+        return {
+            "ok": False,
+            "supported": False,
+            "verified": True,
+            "status_code": resp.status_code,
+            "detail": f"{mode} 探针返回 HTTP {resp.status_code}",
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "supported": declared_supported, "verified": False, "detail": f"{mode} 探针调用异常：{exc}"}
+
+
+def _test_double_probe_result(cfg: ModelConfig) -> dict[str, Any]:
+    return {
+        "ok": True,
+        "is_test_double": True,
+        "connectivity": {"ok": True, "is_test_double": True, "detail": "受控测试替身模型就绪（非真实外部模型）"},
+        "tool_calling": {
+            "ok": bool(cfg.supports_tool_calling),
+            "supported": bool(cfg.supports_tool_calling),
+            "verified": True,
+            "is_test_double": True,
+            "detail": "受控测试替身声明 Tool Calling 能力",
+        },
+        "structured_output": {
+            "ok": bool(cfg.supports_structured_output),
+            "supported": bool(cfg.supports_structured_output),
+            "verified": True,
+            "is_test_double": True,
+            "detail": "受控测试替身声明结构化输出能力",
+        },
+        "detail": "受控测试替身模型就绪（明确标记，非真实外部模型）",
+    }
+
+
+def probe_model_capabilities(db: Session, cfg: ModelConfig) -> dict[str, Any]:
+    """执行连通性、Tool Calling 与 Structured Output 三项结构化能力探针（禁止假绿）。"""
+    if cfg.provider == "test_double":
+        return _test_double_probe_result(cfg)
+    base_url, api_key, extra_headers = resolve_effective_credentials(db, cfg)
+    skip = {"ok": False, "supported": False, "verified": False, "skipped": True, "detail": "连通性未通过，跳过能力探针"}
+    if not base_url or not api_key:
+        conn_fail = {"ok": False, "error_category": "auth_error", "detail": "缺少 Base URL 或 API Key"}
+        return {"ok": False, "error_category": "auth_error", "connectivity": conn_fail, "tool_calling": skip, "structured_output": skip, "detail": "缺少 Base URL 或 API Key"}
+
+    conn = probe_models_endpoint(
+        provider_type=cfg.provider, base_url=base_url, api_key=api_key,
+        extra_headers=extra_headers, timeout_seconds=cfg.timeout_seconds,
+    )
+    if not conn.get("ok"):
+        return {
+            "ok": False,
+            "error_category": conn.get("error_category", "unknown_error"),
+            "connectivity": conn,
+            "tool_calling": skip,
+            "structured_output": skip,
+            "detail": conn.get("detail", "连通性测试失败"),
+        }
+    if cfg.model_kind != "chat":
+        na = {"ok": False, "supported": False, "verified": True, "detail": f"模型类型为 {cfg.model_kind}，不适用对话能力探针"}
+        return {"ok": True, "models": conn.get("models", []), "connectivity": conn, "tool_calling": na, "structured_output": na, "detail": conn.get("detail", "连通性校验通过")}
+
+    common = dict(
+        provider_type=cfg.provider, base_url=base_url, model_id=cfg.model_id,
+        api_key=api_key, extra_headers=extra_headers, timeout_seconds=cfg.timeout_seconds,
+    )
+    tool_probe = _probe_chat_capability(mode="tool_calling", declared_supported=cfg.supports_tool_calling, **common)
+    struct_probe = _probe_chat_capability(mode="structured_output", declared_supported=cfg.supports_structured_output, **common)
+    return {
+        "ok": True,
+        "models": conn.get("models", []),
+        "connectivity": conn,
+        "tool_calling": tool_probe,
+        "structured_output": struct_probe,
+        "detail": conn.get("detail", "连通性校验通过"),
+    }
+
+
 def validate_model_capabilities(
     cfg: ModelConfig,
     *,
@@ -172,7 +314,8 @@ def record_model_usage(
         cfg.total_input_tokens += max(input_tokens, 0)
         cfg.total_output_tokens += max(output_tokens, 0)
         cfg.total_tokens_used += total
+        cfg.total_cost_usd = round(cfg.total_cost_usd + cost, 6)
     else:
         cfg.estimated_tokens_used += total
-    cfg.total_cost_usd = round(cfg.total_cost_usd + cost, 6)
+        cfg.estimated_cost_usd = round(cfg.estimated_cost_usd + cost, 6)
     return cost

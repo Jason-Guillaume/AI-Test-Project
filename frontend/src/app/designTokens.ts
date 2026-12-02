@@ -20,7 +20,8 @@ const palettes = {
 export const design = {
   space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, section: 32 },
   radius: { sm: 4, md: 6, lg: 8 },
-  size: { small: 12, code: 13, body: 14, section: 16, heading: 24 },
+  size: { small: 12, code: 13, body: 13.5, section: 16, heading: 22 },
+  layout: { header: 50, sidebar: 212, sidebarRail: 56, assistant: 400 },
   font: {
     sans: "Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif",
     mono: "'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, monospace",

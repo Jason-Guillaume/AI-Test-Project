@@ -96,3 +96,40 @@ class MockLogOut(BaseModel):
 class MockScenarioStateOut(BaseModel):
     scenario_name: str
     current_state: str
+
+
+class MockRuleTestRequest(BaseModel):
+    """Mock 规则干跑试跑请求（不写请求日志、不修改场景状态）。"""
+
+    method: MockHttpMethod | None = None
+    path: str = Field(..., min_length=1, max_length=1000)
+    headers: dict[str, str] = Field(default_factory=dict)
+    query: dict[str, str] = Field(default_factory=dict)
+    body: Any = None
+    scenario_state: str | None = None
+
+
+class MockMatchDetail(BaseModel):
+    """Mock 规则各维度匹配明细。"""
+
+    method_matched: bool
+    path_matched: bool
+    path_params: dict[str, str] = Field(default_factory=dict)
+    scenario_matched: bool
+    current_scenario_state: str | None = None
+    headers_matched: bool
+    query_matched: bool
+    body_matched: bool
+    failure_reasons: list[str] = Field(default_factory=list)
+
+
+class MockRuleTestOut(BaseModel):
+    """Mock 规则干跑试跑响应。"""
+
+    rule_id: int
+    matched: bool
+    status: int | None = None
+    headers: dict[str, str] = Field(default_factory=dict)
+    body: Any = None
+    delay_ms: int = 0
+    match_detail: MockMatchDetail

@@ -27,6 +27,7 @@ from app.modules.defects.schemas import (
     DefectShareAccessLogOut,
     DefectShareBatchOut,
     DefectShareCreate,
+    DefectShareItemOut,
 )
 from app.modules.defects.share_feedback_service import (
     SAFE_SHAREABLE_FIELD_WHITELIST,
@@ -117,6 +118,45 @@ class DefectShareService(DefectShareFeedbackMixin):
             .order_by(DefectShareBatch.id.desc())
         ).all()
         return [DefectShareBatchOut.model_validate(batch) for batch in rows]
+
+    @staticmethod
+    def list_share_items(
+        db: Session, auth: AuthContext, project_id: int, batch_id: int
+    ) -> list[DefectShareItemOut]:
+        """查询分享批次下的全部缺陷授权项与回写提案明细（供内部审核人获取 share_item_id）。"""
+        require_project_role(db, auth, project_id, min_role="viewer")
+        batch = db.scalar(
+            select(DefectShareBatch).where(DefectShareBatch.id == batch_id, DefectShareBatch.project_id == project_id)
+        )
+        if batch is None:
+            raise AppError(404, "SHARE_BATCH_NOT_FOUND", "分享批次不存在")
+        rows = db.execute(
+            select(DefectShareItem, Defect)
+            .join(Defect, Defect.id == DefectShareItem.defect_id)
+            .where(DefectShareItem.batch_id == batch.id)
+            .order_by(DefectShareItem.id.asc())
+        ).all()
+        return [
+            DefectShareItemOut(
+                share_item_id=item.id,
+                batch_id=item.batch_id,
+                defect_id=defect.id,
+                defect_key=defect.defect_key,
+                title=defect.title,
+                severity=defect.severity,
+                priority=defect.priority,
+                current_status=defect.status,
+                proposed_status=item.proposed_status,
+                proposed_fix_note=item.proposed_fix_note,
+                submitted_by_name=item.submitted_by_name,
+                submitted_source=item.submitted_source,
+                submitted_at=item.submitted_at,
+                writeback_status=item.writeback_status,
+                reviewed_by=item.reviewed_by,
+                reviewed_at=item.reviewed_at,
+            )
+            for item, defect in rows
+        ]
 
     @staticmethod
     def list_access_logs(

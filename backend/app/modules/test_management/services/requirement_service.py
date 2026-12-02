@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.core.pagination import PaginatedResponse
+from app.modules.recycle_bin.recycle_service import RecycleBinService as UnifiedRecycleBinService
 from app.modules.system.service import record_audit
 from app.modules.test_management.models import TestRequirement
 from app.modules.test_management.schemas.requirements import (
@@ -221,6 +222,19 @@ class RequirementService:
         if req is None:
             raise AppError(404, "REQUIREMENT_NOT_FOUND", "测试需求不存在")
         req.deleted_at = datetime.now(UTC)
+        UnifiedRecycleBinService.record_soft_delete(
+            db,
+            organization_id=org_id,
+            project_id=project_id,
+            resource_type="test_requirement",
+            resource_id=req.id,
+            resource_key=req.code,
+            resource_name=req.title,
+            deleted_by=auth.user_id,
+            deleted_by_name=auth.username,
+            delete_source="test_requirement_delete",
+            snapshot_json={"code": req.code, "priority": req.priority, "status": req.status},
+        )
         record_audit(
             db,
             action="test_requirement.delete",

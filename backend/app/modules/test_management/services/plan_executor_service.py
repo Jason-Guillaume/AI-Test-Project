@@ -134,15 +134,20 @@ def _execute_single_case(
             base_url=base_url, env_headers=env_headers, ctx=ctx, body=body,
         )
     else:
+        reason = (
+            "手工用例未在自动计划中执行，请由测试人员手工记录实际结果"
+            if case.case_type == "manual"
+            else f"{case.case_type} 用例未绑定可执行目标，未实际执行，请改用对应受控执行器运行"
+        )
         ExecutionService.add_result(
             db,
             run=run,
             case_id=case.id,
             case_title=case.title,
-            status="passed",
-            duration_ms=1,
-            actual_result="手工/脚本用例已记录执行",
-            metrics_json={"case_version": case.version},
+            status="unexecuted",
+            duration_ms=0,
+            actual_result=reason,
+            metrics_json={"case_version": case.version, "case_type": case.case_type, "executed": False},
         )
 
 

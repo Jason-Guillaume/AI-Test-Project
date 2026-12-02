@@ -23,22 +23,10 @@ from app.modules.api_testing.schemas import (
     ApiHistoryOut,
     ApiLinkedTestCaseOut,
 )
+from app.modules.api_testing.soft_delete_handler import TEST_CASES_LIGHT_TABLE as _TEST_CASES_TABLE
+from app.modules.recycle_bin.recycle_service import RecycleBinService
 from app.modules.system.models import AuditLog
 from app.modules.system.service import record_audit
-
-# 使用 SQLAlchemy Core 轻表定义只读查询 test_cases，避免 api_testing -> test_management 循环依赖
-_TEST_CASES_TABLE = sa.table(
-    "test_cases",
-    sa.column("id", sa.Integer),
-    sa.column("project_id", sa.Integer),
-    sa.column("suite_id", sa.Integer),
-    sa.column("api_definition_id", sa.Integer),
-    sa.column("title", sa.String),
-    sa.column("case_type", sa.String),
-    sa.column("priority", sa.String),
-    sa.column("review_status", sa.String),
-    sa.column("deleted_at", sa.DateTime(timezone=True)),
-)
 
 
 def pack_auth_and_tags(auth_config: dict[str, Any] | None, tags: list[str] | None) -> dict[str, Any]:
@@ -314,6 +302,19 @@ def delete_definition(db: Session, auth: AuthContext, project_id: int, api_id: i
     if api is None:
         raise AppError(404, "API_NOT_FOUND", "接口定义不存在")
     api.deleted_at = datetime.now(UTC)
+    RecycleBinService.record_soft_delete(
+        db,
+        organization_id=org_id,
+        project_id=project_id,
+        resource_type="api_definition",
+        resource_id=api.id,
+        resource_key=f"{api.method} {api.path}",
+        resource_name=api.name,
+        deleted_by=auth.user_id,
+        deleted_by_name=auth.username,
+        delete_source="api_definition_delete",
+        snapshot_json={"method": api.method, "path": api.path, "version": api.version},
+    )
     record_audit(
         db,
         action="api.delete",

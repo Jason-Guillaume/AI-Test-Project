@@ -36,8 +36,17 @@ class JobOut(BaseModel):
     id: int
     organization_id: int
     project_id: int
+    parent_job_id: int | None = None
+    root_job_id: int | None = None
     job_type: str
     status: str
+    phase: str = "queued"
+    status_reason: str = ""
+    pause_requested: bool = False
+    role_name: str = ""
+    attempt_no: int = 1
+    effective_config_json: dict[str, Any] = Field(default_factory=dict)
+    usage_json: dict[str, Any] = Field(default_factory=dict)
     priority: int = 50
     concurrency_key: str = ""
     depends_on_job_ids: list[int] = Field(default_factory=list)

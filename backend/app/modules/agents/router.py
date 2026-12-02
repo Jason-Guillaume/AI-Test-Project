@@ -6,8 +6,10 @@ from fastapi import APIRouter
 from app.modules.agents.governance_router import governance_router
 from app.modules.agents.models_router import models_router
 from app.modules.agents.sessions_router import sessions_router
+from app.modules.agents.superagent_router import superagent_router
 
 router = APIRouter(tags=["agents"])
 router.include_router(models_router)
 router.include_router(governance_router)
 router.include_router(sessions_router)
+router.include_router(superagent_router)

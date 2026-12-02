@@ -18,6 +18,7 @@ from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.execution.models import TestRun
 from app.modules.execution.schemas import TestRunOut
+from app.modules.recycle_bin.recycle_service import RecycleBinService as UnifiedRecycleBinService
 from app.modules.system.service import record_audit
 from app.modules.test_management.models import BusinessScenario, BusinessScenarioRevision
 from app.modules.test_management.schemas.scenarios import (
@@ -147,6 +148,19 @@ class ScenarioService:
         if sc is None:
             raise AppError(404, "SCENARIO_NOT_FOUND", "业务场景不存在")
         sc.deleted_at = datetime.now(UTC)
+        UnifiedRecycleBinService.record_soft_delete(
+            db,
+            organization_id=org_id,
+            project_id=project_id,
+            resource_type="business_scenario",
+            resource_id=sc.id,
+            resource_key=f"SC-{sc.id}",
+            resource_name=sc.name,
+            deleted_by=auth.user_id,
+            deleted_by_name=auth.username,
+            delete_source="business_scenario_delete",
+            snapshot_json={"version": sc.version, "step_count": len(sc.steps or [])},
+        )
         record_audit(
             db,
             action="scenario.delete",

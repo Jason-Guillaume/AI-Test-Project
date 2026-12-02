@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.modules.recycle_bin.recycle_service import RecycleBinService as UnifiedRecycleBinService
 from app.modules.system.service import record_audit
 from app.modules.test_management.models import TestCase, TestCaseRevision
 from app.modules.test_management.schemas.cases import (
@@ -157,6 +158,19 @@ class CaseBatchService:
         now = datetime.now(UTC)
         for c in cases:
             c.deleted_at = now
+            UnifiedRecycleBinService.record_soft_delete(
+                db,
+                organization_id=org_id,
+                project_id=project_id,
+                resource_type="test_case",
+                resource_id=c.id,
+                resource_key=c.external_id or f"TC-{c.id}",
+                resource_name=c.title,
+                deleted_by=auth.user_id,
+                deleted_by_name=auth.username,
+                delete_source="test_case_batch_delete",
+                snapshot_json={"case_type": c.case_type, "priority": c.priority, "version": c.version},
+            )
         record_audit(
             db,
             action="test_case.batch_delete",

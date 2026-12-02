@@ -259,6 +259,9 @@ class AllureReportService:
             pub = db.scalar(select(PublicReport).where(PublicReport.share_token == public_share_token))
             if pub is None or pub.revoked_at is not None or pub.expires_at <= datetime.now(UTC):
                 raise AppError(404, "PUBLIC_REPORT_INVALID", "公开报告分享链接无效或已过期")
+            rep = db.scalar(select(Report).where(Report.id == pub.report_id, Report.deleted_at.is_(None)))
+            if rep is None:
+                raise AppError(404, "PUBLIC_REPORT_NOT_FOUND", "关联报告不存在或已删除")
             if version.report_id != pub.report_id:
                 raise AppError(404, "ALLURE_VERSION_NOT_FOUND", "该 Allure 版本不属于当前分享报告")
         else:

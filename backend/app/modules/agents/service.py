@@ -38,27 +38,35 @@ class AgentPlatformService:
     def list_agents(db: Session, auth: AuthContext, project_id: int) -> list[AgentConfig]:
         require_project_role(db, auth, project_id, min_role="viewer")
         existing = list(
-            db.scalars(select(AgentConfig).where(AgentConfig.project_id == project_id).order_by(AgentConfig.id.asc())).all()
+            db.scalars(
+                select(AgentConfig)
+                .where(AgentConfig.project_id == project_id, AgentConfig.deleted_at.is_(None))
+                .order_by(AgentConfig.id.asc())
+            ).all()
         )
         if not existing:
-            for item in PRESET_BUSINESS_AGENTS:
-                db.add(
-                    AgentConfig(
-                        project_id=project_id,
-                        slug=str(item["slug"]),
-                        name=str(item["name"]),
-                        version=str(item["version"]),
-                        description=str(item["description"]),
-                        system_prompt=str(item["system_prompt"]),
-                        allowed_tools=list(item["allowed_tools"]),  # type: ignore[arg-type]
+            any_ever = db.scalar(select(AgentConfig.id).where(AgentConfig.project_id == project_id).limit(1))
+            if any_ever is None:
+                for item in PRESET_BUSINESS_AGENTS:
+                    db.add(
+                        AgentConfig(
+                            project_id=project_id,
+                            slug=str(item["slug"]),
+                            name=str(item["name"]),
+                            version=str(item["version"]),
+                            description=str(item["description"]),
+                            system_prompt=str(item["system_prompt"]),
+                            allowed_tools=list(item["allowed_tools"]),  # type: ignore[arg-type]
+                        )
                     )
+                db.commit()
+                existing = list(
+                    db.scalars(
+                        select(AgentConfig)
+                        .where(AgentConfig.project_id == project_id, AgentConfig.deleted_at.is_(None))
+                        .order_by(AgentConfig.id.asc())
+                    ).all()
                 )
-            db.commit()
-            existing = list(
-                db.scalars(
-                    select(AgentConfig).where(AgentConfig.project_id == project_id).order_by(AgentConfig.id.asc())
-                ).all()
-            )
         return existing
 
     @staticmethod
@@ -75,7 +83,11 @@ class AgentPlatformService:
         db: Session, auth: AuthContext, project_id: int, agent_id: int, data: dict[str, Any]
     ) -> AgentConfig:
         require_project_role(db, auth, project_id, min_role="owner")
-        cfg = db.scalar(select(AgentConfig).where(AgentConfig.id == agent_id, AgentConfig.project_id == project_id))
+        cfg = db.scalar(
+            select(AgentConfig).where(
+                AgentConfig.id == agent_id, AgentConfig.project_id == project_id, AgentConfig.deleted_at.is_(None)
+            )
+        )
         if cfg is None:
             raise AppError(404, "AGENT_NOT_FOUND", "Agent 配置不存在")
         for k, v in data.items():

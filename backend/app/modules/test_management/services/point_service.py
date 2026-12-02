@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.core.pagination import PaginatedResponse
+from app.modules.recycle_bin.recycle_service import RecycleBinService as UnifiedRecycleBinService
 from app.modules.system.service import record_audit
 from app.modules.test_management.models import TestPoint, TestRequirement, TestScope, TestStrategy
 from app.modules.test_management.schemas.points import TestPointCreate, TestPointOut, TestPointUpdate
@@ -159,6 +160,19 @@ class PointService:
         if point is None:
             raise AppError(404, "TEST_POINT_NOT_FOUND", "测试点不存在")
         point.deleted_at = datetime.now(UTC)
+        UnifiedRecycleBinService.record_soft_delete(
+            db,
+            organization_id=org_id,
+            project_id=project_id,
+            resource_type="test_point",
+            resource_id=point.id,
+            resource_key=f"TP-{point.id}",
+            resource_name=point.title,
+            deleted_by=auth.user_id,
+            deleted_by_name=auth.username,
+            delete_source="test_point_delete",
+            snapshot_json={"category": point.category, "priority": point.priority, "requirement_id": point.requirement_id},
+        )
         record_audit(
             db,
             action="test_point.delete",

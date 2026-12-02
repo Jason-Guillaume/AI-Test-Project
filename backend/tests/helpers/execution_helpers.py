@@ -5,11 +5,11 @@ import time
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import register_and_login
+from tests.conftest import create_admin_and_login
 
 
 def setup_execution_project(client: TestClient, username: str = "exec_owner") -> tuple[dict[str, str], int]:
-    _, tok = register_and_login(client, username, f"{username}@example.com")
+    _, tok = create_admin_and_login(client, username, f"{username}@example.com")
     headers = {"Authorization": f"Bearer {tok}"}
     slug = f"exec-org-{username}".replace("_", "-")
     org_resp = client.post(

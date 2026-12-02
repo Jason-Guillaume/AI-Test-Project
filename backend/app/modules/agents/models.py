@@ -91,6 +91,8 @@ class ModelConfig(Base):
     total_tokens_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     estimated_tokens_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    estimated_cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    capability_probe_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     last_health_status: Mapped[str] = mapped_column(String(32), nullable=False, default="unknown")
     last_tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -112,15 +114,21 @@ class AgentConfig(Base):
     )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     slug: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    role_type: Mapped[str] = mapped_column(String(32), nullable=False, default="worker")  # supervisor / planner / worker / reviewer
     version: Mapped[str] = mapped_column(String(32), nullable=False, default="1.0.0")
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     system_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     default_model_id: Mapped[int | None] = mapped_column(
         ForeignKey("model_configs.id", ondelete="SET NULL"), nullable=True
     )
+    fallback_model_id: Mapped[int | None] = mapped_column(
+        ForeignKey("model_configs.id", ondelete="SET NULL"), nullable=True
+    )
     allowed_tools: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     allowed_skills: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     allowed_mcp_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    knowledge_base_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    execution_policy_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     max_model_calls: Mapped[int] = mapped_column(Integer, nullable=False, default=8)
     max_tool_calls: Mapped[int] = mapped_column(Integer, nullable=False, default=12)
     token_budget: Mapped[int] = mapped_column(Integer, nullable=False, default=16000)
@@ -128,6 +136,7 @@ class AgentConfig(Base):
     timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     require_approval_for_side_effects: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
@@ -220,6 +229,9 @@ class AgentSession(Base):
     loaded_skills: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     context_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
     task_state_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    page_context_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    active_task_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     pydantic_messages_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     total_input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -269,12 +281,20 @@ class AgentApproval(Base):
     session_id: Mapped[int] = mapped_column(
         ForeignKey("agent_sessions.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    worker_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True)
     requested_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     tool_call_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     tool_name: Mapped[str] = mapped_column(String(100), nullable=False)
     operation_summary: Mapped[str] = mapped_column(String(255), nullable=False)
     actual_args: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     args_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    scope_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    risk_level: Mapped[str] = mapped_column(String(24), nullable=False, default="side_effect_high")
+    target_env: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    impact_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     status: Mapped[str] = mapped_column(
         String(24), nullable=False, default="pending"
     )  # pending / approved / rejected / executed / expired / superseded
@@ -321,3 +341,17 @@ class ToolExecutionLog(Base):
     )
     trace_id: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+# 导入工作空间扩展模型确保通过 agents.models 自动注册至 Base.metadata
+from app.modules.agents.workspace_models import (  # noqa: E402, F401
+    AgentConfigRevision,
+    AgentTeam,
+    SuperAgentArtifact,
+    SuperAgentArtifactRevision,
+    SuperAgentEvent,
+    SuperAgentHumanRequest,
+    SuperAgentPlanRevision,
+    SuperAgentTask,
+    SuperAgentWorkerRun,
+)

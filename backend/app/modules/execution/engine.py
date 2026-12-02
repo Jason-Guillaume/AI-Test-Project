@@ -71,6 +71,7 @@ class ExecutionEngine:
         self._handlers: dict[str, JobHandler] = {}
         self._cancel_hooks: dict[int, Callable[[], None]] = {}
         self._active_contexts: dict[int, ExecutionContext] = {}
+        self._pending_futures: set[Any] = set()
         self._lock = threading.RLock()
         self._pool = ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="atp-exec")
 
@@ -223,9 +224,17 @@ class ExecutionEngine:
     def heartbeat_job(self, job_id: int, *, progress: int | None = None, pid: int | None = None) -> None:
         heartbeat_job_record(job_id, progress=progress, pid=pid)
 
-    def recover_stale_jobs(self, db: Session | None = None, *, auto_dispatch: bool = True) -> dict[str, list[int]]:
-        """扫描租约过期的 running 任务，按幂等策略安全恢复或标失败。"""
-        result = recover_stale_job_records(db, check_rq=(self.dispatch_mode == "rq"))
+    def recover_stale_jobs(
+        self,
+        db: Session | None = None,
+        *,
+        auto_dispatch: bool = True,
+        project_id: int | None = None,
+    ) -> dict[str, list[int]]:
+        """扫描租约过期的 running 任务，按幂等策略安全恢复或标失败（支持按项目隔离）。"""
+        result = recover_stale_job_records(
+            db, check_rq=(self.dispatch_mode == "rq"), project_id=project_id
+        )
         if auto_dispatch and (result["requeued"] or result["failed"] or result["cancelled"]):
             self.dispatch_pending_jobs()
         return result
@@ -250,7 +259,23 @@ class ExecutionEngine:
         if self.dispatch_mode == "rq":
             enqueue_rq_job(execute_job_by_id, job_id)
             return
-        self._pool.submit(self.run_claimed_job, job_id)
+        fut = self._pool.submit(self.run_claimed_job, job_id)
+        with self._lock:
+            self._pending_futures.add(fut)
+        fut.add_done_callback(lambda f: self._discard_future(f))
+
+    def _discard_future(self, fut: Any) -> None:
+        with self._lock:
+            self._pending_futures.discard(fut)
+
+    def wait_idle(self, timeout: float = 10.0) -> None:
+        """等待本地线程池中的后台作业完成，供测试夹具在清表前排空避免锁冲突。"""
+        from concurrent.futures import wait as wait_futures
+
+        with self._lock:
+            pending = list(self._pending_futures)
+        if pending:
+            wait_futures(pending, timeout=timeout)
 
     @staticmethod
     def _try_stop_rq_job(job_id: int) -> None:

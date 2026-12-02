@@ -34,12 +34,12 @@ export function McpManagementPage() {
   });
 
   const createMutation = useMutation({
-    mutationFn: (v: { name: string; transport: 'stdio' | 'streamable_http' | 'sse'; endpoint_url: string }) =>
+    mutationFn: (v: { name: string; transport: 'stdio' | 'streamable_http' | 'sse'; endpoint_url?: string; command?: string }) =>
       adminAiApi.createMcpServer(activePid, {
         name: v.name,
         transport: v.transport,
-        endpoint_url: v.endpoint_url,
-        command: '',
+        endpoint_url: v.endpoint_url ?? '',
+        command: v.command ?? '',
         required_role: 'tester',
         allow_command_execution: false,
         timeout_seconds: 30,
@@ -187,8 +187,11 @@ export function McpManagementPage() {
               ]}
             />
           </Form.Item>
-          <Form.Item name="endpoint_url" label="服务地址 (Endpoint)" rules={[{ required: true, message: '请输入 Endpoint' }]}>
-            <Input placeholder="http://127.0.0.1:9000/mcp" />
+          <Form.Item name="endpoint_url" label="服务地址 (HTTP/SSE Endpoint)">
+            <Input placeholder="http://127.0.0.1:9000/mcp（stdio 可留空）" />
+          </Form.Item>
+          <Form.Item name="command" label="受控本地命令 (仅 stdio 白名单)">
+            <Input placeholder="例如：uvx / npx（默认禁止任意命令执行）" />
           </Form.Item>
         </Form>
       </Modal>

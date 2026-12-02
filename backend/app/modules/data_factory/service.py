@@ -23,6 +23,7 @@ from app.modules.data_factory.template_service import (
     delete_template,
     invoke_tool,
     list_templates,
+    preview_template,
     update_template,
 )
 
@@ -37,6 +38,7 @@ class DataFactoryService:
     create_template = staticmethod(create_template)
     update_template = staticmethod(update_template)
     delete_template = staticmethod(delete_template)
+    preview_template = staticmethod(preview_template)
     generate_pool = staticmethod(generate_pool)
     import_pool = staticmethod(import_pool)
     export_pool = staticmethod(export_pool)

@@ -38,6 +38,35 @@ class DataTemplateOut(BaseModel):
     created_at: datetime
 
 
+class DataTemplatePreviewRequest(BaseModel):
+    """数据模板预览请求（不落库数据池、不触发外部接口写入）。"""
+
+    count: int = Field(default=3, ge=1, le=20)
+    seed: int | None = None
+    mode: Literal["normal", "boundary", "abnormal"] = "normal"
+    schema_override: dict[str, Any] | None = None
+
+
+class DataTemplateFieldSummary(BaseModel):
+    """数据模板单字段规则摘要。"""
+
+    field: str
+    rule_type: str
+    rule: Any
+
+
+class DataTemplatePreviewOut(BaseModel):
+    """数据模板预览样例与字段规则摘要响应。"""
+
+    template_id: int
+    template_name: str
+    mode: str
+    seed: int | None = None
+    count: int
+    field_rules: list[DataTemplateFieldSummary] = Field(default_factory=list)
+    samples: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class DataPoolGenerateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=160)
     template_id: int | None = None

@@ -125,6 +125,16 @@ class AuthorizedTargetCreateRequest(BaseModel):
     note: str = Field(default="", max_length=255)
 
 
+class AuthorizedTargetUpdateRequest(BaseModel):
+    """授权出站目标局部更新请求（避免删除重建级联误删安全扫描配置）。"""
+
+    scheme: Literal["http", "https"] | None = None
+    host: str | None = Field(default=None, min_length=1, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    allow_active_scan: bool | None = None
+    note: str | None = Field(default=None, max_length=255)
+
+
 class AuthorizedTargetOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

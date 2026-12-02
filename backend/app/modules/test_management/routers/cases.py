@@ -17,6 +17,7 @@ from app.modules.test_management.schemas.cases import (
     TestCaseBatchUpdate,
     TestCaseCloneRequest,
     TestCaseCreate,
+    TestCaseDiffOut,
     TestCaseOut,
     TestCaseReviewRequest,
     TestCaseRevisionOut,
@@ -220,11 +221,35 @@ def update_case(
     return CaseService.update_case(db, auth, project_id, case_id, body)
 
 
+@router.delete("/projects/{project_id}/test-cases/{case_id}")
+def delete_case(
+    project_id: int,
+    case_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    return CaseService.delete_case(db, auth, project_id, case_id)
+
+
 @router.get("/projects/{project_id}/test-cases/{case_id}/revisions", response_model=list[TestCaseRevisionOut])
 def list_case_revisions(
     project_id: int, case_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
 ) -> list[TestCaseRevisionOut]:
     return CaseService.list_revisions(db, auth, project_id, case_id)
+
+
+@router.get("/projects/{project_id}/test-cases/{case_id}/diff", response_model=TestCaseDiffOut)
+def diff_case_revisions(
+    project_id: int,
+    case_id: int,
+    from_version: int = Query(..., ge=1),
+    to_version: int = Query(..., ge=1),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> TestCaseDiffOut:
+    return CaseService.diff_revisions(
+        db, auth, project_id, case_id, from_version=from_version, to_version=to_version
+    )
 
 
 @router.post("/projects/{project_id}/test-cases/{case_id}/rollback/{target_version}", response_model=TestCaseOut)

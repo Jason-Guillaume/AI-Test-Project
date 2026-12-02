@@ -12,13 +12,20 @@ from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.mocking.models import MockRequestLog, MockRule
 from app.modules.mocking.rule_matcher import (
+    apply_fault_injection,
+    dry_run_rule_response,
     match_body,
     match_headers,
     match_path_pattern,
     match_query,
     render_dynamic_response,
 )
-from app.modules.mocking.schemas import MockRuleOut, MockScenarioStateOut
+from app.modules.mocking.schemas import (
+    MockRuleOut,
+    MockRuleTestOut,
+    MockRuleTestRequest,
+    MockScenarioStateOut,
+)
 from app.modules.mocking.wiremock_adapter import delete_wiremock_stub, sync_wiremock_stub
 from app.modules.system.service import record_audit
 
@@ -97,28 +104,6 @@ def _find_matching_rule(
             continue
         return rule, path_params, fault_cfg
     return None, {}, None
-
-
-def _apply_fault_injection(
-    fault_cfg: dict[str, Any] | None,
-    resp_status: int,
-    resp_headers: dict[str, str],
-    rendered: Any,
-) -> tuple[int, dict[str, str], Any]:
-    """按故障注入配置改写响应状态码、响应头或响应体。"""
-    if not fault_cfg:
-        return resp_status, resp_headers, rendered
-    ftype = fault_cfg.get("type")
-    if fault_cfg.get("status_code"):
-        resp_status = int(fault_cfg["status_code"])
-    if ftype == "malformed_json":
-        resp_headers["Content-Type"] = "application/json"
-        return resp_status, resp_headers, '{"broken": true,'
-    if ftype == "empty_body":
-        return resp_status, resp_headers, ""
-    if ftype == "timeout_simulation":
-        return int(fault_cfg.get("status_code") or 504), resp_headers, {"code": "MOCK_TIMEOUT", "message": "Mock 规则模拟上游超时"}
-    return resp_status, resp_headers, rendered
 
 
 def _record_mock_log(
@@ -242,14 +227,61 @@ class MockingService:
 
     @staticmethod
     def toggle_rule(db: Session, auth: AuthContext, project_id: int, rule_id: int, enabled: bool) -> MockRuleOut:
-        require_project_role(db, auth, project_id, min_role="tester")
+        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
         rule = db.scalar(select(MockRule).where(MockRule.id == rule_id, MockRule.project_id == project_id))
         if rule is None:
             raise AppError(404, "MOCK_RULE_NOT_FOUND", "Mock 规则不存在")
         rule.enabled = enabled
+        clean_headers, m_body, _ = _unpack_match_meta(rule.match_headers)
+        if enabled:
+            rule.wiremock_stub_id = sync_wiremock_stub(rule, match_headers=clean_headers, match_body=m_body)
+        else:
+            delete_wiremock_stub(rule.wiremock_stub_id)
+            rule.wiremock_stub_id = None
+        record_audit(
+            db,
+            action="mock.rule.toggle",
+            resource_type="mock_rule",
+            resource_id=rule.id,
+            summary=f"{'启用' if enabled else '停用'} Mock 规则：{rule.method} {rule.path_pattern}",
+            detail={"enabled": enabled},
+            actor_user_id=auth.user_id,
+            actor_username=auth.username,
+            organization_id=org_id,
+            project_id=project_id,
+        )
         db.commit()
         db.refresh(rule)
         return to_rule_out(rule)
+
+    @staticmethod
+    def test_rule(
+        db: Session, auth: AuthContext, project_id: int, rule_id: int, body: MockRuleTestRequest
+    ) -> MockRuleTestOut:
+        """无副作用干跑试跑单条 Mock 规则（不写 MockRequestLog、不修改场景状态、不真实阻塞延迟）。"""
+        require_project_role(db, auth, project_id, min_role="viewer")
+        rule = db.scalar(select(MockRule).where(MockRule.id == rule_id, MockRule.project_id == project_id))
+        if rule is None:
+            raise AppError(404, "MOCK_RULE_NOT_FOUND", "Mock 规则不存在")
+        clean_headers, m_body, fault_cfg = _unpack_match_meta(rule.match_headers)
+        cur_state = (
+            body.scenario_state
+            if body.scenario_state is not None
+            else (_SCENARIO_STATES.get((project_id, rule.scenario_name), "Started") if rule.scenario_name else None)
+        )
+        result = dry_run_rule_response(
+            rule=rule,
+            clean_headers=clean_headers,
+            expected_body=m_body,
+            fault_cfg=fault_cfg,
+            current_scenario_state=cur_state,
+            req_method=(body.method or rule.method),
+            req_path=body.path,
+            req_headers=body.headers,
+            req_query=body.query,
+            req_body=body.body,
+        )
+        return MockRuleTestOut.model_validate(result)
 
     @staticmethod
     def list_scenarios(db: Session, auth: AuthContext, project_id: int) -> list[MockScenarioStateOut]:
@@ -353,7 +385,7 @@ class MockingService:
             headers=headers,
             body_json=body_json,
         )
-        resp_status, resp_headers, rendered = _apply_fault_injection(
+        resp_status, resp_headers, rendered = apply_fault_injection(
             matched_fault, matched.response_status, dict(matched.response_headers or {}), rendered
         )
         _record_mock_log(

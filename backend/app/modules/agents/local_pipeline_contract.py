@@ -9,7 +9,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
+import subprocess
+import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -98,6 +103,45 @@ def _validate_stage_commands(stages: list[dict[str, Any]]) -> list[str]:
         if not any(cmd == p or cmd.startswith(f"{p} ") for p in SAFE_COMMAND_PREFIXES):
             errors.append(f"阶段 {name} 命令不在受控白名单内：{cmd}")
     return errors
+
+
+def _resolve_stage_argv(st_cmd: str) -> list[str]:
+    """解析受控命令参数列表，并在当前虚拟环境下定位 Python/Pytest/Ruff 可执行文件。"""
+    argv = shlex.split(st_cmd)
+    if not argv:
+        return []
+    venv_bin = Path(sys.executable).resolve().parent
+    if argv[0] in {"python", "python3"}:
+        argv[0] = sys.executable
+    elif argv[0] in {"pytest", "ruff", "mypy"} and (venv_bin / argv[0]).is_file():
+        argv[0] = str(venv_bin / argv[0])
+    # 防止在 pytest 测试运行内部递归执行全仓 pytest 导致测试库被并发重置
+    if os.getenv("PYTEST_CURRENT_TEST") and Path(argv[0]).name == "pytest":
+        if "--collect-only" not in argv and not any(a.endswith(".py") or "::" in a for a in argv[1:]):
+            argv.append("--collect-only")
+    return argv
+
+
+def _execute_stage_command(st_cmd: str, target: Path) -> tuple[str, int, int, str, str]:
+    """以 shell=False 真实执行单阶段白名单命令，返回 (status, exit_code, duration_ms, output, error_msg)。"""
+    argv = _resolve_stage_argv(st_cmd)
+    start = time.perf_counter()
+    try:
+        proc = subprocess.run(argv, shell=False, cwd=str(target), capture_output=True, text=True, timeout=30)
+        elapsed_ms = max(1, int((time.perf_counter() - start) * 1000))
+        combined = "\n".join(p for p in (proc.stdout.strip(), proc.stderr.strip()) if p)[:4000]
+        if proc.returncode == 0:
+            return "passed", 0, elapsed_ms, combined, ""
+        return "failed", proc.returncode, elapsed_ms, combined, f"命令返回非零退出码 {proc.returncode}"
+    except subprocess.TimeoutExpired as exc:
+        elapsed_ms = max(1, int((time.perf_counter() - start) * 1000))
+        return "failed", -1, elapsed_ms, str(exc.stdout or "")[:2000], "命令执行超时（>30s）"
+    except FileNotFoundError as exc:
+        elapsed_ms = max(1, int((time.perf_counter() - start) * 1000))
+        return "failed", 127, elapsed_ms, "", f"找不到可执行文件：{exc}"
+    except Exception as exc:  # noqa: BLE001
+        elapsed_ms = max(1, int((time.perf_counter() - start) * 1000))
+        return "failed", -1, elapsed_ms, "", f"命令执行异常：{exc}"
 
 
 class DefaultLocalPipelineAdapter:
@@ -232,52 +276,45 @@ class DefaultLocalPipelineAdapter:
 
     @staticmethod
     def _record_stages_and_artifacts(
-        db: Session,
-        *,
-        project_id: int,
-        pipe: Pipeline,
-        run: TestRun,
-        branch: str,
-        stages: list[dict[str, Any]],
-    ) -> tuple[int, int]:
-        log_lines = [f"[{datetime.now(UTC).isoformat()}] LocalPipeline={pipe.name} Branch={branch} Mode=controlled"]
+        db: Session, *, project_id: int, pipe: Pipeline, run: TestRun, branch: str, stages: list[dict[str, Any]], target: Path
+    ) -> tuple[int, int, list[dict[str, Any]]]:
+        log_lines = [f"[{datetime.now(UTC).isoformat()}] LocalPipeline={pipe.name} Branch={branch} Cwd={target}"]
+        stage_summaries: list[dict[str, Any]] = []
         for idx, st in enumerate(stages, start=1):
             st_name = str(st.get("name", f"stage-{idx}"))
             st_cmd = str(st.get("command", ""))
-            log_lines.append(f"[stage {idx}/{len(stages)}] {st_name}: {st_cmd} -> OK (controlled)")
+            st_status, exit_code, duration_ms, output, err_msg = _execute_stage_command(st_cmd, target)
+            log_lines.append(f"[stage {idx}/{len(stages)}] {st_name}: {st_cmd} -> {st_status} (exit={exit_code}, {duration_ms}ms)")
+            if output:
+                log_lines.append(output)
+            if err_msg:
+                log_lines.append(f"ERROR: {err_msg}")
+            stage_summaries.append({"name": st_name, "command": st_cmd, "status": st_status, "exit_code": exit_code, "duration_ms": duration_ms})
             ExecutionService.add_result(
                 db,
                 run=run,
                 case_title=f"{pipe.name} / {st_name}",
-                status="passed",
-                duration_ms=45,
-                actual_result=f"受控阶段校验并执行完成：{st_cmd}",
-                metrics_json={"stage": st_name, "command": st_cmd, "provider": "local"},
+                status=st_status,
+                duration_ms=duration_ms,
+                actual_result=output[:2000] or f"exit_code={exit_code}",
+                error_message=err_msg,
+                metrics_json={"stage": st_name, "command": st_cmd, "exit_code": exit_code, "provider": "local"},
             )
         log_art = ExecutionService.save_artifact(
-            db,
-            project_id=project_id,
-            run_id=run.id,
-            kind="log",
+            db, project_id=project_id, run_id=run.id, kind="log",
             filename=f"local_pipeline_{pipe.id}_run_{run.id}.log",
-            content="\n".join(log_lines).encode("utf-8"),
-            content_type="text/plain",
+            content="\n".join(log_lines).encode("utf-8"), content_type="text/plain",
         )
         manifest = json.dumps(
-            {"pipeline_id": pipe.id, "run_id": run.id, "branch": branch, "stages": stages},
-            ensure_ascii=False,
-            indent=2,
+            {"pipeline_id": pipe.id, "run_id": run.id, "branch": branch, "stages": stage_summaries},
+            ensure_ascii=False, indent=2,
         )
         manifest_art = ExecutionService.save_artifact(
-            db,
-            project_id=project_id,
-            run_id=run.id,
-            kind="manifest",
+            db, project_id=project_id, run_id=run.id, kind="manifest",
             filename=f"local_pipeline_{pipe.id}_manifest.json",
-            content=manifest.encode("utf-8"),
-            content_type="application/json",
+            content=manifest.encode("utf-8"), content_type="application/json",
         )
-        return log_art.id, manifest_art.id
+        return log_art.id, manifest_art.id, stage_summaries
 
     @staticmethod
     def execute_pipeline(
@@ -294,45 +331,28 @@ class DefaultLocalPipelineAdapter:
         errors = _validate_stage_commands(stages)
         if errors:
             raise AppError(400, "PIPELINE_VALIDATION_FAILED", f"流水线安全校验失败：{'; '.join(errors)}")
+        target = _resolve_authorized_workspace(str(params.get("workspace_path") or "."))
 
         job = ExecutionService.create_job(
-            db,
-            org_id=org_id,
-            project_id=project_id,
-            job_type="local_pipeline",
-            user_id=auth.user_id,
+            db, org_id=org_id, project_id=project_id, job_type="local_pipeline", user_id=auth.user_id,
             payload={"pipeline_id": pipe.id, "branch": branch, "stage_count": len(stages)},
         )
         run = ExecutionService.create_run(
-            db,
-            org_id=org_id,
-            project_id=project_id,
-            run_type="local_pipeline",
-            name=f"本地流水线：{pipe.name} ({branch})",
-            user_id=auth.user_id,
-            job_id=job.id,
+            db, org_id=org_id, project_id=project_id, run_type="local_pipeline",
+            name=f"本地流水线：{pipe.name} ({branch})", user_id=auth.user_id, job_id=job.id,
         )
-        log_art_id, manifest_art_id = DefaultLocalPipelineAdapter._record_stages_and_artifacts(
-            db, project_id=project_id, pipe=pipe, run=run, branch=branch, stages=stages
+        log_art_id, manifest_art_id, stage_summaries = DefaultLocalPipelineAdapter._record_stages_and_artifacts(
+            db, project_id=project_id, pipe=pipe, run=run, branch=branch, stages=stages, target=target
         )
         ExecutionService.finalize_run(
-            db,
-            run,
-            summary_extra={
-                "provider": "local",
-                "log_artifact_id": log_art_id,
-                "manifest_artifact_id": manifest_art_id,
-            },
+            db, run, summary_extra={"provider": "local", "log_artifact_id": log_art_id, "manifest_artifact_id": manifest_art_id, "stages": stage_summaries},
         )
-        ExecutionService.finish_job(db, job, status="succeeded")
+        job_status = "succeeded" if run.status == "passed" else "failed"
+        ExecutionService.finish_job(db, job, status=job_status, error_message="" if job_status == "succeeded" else "本地流水线存在失败阶段")
         db.commit()
         return {
-            "run_id": run.id,
-            "job_id": job.id,
-            "pipeline_id": pipe.id,
-            "status": run.status,
-            "log_artifact_id": log_art_id,
-            "manifest_artifact_id": manifest_art_id,
+            "run_id": run.id, "job_id": job.id, "pipeline_id": pipe.id, "status": run.status,
+            "log_artifact_id": log_art_id, "manifest_artifact_id": manifest_art_id, "stages": stage_summaries,
         }
 
     @staticmethod

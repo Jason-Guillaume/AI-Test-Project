@@ -116,7 +116,7 @@ class SkillManagerService:
 
     @staticmethod
     def create_skill(db: Session, auth: AuthContext, project_id: int, data: dict[str, Any]) -> AgentSkill:
-        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
+        org_id, _ = require_project_role(db, auth, project_id, min_role="owner")
         data["resources_json"] = _sanitize_resources(data.get("resources_json"))
         sk = AgentSkill(project_id=project_id, **data)
         db.add(sk)
@@ -140,7 +140,7 @@ class SkillManagerService:
     def update_skill(
         db: Session, auth: AuthContext, project_id: int, skill_id: int, data: dict[str, Any]
     ) -> AgentSkill:
-        require_project_role(db, auth, project_id, min_role="tester")
+        require_project_role(db, auth, project_id, min_role="owner")
         sk = db.scalar(select(AgentSkill).where(AgentSkill.id == skill_id, AgentSkill.project_id == project_id))
         if sk is None:
             raise AppError(404, "SKILL_NOT_FOUND", "Skill 不存在")
@@ -156,7 +156,7 @@ class SkillManagerService:
     @staticmethod
     def import_local_skills(db: Session, auth: AuthContext, project_id: int) -> list[AgentSkill]:
         """从仓库根目录 skills/*/SKILL.md 导入符合开放规范的文件型 Skill（脚本绝不自动授权执行）。"""
-        require_project_role(db, auth, project_id, min_role="tester")
+        require_project_role(db, auth, project_id, min_role="owner")
         skills_root = Path(__file__).resolve().parents[4] / "skills"
         if skills_root.exists():
             for skill_md in sorted(skills_root.glob("*/SKILL.md")):
@@ -222,7 +222,7 @@ class SkillManagerService:
         db: Session, auth: AuthContext, project_id: int, bundle: dict[str, Any]
     ) -> list[AgentSkill]:
         """从标准 JSON 包导入 Skill（强制剥离任何脚本可执行标记）。"""
-        require_project_role(db, auth, project_id, min_role="tester")
+        require_project_role(db, auth, project_id, min_role="owner")
         items = bundle.get("skills") or []
         for item in items:
             if not isinstance(item, dict) or not item.get("slug"):

@@ -62,6 +62,8 @@ def require_project_role(
         raise AppError(404, "PROJECT_NOT_FOUND", "项目不存在")
     if auth.is_admin:
         return project.organization_id, "owner"
+    if project.archived_at is not None:
+        raise AppError(404, "PROJECT_NOT_FOUND", "项目已归档或不存在")
 
     org_role = db.scalar(
         select(OrganizationMember.role).where(

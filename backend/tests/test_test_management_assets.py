@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import register_and_login
+from tests.conftest import ensure_admin_headers, register_and_login
 
 
 def _setup_project(
@@ -15,20 +15,23 @@ def _setup_project(
 ) -> dict[str, Any]:
     uid, tok = register_and_login(client, username, f"{username}@example.com")
     headers = {"Authorization": f"Bearer {tok}"}
-    org_id = client.post("/api/v1/organizations", headers=headers, json={"name": f"组织-{slug}", "slug": slug}).json()["id"]
+    h_admin = ensure_admin_headers(client)
+    org_id = client.post("/api/v1/organizations", headers=h_admin, json={"name": f"组织-{slug}", "slug": slug}).json()["id"]
     pid = client.post(
-        "/api/v1/projects", headers=headers, json={"organization_id": org_id, "name": f"项目-{key}", "key": key}
+        "/api/v1/projects", headers=h_admin, json={"organization_id": org_id, "name": f"项目-{key}", "key": key}
     ).json()["id"]
+    client.post(f"/api/v1/organizations/{org_id}/members", headers=h_admin, json={"user_id": uid, "role": "member"})
+    client.post(f"/api/v1/projects/{pid}/members", headers=h_admin, json={"user_id": uid, "role": "owner"})
     env_id = None
     if base_url and port:
         env_id = client.post(
             f"/api/v1/projects/{pid}/environments",
-            headers=headers,
+            headers=h_admin,
             json={"name": "staging", "base_url": base_url, "is_default": True, "is_production": False},
         ).json()["id"]
         client.post(
             f"/api/v1/projects/{pid}/targets",
-            headers=headers,
+            headers=h_admin,
             json={"scheme": "http", "host": "127.0.0.1", "port": port, "allow_active_scan": False, "note": "库存靶机"},
         )
     return {"user_id": uid, "headers": headers, "org_id": org_id, "project_id": pid, "env_id": env_id}
@@ -370,10 +373,11 @@ def test_project_isolation_and_rbac_permissions(client: TestClient) -> None:
     h_viewer = {"Authorization": f"Bearer {viewer_tok}"}
     h_tester = {"Authorization": f"Bearer {tester_tok}"}
 
-    client.post(f"/api/v1/organizations/{org_a}/members", headers=h_a, json={"user_id": viewer_id, "role": "member"})
-    client.post(f"/api/v1/organizations/{org_a}/members", headers=h_a, json={"user_id": tester_id, "role": "member"})
-    client.post(f"/api/v1/projects/{pid_a}/members", headers=h_a, json={"user_id": viewer_id, "role": "viewer"})
-    client.post(f"/api/v1/projects/{pid_a}/members", headers=h_a, json={"user_id": tester_id, "role": "tester"})
+    h_admin = ensure_admin_headers(client)
+    client.post(f"/api/v1/organizations/{org_a}/members", headers=h_admin, json={"user_id": viewer_id, "role": "member"})
+    client.post(f"/api/v1/organizations/{org_a}/members", headers=h_admin, json={"user_id": tester_id, "role": "member"})
+    client.post(f"/api/v1/projects/{pid_a}/members", headers=h_admin, json={"user_id": viewer_id, "role": "viewer"})
+    client.post(f"/api/v1/projects/{pid_a}/members", headers=h_admin, json={"user_id": tester_id, "role": "tester"})
 
     # viewer 可读，禁止写
     assert client.get(f"/api/v1/projects/{pid_a}/test-requirements", headers=h_viewer).status_code == 200

@@ -35,9 +35,11 @@ from app.modules.automation.schemas import (
     PipelineValidateResponse,
     PipelineVersionOut,
 )
+from app.modules.automation.script_router import router as script_router
 from app.modules.automation.service import AutomationService
 
 router = APIRouter(tags=["automation"])
+router.include_router(script_router)
 
 
 class BranchCheckoutRequest(BaseModel):

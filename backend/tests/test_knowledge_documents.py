@@ -5,12 +5,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.core.database import engine
-from tests.conftest import register_and_login
+from tests.conftest import create_admin_and_login
 
 
 def test_knowledge_async_job_reparse_reindex_and_pg_index_plans(client: TestClient) -> None:
     """验证大文档异步统一 Job、reparse/reindex、阈值/去重/关键词策略以及 PG HNSW/GIN 索引计划。"""
-    _, tok = register_and_login(client, "rag_ops", "rag_ops@example.com")
+    _, tok = create_admin_and_login(client, "rag_ops", "rag_ops@example.com")
     h = {"Authorization": f"Bearer {tok}"}
     org_id = client.post("/api/v1/organizations", headers=h, json={"name": "索引治理部", "slug": "rag-ops-org"}).json()["id"]
     pid = client.post("/api/v1/projects", headers=h, json={"organization_id": org_id, "name": "检索治理项目", "key": "RAGOPS"}).json()["id"]

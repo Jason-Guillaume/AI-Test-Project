@@ -21,7 +21,6 @@ from app.modules.system.schemas import (
     OrgMemberAddRequest,
     OrgMemberOut,
     OrgMemberUpdateRequest,
-    RegisterRequest,
     ResetPasswordRequest,
     TokenResponse,
     UserCreateRequest,
@@ -40,11 +39,6 @@ router = APIRouter(tags=["system"])
 
 
 # ─── 认证与当前用户 ───────────────────────────────────────────────────────────
-
-@router.post("/auth/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-def register(body: RegisterRequest, db: Session = Depends(get_db)) -> UserOut:
-    return AuthService.register(db, body)
-
 
 @router.post("/auth/login", response_model=TokenResponse)
 def login(body: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
@@ -121,7 +115,7 @@ def reset_user_password(
     UserService.reset_password(db, auth, user_id, body.new_password)
 
 
-# ─── 组织与成员管理 ───────────────────────────────────────────────────────────
+# ─── 组织与成员管理（系统管理后台） ──────────────────────────────────────────
 
 @router.get("/organizations", response_model=PaginatedResponse[OrganizationOut])
 def list_organizations(
@@ -137,7 +131,7 @@ def list_organizations(
 @router.post("/organizations", response_model=OrganizationOut, status_code=status.HTTP_201_CREATED)
 def create_organization(
     body: OrganizationCreateRequest,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> OrganizationOut:
     return OrganizationService.create_organization(db, auth, body)
@@ -156,7 +150,7 @@ def get_organization(
 def update_organization(
     organization_id: int,
     body: OrganizationUpdateRequest,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> OrganizationOut:
     return OrganizationService.update_organization(db, auth, organization_id, body)
@@ -165,7 +159,7 @@ def update_organization(
 @router.delete("/organizations/{organization_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_organization(
     organization_id: int,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> None:
     OrganizationService.delete_organization(db, auth, organization_id)
@@ -174,7 +168,7 @@ def delete_organization(
 @router.post("/organizations/{organization_id}/restore", response_model=OrganizationOut)
 def restore_organization(
     organization_id: int,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> OrganizationOut:
     return OrganizationService.restore_organization(db, auth, organization_id)
@@ -183,7 +177,7 @@ def restore_organization(
 @router.get("/organizations/{organization_id}/members", response_model=list[OrgMemberOut])
 def list_organization_members(
     organization_id: int,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> list[OrgMemberOut]:
     return OrganizationService.list_members(db, auth, organization_id)
@@ -197,7 +191,7 @@ def list_organization_members(
 def add_organization_member(
     organization_id: int,
     body: OrgMemberAddRequest,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> OrgMemberOut:
     return OrganizationService.add_member(db, auth, organization_id, body)
@@ -208,7 +202,7 @@ def update_organization_member(
     organization_id: int,
     user_id: int,
     body: OrgMemberUpdateRequest,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> OrgMemberOut:
     return OrganizationService.update_member(db, auth, organization_id, user_id, body)
@@ -218,13 +212,13 @@ def update_organization_member(
 def remove_organization_member(
     organization_id: int,
     user_id: int,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> None:
     OrganizationService.remove_member(db, auth, organization_id, user_id)
 
 
-# ─── API 令牌、操作审计与工作台概览 ──────────────────────────────────────────
+# ─── API 令牌与操作审计 ──────────────────────────────────────────────────────
 
 @router.get("/api-tokens", response_model=list[ApiTokenOut])
 def list_api_tokens(
@@ -259,7 +253,7 @@ def list_audit_logs(
     organization_id: int | None = Query(default=None),
     action: str | None = Query(default=None),
     keyword: str | None = Query(default=None),
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> PaginatedResponse[AuditLogOut]:
     return AuditService.list_audits(

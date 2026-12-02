@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import select
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.crypto import decrypt_secret, encrypt_secret
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.core.outbound_http import BlockedDestinationError, GuardedTransport
 from app.modules.automation.models import GitRepository, LocalProject
 from app.modules.automation.schemas import LocalProjectCreate, LocalProjectOut, LocalProjectUpdate
 from app.modules.automation.workspace import (
@@ -20,6 +22,7 @@ from app.modules.automation.workspace import (
     get_git_workspace_status,
     validate_authorized_path,
 )
+from app.modules.projects.models import AuthorizedTarget
 from app.modules.system.service import record_audit
 
 
@@ -244,19 +247,51 @@ class LocalProjectService:
 
     @staticmethod
     def sync_repository_branches(db: Session, auth: AuthContext, project_id: int, repo_id: int) -> list[str]:
+        """通过受控出站 HTTP 查询远端 Git 分支（防 SSRF、禁止重定向，仅放行授权目标或公网地址）。"""
         require_project_role(db, auth, project_id, min_role="tester")
         repo = db.scalar(select(GitRepository).where(GitRepository.id == repo_id, GitRepository.project_id == project_id))
         if repo is None:
             raise AppError(404, "REPO_NOT_FOUND", "Git 仓库不存在")
+
+        parsed = urlparse(repo.repo_url.strip())
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        if scheme not in {"http", "https"} or not host:
+            raise AppError(400, "INVALID_REPO_URL", "远端 Git 仓库地址必须为合法的 http/https URL")
+        port = parsed.port or (443 if scheme == "https" else 80)
+
+        authorized = (
+            db.scalar(
+                select(AuthorizedTarget.id).where(
+                    AuthorizedTarget.project_id == project_id,
+                    AuthorizedTarget.scheme == scheme,
+                    AuthorizedTarget.host == host,
+                    AuthorizedTarget.port == port,
+                )
+            )
+            is not None
+        )
         url = f"{repo.repo_url.rstrip('/')}/info/refs?service=git-upload-pack"
+        client_kwargs: dict[str, Any] = {
+            "timeout": 10.0,
+            "follow_redirects": False,
+            "trust_env": False,
+        }
+        if not authorized:
+            client_kwargs["transport"] = GuardedTransport()
+
         try:
-            with httpx.Client(timeout=10.0, follow_redirects=True, trust_env=False) as client:
+            with httpx.Client(**client_kwargs) as client:
                 resp = client.get(url)
+                if resp.status_code in {301, 302, 303, 307, 308}:
+                    raise AppError(502, "GIT_HTTP_REDIRECT_BLOCKED", "禁止自动跟随 Git 仓库 HTTP 重定向以防 SSRF 绕过")
                 if resp.status_code >= 400:
                     raise AppError(502, "GIT_HTTP_ERROR", f"Git Smart HTTP 返回 {resp.status_code}")
                 branches = parse_git_smart_http_refs(resp.text)
         except AppError:
             raise
+        except BlockedDestinationError as exc:
+            raise AppError(403, "SSRF_BLOCKED", str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
             raise AppError(502, "GIT_HTTP_ERROR", f"查询 Git 分支失败：{exc}") from exc
         repo.cached_branches = branches or [repo.default_branch]

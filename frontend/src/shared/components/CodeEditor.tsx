@@ -13,10 +13,21 @@ import { safeJsonParse } from '@/shared/lib/formatters';
 // 本地加载语言模块和工作线程，避免调试页面依赖外部 CDN。
 loader.config({ paths: { vs: import.meta.env.DEV ? '/node_modules/monaco-editor/min/vs' : '/monaco/vs' } });
 
+export type SupportedCodeLanguage =
+  | 'json'
+  | 'yaml'
+  | 'plaintext'
+  | 'javascript'
+  | 'typescript'
+  | 'python'
+  | 'markdown'
+  | 'shell'
+  | 'xml';
+
 export interface CodeEditorProps {
   value: string;
   onChange?: (next: string) => void;
-  language?: 'json' | 'yaml' | 'plaintext' | 'javascript' | 'shell' | 'xml';
+  language?: SupportedCodeLanguage;
   height?: number | string;
   readOnly?: boolean;
   title?: string;

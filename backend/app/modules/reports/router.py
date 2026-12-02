@@ -17,6 +17,7 @@ from app.modules.reports.schemas import (
     AllureVersionOut,
     JUnitImportResponse,
     PublicReportCreate,
+    PublicReportListItemOut,
     PublicReportOut,
     ReportCreateFromRunRequest,
     ReportDetailOut,
@@ -89,6 +90,16 @@ def share_report(
     db: Session = Depends(get_db),
 ) -> PublicReportOut:
     return ReportService.create_public_share(db, auth, project_id, report_id, body)
+
+
+@router.get("/projects/{project_id}/report-shares", response_model=list[PublicReportListItemOut])
+def list_report_shares(
+    project_id: int,
+    report_id: int | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[PublicReportListItemOut]:
+    return ReportService.list_public_shares(db, auth, project_id, report_id=report_id)
 
 
 @router.post("/projects/{project_id}/report-shares/{share_id}/revoke", status_code=status.HTTP_204_NO_CONTENT)

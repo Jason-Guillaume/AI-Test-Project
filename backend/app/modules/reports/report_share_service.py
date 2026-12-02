@@ -17,12 +17,49 @@ from app.modules.recycle_bin.registry import (
     soft_delete_registry,
 )
 from app.modules.reports.models import AllureReportVersion, PublicReport, Report
-from app.modules.reports.schemas import PublicReportCreate, PublicReportOut
+from app.modules.reports.schemas import PublicReportCreate, PublicReportListItemOut, PublicReportOut
 from app.modules.system.service import record_audit
 
 
 class ReportShareMixin:
-    """公开只读报告链接创建、撤销与匿名查看能力集合。"""
+    """公开只读报告链接创建、列表管理、撤销与匿名查看能力集合。"""
+
+    @staticmethod
+    def list_public_shares(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        *,
+        report_id: int | None = None,
+    ) -> list[PublicReportListItemOut]:
+        """返回项目下全部公开报告分享链接列表（供管理与撤销）。"""
+        require_project_role(db, auth, project_id, min_role="viewer")
+        stmt = (
+            select(PublicReport, Report)
+            .join(Report, Report.id == PublicReport.report_id)
+            .where(Report.project_id == project_id, Report.deleted_at.is_(None))
+        )
+        if report_id is not None:
+            stmt = stmt.where(PublicReport.report_id == report_id)
+        rows = db.execute(stmt.order_by(PublicReport.id.desc())).all()
+        now = datetime.now(UTC)
+        return [
+            PublicReportListItemOut(
+                id=pub.id,
+                report_id=pub.report_id,
+                share_token=pub.share_token,
+                expires_at=pub.expires_at,
+                revoked_at=pub.revoked_at,
+                access_count=pub.access_count,
+                last_accessed_at=pub.last_accessed_at,
+                created_at=pub.created_at,
+                report_title=rep.title,
+                report_type=rep.report_type,
+                is_expired=pub.expires_at <= now,
+                is_revoked=pub.revoked_at is not None,
+            )
+            for pub, rep in rows
+        ]
 
     @staticmethod
     def create_public_share(

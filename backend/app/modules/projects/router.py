@@ -5,11 +5,12 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import AuthContext, get_auth_context
+from app.core.deps import AuthContext, get_auth_context, require_platform_admin
 from app.core.pagination import PaginatedResponse
 from app.modules.projects.schemas import (
     AuthorizedTargetCreateRequest,
     AuthorizedTargetOut,
+    AuthorizedTargetUpdateRequest,
     CredentialCreateRequest,
     CredentialOut,
     CredentialUpdateRequest,
@@ -59,7 +60,7 @@ def list_projects(
 @router.post("/projects", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
 def create_project(
     body: ProjectCreateRequest,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> ProjectOut:
     return ProjectService.create_project(db, auth, body)
@@ -78,7 +79,7 @@ def get_project(
 def update_project(
     project_id: int,
     body: ProjectUpdateRequest,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> ProjectOut:
     return ProjectService.update_project(db, auth, project_id, body)
@@ -87,7 +88,7 @@ def update_project(
 @router.post("/projects/{project_id}/archive", response_model=ProjectOut)
 def archive_project(
     project_id: int,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> ProjectOut:
     return ProjectService.archive_project(db, auth, project_id, restore=False)
@@ -96,7 +97,7 @@ def archive_project(
 @router.post("/projects/{project_id}/restore", response_model=ProjectOut)
 def restore_project(
     project_id: int,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> ProjectOut:
     return ProjectService.archive_project(db, auth, project_id, restore=True)
@@ -105,7 +106,7 @@ def restore_project(
 @router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_project(
     project_id: int,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> None:
     ProjectService.delete_project(db, auth, project_id)
@@ -114,7 +115,7 @@ def delete_project(
 @router.post("/projects/{project_id}/undelete", response_model=ProjectOut)
 def undelete_project(
     project_id: int,
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> ProjectOut:
     return ProjectService.restore_deleted_project(db, auth, project_id)
@@ -122,7 +123,7 @@ def undelete_project(
 
 @router.get("/dashboard/overview", response_model=DashboardOverviewOut, tags=["system"])
 def dashboard_overview(
-    auth: AuthContext = Depends(get_auth_context),
+    auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ) -> DashboardOverviewOut:
     return DashboardOverviewService.get_overview(db, auth)
@@ -291,6 +292,17 @@ def create_authorized_target(
     db: Session = Depends(get_db),
 ) -> AuthorizedTargetOut:
     return AuthorizedTargetService.create_target(db, auth, project_id, body)
+
+
+@router.patch("/projects/{project_id}/targets/{target_id}", response_model=AuthorizedTargetOut)
+def update_authorized_target(
+    project_id: int,
+    target_id: int,
+    body: AuthorizedTargetUpdateRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> AuthorizedTargetOut:
+    return AuthorizedTargetService.update_target(db, auth, project_id, target_id, body)
 
 
 @router.delete("/projects/{project_id}/targets/{target_id}", status_code=status.HTTP_204_NO_CONTENT)

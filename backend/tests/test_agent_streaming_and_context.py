@@ -13,7 +13,7 @@ from app.modules.agents.context_manager import dump_native_messages, prepare_con
 from app.modules.agents.local_pipeline_contract import DefaultLocalPipelineAdapter
 from app.modules.agents.model_center import classify_model_error
 from app.modules.agents.models import AgentConfig, AgentSession, ModelConfig
-from tests.conftest import register_and_login
+from tests.conftest import create_admin_and_login
 
 
 class _MockModelEndpointHandler(http.server.BaseHTTPRequestHandler):
@@ -54,7 +54,7 @@ def test_model_center_providers_discovery_routing_and_error_classification(clien
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        _, tok = register_and_login(client, "mc_owner", "mc_owner@example.com")
+        _, tok = create_admin_and_login(client, "mc_owner", "mc_owner@example.com")
         h = {"Authorization": f"Bearer {tok}"}
         org_id = client.post("/api/v1/organizations", headers=h, json={"name": "模型治理部", "slug": "mc-org"}).json()["id"]
 
@@ -156,7 +156,7 @@ def test_model_center_providers_discovery_routing_and_error_classification(clien
 
 def test_context_compaction_skills_mcp_security_and_local_pipeline_closed_loop(client: TestClient) -> None:
     """验收长会话压缩、Skill 开放规范/脚本禁执行/导入导出、MCP 安全策略与本地流水线完整闭环。"""
-    _, tok = register_and_login(client, "sec_owner", "sec_owner@example.com")
+    _, tok = create_admin_and_login(client, "sec_owner", "sec_owner@example.com")
     h = {"Authorization": f"Bearer {tok}"}
     org_id = client.post("/api/v1/organizations", headers=h, json={"name": "治理验证部", "slug": "gov-org"}).json()["id"]
     pid = client.post("/api/v1/projects", headers=h, json={"organization_id": org_id, "name": "流水线与治理", "key": "GOV"}).json()["id"]
@@ -237,9 +237,14 @@ def test_context_compaction_skills_mcp_security_and_local_pipeline_closed_loop(c
         bad_val = DefaultLocalPipelineAdapter.validate_pipeline(db, auth, pid, bad_draft["pipeline_id"])
         assert bad_val["valid"] is False
 
-        # 合法受控流水线：草稿 -> 校验通过 -> 发布 -> 执行 -> 读日志 -> 查真实产物
+        # 合法受控流水线：草稿 -> 校验通过 -> 发布 -> 真实本地 Runner 执行 -> 读日志 -> 查真实产物
         good_draft = DefaultLocalPipelineAdapter.create_pipeline_draft(
-            db, auth, pid, name="后端单元测试流水线", stages=[{"name": "pytest", "command": "pytest -q"}]
+            db,
+            auth,
+            pid,
+            name="后端静态质量流水线",
+            stages=[{"name": "ruff", "command": "ruff check app/core/errors.py"}],
+            workspace_path="backend",
         )
         good_val = DefaultLocalPipelineAdapter.validate_pipeline(db, auth, pid, good_draft["pipeline_id"])
         assert good_val["valid"] is True
@@ -248,6 +253,6 @@ def test_context_compaction_skills_mcp_security_and_local_pipeline_closed_loop(c
         exec_res = DefaultLocalPipelineAdapter.execute_pipeline(db, auth, pid, good_draft["pipeline_id"], branch="refactor/agent-runtime")
         assert exec_res["status"] == "passed"
         logs = DefaultLocalPipelineAdapter.read_run_logs(db, auth, pid, exec_res["run_id"])
-        assert "LocalPipeline=后端单元测试流水线" in logs["logs"]
+        assert "LocalPipeline=后端静态质量流水线" in logs["logs"]
         arts = DefaultLocalPipelineAdapter.query_artifacts(db, auth, pid, exec_res["run_id"])
         assert arts["count"] == 2

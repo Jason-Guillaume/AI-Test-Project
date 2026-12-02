@@ -99,14 +99,14 @@ class JobService:
             progress=100,
         )
         db.flush()
-        if status in {"failed", "timeout"}:
+        if normalized in {"failed", "timed_out"}:
             from app.modules.notifications.notification_service import NotificationService
 
             NotificationService.dispatch_event_safe(
                 project_id=job.project_id,
                 event_type="job_failed",
                 title=f"执行任务失败：#{job.id}（{job.job_type}）",
-                content=f"任务状态：{status}；失败原因：{error_message or '未提供错误详情'}",
+                content=f"任务状态：{normalized}；失败原因：{error_message or '未提供错误详情'}",
                 resource_type="job",
                 resource_id=job.id,
             )
@@ -304,7 +304,7 @@ class JobService:
     @staticmethod
     def recover_stale_jobs(db: Session, auth: AuthContext, project_id: int) -> dict[str, list[int]]:
         require_project_role(db, auth, project_id, min_role="owner")
-        return execution_engine.recover_stale_jobs(db)
+        return execution_engine.recover_stale_jobs(db, project_id=project_id)
 
     @staticmethod
     def get_project_quota(db: Session, auth: AuthContext, project_id: int) -> ProjectQuotaOut:

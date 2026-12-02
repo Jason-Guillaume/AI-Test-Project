@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import register_and_login
+from tests.conftest import create_admin_and_login
 
 
 class _InventoryState:
@@ -108,7 +108,7 @@ def _start_inventory_server() -> tuple[http.server.HTTPServer, int, _InventorySt
 def _setup_project(
     client: TestClient, username: str, slug: str, key: str, base_url: str | None = None, port: int | None = None
 ) -> dict[str, Any]:
-    uid, tok = register_and_login(client, username, f"{username}@example.com")
+    uid, tok = create_admin_and_login(client, username, f"{username}@example.com")
     headers = {"Authorization": f"Bearer {tok}"}
     org_id = client.post("/api/v1/organizations", headers=headers, json={"name": f"组织-{slug}", "slug": slug}).json()["id"]
     pid = client.post(

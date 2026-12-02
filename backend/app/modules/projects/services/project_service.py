@@ -100,6 +100,8 @@ class ProjectService:
         include_archived: bool = False,
     ) -> PaginatedResponse[ProjectOut]:
         stmt = active_only(select(Project), Project)
+        if include_archived and not auth.is_admin:
+            raise AppError(403, "FORBIDDEN", "仅平台管理员可查看已归档项目")
         if not include_archived:
             stmt = stmt.where(Project.archived_at.is_(None))
 

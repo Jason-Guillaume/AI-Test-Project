@@ -24,7 +24,10 @@ from app.modules.defects.schemas import (
     PublicShareFeedbackRequest,
     ShareReviewDecision,
 )
-from app.modules.defects.state_machine import validate_external_proposed_status
+from app.modules.defects.state_machine import (
+    validate_external_proposed_status,
+    validate_status_transition,
+)
 from app.modules.notifications.notification_service import NotificationService
 from app.modules.notifications.sanitizer import sanitize_message_text
 from app.modules.system.service import record_audit
@@ -98,6 +101,15 @@ def _record_denied_feedback(
     db.commit()
 
 
+def _validate_writeback_transition(current_status: str, target_status: str) -> None:
+    """按服务端状态机校验外部修复回写流转（待确认缺陷经审核/外发修复视为先确认再进入目标状态）。"""
+    effective = current_status
+    if effective == "待确认" and target_status in {"已修复", "待复测"}:
+        validate_status_transition(effective, "已确认")
+        effective = "已确认"
+    validate_status_transition(effective, target_status)
+
+
 def _apply_feedback_writeback(
     db: Session,
     *,
@@ -122,6 +134,7 @@ def _apply_feedback_writeback(
         )
         return
 
+    _validate_writeback_transition(old_status, normalized_status)
     item.writeback_status = "applied"
     defect.status = normalized_status
     defect.fix_record = item.proposed_fix_note
@@ -173,6 +186,51 @@ def _record_feedback_logs(
         actor_username=item.submitted_by_name,
         project_id=batch.project_id,
     )
+
+
+def _apply_review_decision(
+    db: Session,
+    *,
+    auth: AuthContext,
+    item: DefectShareItem,
+    defect: Defect,
+    body: ShareReviewDecision,
+) -> bool:
+    """应用审核批准或拒绝决策并写入系统评论，返回缺陷状态是否发生变更。"""
+    old_status = defect.status
+    item.reviewed_by = auth.user_id
+    item.reviewed_at = datetime.now(UTC)
+    if body.approve and item.proposed_status:
+        _validate_writeback_transition(old_status, item.proposed_status)
+        item.writeback_status = "applied"
+        defect.status = item.proposed_status
+        defect.fix_record = item.proposed_fix_note
+        db.add(
+            DefectComment(
+                defect_id=defect.id,
+                author_user_id=auth.user_id,
+                author_name=auth.username,
+                content=f"审核通过并回写状态：{old_status} -> {defect.status}（提交人：{item.submitted_by_name}）",
+                is_system_event=True,
+                event_type="status_change",
+                field_changes={"status": {"old": old_status, "new": defect.status}},
+            )
+        )
+        return old_status != defect.status
+
+    item.writeback_status = "rejected"
+    suffix = f"；说明：{body.comment.strip()}" if body.comment.strip() else ""
+    db.add(
+        DefectComment(
+            defect_id=defect.id,
+            author_user_id=auth.user_id,
+            author_name=auth.username,
+            content=f"拒绝外部回写提案（提交人：{item.submitted_by_name}）{suffix}",
+            is_system_event=True,
+            event_type="share_feedback",
+        )
+    )
+    return False
 
 
 class DefectShareFeedbackMixin:
@@ -303,41 +361,16 @@ class DefectShareFeedbackMixin:
         defect = db.scalar(select(Defect).where(Defect.id == item.defect_id, Defect.deleted_at.is_(None)))
         if defect is None:
             raise AppError(404, "DEFECT_NOT_FOUND", "缺陷不存在或已删除")
-
-        old_status = defect.status
-        item.reviewed_by = auth.user_id
-        item.reviewed_at = datetime.now(UTC)
-        status_changed = False
-        if body.approve and item.proposed_status:
-            item.writeback_status = "applied"
-            defect.status = item.proposed_status
-            defect.fix_record = item.proposed_fix_note
-            status_changed = old_status != defect.status
-            db.add(
-                DefectComment(
-                    defect_id=defect.id,
-                    author_user_id=auth.user_id,
-                    author_name=auth.username,
-                    content=f"审核通过并回写状态：{old_status} -> {defect.status}（提交人：{item.submitted_by_name}）",
-                    is_system_event=True,
-                    event_type="status_change",
-                    field_changes={"status": {"old": old_status, "new": defect.status}},
-                )
+        if item.writeback_status != "pending_review":
+            raise AppError(
+                409,
+                "SHARE_ITEM_ALREADY_REVIEWED",
+                f"该分享回写提案当前状态为 {item.writeback_status}，不可重复审核",
             )
-        else:
-            item.writeback_status = "rejected"
-            suffix = f"；说明：{body.comment.strip()}" if body.comment.strip() else ""
-            db.add(
-                DefectComment(
-                    defect_id=defect.id,
-                    author_user_id=auth.user_id,
-                    author_name=auth.username,
-                    content=f"拒绝外部回写提案（提交人：{item.submitted_by_name}）{suffix}",
-                    is_system_event=True,
-                    event_type="share_feedback",
-                )
-            )
+        if body.approve and not item.proposed_status:
+            raise AppError(400, "PROPOSED_STATUS_MISSING", "分享回写提案缺少目标状态，无法批准回写")
 
+        status_changed = _apply_review_decision(db, auth=auth, item=item, defect=defect, body=body)
         record_audit(
             db,
             action="defect.share.review",

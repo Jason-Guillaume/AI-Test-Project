@@ -8,7 +8,7 @@ import threading
 from fastapi.testclient import TestClient
 
 from app.modules.automation.service import parse_git_smart_http_refs
-from tests.conftest import register_and_login
+from tests.conftest import create_admin_and_login
 
 
 class _ControlledTargetHandler(http.server.BaseHTTPRequestHandler):
@@ -86,7 +86,7 @@ def test_all_9_p2_p3_business_workflows(client: TestClient) -> None:
     srv, port = _start_target_server()
     base_url = f"http://127.0.0.1:{port}"
     try:
-        _, tok = register_and_login(client, "p2owner", "p2owner@example.com")
+        _, tok = create_admin_and_login(client, "p2owner", "p2owner@example.com")
         h = {"Authorization": f"Bearer {tok}"}
 
         # 准备组织、项目、测试环境、生产环境与授权目标

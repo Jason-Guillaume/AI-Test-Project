@@ -30,7 +30,7 @@ def test_health_ready_and_table_count(client: TestClient) -> None:
                 "WHERE table_schema = 'public' AND table_name != 'alembic_version';"
             )
         ).scalar_one()
-    assert table_count == 75
+    assert table_count == 85
 
 
 def test_no_langgraph_dependency_in_v2_requirements() -> None:
@@ -41,7 +41,14 @@ def test_no_langgraph_dependency_in_v2_requirements() -> None:
 
 
 def test_auth_logout_revokes_token_and_change_password_invalidates_all(client: TestClient) -> None:
-    """验证登录、退出后 Token 立即失效、改密后历史 Token 全部失效。"""
+    """验证自助注册接口已移除，以及登录、退出后 Token 立即失效、改密后历史 Token 全部失效。"""
+    assert (
+        client.post(
+            "/api/v1/auth/register",
+            json={"username": "no_reg", "email": "no_reg@example.com", "password": "UserPass123!"},
+        ).status_code
+        == 404
+    )
     user_id, token1 = register_and_login(client, "alice", "alice@example.com")
     headers1 = {"Authorization": f"Bearer {token1}"}
 

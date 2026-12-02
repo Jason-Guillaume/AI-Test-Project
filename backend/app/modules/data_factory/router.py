@@ -16,6 +16,8 @@ from app.modules.data_factory.schemas import (
     DataReferenceResolveRequest,
     DataTemplateCreate,
     DataTemplateOut,
+    DataTemplatePreviewOut,
+    DataTemplatePreviewRequest,
     DataTemplateUpdate,
     ToolInvokeRequest,
 )
@@ -85,6 +87,26 @@ def delete_template(
     db: Session = Depends(get_db),
 ) -> None:
     DataFactoryService.delete_template(db, auth, project_id, template_id)
+
+
+@router.post("/projects/{project_id}/data-templates/{template_id}/preview", response_model=DataTemplatePreviewOut)
+def preview_template(
+    project_id: int,
+    template_id: int,
+    body: DataTemplatePreviewRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> DataTemplatePreviewOut:
+    return DataFactoryService.preview_template(
+        db,
+        auth,
+        project_id,
+        template_id,
+        count=body.count,
+        seed=body.seed,
+        mode=body.mode,
+        schema_override=body.schema_override,
+    )
 
 
 @router.get("/projects/{project_id}/data-pools", response_model=list[DataPoolOut])

@@ -14,7 +14,6 @@ from app.modules.system.models import RevokedToken, User
 from app.modules.system.schemas import (
     ChangePasswordRequest,
     LoginRequest,
-    RegisterRequest,
     TokenResponse,
     UserOut,
 )
@@ -23,39 +22,6 @@ from app.modules.system.services.audit_service import record_audit
 
 class AuthService:
     """认证、锁定、登出吊销与改密服务。"""
-
-    @staticmethod
-    def register(db: Session, body: RegisterRequest) -> UserOut:
-        if not settings.ALLOW_SELF_REGISTER:
-            raise AppError(403, "REGISTRATION_DISABLED", "当前平台已关闭自助注册")
-        exists = db.scalar(
-            select(User.id).where(or_(User.username == body.username, User.email == body.email))
-        )
-        if exists is not None:
-            raise AppError(409, "USER_ALREADY_EXISTS", "用户名或邮箱已被占用")
-
-        user = User(
-            username=body.username,
-            email=str(body.email),
-            full_name=body.full_name.strip() or body.username,
-            password_hash=hash_password(body.password),
-            is_active=True,
-            is_admin=False,
-        )
-        db.add(user)
-        db.flush()
-        record_audit(
-            db,
-            action="auth.register",
-            resource_type="user",
-            resource_id=user.id,
-            summary=f"用户注册：{user.username}",
-            actor_user_id=user.id,
-            actor_username=user.username,
-        )
-        db.commit()
-        db.refresh(user)
-        return UserOut.model_validate(user)
 
     @staticmethod
     def login(db: Session, body: LoginRequest) -> TokenResponse:

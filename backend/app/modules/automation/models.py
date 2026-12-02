@@ -170,3 +170,23 @@ class PipelineStepRun(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class ScriptFileRevision(Base):
+    """自动化脚本工作区文件版本快照表（支撑历史版本对比与一键回滚）。"""
+
+    __tablename__ = "script_file_revisions"
+    __table_args__ = (
+        Index("ix_script_file_rev_lookup", "local_project_id", "rel_path", "revision_no"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    local_project_id: Mapped[int] = mapped_column(ForeignKey("local_projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    rel_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    revision_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    content_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    author_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    change_note: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

@@ -1,7 +1,7 @@
 """独立 APScheduler 定时调度入口（通过 Redis 分布式锁保证单实例调度不重复触发）。
 
 启动方式：
-    python -m app.modules.execution.scheduler_entry
+    python -m app.workers.scheduler_entry
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.logging import configure_logging
 from app.modules.execution.engine import execution_engine
-from app.modules.execution.rq_worker import register_all_handlers
+from app.workers.rq_worker import register_all_handlers
 
 logger = logging.getLogger(__name__)
 

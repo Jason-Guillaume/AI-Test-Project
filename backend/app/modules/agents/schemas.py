@@ -123,6 +123,8 @@ class ModelConfigOut(BaseModel):
     total_tokens_used: int
     estimated_tokens_used: int
     total_cost_usd: float
+    estimated_cost_usd: float = 0.0
+    capability_probe_json: dict[str, Any] = Field(default_factory=dict)
     last_health_status: str
     last_tested_at: datetime | None = None
     is_default: bool
@@ -136,13 +138,17 @@ class ModelConfigOut(BaseModel):
 class AgentConfigCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     slug: str = Field(..., min_length=1, max_length=80)
+    role_type: Literal["supervisor", "planner", "worker", "reviewer"] = "worker"
     version: str = Field(default="1.0.0", max_length=32)
     description: str = ""
     system_prompt: str = ""
     default_model_id: int | None = None
+    fallback_model_id: int | None = None
     allowed_tools: list[str] = Field(default_factory=list)
     allowed_skills: list[str] = Field(default_factory=list)
     allowed_mcp_ids: list[int] = Field(default_factory=list)
+    knowledge_base_ids: list[int] = Field(default_factory=list)
+    execution_policy_json: dict[str, Any] = Field(default_factory=dict)
     max_model_calls: int = Field(default=8, ge=1, le=50)
     max_tool_calls: int = Field(default=12, ge=1, le=100)
     token_budget: int = Field(default=16000, ge=1024, le=1000000)
@@ -154,13 +160,17 @@ class AgentConfigCreate(BaseModel):
 
 class AgentConfigUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
+    role_type: Literal["supervisor", "planner", "worker", "reviewer"] | None = None
     version: str | None = Field(default=None, max_length=32)
     description: str | None = None
     system_prompt: str | None = None
     default_model_id: int | None = None
+    fallback_model_id: int | None = None
     allowed_tools: list[str] | None = None
     allowed_skills: list[str] | None = None
     allowed_mcp_ids: list[int] | None = None
+    knowledge_base_ids: list[int] | None = None
+    execution_policy_json: dict[str, Any] | None = None
     max_model_calls: int | None = Field(default=None, ge=1, le=50)
     max_tool_calls: int | None = Field(default=None, ge=1, le=100)
     token_budget: int | None = Field(default=None, ge=1024, le=1000000)
@@ -176,13 +186,17 @@ class AgentConfigOut(BaseModel):
     project_id: int
     name: str
     slug: str
+    role_type: str = "worker"
     version: str
     description: str
     system_prompt: str
     default_model_id: int | None = None
+    fallback_model_id: int | None = None
     allowed_tools: list[str]
     allowed_skills: list[str]
     allowed_mcp_ids: list[int]
+    knowledge_base_ids: list[int] = Field(default_factory=list)
+    execution_policy_json: dict[str, Any] = Field(default_factory=dict)
     max_model_calls: int
     max_tool_calls: int
     token_budget: int

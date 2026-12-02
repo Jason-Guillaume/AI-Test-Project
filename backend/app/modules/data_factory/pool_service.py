@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlparse
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -25,13 +26,44 @@ DATASET_REF_PATTERN = re.compile(
 )
 
 
-def _guard_non_production(db: Session, project_id: int, environment_id: int | None) -> Environment | None:
-    if not environment_id:
+def _guard_non_production(
+    db: Session,
+    project_id: int,
+    environment_id: int | None,
+    *,
+    provision_via_api: bool = False,
+) -> Environment | None:
+    """强制校验非生产环境写保护：指定环境不存在返 404，生产环境返 403，接口造数必须绑定非生产环境。"""
+    if environment_id is None:
+        if provision_via_api:
+            raise AppError(400, "ENVIRONMENT_REQUIRED", "启用外部接口造数时必须显式指定非生产测试环境")
         return None
     env = db.scalar(select(Environment).where(Environment.id == environment_id, Environment.project_id == project_id))
-    if env and env.is_production:
+    if env is None:
+        raise AppError(404, "ENV_NOT_FOUND", "指定环境不存在或不属于当前项目")
+    if env.is_production:
         raise AppError(403, "PRODUCTION_WRITE_FORBIDDEN", "生产环境禁止执行数据工厂造数与写入操作")
     return env
+
+
+def _guard_url_not_production(db: Session, project_id: int, full_url: str) -> None:
+    """二次防线：禁止通过绝对 URL 直接向项目内任何标记为 is_production=True 的环境域名写入。"""
+    parsed = urlparse(full_url.strip())
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return
+    port = parsed.port or (443 if (parsed.scheme or "").lower() == "https" else 80)
+    prod_envs = db.scalars(
+        select(Environment).where(Environment.project_id == project_id, Environment.is_production.is_(True))
+    ).all()
+    for prod in prod_envs:
+        if not prod.base_url:
+            continue
+        pp = urlparse(prod.base_url.strip())
+        phost = (pp.hostname or "").lower()
+        pport = pp.port or (443 if (pp.scheme or "").lower() == "https" else 80)
+        if phost and phost == host and pport == port:
+            raise AppError(403, "PRODUCTION_WRITE_FORBIDDEN", f"目标地址命中生产环境「{prod.name}」，禁止造数写入")
 
 
 def _provision_records_via_api(
@@ -46,6 +78,8 @@ def _provision_records_via_api(
     raw_url = str(provision_via_api["url"])
     base_url = env.base_url if env else ""
     full_url = raw_url if raw_url.startswith(("http://", "https://")) else f"{base_url.rstrip('/')}/{raw_url.lstrip('/')}"
+    if raw_url.startswith(("http://", "https://")):
+        _guard_url_not_production(db, project_id, full_url)
     extract_jp = str(provision_via_api.get("extract_id_jsonpath") or "$.id")
     prov_headers = dict(provision_via_api.get("headers") or {})
     for rec in records:
@@ -84,7 +118,8 @@ def generate_pool(
 ) -> DataPool:
     """按模板或自定义规则批量造数并写入数据池（支持前置接口造数）。"""
     org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
-    env = _guard_non_production(db, project_id, environment_id)
+    has_api_provision = bool(provision_via_api and provision_via_api.get("url"))
+    env = _guard_non_production(db, project_id, environment_id, provision_via_api=has_api_provision)
 
     schema_spec: dict[str, Any] = dict(schema_override or {})
     if template_id:

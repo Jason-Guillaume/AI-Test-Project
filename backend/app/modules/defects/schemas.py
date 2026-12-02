@@ -219,6 +219,27 @@ class DefectShareAccessLogOut(BaseModel):
     created_at: datetime
 
 
+class DefectShareItemOut(BaseModel):
+    """分享批次内单条缺陷回写提案明细（供内部审核人获取 share_item_id 与审核状态）。"""
+
+    share_item_id: int
+    batch_id: int
+    defect_id: int
+    defect_key: str
+    title: str
+    severity: str
+    priority: str
+    current_status: str
+    proposed_status: str | None = None
+    proposed_fix_note: str = ""
+    submitted_by_name: str = ""
+    submitted_source: str = ""
+    submitted_at: datetime | None = None
+    writeback_status: str = "none"
+    reviewed_by: int | None = None
+    reviewed_at: datetime | None = None
+
+
 class PublicSharedDefectItem(BaseModel):
     """匿名分享页仅暴露授权缺陷的最小可见非敏感字段，严禁包含凭据、敏感环境与内部附件。"""
 

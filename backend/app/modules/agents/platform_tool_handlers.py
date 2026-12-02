@@ -57,11 +57,14 @@ def handle_get_api_definition(db: Session, auth: AuthContext, pid: int, args: di
 
 def handle_debug_api(db: Session, auth: AuthContext, pid: int, args: dict[str, Any]) -> dict[str, Any]:
     api_id = int(args["api_id"])
+    headers_ov = args.get("headers_override") if "headers_override" in args else args.get("override_headers")
+    query_ov = args.get("query_override") if "query_override" in args else args.get("override_query")
+    body_ov = args.get("body_override") if "body_override" in args else args.get("override_body")
     req = ApiDebugRequest(
         environment_id=args.get("environment_id"),
-        override_headers=args.get("override_headers") or {},
-        override_query=args.get("override_query") or {},
-        override_body=args.get("override_body"),
+        headers_override=headers_ov or {},
+        query_override=query_ov or {},
+        body_override=body_ov,
     )
     resp = ApiTestingService.debug_api(db, auth, pid, api_id, req)
     return resp.model_dump(mode="json")
@@ -112,6 +115,7 @@ def handle_create_case_draft(db: Session, auth: AuthContext, pid: int, args: dic
 
 
 def handle_create_business_scenario(db: Session, auth: AuthContext, pid: int, args: dict[str, Any]) -> dict[str, Any]:
+    params = args.get("input_params") if "input_params" in args else args.get("variables")
     sc = TestManagementService.create_scenario(
         db,
         auth,
@@ -120,7 +124,7 @@ def handle_create_business_scenario(db: Session, auth: AuthContext, pid: int, ar
             name=str(args["name"]),
             description=str(args.get("description", "")),
             steps=args.get("steps") or [],
-            variables=args.get("variables") or {},
+            input_params=params or {},
         ),
     )
     return sc.model_dump(mode="json")

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.core.database import SessionLocal
 from app.modules.execution.service import ExecutionService
-from tests.conftest import register_and_login
+from tests.conftest import ensure_admin_headers, register_and_login
 
 
 def _setup_project(
@@ -18,12 +18,15 @@ def _setup_project(
 ) -> tuple[int, dict[str, str], int, int]:
     uid, tok = register_and_login(client, username, email)
     h = {"Authorization": f"Bearer {tok}"}
-    org_id = client.post("/api/v1/organizations", headers=h, json={"name": f"组织-{proj_key}", "slug": org_slug}).json()["id"]
+    h_admin = ensure_admin_headers(client)
+    org_id = client.post("/api/v1/organizations", headers=h_admin, json={"name": f"组织-{proj_key}", "slug": org_slug}).json()["id"]
     pid = client.post(
         "/api/v1/projects",
-        headers=h,
+        headers=h_admin,
         json={"organization_id": org_id, "name": f"项目-{proj_key}", "key": proj_key},
     ).json()["id"]
+    client.post(f"/api/v1/organizations/{org_id}/members", headers=h_admin, json={"user_id": uid, "role": "member"})
+    client.post(f"/api/v1/projects/{pid}/members", headers=h_admin, json={"user_id": uid, "role": "owner"})
     return uid, h, org_id, pid
 
 

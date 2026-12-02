@@ -24,7 +24,7 @@ from app.core.storage import (
 )
 from app.modules.system.models import AuditLog
 from app.modules.system.service import record_audit
-from tests.conftest import register_and_login
+from tests.conftest import create_admin_and_login, register_and_login
 
 
 def test_audit_redaction_masks_nested_secrets() -> None:
@@ -63,7 +63,7 @@ def test_audit_redaction_masks_nested_secrets() -> None:
 
 def test_soft_delete_and_restore_for_org_and_project(client: TestClient) -> None:
     """组织与项目软删除后不可见，通过恢复接口可完整还原。"""
-    _, tok = register_and_login(client, "softdel_owner", "softdel@example.com")
+    _, tok = create_admin_and_login(client, "softdel_owner", "softdel@example.com")
     h = {"Authorization": f"Bearer {tok}"}
 
     org = client.post("/api/v1/organizations", headers=h, json={"name": "软删组织", "slug": "softdel-org"}).json()

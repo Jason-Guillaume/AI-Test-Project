@@ -244,3 +244,21 @@ class LogPageOut(BaseModel):
     total_bytes: int
     has_more: bool
     content: str
+
+
+from app.modules.automation.script_schemas import (  # noqa: E402, F401
+    ScriptFileContentOut,
+    ScriptFileDeleteOut,
+    ScriptFileDiffOut,
+    ScriptFileNode,
+    ScriptFileRenameOut,
+    ScriptFileRenameRequest,
+    ScriptFileRevisionOut,
+    ScriptFileRollbackRequest,
+    ScriptFileSaveOut,
+    ScriptFileSaveRequest,
+    ScriptRunOut,
+    ScriptRunRequest,
+    ScriptSearchMatchOut,
+    ScriptSearchOut,
+)

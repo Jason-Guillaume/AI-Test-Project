@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -34,7 +34,14 @@ class ApiDefinition(Base):
 
     __tablename__ = "api_definitions"
     __table_args__ = (
-        UniqueConstraint("project_id", "method", "path", name="uq_api_def_project_method_path"),
+        Index(
+            "uq_api_def_active_project_method_path",
+            "project_id",
+            "method",
+            "path",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

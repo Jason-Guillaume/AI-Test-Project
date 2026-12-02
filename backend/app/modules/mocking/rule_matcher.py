@@ -163,3 +163,143 @@ def render_dynamic_response(
             for v in template
         ]
     return template
+
+
+def evaluate_rule_dry_run(
+    *,
+    rule_method: str,
+    path_pattern: str,
+    clean_headers: dict[str, str],
+    expected_query: dict[str, Any],
+    expected_body: Any,
+    scenario_name: str | None,
+    required_state: str | None,
+    current_scenario_state: str | None,
+    req_method: str,
+    req_path: str,
+    req_headers: dict[str, str],
+    req_query: dict[str, str],
+    req_body: Any,
+) -> tuple[bool, dict[str, str], dict[str, Any]]:
+    """对单条 Mock 规则执行无副作用干跑匹配，返回命中结论、路径参数与明细字典。"""
+    norm_path = "/" + req_path.lstrip("/")
+    raw_body = (
+        json.dumps(req_body, ensure_ascii=False)
+        if isinstance(req_body, (dict, list))
+        else ("" if req_body is None else str(req_body))
+    )
+
+    method_ok = req_method.upper() == rule_method.upper()
+    path_ok, path_params = match_path_pattern(path_pattern, norm_path)
+    scenario_ok = True
+    if scenario_name and required_state:
+        scenario_ok = current_scenario_state == required_state
+    headers_ok = match_headers(clean_headers, req_headers)
+    query_ok = match_query(expected_query, req_query)
+    body_ok = match_body(expected_body, raw_body)
+
+    reasons: list[str] = []
+    if not method_ok:
+        reasons.append(f"HTTP 方法不匹配：期望 {rule_method.upper()}，实际 {req_method.upper()}")
+    if not path_ok:
+        reasons.append(f"路径不匹配：期望模式 {path_pattern}，实际 {norm_path}")
+    if not scenario_ok:
+        reasons.append(f"场景状态不匹配：期望 {required_state}，当前 {current_scenario_state}")
+    if not headers_ok:
+        reasons.append("请求头未满足规则匹配条件")
+    if not query_ok:
+        reasons.append("Query 参数未满足规则匹配条件")
+    if not body_ok:
+        reasons.append("请求体未满足规则匹配条件")
+
+    matched = method_ok and path_ok and scenario_ok and headers_ok and query_ok and body_ok
+    detail = {
+        "method_matched": method_ok,
+        "path_matched": path_ok,
+        "path_params": path_params,
+        "scenario_matched": scenario_ok,
+        "current_scenario_state": current_scenario_state if scenario_name else None,
+        "headers_matched": headers_ok,
+        "query_matched": query_ok,
+        "body_matched": body_ok,
+        "failure_reasons": reasons,
+    }
+    return matched, path_params, detail
+
+
+def apply_fault_injection(
+    fault_cfg: dict[str, Any] | None,
+    resp_status: int,
+    resp_headers: dict[str, str],
+    rendered: Any,
+) -> tuple[int, dict[str, str], Any]:
+    """按故障注入配置改写响应状态码、响应头或响应体。"""
+    if not fault_cfg:
+        return resp_status, resp_headers, rendered
+    ftype = fault_cfg.get("type")
+    if fault_cfg.get("status_code"):
+        resp_status = int(fault_cfg["status_code"])
+    if ftype == "malformed_json":
+        resp_headers["Content-Type"] = "application/json"
+        return resp_status, resp_headers, '{"broken": true,'
+    if ftype == "empty_body":
+        return resp_status, resp_headers, ""
+    if ftype == "timeout_simulation":
+        return int(fault_cfg.get("status_code") or 504), resp_headers, {"code": "MOCK_TIMEOUT", "message": "Mock 规则模拟上游超时"}
+    return resp_status, resp_headers, rendered
+
+
+def dry_run_rule_response(
+    *,
+    rule: Any,
+    clean_headers: dict[str, str],
+    expected_body: Any,
+    fault_cfg: dict[str, Any] | None,
+    current_scenario_state: str | None,
+    req_method: str,
+    req_path: str,
+    req_headers: dict[str, str],
+    req_query: dict[str, str],
+    req_body: Any,
+) -> dict[str, Any]:
+    """执行无副作用 Mock 规则干跑试跑，返回渲染后的响应与匹配明细字典。"""
+    matched, path_params, detail = evaluate_rule_dry_run(
+        rule_method=rule.method,
+        path_pattern=rule.path_pattern,
+        clean_headers=clean_headers,
+        expected_query=dict(rule.match_query or {}),
+        expected_body=expected_body,
+        scenario_name=rule.scenario_name,
+        required_state=rule.required_state,
+        current_scenario_state=current_scenario_state,
+        req_method=req_method,
+        req_path=req_path,
+        req_headers=req_headers,
+        req_query=req_query,
+        req_body=req_body,
+    )
+    if not matched:
+        return {"rule_id": rule.id, "matched": False, "match_detail": detail}
+
+    body_json = req_body if isinstance(req_body, (dict, list)) else None
+    if isinstance(req_body, str) and req_body.strip():
+        try:
+            body_json = json.loads(req_body)
+        except json.JSONDecodeError:
+            body_json = None
+    rendered = render_dynamic_response(
+        rule.response_body, path_params=path_params, query=req_query, headers=req_headers, body_json=body_json
+    )
+    resp_status, resp_headers, rendered = apply_fault_injection(
+        fault_cfg, rule.response_status, dict(rule.response_headers or {}), rendered
+    )
+    total_delay = int(rule.delay_ms or 0) + int((fault_cfg or {}).get("extra_delay_ms") or 0)
+    return {
+        "rule_id": rule.id,
+        "matched": True,
+        "status": resp_status,
+        "headers": resp_headers,
+        "body": rendered,
+        "delay_ms": total_delay,
+        "match_detail": detail,
+    }

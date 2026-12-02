@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from app.core.database import engine
 from app.modules.agents.tools import PLATFORM_TOOLS
-from tests.conftest import register_and_login
+from tests.conftest import create_admin_and_login, register_and_login
 from tests.helpers.knowledge_fixtures import (
     ControlledModelServer,
     build_docx_bytes,
@@ -20,7 +20,7 @@ def test_knowledge_pgvector_hybrid_retrieval_full_lifecycle(client: TestClient) 
     model_srv = ControlledModelServer().start()
     try:
         # 1. 初始化两个用户与两个隔离项目
-        _, tok_owner = register_and_login(client, "rag_owner", "rag_owner@example.com")
+        _, tok_owner = create_admin_and_login(client, "rag_owner", "rag_owner@example.com")
         _, tok_outsider = register_and_login(client, "rag_outsider", "rag_outsider@example.com")
         h = {"Authorization": f"Bearer {tok_owner}"}
         h_out = {"Authorization": f"Bearer {tok_outsider}"}

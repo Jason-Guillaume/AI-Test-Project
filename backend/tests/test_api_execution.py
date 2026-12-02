@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.core.database import SessionLocal
 from app.modules.api_testing.http_executor import HttpExecutionKernel, HttpExecutionRequest
+from tests.conftest import ensure_admin_headers
 from tests.helpers.api_target import ApiTargetHandler, setup_api_project
 
 
@@ -35,11 +36,11 @@ def test_api_asset_management_imports_and_unified_http_kernel(client: TestClient
         ).json()
         assert client.patch(f"/api/v1/projects/{pid}/api-collections/{col['id']}", headers=h, json={"description": "核心交易"}).status_code == 200
 
-        # 2. 加密凭据注册（供安全注入与脱敏测试）
+        # 2. 加密凭据注册（供安全注入与脱敏测试，归属管理后台权限）
         assert (
             client.post(
                 f"/api/v1/projects/{pid}/credentials",
-                headers=h,
+                headers=ensure_admin_headers(client),
                 json={"name": "ORDER_TOKEN", "kind": "api_key", "secret_value": "secret-tok-888"},
             ).status_code
             == 201

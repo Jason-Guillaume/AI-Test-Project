@@ -18,6 +18,7 @@ from app.modules.agents.model_probe import (
     ModelErrorClassification,
     build_real_pydantic_model,
     classify_model_error,
+    probe_model_capabilities,
     probe_models_endpoint,
     record_model_usage,
     resolve_effective_credentials,
@@ -241,7 +242,7 @@ class ModelCenterService:
     def test_model_connectivity(
         db: Session, auth: AuthContext, organization_id: int, model_id: int
     ) -> dict[str, Any]:
-        """真实连通性测试：必须真实调用供应商/模型接口，失败如实返回 ok=False。"""
+        """三项结构化探针（连通性 / Tool Calling / Structured Output），结果持久化至 capability_probe_json。"""
         require_org_role(db, auth, organization_id, min_role="admin")
         cfg = db.scalar(
             select(ModelConfig).where(ModelConfig.id == model_id, ModelConfig.organization_id == organization_id)
@@ -249,38 +250,21 @@ class ModelCenterService:
         if cfg is None:
             raise AppError(404, "MODEL_NOT_FOUND", "模型配置不存在")
         now = datetime.now(UTC)
-        if cfg.provider == "test_double":
-            cfg.last_tested_at = now
-            cfg.last_health_status = "test_double"
-            db.commit()
-            return {
-                "ok": True,
-                "provider": "test_double",
-                "is_test_double": True,
-                "detail": "受控测试替身模型就绪（明确标记，非真实外部模型）",
-            }
-        base_url, api_key, extra_headers = resolve_effective_credentials(db, cfg)
-        if not base_url or not api_key:
-            cfg.last_tested_at = now
-            cfg.last_health_status = "unhealthy"
-            db.commit()
-            return {
-                "ok": False,
-                "provider": cfg.provider,
-                "error_category": "auth_error",
-                "detail": "缺少 Base URL 或 API Key",
-            }
-        res = probe_models_endpoint(
-            provider_type=cfg.provider,
-            base_url=base_url,
-            api_key=api_key,
-            extra_headers=extra_headers,
-            timeout_seconds=cfg.timeout_seconds,
-        )
+        res = probe_model_capabilities(db, cfg)
+        probe_record = {
+            "probed_at": now.isoformat(),
+            "connectivity": res.get("connectivity", {}),
+            "tool_calling": res.get("tool_calling", {}),
+            "structured_output": res.get("structured_output", {}),
+        }
+        cfg.capability_probe_json = probe_record
         cfg.last_tested_at = now
-        cfg.last_health_status = "healthy" if res["ok"] else res.get("error_category", "unhealthy")
+        if cfg.provider == "test_double":
+            cfg.last_health_status = "test_double"
+        else:
+            cfg.last_health_status = "healthy" if res["ok"] else res.get("error_category", "unhealthy")
         db.commit()
-        return {"provider": cfg.provider, "model_id": cfg.model_id, **res}
+        return {"provider": cfg.provider, "model_id": cfg.model_id, "capability_probe": probe_record, **res}
 
     # ─── 路由、降级链与委托方法 ──────────────────────────────────────────────
 
@@ -348,6 +332,38 @@ class ModelCenterService:
             visited.add(fb.id)
             curr = fb
         return chain
+
+    @staticmethod
+    def resolve_role_model_chain(
+        db: Session,
+        organization_id: int,
+        *,
+        role: str,
+        team_snapshot: dict[str, Any] | None = None,
+        explicit_model_id: int | None = None,
+        agent_default_model_id: int | None = None,
+        routing_tag: str | None = None,
+    ) -> list[ModelConfig]:
+        """按五级优先级解析角色模型降级链：显式指定 > 团队角色策略 > Agent默认 > 路由标签 > 组织默认。"""
+        policies = (team_snapshot or {}).get("role_model_policies_json") or (team_snapshot or {}).get("role_model_policies") or {}
+        role_policy = policies.get(role) if isinstance(policies, dict) else None
+        team_model_id: int | None = None
+        team_tag = routing_tag
+        if isinstance(role_policy, dict):
+            raw_mid = role_policy.get("model_id")
+            if isinstance(raw_mid, int):
+                team_model_id = raw_mid
+            if not team_tag and isinstance(role_policy.get("routing_tag"), str):
+                team_tag = role_policy["routing_tag"]
+        elif isinstance(role_policy, int):
+            team_model_id = role_policy
+        return ModelCenterService.resolve_model_chain(
+            db,
+            organization_id,
+            explicit_model_id=explicit_model_id or team_model_id,
+            agent_default_model_id=agent_default_model_id,
+            routing_tag=team_tag,
+        )
 
     resolve_effective_credentials = staticmethod(resolve_effective_credentials)
     validate_model_capabilities = staticmethod(validate_model_capabilities)

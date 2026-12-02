@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from app.modules.agents.models import AgentMessage
 from app.modules.agents.runtime import trim_history_by_budget
-from tests.conftest import register_and_login
+from tests.conftest import create_admin_and_login, register_and_login
 
 
 class _MockMcpHandler(http.server.BaseHTTPRequestHandler):
@@ -53,7 +53,7 @@ def test_p4_agent_runtime_sse_approval_skill_mcp_and_casegen(client: TestClient)
     mcp_port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        _, tok = register_and_login(client, "ai_owner", "ai_owner@example.com")
+        _, tok = create_admin_and_login(client, "ai_owner", "ai_owner@example.com")
         _, tok_other = register_and_login(client, "ai_outsider", "ai_outsider@example.com")
         h = {"Authorization": f"Bearer {tok}"}
         h_other = {"Authorization": f"Bearer {tok_other}"}

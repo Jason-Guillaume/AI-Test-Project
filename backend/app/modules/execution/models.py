@@ -41,8 +41,17 @@ class Job(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
-    job_type: Mapped[str] = mapped_column(String(40), nullable=False, index=True)  # api/scenario/suite/plan/web/pipeline/security/data_factory
+    parent_job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True, index=True)
+    root_job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True, index=True)
+    job_type: Mapped[str] = mapped_column(String(40), nullable=False, index=True)  # api/scenario/suite/plan/web/pipeline/security/data_factory/superagent_parent/superagent_worker
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued", index=True)
+    phase: Mapped[str] = mapped_column(String(32), nullable=False, default="queued")
+    status_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    pause_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    role_name: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    effective_config_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    usage_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=50)  # 1-100，越大越优先
     concurrency_key: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     depends_on_job_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)

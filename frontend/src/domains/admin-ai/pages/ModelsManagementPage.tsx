@@ -8,7 +8,7 @@ import { useMemo, useState } from 'react';
 import { adminAiApi } from '@/domains/admin-ai/api/adminAiApi';
 import { AiResourceDetail, useAiResourceSelection } from '../components/AiResourceDetail';
 import { AiAssetCatalogView, type AiCatalogItem } from '@/domains/admin-ai/components/AiAssetCatalogView';
-import { getErrorMessage } from '@/shared/api/httpClient';
+import { getErrorMessage, httpClient } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { ModelConfigOut } from '@/shared/api/types';
 import { PageHeader } from '@/shared/components/PageHeader';
@@ -37,6 +37,8 @@ export function ModelsManagementPage() {
     mutationFn: (v: {
       name: string;
       provider: 'openai_compatible' | 'anthropic' | 'domestic' | 'test_double';
+      model_kind: 'chat' | 'embedding' | 'rerank';
+      routing_tags?: string[];
       model_id: string;
       base_url: string;
       api_key: string;
@@ -46,13 +48,14 @@ export function ModelsManagementPage() {
       adminAiApi.createModel(activeOrgId, {
         name: v.name,
         provider: v.provider,
-        model_kind: 'chat',
+        model_kind: v.model_kind ?? 'chat',
+        routing_tags: v.routing_tags ?? [],
         model_id: v.model_id,
         base_url: v.base_url,
         api_key: v.api_key,
         supports_streaming: true,
-        supports_tool_calling: true,
-        supports_structured_output: true,
+        supports_tool_calling: (v.model_kind ?? 'chat') === 'chat',
+        supports_structured_output: (v.model_kind ?? 'chat') === 'chat',
         context_window: 32768,
         max_output_tokens: 4096,
         temperature: 0.2,
@@ -69,6 +72,16 @@ export function ModelsManagementPage() {
       message.success('模型配置已保存（API Key 已加密落库）');
       setCreateOpen(false);
       form.resetFields();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.admin.models(activeOrgId) });
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  const toggleMutation = useMutation({
+    mutationFn: ({ id, active }: { id: number; active: boolean }) =>
+      httpClient.post(`/organizations/${activeOrgId}/models/${id}/toggle`, null, { params: { is_active: active } }),
+    onSuccess: () => {
+      message.success('模型启用状态已更新');
       void queryClient.invalidateQueries({ queryKey: queryKeys.admin.models(activeOrgId) });
     },
     onError: (e) => message.error(getErrorMessage(e)),
@@ -186,7 +199,10 @@ export function ModelsManagementPage() {
                   详情
                 </Button>
                 <Button size="small" type="link" onClick={() => testMutation.mutate(r.id)}>
-                  连通测试
+                  探测
+                </Button>
+                <Button size="small" type="link" onClick={() => toggleMutation.mutate({ id: r.id, active: !r.is_active })}>
+                  {r.is_active ? '停用' : '启用'}
                 </Button>
               </Space>
             ),
@@ -214,6 +230,22 @@ export function ModelsManagementPage() {
                 { value: 'domestic', label: '国产大模型' },
                 { value: 'test_double', label: '测试桩模型' },
               ]}
+            />
+          </Form.Item>
+          <Form.Item name="model_kind" label="模型类型" initialValue="chat">
+            <Select
+              options={[
+                { value: 'chat', label: '对话 / 推理 / 编码 / 复审 (chat)' },
+                { value: 'embedding', label: '向量化 (embedding)' },
+                { value: 'rerank', label: '重排 (rerank)' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="routing_tags" label="角色路由标签">
+            <Select
+              mode="multiple"
+              placeholder="选择能力路由标签"
+              options={['fast_chat', 'reasoning', 'coding', 'long_context', 'multimodal', 'embedding', 'rerank', 'review'].map((t) => ({ value: t, label: t }))}
             />
           </Form.Item>
           <Form.Item name="model_id" label="模型标识 (Model ID)" rules={[{ required: true, message: '请输入模型 ID' }]}>

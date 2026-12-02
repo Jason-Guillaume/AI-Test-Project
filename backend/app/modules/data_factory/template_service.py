@@ -25,6 +25,7 @@ from app.modules.data_factory.generators import (
     generate_with_polyfactory,
 )
 from app.modules.data_factory.models import DataTemplate
+from app.modules.data_factory.schemas import DataTemplateFieldSummary, DataTemplatePreviewOut
 from app.modules.system.service import record_audit
 
 
@@ -160,3 +161,50 @@ def delete_template(db: Session, auth: AuthContext, project_id: int, template_id
         project_id=project_id,
     )
     db.commit()
+
+
+def _summarize_field_rule(rule: Any) -> str:
+    """提取单个字段规则的类型摘要供模板预览展示。"""
+    if isinstance(rule, dict):
+        return str(rule.get("type") or "custom_dict")
+    if isinstance(rule, str):
+        return rule.split(":", 1)[0].strip() or "string"
+    return type(rule).__name__
+
+
+def preview_template(
+    db: Session,
+    auth: AuthContext,
+    project_id: int,
+    template_id: int,
+    *,
+    count: int = 3,
+    seed: int | None = None,
+    mode: str = "normal",
+    schema_override: dict[str, Any] | None = None,
+) -> DataTemplatePreviewOut:
+    """无副作用预览数据模板生成样例与字段规则摘要（不落库数据池、不触发外部写入）。"""
+    require_project_role(db, auth, project_id, min_role="viewer")
+    tpl = db.scalar(select(DataTemplate).where(DataTemplate.id == template_id, DataTemplate.project_id == project_id))
+    if tpl is None:
+        raise AppError(404, "TEMPLATE_NOT_FOUND", "数据模板不存在")
+
+    merged_spec: dict[str, Any] = {**(tpl.schema_spec or {}), **(schema_override or {})}
+    if not merged_spec:
+        merged_spec = {"id": "uuid", "name": "name", "phone": "phone", "email": "email"}
+
+    safe_count = min(max(int(count), 1), 20)
+    samples = generate_batch_records(merged_spec, count=safe_count, seed=seed, mode=mode)
+    field_rules = [
+        DataTemplateFieldSummary(field=str(field), rule_type=_summarize_field_rule(rule), rule=rule)
+        for field, rule in merged_spec.items()
+    ]
+    return DataTemplatePreviewOut(
+        template_id=tpl.id,
+        template_name=tpl.name,
+        mode=mode,
+        seed=seed,
+        count=len(samples),
+        field_rules=field_rules,
+        samples=samples,
+    )

@@ -12,14 +12,17 @@ import type { DefectOut } from '@/shared/api/types';
 import { StatusTag } from '@/shared/components/StatusTag';
 import { formatDateTime } from '@/shared/lib/formatters';
 
-type DefectStatus = '待确认' | '处理中' | '已修复' | '已关闭' | '已拒绝';
+type DefectStatus = '待确认' | '已确认' | '处理中' | '待复测' | '已修复' | '已关闭' | '已拒绝' | '重新打开';
 
 const STATUS_OPTIONS: Array<{ value: DefectStatus; label: string }> = [
   { value: '待确认', label: '待确认' },
+  { value: '已确认', label: '已确认' },
   { value: '处理中', label: '处理中' },
+  { value: '待复测', label: '待复测' },
   { value: '已修复', label: '已修复' },
   { value: '已关闭', label: '已关闭' },
   { value: '已拒绝', label: '已拒绝' },
+  { value: '重新打开', label: '重新打开' },
 ];
 
 export function DefectDetailDrawer({
@@ -77,7 +80,7 @@ export function DefectDetailDrawer({
             </Space>
             <Select
               size="small"
-              defaultValue={defect.status}
+              value={defect.status as DefectStatus}
               style={{ width: 130 }}
               options={STATUS_OPTIONS}
               loading={statusMutation.isPending}

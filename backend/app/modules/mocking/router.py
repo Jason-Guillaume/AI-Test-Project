@@ -11,6 +11,8 @@ from app.modules.mocking.schemas import (
     MockLogOut,
     MockRuleCreate,
     MockRuleOut,
+    MockRuleTestOut,
+    MockRuleTestRequest,
     MockRuleUpdate,
     MockScenarioStateOut,
 )
@@ -68,6 +70,17 @@ def toggle_mock_rule(
     db: Session = Depends(get_db),
 ) -> MockRuleOut:
     return MockingService.toggle_rule(db, auth, project_id, rule_id, enabled)
+
+
+@router.post("/projects/{project_id}/mock-rules/{rule_id}/test", response_model=MockRuleTestOut)
+def test_mock_rule(
+    project_id: int,
+    rule_id: int,
+    body: MockRuleTestRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> MockRuleTestOut:
+    return MockingService.test_rule(db, auth, project_id, rule_id, body)
 
 
 @router.get("/projects/{project_id}/mock-scenarios", response_model=list[MockScenarioStateOut])

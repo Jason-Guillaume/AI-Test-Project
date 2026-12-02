@@ -19,6 +19,8 @@ from app.modules.test_management.models import (
 )
 from app.modules.test_management.schemas.cases import (
     TestCaseCloneRequest,
+    TestCaseDiffOut,
+    TestCaseFieldDiff,
     TestCaseOut,
     TestCaseRevisionOut,
 )
@@ -88,6 +90,64 @@ class CaseRevisionService:
             .order_by(TestCaseRevision.version.desc())
         ).all()
         return [TestCaseRevisionOut.model_validate(r) for r in rows]
+
+    @staticmethod
+    def diff_revisions(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        case_id: int,
+        *,
+        from_version: int,
+        to_version: int,
+    ) -> TestCaseDiffOut:
+        """对比测试用例两个历史版本快照，返回结构化字段差异。"""
+        require_project_role(db, auth, project_id, min_role="viewer")
+        case = db.scalar(select(TestCase).where(TestCase.id == case_id, TestCase.project_id == project_id))
+        if case is None:
+            raise AppError(404, "CASE_NOT_FOUND", "测试用例不存在")
+        rev_from = db.scalar(
+            select(TestCaseRevision).where(
+                TestCaseRevision.case_id == case_id, TestCaseRevision.version == from_version
+            )
+        )
+        if rev_from is None:
+            raise AppError(404, "CASE_REVISION_NOT_FOUND", f"用例版本 v{from_version} 不存在")
+        rev_to = db.scalar(
+            select(TestCaseRevision).where(
+                TestCaseRevision.case_id == case_id, TestCaseRevision.version == to_version
+            )
+        )
+        if rev_to is None:
+            raise AppError(404, "CASE_REVISION_NOT_FOUND", f"用例版本 v{to_version} 不存在")
+
+        snap_from = dict(rev_from.snapshot or {})
+        snap_to = dict(rev_to.snapshot or {})
+        ordered_keys = list(ROLLBACK_SNAPSHOT_FIELDS) + sorted(
+            k for k in (set(snap_from.keys()) | set(snap_to.keys())) if k not in ROLLBACK_SNAPSHOT_FIELDS
+        )
+        diffs: list[TestCaseFieldDiff] = []
+        changed_fields: list[str] = []
+        for field_name in ordered_keys:
+            if field_name not in snap_from and field_name not in snap_to:
+                continue
+            before_val = snap_from.get(field_name)
+            after_val = snap_to.get(field_name)
+            is_changed = before_val != after_val
+            if is_changed:
+                changed_fields.append(field_name)
+            diffs.append(
+                TestCaseFieldDiff(field=field_name, before=before_val, after=after_val, changed=is_changed)
+            )
+        return TestCaseDiffOut(
+            case_id=case_id,
+            from_version=from_version,
+            to_version=to_version,
+            changed_fields=changed_fields,
+            diffs=diffs,
+            from_snapshot=snap_from,
+            to_snapshot=snap_to,
+        )
 
     @staticmethod
     def rollback_case(

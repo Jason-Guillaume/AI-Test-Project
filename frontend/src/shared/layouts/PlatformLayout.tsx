@@ -1,14 +1,26 @@
 import {
-  AppstoreOutlined, BulbOutlined, LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined,
-  SafetyCertificateOutlined, SearchOutlined, SettingOutlined, UserOutlined,
+  AppstoreOutlined,
+  BulbOutlined,
+  InboxOutlined,
+  LogoutOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  RobotOutlined,
+  SafetyCertificateOutlined,
+  SearchOutlined,
+  SettingOutlined,
+  SyncOutlined,
+  UserOutlined,
 } from '@ant-design/icons';
 import { Avatar, Button, Dropdown, Grid, Menu, Select, Tooltip } from 'antd';
 import { Suspense, useState, type ReactNode } from 'react';
 import { Link, Outlet, matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { usePlatformTheme } from '@/app/ThemeProvider';
 import { useAuth } from '@/shared/auth/AuthContext';
-import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 import { ErrorState, LoadingState } from '@/shared/components/StateViews';
+import { SuperAgentPanel } from '@/shared/components/SuperAgentPanel';
+import { usePageContext } from '@/shared/context/PageContext';
+import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 import { NotificationsMenu } from './NotificationsMenu';
 
 interface NavigationRoute {
@@ -25,15 +37,18 @@ interface NavigationGroup {
 function ThemeMenu() {
   const { preference, setPreference } = usePlatformTheme();
   return (
-    <Dropdown menu={{
-      selectable: true,
-      selectedKeys: [preference],
-      items: [
-        { key: 'light', label: '浅色主题', onClick: () => setPreference('light') },
-        { key: 'dark', label: '深色主题', onClick: () => setPreference('dark') },
-        { key: 'system', label: '跟随系统', onClick: () => setPreference('system') },
-      ],
-    }} trigger={['click']}>
+    <Dropdown
+      menu={{
+        selectable: true,
+        selectedKeys: [preference],
+        items: [
+          { key: 'light', label: '浅色主题', onClick: () => setPreference('light') },
+          { key: 'dark', label: '深色主题', onClick: () => setPreference('dark') },
+          { key: 'system', label: '跟随系统', onClick: () => setPreference('system') },
+        ],
+      }}
+      trigger={['click']}
+    >
       <Button type="text" aria-label="切换主题" icon={<BulbOutlined />} />
     </Dropdown>
   );
@@ -65,7 +80,10 @@ function WorkspaceOutlet() {
   return <Outlet key={projectId} />;
 }
 
-export function PlatformLayout({ space, navigation }: {
+export function PlatformLayout({
+  space,
+  navigation,
+}: {
   space: 'workspace' | 'admin';
   navigation: NavigationGroup[];
 }) {
@@ -73,11 +91,14 @@ export function PlatformLayout({ space, navigation }: {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const screens = Grid.useBreakpoint();
+  const { panelOpen, togglePanel } = usePageContext();
   const [collapsed, setCollapsed] = useState<boolean>();
   const compact = collapsed ?? !screens.lg;
   const admin = space === 'admin';
   const routes = navigation.flatMap((group) => group.routes);
-  const active = routes.find((route) => route.path === pathname) ?? routes.find((route) => matchPath({ path: route.path, end: false }, pathname));
+  const active =
+    routes.find((route) => route.path === pathname) ??
+    routes.find((route) => matchPath({ path: route.path, end: false }, pathname));
   const spaceName = admin ? '系统管理后台' : '项目工作台';
   const switchTo = admin ? '/workspace/overview' : '/admin/overview';
 
@@ -94,7 +115,8 @@ export function PlatformLayout({ space, navigation }: {
           <Select
             aria-label="搜索页面"
             className="atp-route-search"
-            placeholder="搜索页面"
+            size="small"
+            placeholder="搜索页面或功能"
             prefix={<SearchOutlined />}
             showSearch
             optionFilterProp="label"
@@ -102,24 +124,56 @@ export function PlatformLayout({ space, navigation }: {
             onChange={(path: string) => navigate(path)}
             options={routes.map((route) => ({ label: route.name, value: route.path }))}
           />
+          {!admin && (
+            <>
+              <Tooltip title="查看运行中任务">
+                <Button size="small" type="text" icon={<SyncOutlined />} onClick={() => navigate('/workspace/ai/tasks')}>
+                  任务
+                </Button>
+              </Tooltip>
+              <Tooltip title="打开待处理事项 Inbox">
+                <Button size="small" type="text" icon={<InboxOutlined />} onClick={() => navigate('/workspace/ai/inbox')}>
+                  待处理
+                </Button>
+              </Tooltip>
+              <Tooltip title={panelOpen ? '收起 SuperAgent 侧栏' : '展开 SuperAgent 协作侧栏'}>
+                <Button
+                  size="small"
+                  type={panelOpen ? 'primary' : 'default'}
+                  icon={<RobotOutlined />}
+                  onClick={togglePanel}
+                >
+                  SuperAgent
+                </Button>
+              </Tooltip>
+            </>
+          )}
           <NotificationsMenu userId={user?.id} />
           <ThemeMenu />
           {(admin || user?.is_admin) && (
             <Tooltip title={admin ? '进入项目工作台' : '进入系统管理后台'}>
               <Button
-                type="text" aria-label={admin ? '进入项目工作台' : '进入系统管理后台'}
+                type="text"
+                aria-label={admin ? '进入项目工作台' : '进入系统管理后台'}
                 icon={admin ? <AppstoreOutlined /> : <SettingOutlined />}
                 onClick={() => navigate(switchTo)}
               />
             </Tooltip>
           )}
-          <Dropdown trigger={['click']} menu={{ items: [{
-            key: 'logout', label: '退出登录', icon: <LogoutOutlined />,
-            onClick: async () => {
-              await logout();
-              navigate('/login', { replace: true });
-            },
-          }] }}>
+          <Dropdown
+            trigger={['click']}
+            menu={{
+              items: [{
+                key: 'logout',
+                label: '退出登录',
+                icon: <LogoutOutlined />,
+                onClick: async () => {
+                  await logout();
+                  navigate('/login', { replace: true });
+                },
+              }],
+            }}
+          >
             <Button type="text" aria-label="用户菜单" className="atp-user-button">
               <Avatar size="small" icon={<UserOutlined />} />
               <span>{user?.full_name || user?.username}</span>
@@ -143,7 +197,11 @@ export function PlatformLayout({ space, navigation }: {
                   key: route.path,
                   title: route.name,
                   icon: route.icon,
-                  label: <Link to={route.path} aria-current={active?.path === route.path ? 'page' : undefined}>{route.name}</Link>,
+                  label: (
+                    <Link to={route.path} aria-current={active?.path === route.path ? 'page' : undefined}>
+                      {route.name}
+                    </Link>
+                  ),
                 })),
               }))}
             />
@@ -163,6 +221,7 @@ export function PlatformLayout({ space, navigation }: {
             {admin ? <Outlet /> : <WorkspaceOutlet />}
           </Suspense>
         </main>
+        {!admin && <SuperAgentPanel />}
       </div>
     </div>
   );

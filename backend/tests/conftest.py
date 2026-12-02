@@ -41,7 +41,10 @@ def migrate_test_db() -> None:
 
 @pytest.fixture(autouse=True)
 def clean_tables() -> None:
-    """每个测试用例前清理全部业务表数据，保证测试相互独立。"""
+    """每个测试用例前等待后台执行线程排空并清理全部业务表数据，保证测试相互独立。"""
+    from app.modules.execution.engine import execution_engine
+
+    execution_engine.wait_idle(timeout=10.0)
     with engine.begin() as conn:
         tables = conn.execute(
             text(
@@ -79,11 +82,59 @@ def admin_token(client: TestClient) -> str:
 
 
 def register_and_login(client: TestClient, username: str, email: str, password: str = "UserPass123!") -> tuple[int, str]:
-    r1 = client.post(
-        "/api/v1/auth/register",
-        json={"username": username, "email": email, "password": password, "full_name": username},
-    )
-    assert r1.status_code == 201, r1.text
+    """创建普通用户账号并登录（平台已关闭自助注册，统一由管理员/夹具开通账号）。"""
+    with SessionLocal() as db:
+        user = User(
+            username=username,
+            email=email,
+            full_name=username,
+            password_hash=hash_password(password),
+            is_active=True,
+            is_admin=False,
+        )
+        db.add(user)
+        db.commit()
+        uid = user.id
     r2 = client.post("/api/v1/auth/login", json={"username": username, "password": password})
     assert r2.status_code == 200, r2.text
-    return r1.json()["id"], r2.json()["access_token"]
+    return uid, r2.json()["access_token"]
+
+
+def create_admin_and_login(client: TestClient, username: str, email: str, password: str = "AdminPass123!") -> tuple[int, str]:
+    """创建平台管理员并登录（用于系统管理后台权限边界下的组织/项目测试夹具初始化）。"""
+    with SessionLocal() as db:
+        u = User(
+            username=username,
+            email=email,
+            full_name=username,
+            password_hash=hash_password(password),
+            is_active=True,
+            is_admin=True,
+        )
+        db.add(u)
+        db.commit()
+        uid = u.id
+    r2 = client.post("/api/v1/auth/login", json={"username": username, "password": password})
+    assert r2.status_code == 200, r2.text
+    return uid, r2.json()["access_token"]
+
+
+def ensure_admin_headers(client: TestClient) -> dict[str, str]:
+    """幂等获取平台管理员请求头，用于为普通测试用户初始化组织与项目夹具。"""
+    with SessionLocal() as db:
+        existing = db.query(User).filter(User.username == "fixture_admin").first()
+        if existing is None:
+            db.add(
+                User(
+                    username="fixture_admin",
+                    email="fixture_admin@example.com",
+                    full_name="夹具管理员",
+                    password_hash=hash_password("AdminPass123!"),
+                    is_active=True,
+                    is_admin=True,
+                )
+            )
+            db.commit()
+    r = client.post("/api/v1/auth/login", json={"username": "fixture_admin", "password": "AdminPass123!"})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}

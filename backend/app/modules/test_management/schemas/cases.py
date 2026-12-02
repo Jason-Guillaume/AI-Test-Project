@@ -51,6 +51,7 @@ class TestCaseUpdate(BaseModel):
     knowledge_refs: list[dict[str, Any]] | None = None
     is_idempotent: bool | None = None
     sort_order: int | None = None
+    expected_version: int | None = Field(default=None, ge=1)
     change_note: str = ""
 
 
@@ -124,6 +125,27 @@ class TestCaseRevisionOut(BaseModel):
     changed_by: int | None = None
     change_note: str
     created_at: datetime
+
+
+class TestCaseFieldDiff(BaseModel):
+    """测试用例单字段版本差异项。"""
+
+    field: str
+    before: Any = None
+    after: Any = None
+    changed: bool
+
+
+class TestCaseDiffOut(BaseModel):
+    """测试用例两个历史版本的结构化字段差异。"""
+
+    case_id: int
+    from_version: int
+    to_version: int
+    changed_fields: list[str] = Field(default_factory=list)
+    diffs: list[TestCaseFieldDiff] = Field(default_factory=list)
+    from_snapshot: dict[str, Any] = Field(default_factory=dict)
+    to_snapshot: dict[str, Any] = Field(default_factory=dict)
 
 
 class ImportRowPreview(BaseModel):
