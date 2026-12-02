@@ -31,6 +31,16 @@ export const testManagementApi = {
     httpClient.post<TestCaseOut>(`/projects/${projectId}/test-cases`, body).then((r) => r.data),
   updateCase: (projectId: number, caseId: number, body: Schemas['TestCaseUpdate']) =>
     httpClient.patch<TestCaseOut>(`/projects/${projectId}/test-cases/${caseId}`, body).then((r) => r.data),
+  listCaseRevisions: (projectId: number, caseId: number) =>
+    httpClient
+      .get<Schemas['TestCaseRevisionOut'][]>(`/projects/${projectId}/test-cases/${caseId}/revisions`)
+      .then((r) => r.data),
+  diffCaseRevisions: (projectId: number, caseId: number, fromVersion: number, toVersion: number) =>
+    httpClient
+      .get<Schemas['TestCaseDiffOut']>(`/projects/${projectId}/test-cases/${caseId}/diff`, {
+        params: { from_version: fromVersion, to_version: toVersion },
+      })
+      .then((r) => r.data),
   reviewCase: (projectId: number, caseId: number, body: Schemas['TestCaseReviewRequest']) =>
     httpClient.post<TestCaseOut>(`/projects/${projectId}/test-cases/${caseId}/review`, body).then((r) => r.data),
   archiveCase: (projectId: number, caseId: number) =>

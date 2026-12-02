@@ -1,5 +1,8 @@
 /**
- * 全工作区共享右侧 SuperAgent 协作面板（支持收起、最大化、页面上下文可视化增删与一键委派）。
+ * 全工作区共享右侧 SuperAgent 协作面板：
+ * - 直连 superagentApi.createTask，透传完整 PageContext 作为 page_context（服务端二次鉴权）；
+ * - 支持查看并管理授权上下文引用、切换 execute / plan_first / direct 调度模式；
+ * - direct 模式在面板内即时展示 Supervisor 回复并支持跳转完整工作台，复杂模式直达任务协作页。
  */
 import {
   CloseOutlined,
@@ -8,10 +11,12 @@ import {
   RobotOutlined,
   SendOutlined,
 } from '@ant-design/icons';
-import { Alert, App, Button, Input, Select, Space, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Input, Select, Space, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { httpClient, getErrorMessage } from '@/shared/api/httpClient';
+import { superagentApi, type SupervisorDirectReply, type TaskMode } from '@/domains/agent-workbench/api/superagentApi';
+import { getErrorMessage } from '@/shared/api/httpClient';
+import { MarkdownViewer } from '@/shared/components/MarkdownViewer';
 import { usePageContext } from '@/shared/context/PageContext';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
@@ -34,12 +39,14 @@ export function SuperAgentPanel() {
     panelMaximized,
     setPanelOpen,
     setPanelMaximized,
+    setActiveTaskId,
     removeExtraRef,
     clearExtraRefs,
   } = usePageContext();
-  const [mode, setMode] = useState<'execute' | 'direct' | 'plan_first'>('execute');
+  const [mode, setMode] = useState<TaskMode>('execute');
   const [prompt, setPrompt] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [quickResult, setQuickResult] = useState<{ taskId: number; reply: SupervisorDirectReply } | null>(null);
 
   if (!panelOpen || pathname.startsWith('/workspace/ai/workbench')) return null;
 
@@ -52,13 +59,22 @@ export function SuperAgentPanel() {
     if (!trimmed || !projectId) return;
     setSubmitting(true);
     try {
-      const resp = await httpClient.post<{ id: number }>(
-        `/projects/${projectId}/agent-sessions`,
-        { title: trimmed.slice(0, 48) },
-      );
+      const res = await superagentApi.createTask(projectId, {
+        title: trimmed.slice(0, 64),
+        goal: trimmed,
+        mode,
+        page_context: { ...context },
+      });
       setPrompt('');
-      message.success('已携带当前页面上下文进入协作工作台');
-      navigate(`/workspace/ai/workbench?sessionId=${resp.data.id}&mode=${mode}&prompt=${encodeURIComponent(trimmed)}`);
+      setActiveTaskId(res.task.id);
+      if (mode === 'direct' && res.supervisor_reply) {
+        setQuickResult({ taskId: res.task.id, reply: res.supervisor_reply });
+        message.success(`Supervisor 已完成直聊回复（任务 #${res.task.id}）`);
+        return;
+      }
+      setQuickResult(null);
+      message.success(`已创建协作任务 #${res.task.id} 并携带当前页面上下文进入工作台`);
+      navigate(`/workspace/ai/workbench/${res.task.id}`);
     } catch (cause) {
       message.error(getErrorMessage(cause));
     } finally {
@@ -80,18 +96,14 @@ export function SuperAgentPanel() {
         </Space>
         <Space size={2}>
           <Button
-            size="small"
-            type="text"
+            size="small" type="text"
             aria-label={panelMaximized ? '还原助手面板宽度' : '放大助手面板'}
             icon={panelMaximized ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
             onClick={() => setPanelMaximized(!panelMaximized)}
           />
           <Button
-            size="small"
-            type="text"
-            aria-label="收起 SuperAgent 面板"
-            icon={<CloseOutlined />}
-            onClick={() => setPanelOpen(false)}
+            size="small" type="text" aria-label="收起 SuperAgent 面板"
+            icon={<CloseOutlined />} onClick={() => setPanelOpen(false)}
           />
         </Space>
       </div>
@@ -100,9 +112,7 @@ export function SuperAgentPanel() {
         <div className="atp-context-box">
           <Space direction="vertical" size={4} className="atp-full-width">
             <Space style={{ justifyContent: 'space-between', width: '100%' }}>
-              <Typography.Text strong style={{ fontSize: 12 }}>
-                当前页面上下文 · 服务端复核权限
-              </Typography.Text>
+              <Typography.Text strong style={{ fontSize: 12 }}>当前页面上下文 · 服务端复核权限</Typography.Text>
               {context.resource_revision ? <Tag style={{ margin: 0 }}>v{context.resource_revision}</Tag> : null}
             </Space>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -114,15 +124,11 @@ export function SuperAgentPanel() {
               {focusedCount > 0 ? <Tag>当前聚焦 {focusedCount} 项</Tag> : null}
               {context.context_reference ? <Tag>{context.context_reference}</Tag> : null}
             </Space>
-            {context.summary ? (
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>{context.summary}</Typography.Text>
-            ) : null}
+            {context.summary ? <Typography.Text type="secondary" style={{ fontSize: 12 }}>{context.summary}</Typography.Text> : null}
             {context.extra_refs.length > 0 ? (
               <Space wrap size={4}>
                 {context.extra_refs.map((ref) => (
-                  <Tag key={ref.key} closable onClose={() => removeExtraRef(ref.key)}>
-                    {ref.label}
-                  </Tag>
+                  <Tag key={ref.key} closable onClose={() => removeExtraRef(ref.key)}>{ref.label}</Tag>
                 ))}
                 <Button size="small" type="link" onClick={clearExtraRefs}>清空附加引用</Button>
               </Space>
@@ -131,18 +137,29 @@ export function SuperAgentPanel() {
         </div>
 
         <Alert
-          type="info"
-          showIcon
-          message="AI 产出默认生成结构化草稿，经审核确认后才写入正式业务数据。"
+          type="info" showIcon
+          message="AI 产出默认生成结构化草稿，经独立 Reviewer 复审与人工确认后才写入正式业务数据。"
         />
+
+        {quickResult ? (
+          <Card
+            size="small"
+            title={`Supervisor 快速回复 · 任务 #${quickResult.taskId}`}
+            extra={(
+              <Button size="small" type="link" onClick={() => navigate(`/workspace/ai/workbench/${quickResult.taskId}`)}>
+                进入工作台
+              </Button>
+            )}
+          >
+            <MarkdownViewer content={quickResult.reply.reply} />
+          </Card>
+        ) : null}
 
         <div>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>快捷协作指令</Typography.Text>
           <Space wrap size={6} style={{ marginTop: 6 }}>
             {suggestions.map((item) => (
-              <Button key={item} size="small" onClick={() => setPrompt(item)}>
-                {item}
-              </Button>
+              <Button key={item} size="small" onClick={() => setPrompt(item)}>{item}</Button>
             ))}
           </Space>
         </div>
@@ -152,11 +169,7 @@ export function SuperAgentPanel() {
         <Space direction="vertical" size={8} className="atp-full-width">
           <Space style={{ justifyContent: 'space-between', width: '100%' }}>
             <Select
-              size="small"
-              aria-label="协作调度模式"
-              value={mode}
-              style={{ width: 136 }}
-              onChange={setMode}
+              size="small" aria-label="协作调度模式" value={mode} style={{ width: 142 }} onChange={setMode}
               options={[
                 { value: 'execute', label: '自动调度执行' },
                 { value: 'plan_first', label: '先规划后确认' },
@@ -181,12 +194,8 @@ export function SuperAgentPanel() {
             }}
           />
           <Button
-            type="primary"
-            block
-            icon={<SendOutlined />}
-            loading={submitting}
-            disabled={!projectId || !prompt.trim()}
-            onClick={() => void dispatchPrompt(prompt)}
+            type="primary" block icon={<SendOutlined />} loading={submitting}
+            disabled={!projectId || !prompt.trim()} onClick={() => void dispatchPrompt(prompt)}
           >
             发送给 SuperAgent
           </Button>

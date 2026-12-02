@@ -141,7 +141,8 @@ def invoke_worker_model_with_resilience(
     candidates: list[ModelConfig | None] = list(model_chain) if model_chain else [None]
     inputs = dict(worker.input_json or {})
     sim_err = str(inputs.get("simulate_model_error") or "").strip()
-    sim_budget = int(inputs.get("simulate_error_attempts") or (1 if sim_err else 0))
+    sim_until = int(inputs.get("simulate_error_until_attempt") or 1)
+    sim_budget = int(inputs.get("simulate_error_attempts") or (1 if sim_err else 0)) if worker.attempt_no <= sim_until else 0
     sim_used = 0
     retry_history: list[dict[str, Any]] = []
     last_exc: Exception | None = None
@@ -229,6 +230,31 @@ def _build_grounded_test_cases(task: SuperAgentTask, ctx_data: dict[str, Any], h
     return {"summary": f"基于 {len(apis)} 个接口、{len(reqs)} 条需求与 {len(rag_hits)} 条知识库片段生成", "items": items, "human_rule": human_rule}
 
 
+def _build_api_draft(task: SuperAgentTask, ctx_data: dict[str, Any], model_reply: str) -> dict[str, Any]:
+    apis = ctx_data["apis"]
+    items = [
+        {
+            "item_id": f"api_{idx}",
+            "name": a["name"],
+            "method": a["method"],
+            "path": a["path"],
+            "description": model_reply[:240],
+            "body_type": "json",
+        }
+        for idx, a in enumerate(apis[:3], start=1)
+    ] or [
+        {
+            "item_id": "api_1",
+            "name": f"{task.title[:60]} 接口契约",
+            "method": "POST",
+            "path": "/api/v1/generated",
+            "description": model_reply[:240],
+            "body_type": "json",
+        }
+    ]
+    return {"summary": model_reply, "items": items}
+
+
 def build_artifact_payload(
     task: SuperAgentTask, worker: SuperAgentWorkerRun, artifact_type: str, ctx_data: dict[str, Any], model_reply: str
 ) -> dict[str, Any]:
@@ -266,6 +292,8 @@ def build_artifact_payload(
         return {"items": [{"item_id": "mock_1", "name": f"{api['path']} Mock", "method": api["method"], "path_pattern": api["path"], "response_status": 200, "response_body": {"ok": True}}]}
     if artifact_type == "data_template":
         return {"items": [{"item_id": "tpl_1", "name": f"{task.title[:60]} 数据模板", "description": model_reply, "schema_spec": {"order_no": "uuid", "amount": "float"}}]}
+    if artifact_type in {"api_definition", "api_request"}:
+        return _build_api_draft(task, ctx_data, model_reply)
     if artifact_type == "pipeline":
         return {"items": [{"item_id": "pipe_1", "name": f"{task.title[:60]} 本地流水线", "definition_format": "json", "definition_json": {"steps": [{"id": "unit", "name": "单元测试", "command": "pytest -q"}]}}]}
     return {"markdown": model_reply, "rag_hits": ctx_data["rag_hits"], "apis_count": len(ctx_data["apis"]), "cases_count": len(ctx_data["existing_cases"])}

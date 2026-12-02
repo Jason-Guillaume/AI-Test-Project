@@ -235,6 +235,7 @@ def _finalize_worker_success(
         "fallback_used": model_res["fallback_used"],
         "retry_history": model_res["retry_history"],
         "source_refs": ctx_data["source_refs"][:10],
+        "citations": [r for r in ctx_data["source_refs"] if r.get("ref_type") == "knowledge_chunk"][:10],
         "rag_hit_count": len(ctx_data["rag_hits"]),
     }
     worker.status = "succeeded"

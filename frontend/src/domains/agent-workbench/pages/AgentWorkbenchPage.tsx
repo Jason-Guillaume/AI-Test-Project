@@ -1,178 +1,210 @@
-import { PlusOutlined, SendOutlined, StopOutlined } from '@ant-design/icons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, App, Button, Card, Input, Select, Space, Typography } from 'antd';
-import { useRef, useState } from 'react';
+/**
+ * SuperAgent 三栏可缩放协作工作台（/workspace/ai/workbench/:taskId）：
+ * - 左栏：任务列表搜索与切换 + 新建任务入口；
+ * - 中栏：始终可用的 Supervisor 非阻塞对话流 + 内嵌计划摘要/缺失信息/审批卡；
+ * - 右栏：任务级控制栏（暂停/恢复/取消/重启恢复）+ 5 个协同视图 Tab，实时接入 useTaskEventStream。
+ */
+import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button, Card, Input, Space, Tag, Typography } from 'antd';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { agentWorkbenchApi } from '../api/agentWorkbenchApi';
-import { AgentConversation, AgentToolEvents } from '../components/AgentConversation';
-import { ApprovalCardList } from '../components/ApprovalCardList';
-import { useAgentStream } from '../hooks/useAgentStream';
-import { getErrorMessage } from '@/shared/api/httpClient';
+import { superagentApi, type TaskDetailResponse } from '../api/superagentApi';
+import { SupervisorChatPane } from '../components/SupervisorChatPane';
+import { WorkbenchRightPane } from '../components/WorkbenchRightPane';
+import { useTaskEventStream } from '../hooks/useTaskEventStream';
+import { useWorkbenchActions } from '../hooks/useWorkbenchActions';
 import { queryKeys } from '@/shared/api/queryKeys';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
+import { usePageContext } from '@/shared/context/PageContext';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function AgentWorkbenchPage() {
   const { projectId, currentProject } = useWorkspace();
-  return projectId && currentProject ? <AgentWorkspace projectId={projectId} orgId={currentProject.organization_id} /> : <ProjectRequiredState />;
+  if (!projectId || !currentProject) return <ProjectRequiredState />;
+  return <AgentWorkbenchBody projectId={projectId} projectName={currentProject.name} />;
 }
 
-function AgentWorkspace({ projectId, orgId }: { projectId: number; orgId: number }) {
-  const { message } = App.useApp();
-  const client = useQueryClient();
-  const stream = useAgentStream(projectId);
-  const [activeSessionId, selectSession] = useState<number>();
-  const [modelId, selectModel] = useState<number>();
-  const [agentId, selectAgent] = useState<number>();
-  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
-  const [prompt, setPrompt] = useState('');
-  const [sending, setSending] = useState(false);
-  const sendingRef = useRef(false);
+function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; projectName: string }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { taskId: routeTaskId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { context, setActiveTaskId } = usePageContext();
 
-  const agents = useQuery({
-    queryKey: queryKeys.admin.agents(projectId),
-    queryFn: () => agentWorkbenchApi.listAgents(projectId),
+  const [taskSearch, setTaskSearch] = useState('');
+  const [activeTab, setActiveTab] = useState(() => searchParams.get('tab') || 'workers');
+  const [selectedArtifactId, setSelectedArtifactId] = useState<number | null>(() => {
+    const raw = searchParams.get('artifactId');
+    return raw && /^\d+$/.test(raw) ? Number(raw) : null;
   });
-  const models = useQuery({
-    queryKey: ['organizations', orgId, 'chat-models'],
-    queryFn: () => agentWorkbenchApi.listModels(orgId),
+  const [streamNonce, setStreamNonce] = useState(0);
+
+  const tasksQuery = useQuery({
+    queryKey: ['superagent', projectId, 'tasks'],
+    queryFn: () => superagentApi.listTasks(projectId, { limit: 100 }),
   });
-  const skills = useQuery({
-    queryKey: queryKeys.admin.skills(projectId),
-    queryFn: () => agentWorkbenchApi.listSkills(projectId),
+
+  const parsedRouteId = routeTaskId && /^\d+$/.test(routeTaskId) ? Number(routeTaskId) : undefined;
+  const activeTaskId = parsedRouteId ?? tasksQuery.data?.[0]?.id;
+
+  useEffect(() => {
+    setActiveTaskId(activeTaskId ?? null);
+  }, [activeTaskId, setActiveTaskId]);
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    const artParam = searchParams.get('artifactId');
+    if (tabParam) setActiveTab(tabParam);
+    if (artParam && /^\d+$/.test(artParam)) setSelectedArtifactId(Number(artParam));
+  }, [searchParams]);
+
+  const detailQuery = useQuery({
+    queryKey: ['superagent', projectId, 'task-detail', activeTaskId],
+    queryFn: () => superagentApi.getTaskDetail(projectId, activeTaskId!),
+    enabled: Boolean(activeTaskId),
   });
-  const sessions = useQuery({
-    queryKey: queryKeys.agentWorkbench.sessions(projectId),
-    queryFn: () => agentWorkbenchApi.listSessions(projectId),
-  });
-  const session = sessions.data?.find((item) => item.id === activeSessionId) ?? sessions.data?.[0];
-  const sessionId = activeSessionId ?? session?.id;
-  const messages = useQuery({
+
+  const sessionId = detailQuery.data?.task.session_id;
+  const messagesQuery = useQuery({
     queryKey: queryKeys.agentWorkbench.messages(projectId, sessionId ?? 0),
     queryFn: () => agentWorkbenchApi.listMessages(projectId, sessionId!),
     enabled: Boolean(sessionId),
   });
-  const approvals = useQuery({
-    queryKey: queryKeys.agentWorkbench.approvals(projectId),
-    queryFn: () => agentWorkbenchApi.listApprovals(projectId),
-  });
-  const availableAgents = agents.data?.filter((item) => item.enabled) ?? [];
 
-  const createSession = useMutation({
-    mutationFn: () => agentWorkbenchApi.createSession(projectId, {
-      agent_id: agentId ?? availableAgents[0]?.id ?? null,
-      title: `测试会话 ${(sessions.data?.length ?? 0) + 1}`,
-    }),
-    onSuccess: (created) => {
-      selectSession(created.id);
-      return client.invalidateQueries({ queryKey: queryKeys.agentWorkbench.sessions(projectId) });
-    },
-    onError: (cause) => message.error(getErrorMessage(cause)),
-  });
-  const decide = useMutation({
-    mutationFn: ({ id, approve }: { id: number; approve: boolean }) =>
-      agentWorkbenchApi.decideApproval(projectId, id, approve),
-    onSuccess: () => {
-      message.success('审批决策已提交');
-      void client.invalidateQueries({ queryKey: queryKeys.agentWorkbench.approvals(projectId) });
-      if (sessionId) void client.invalidateQueries({ queryKey: queryKeys.agentWorkbench.messages(projectId, sessionId) });
-    },
-    onError: (cause) => message.error(getErrorMessage(cause)),
+  const handleSnapshot = useCallback((snapshot: TaskDetailResponse) => {
+    queryClient.setQueryData(['superagent', projectId, 'task-detail', snapshot.task.id], snapshot);
+    void queryClient.invalidateQueries({ queryKey: ['superagent', projectId, 'tasks'] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.agentWorkbench.messages(projectId, snapshot.task.session_id) });
+    void queryClient.invalidateQueries({ queryKey: ['superagent', projectId, 'ai-traces', snapshot.task.id] });
+  }, [projectId, queryClient]);
+
+  const stream = useTaskEventStream({
+    projectId,
+    taskId: activeTaskId,
+    onSnapshot: handleSnapshot,
+    reconnectTrigger: streamNonce,
   });
 
-  async function send() {
-    if (sendingRef.current || !prompt.trim()) return;
-    sendingRef.current = true;
-    setSending(true);
-    try {
-      const target = sessionId ?? (await createSession.mutateAsync()).id;
-      if (sessionId === target && session?.status === 'cancelled') await agentWorkbenchApi.restoreSession(projectId, target);
-      if (await stream.send(target, prompt.trim(), selectedSkills, modelId)) setPrompt('');
-    } catch (cause) {
-      if (sessionId) message.error(getErrorMessage(cause));
-    } finally {
-      sendingRef.current = false;
-      setSending(false);
-    }
-  }
+  const refreshAll = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['superagent', projectId, 'tasks'] }),
+      activeTaskId ? queryClient.invalidateQueries({ queryKey: ['superagent', projectId, 'task-detail', activeTaskId] }) : Promise.resolve(),
+      sessionId ? queryClient.invalidateQueries({ queryKey: queryKeys.agentWorkbench.messages(projectId, sessionId) }) : Promise.resolve(),
+      activeTaskId ? queryClient.invalidateQueries({ queryKey: ['superagent', projectId, 'ai-traces', activeTaskId] }) : Promise.resolve(),
+    ]);
+  }, [activeTaskId, projectId, queryClient, sessionId]);
+
+  const actions = useWorkbenchActions({
+    projectId,
+    activeTaskId,
+    pageContext: context,
+    onRefresh: refreshAll,
+    onBumpStream: () => setStreamNonce((n) => n + 1),
+  });
+
+  const filteredTasks = (tasksQuery.data ?? []).filter((t) => {
+    const q = taskSearch.trim().toLowerCase();
+    return !q || `${t.title} ${t.goal} #${t.id}`.toLowerCase().includes(q);
+  });
+
+  const detail = detailQuery.data;
 
   return (
     <div className="atp-page-shell">
-      <PageHeader title="Agent 工作台" subtitle="对话、工具调用和人工审批" />
-      <SplitWorkspace sizes={[23, 50, 27]} minimums={[17, 36, 23]} label="调整 Agent 工作台宽度">
-        <Card size="small" title="会话">
-          <div className="atp-page-shell">
-            <Select
-              aria-label="新会话 Agent" placeholder="新会话 Agent" value={agentId}
-              options={availableAgents.map((item) => ({ value: item.id, label: item.name }))}
-              onChange={selectAgent} loading={agents.isPending}
-            />
-            <Button icon={<PlusOutlined />} disabled={sending} loading={createSession.isPending}
-              onClick={() => createSession.mutate()}>新建会话</Button>
-            {agents.isError && <Alert type="error" message="Agent 列表加载失败" />}
-            {sessions.isPending && <LoadingState />}
-            {sessions.isError && <ErrorState error={sessions.error} onRetry={sessions.refetch} />}
-            {sessions.data?.length === 0 && <EmptyState description="暂无会话" />}
-            <div className="atp-session-list">
-              {sessions.data?.map((item) => (
-                <Button key={item.id} disabled={sending}
-                  type={sessionId === item.id ? 'primary' : 'text'}
-                  onClick={() => selectSession(item.id)}>{item.title}</Button>
-              ))}
-            </div>
-          </div>
-        </Card>
-        <Card size="small" title={session?.title ?? '对话'}
-          extra={session && <StatusTag value={session.status} />}>
-          <div className="atp-page-shell">
-            {sessionId && messages.isError ? (
-              <ErrorState error={messages.error} onRetry={messages.refetch} />
-            ) : sessionId && messages.isPending && !stream.running ? (
-              <LoadingState />
+      <PageHeader
+        title="SuperAgent 协作工作台"
+        subtitle={`当前项目：${projectName} · 持久化 SSE 游标续传、版本化 DAG 计划、Worker 并发监控与产物审核入库`}
+        extra={(
+          <Space>
+            <Button icon={<ReloadOutlined />} onClick={() => void refreshAll()}>刷新</Button>
+            <Button onClick={() => navigate('/workspace/ai/inbox')}>待处理事项</Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/workspace/ai/new')}>新建任务</Button>
+          </Space>
+        )}
+      />
+
+      <SplitWorkspace
+        storageKey="superagent-workbench-3pane"
+        sizes={[20, 38, 42]}
+        minimums={[16, 28, 30]}
+        label="调整 SuperAgent 三栏工作台宽度"
+      >
+        <Card size="small" title={`协作任务 (${filteredTasks.length})`}>
+          <Space direction="vertical" size={8} className="atp-full-width">
+            <Input.Search size="small" allowClear placeholder="搜索任务标题或 ID" value={taskSearch} onChange={(e) => setTaskSearch(e.target.value)} />
+            {tasksQuery.isPending ? <LoadingState /> : tasksQuery.isError ? <ErrorState error={tasksQuery.error} onRetry={tasksQuery.refetch} /> : filteredTasks.length === 0 ? (
+              <EmptyState description="暂无协作任务，点击右上角发起新任务" />
             ) : (
-              <AgentConversation messages={messages.data ?? []} running={stream.running} draft={stream.draft} />
+              <div className="atp-session-list">
+                {filteredTasks.map((item) => (
+                  <Button
+                    key={item.id}
+                    type={item.id === activeTaskId ? 'primary' : 'text'}
+                    style={{ height: 'auto', paddingBlock: 6, whiteSpace: 'normal' }}
+                    onClick={() => navigate(`/workspace/ai/workbench/${item.id}`)}
+                  >
+                    <Space direction="vertical" size={2} className="atp-full-width">
+                      <Typography.Text strong style={{ color: 'inherit', fontSize: 12.5 }} ellipsis>#{item.id} {item.title}</Typography.Text>
+                      <Space size={4} wrap>
+                        <StatusTag value={item.phase} />
+                        <Tag style={{ margin: 0 }}>v{item.current_plan_version}</Tag>
+                      </Space>
+                    </Space>
+                  </Button>
+                ))}
+              </div>
             )}
-            {stream.error && <Alert type="error" message={stream.error} showIcon />}
-            {models.data?.some((item) => item.is_active) && <Select
-              size="small" aria-label="对话模型" placeholder="使用 Agent 默认模型" allowClear
-              value={modelId} disabled={sending} onChange={selectModel}
-              options={models.data.filter((item) => item.is_active).map((item) => ({ value: item.id, label: item.name }))}
-            />}
-            <Select aria-label="挂载 Skill" size="small" mode="multiple" placeholder="挂载 Skill"
-              value={selectedSkills} disabled={sending} onChange={setSelectedSkills} loading={skills.isPending}
-              options={(skills.data ?? []).filter((item) => item.enabled).map((item) => ({ value: item.slug, label: item.name }))} />
-            <Input.TextArea aria-label="测试任务" placeholder="输入测试任务" autoSize={{ minRows: 2, maxRows: 5 }}
-              value={prompt} disabled={sending} onChange={(event) => setPrompt(event.target.value)} />
-            {stream.running ? (
-              <Button danger icon={<StopOutlined />} onClick={() => sessionId && void stream.stop(sessionId)}>停止生成</Button>
-            ) : (
-              <Button type="primary" icon={<SendOutlined />} loading={sending} disabled={!prompt.trim()}
-                onClick={() => void send()}>{stream.error ? '重试' : '发送'}</Button>
-            )}
-          </div>
+          </Space>
         </Card>
-        <Space direction="vertical" className="atp-full-width">
-          <Card size="small" title="任务详情">
-            <Space direction="vertical">
-              <Typography.Text type="secondary">用量 {session?.total_tokens ?? 0} Token</Typography.Text>
-              {(stream.traceId || session?.last_trace_id) && <Typography.Text copyable>
-                {stream.traceId || session?.last_trace_id}
-              </Typography.Text>}
-              {session?.context_summary && <Typography.Paragraph ellipsis={{ rows: 4, expandable: true }}>
-                {session.context_summary}
-              </Typography.Paragraph>}
-            </Space>
-            <AgentToolEvents events={stream.events} />
-          </Card>
-          <Card size="small" title="人工审批">
-            {approvals.isError ? <ErrorState error={approvals.error} onRetry={approvals.refetch} /> : (
-              <ApprovalCardList approvals={approvals.data ?? []} loading={decide.isPending}
-                onDecide={(id, approve) => decide.mutate({ id, approve })} />
-            )}
-          </Card>
-        </Space>
+
+        {!activeTaskId ? (
+          <Card size="small"><EmptyState description="请从左侧选择任务或发起新任务" /></Card>
+        ) : detailQuery.isPending && !detail ? (
+          <Card size="small"><LoadingState tip="正在加载协作任务详情…" /></Card>
+        ) : detailQuery.isError || !detail ? (
+          <Card size="small"><ErrorState error={detailQuery.error} onRetry={detailQuery.refetch} /></Card>
+        ) : (
+          <SupervisorChatPane
+            task={detail.task} latestPlan={detail.plans[0]} humanRequests={detail.human_requests}
+            messages={messagesQuery.data ?? []} messagesLoading={messagesQuery.isPending} messagesError={messagesQuery.error}
+            onRetryMessages={() => void messagesQuery.refetch()}
+            streamState={stream.connectionState} streamCursor={stream.cursor} streamError={stream.error}
+            onReconnectStream={stream.reconnect} sendingChat={actions.sendingChat}
+            confirmingPlan={actions.confirmingPlan} respondingReqId={actions.respondingReqId}
+            onSendChat={actions.sendChat} onConfirmPlan={(v) => void actions.confirmPlan(v)}
+            onRespondHuman={actions.respondHuman}
+            onJumpTab={(tabKey, artifactId) => {
+              setActiveTab(tabKey);
+              if (artifactId) setSelectedArtifactId(artifactId);
+              const next = new URLSearchParams(searchParams);
+              next.set('tab', tabKey);
+              if (artifactId) next.set('artifactId', String(artifactId));
+              setSearchParams(next, { replace: true });
+            }}
+          />
+        )}
+
+        {detail ? (
+          <WorkbenchRightPane
+            projectId={projectId} detail={detail} liveEvents={stream.events} activeTab={activeTab}
+            selectedArtifactId={selectedArtifactId} taskActionBusy={actions.taskActionBusy}
+            busyWorkerId={actions.busyWorkerId} confirmingPlan={actions.confirmingPlan}
+            revisingPlan={actions.revisingPlan} onTabChange={setActiveTab}
+            onSelectArtifact={setSelectedArtifactId}
+            onTaskControl={(act) => void actions.controlTask(act)}
+            onControlWorker={(wid, act) => void actions.controlWorker(wid, act)}
+            onConfirmPlan={(ver) => void actions.confirmPlan(ver)}
+            onRevisePlan={actions.revisePlan}
+            onRefreshAll={() => void refreshAll()}
+          />
+        ) : (
+          <Card size="small"><EmptyState description="选中任务后展示执行监控、计划图、产物审核与 Trace" /></Card>
+        )}
       </SplitWorkspace>
     </div>
   );

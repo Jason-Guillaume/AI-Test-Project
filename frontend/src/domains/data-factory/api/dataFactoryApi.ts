@@ -1,8 +1,17 @@
 /**
- * 数据工厂领域 API：实时数据生成调用、数据模板管理与数据池批量生成/清理。
+ * 数据工厂领域 API：实时数据生成调用、数据模板管理/预览与数据池批量生成/清理。
  */
 import { httpClient } from '@/shared/api/httpClient';
 import type { DataPoolOut, DataTemplateOut, Schemas } from '@/shared/api/types';
+
+export type DataTemplatePreviewOut = Schemas['DataTemplatePreviewOut'];
+
+export interface DataTemplatePreviewPayload {
+  count?: number;
+  seed?: number | null;
+  mode?: 'normal' | 'boundary' | 'abnormal';
+  schema_override?: Record<string, unknown> | null;
+}
 
 export const dataFactoryApi = {
   invoke: (projectId: number, tool_name: string, payload: Record<string, unknown>) =>
@@ -13,6 +22,15 @@ export const dataFactoryApi = {
     httpClient.get<DataTemplateOut[]>(`/projects/${projectId}/data-templates`).then((r) => r.data),
   createTemplate: (projectId: number, body: Schemas['DataTemplateCreate']) =>
     httpClient.post<DataTemplateOut>(`/projects/${projectId}/data-templates`, body).then((r) => r.data),
+  previewTemplate: (projectId: number, templateId: number, body: DataTemplatePreviewPayload = {}) =>
+    httpClient
+      .post<DataTemplatePreviewOut>(`/projects/${projectId}/data-templates/${templateId}/preview`, {
+        count: body.count ?? 3,
+        seed: body.seed ?? null,
+        mode: body.mode ?? 'normal',
+        schema_override: body.schema_override ?? null,
+      })
+      .then((r) => r.data),
   listPools: (projectId: number) =>
     httpClient.get<DataPoolOut[]>(`/projects/${projectId}/data-pools`).then((r) => r.data),
   generatePool: (projectId: number, body: Schemas['DataPoolGenerateRequest']) =>

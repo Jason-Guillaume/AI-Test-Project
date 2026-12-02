@@ -1,12 +1,13 @@
 /**
- * 测试用例详情与编辑抽屉：支持步骤拖拽编辑、断言配置、测试数据引用、版本变更对比与用例审核。
+ * 测试用例详情与编辑抽屉：支持步骤拖拽编辑、断言配置、测试数据引用、
+ * 乐观锁保存（expected_version）、真实历史版本对比与用例审核。
  */
-import { CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Descriptions, Drawer, Form, Input, Select, Space, Tabs, Tag } from 'antd';
+import { App, Button, Drawer, Form, Input, Select, Space, Tabs, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
 import { SortableStepsEditor, type EditableTestStep } from '@/domains/test-management/components/SortableStepsEditor';
+import { TestCaseDiffTab } from '@/domains/test-management/components/TestCaseDiffTab';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import type { TestCaseOut, TestSuiteOut } from '@/shared/api/types';
 import { CodeEditor } from '@/shared/components/CodeEditor';
@@ -85,6 +86,7 @@ export function TestCaseDetailDrawer({
         steps: steps.map(({ original, action, expected, data_ref }) => ({ ...original, action, expected, data_ref })),
         assertions: parsedAssertions.data,
         test_data: parsedData.data,
+        expected_version: testCase.version,
         change_note: values.change_note || '前端编辑器更新',
       });
     },
@@ -93,7 +95,7 @@ export function TestCaseDetailDrawer({
       void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-cases'] });
       onClose();
     },
-    onError: (e) => message.error(getErrorMessage(e, '保存失败')),
+    onError: (e) => message.error(getErrorMessage(e, '保存失败，可能存在版本冲突，请刷新重试')),
   });
 
   const reviewMutation = useMutation({
@@ -178,7 +180,7 @@ export function TestCaseDetailDrawer({
               key: 'assertions',
               label: '断言与测试数据',
               children: (
-                <Space direction="vertical" style={{ width: '100%' }} size={14}>
+                <Space direction="vertical" className="atp-full-width" size={14}>
                   <CodeEditor
                     title="断言规则配置（JSON 数组）"
                     language="json"
@@ -200,38 +202,15 @@ export function TestCaseDetailDrawer({
               key: 'diff',
               label: '版本对比与审核',
               children: (
-                <Space direction="vertical" style={{ width: '100%' }} size={14}>
-                  <Descriptions bordered size="small" column={2}>
-                    <Descriptions.Item label="当前入库版本">v{testCase.version}</Descriptions.Item>
-                    <Descriptions.Item label="保存后目标版本">v{testCase.version + 1}</Descriptions.Item>
-                    <Descriptions.Item label="当前步骤数">{testCase.steps.length} 步</Descriptions.Item>
-                    <Descriptions.Item label="编辑后步骤数">{steps.length} 步</Descriptions.Item>
-                  </Descriptions>
-                  <Input.TextArea
-                    rows={3}
-                    placeholder="输入用例审核意见..."
-                    value={reviewComment}
-                    onChange={(e) => setReviewComment(e.target.value)}
-                  />
-                  <Space>
-                    <Button
-                      type="primary"
-                      icon={<CheckOutlined />}
-                      loading={reviewMutation.isPending}
-                      onClick={() => reviewMutation.mutate('approved')}
-                    >
-                      审核通过
-                    </Button>
-                    <Button
-                      danger
-                      icon={<CloseOutlined />}
-                      loading={reviewMutation.isPending}
-                      onClick={() => reviewMutation.mutate('rejected')}
-                    >
-                      驳回修改
-                    </Button>
-                  </Space>
-                </Space>
+                <TestCaseDiffTab
+                  projectId={projectId}
+                  testCase={testCase}
+                  editedStepCount={steps.length}
+                  reviewComment={reviewComment}
+                  reviewLoading={reviewMutation.isPending}
+                  onReviewCommentChange={setReviewComment}
+                  onReview={(status) => reviewMutation.mutate(status)}
+                />
               ),
             },
           ]}

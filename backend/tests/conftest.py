@@ -42,8 +42,10 @@ def migrate_test_db() -> None:
 @pytest.fixture(autouse=True)
 def clean_tables() -> None:
     """每个测试用例前等待后台执行线程排空并清理全部业务表数据，保证测试相互独立。"""
+    from app.modules.agents.task_orchestrator import TaskOrchestrator
     from app.modules.execution.engine import execution_engine
 
+    TaskOrchestrator.wait_all_idle(timeout=10.0)
     execution_engine.wait_idle(timeout=10.0)
     with engine.begin() as conn:
         tables = conn.execute(

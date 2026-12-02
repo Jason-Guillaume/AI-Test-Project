@@ -1,18 +1,20 @@
 /**
- * Mock 服务管理页面：支持路由规则配置、Monaco JSON 响应体编辑、启停切换与实时命中日志追踪。
+ * Mock 服务管理页面：支持路由规则配置、Monaco JSON 响应体编辑、启停切换、规则干跑试跑与命中日志追踪。
  */
-import { PlusOutlined } from '@ant-design/icons';
+import { PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Descriptions, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tabs, Tag } from 'antd';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { mockingApi } from '@/domains/mocking/api/mockingApi';
+import { MockRuleDryRunDrawer } from '@/domains/mocking/components/MockRuleDryRunDrawer';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import { CodeEditor } from '@/shared/components/CodeEditor';
-import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { PageHeader } from '@/shared/components/PageHeader';
+import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { MethodTag } from '@/shared/components/StatusTag';
+import { useRegisterPageContext } from '@/shared/context/PageContext';
 import { formatDateTime, safeJsonParse, safeJsonStringify } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
@@ -22,6 +24,7 @@ export function MockServicePage() {
   const { projectId } = useWorkspace();
   const [selectedRule, setSelectedRule] = useState<number>();
   const [modalOpen, setModalOpen] = useState(false);
+  const [dryRunOpen, setDryRunOpen] = useState(false);
   const [responseBody, setResponseBody] = useState('{\n  "code": 0,\n  "data": {"mocked": true}\n}');
   const [form] = Form.useForm();
 
@@ -67,7 +70,8 @@ export function MockServicePage() {
   });
 
   const toggleMutation = useMutation({
-    mutationFn: (ruleId: number) => mockingApi.toggleRule(projectId!, ruleId),
+    mutationFn: ({ ruleId, enabled }: { ruleId: number; enabled: boolean }) =>
+      mockingApi.toggleRule(projectId!, ruleId, enabled),
     onSuccess: () => {
       message.success('规则状态已切换');
       void queryClient.invalidateQueries({ queryKey: queryKeys.mocking.rules(projectId!) });
@@ -75,19 +79,40 @@ export function MockServicePage() {
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
+  const rules = useMemo(() => rulesQuery.data ?? [], [rulesQuery.data]);
+  const activeRule = useMemo(
+    () => rules.find((item) => item.id === selectedRule) ?? rules[0] ?? null,
+    [rules, selectedRule],
+  );
+
+  useRegisterPageContext(
+    {
+      resource_type: 'mock_rule',
+      resource_ids: rules.map((r) => r.id),
+      selected_resource_ids: activeRule ? [activeRule.id] : [],
+      allowed_actions: ['read', 'create', 'test'],
+      context_reference: activeRule ? `${activeRule.method} ${activeRule.path_pattern}` : '',
+      summary: activeRule ? `Mock 规则：${activeRule.name} (${activeRule.method} ${activeRule.path_pattern})` : 'Mock 服务工作区',
+    },
+    [rules, activeRule],
+  );
+
   if (!projectId) return <ProjectRequiredState />;
-  const rules = rulesQuery.data ?? [];
-  const activeRule = rules.find((item) => item.id === selectedRule) ?? rules[0];
 
   return (
     <div className="atp-page-shell">
       <PageHeader
         title="Mock 服务"
-        subtitle="配置路径匹配规则、状态码、模拟延迟与 JSON 响应体，并查看实时调用命中日志"
+        subtitle="配置路径匹配规则、状态码、模拟延迟与 JSON 响应体，支持干跑试跑与实时调用命中日志"
         extra={
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
-            新建 Mock 规则
-          </Button>
+          <Space>
+            <Button icon={<PlayCircleOutlined />} disabled={!activeRule} onClick={() => setDryRunOpen(true)}>
+              规则试跑
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
+              新建 Mock 规则
+            </Button>
+          </Space>
         }
       />
 
@@ -96,7 +121,7 @@ export function MockServicePage() {
           items={[
             {
               key: 'rules',
-              label: `Mock 规则 (${rulesQuery.data?.length ?? 0})`,
+              label: `Mock 规则 (${rules.length})`,
               children: rulesQuery.isError ? <ErrorState error={rulesQuery.error} onRetry={rulesQuery.refetch} /> : rulesQuery.isPending ? (
                 <LoadingState />
               ) : activeRule ? (
@@ -110,15 +135,28 @@ export function MockServicePage() {
                       ))}
                     </div>
                   </Card>
-                  <Card size="small" title="匹配规则">
+                  <Card
+                    size="small"
+                    title="匹配规则"
+                    extra={
+                      <Button size="small" type="link" icon={<PlayCircleOutlined />} onClick={() => setDryRunOpen(true)}>
+                        试跑
+                      </Button>
+                    }
+                  >
                     <Descriptions size="small" column={1}>
                       <Descriptions.Item label="名称">{activeRule.name}</Descriptions.Item>
                       <Descriptions.Item label="方法"><MethodTag method={activeRule.method} /></Descriptions.Item>
                       <Descriptions.Item label="路径">{activeRule.path_pattern}</Descriptions.Item>
                       <Descriptions.Item label="延迟">{activeRule.delay_ms} ms</Descriptions.Item>
                       <Descriptions.Item label="启用">
-                        <Switch checked={activeRule.enabled} size="small" aria-label="启用 Mock 规则"
-                          loading={toggleMutation.isPending} onChange={() => toggleMutation.mutate(activeRule.id)} />
+                        <Switch
+                          checked={activeRule.enabled}
+                          size="small"
+                          aria-label="启用 Mock 规则"
+                          loading={toggleMutation.isPending}
+                          onChange={(checked) => toggleMutation.mutate({ ruleId: activeRule.id, enabled: checked })}
+                        />
                       </Descriptions.Item>
                     </Descriptions>
                   </Card>
@@ -182,6 +220,12 @@ export function MockServicePage() {
           </Form.Item>
         </Form>
       </Modal>
+
+      <MockRuleDryRunDrawer
+        projectId={projectId}
+        rule={dryRunOpen ? activeRule : null}
+        onClose={() => setDryRunOpen(false)}
+      />
     </div>
   );
 }

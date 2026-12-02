@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 SENSITIVE_KEY_FRAGMENTS = (
@@ -22,6 +23,13 @@ SENSITIVE_KEY_FRAGMENTS = (
 
 MASK_PLACEHOLDER = "***REDACTED***"
 
+_INLINE_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._-]{16,}"),
+    re.compile(r"(?i)\b(api[_-]?key|access[_-]?token|secret|password|passwd|token)\s*([:=])\s*([^\s,'\"&;]{4,})"),
+)
+
 
 def is_sensitive_key(key: str) -> bool:
     """判断字段名是否命中敏感信息脱敏规则。"""
@@ -29,10 +37,23 @@ def is_sensitive_key(key: str) -> bool:
     return any(fragment in lowered for fragment in SENSITIVE_KEY_FRAGMENTS)
 
 
+def redact_sensitive_text(text: str) -> str:
+    """对自由文本中内联出现的密钥、Bearer 令牌与键值凭据执行正则遮蔽。"""
+    redacted = text
+    for idx, pat in enumerate(_INLINE_SECRET_PATTERNS):
+        if idx == 3:
+            redacted = pat.sub(lambda m: f"{m.group(1)}{m.group(2)}{MASK_PLACEHOLDER}", redacted)
+        else:
+            redacted = pat.sub(MASK_PLACEHOLDER, redacted)
+    return redacted
+
+
 def redact_sensitive_data(value: Any, *, max_depth: int = 8) -> Any:
-    """递归脱敏嵌套字典/列表中的敏感字段值，避免明文凭据进入审计日志。"""
+    """递归脱敏嵌套字典/列表及字符串中的敏感字段与内联凭据，避免明文凭据进入审计与事件流。"""
     if max_depth <= 0:
         return MASK_PLACEHOLDER
+    if isinstance(value, str):
+        return redact_sensitive_text(value)
     if isinstance(value, dict):
         result: dict[str, Any] = {}
         for k, v in value.items():

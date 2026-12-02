@@ -39,6 +39,11 @@ from app.modules.test_management.services.requirement_service import Requirement
 from app.modules.test_management.services.scenario_service import ScenarioService
 
 
+def _pick_defined(item: dict[str, Any], *fields: str) -> dict[str, Any]:
+    """仅保留草稿条目中非空字段，防止 Pydantic exclude_unset 把 None 写入非空列。"""
+    return {field: item[field] for field in fields if item.get(field) is not None}
+
+
 def _resolve_expected_version(
     item: dict[str, Any], target_id: int | str, target_expected_versions: dict[str, Any]
 ) -> Any:
@@ -74,13 +79,9 @@ def _commit_test_case(
             project_id,
             target_id,
             TestCaseUpdate(
-                title=item.get("title"),
-                priority=item.get("priority"),
-                preconditions=item.get("preconditions"),
-                steps=item.get("steps"),
-                expected_result=item.get("expected_result"),
-                assertions=item.get("assertions"),
-                tags=item.get("tags"),
+                **_pick_defined(
+                    item, "title", "priority", "preconditions", "steps", "expected_result", "assertions", "tags"
+                ),
                 change_note=str(item.get("change_note") or "SuperAgent 审核入库更新"),
             ),
         )
@@ -118,10 +119,7 @@ def _commit_requirement(
     if isinstance(target_id, int):
         res = RequirementService.update_requirement(
             db, auth, project_id, target_id,
-            TestRequirementUpdate(
-                title=item.get("title"), description=item.get("description"),
-                priority=item.get("priority"), tags=item.get("tags"),
-            ),
+            TestRequirementUpdate(**_pick_defined(item, "title", "description", "priority", "tags")),
         )
         return {"resource_type": "requirement", "id": res.id, "action": "updated", "code": res.code}
     code = str(item.get("code") or f"REQ-SA-{artifact_id}-{idx}")[:80]
@@ -142,7 +140,7 @@ def _commit_test_point(db: Session, auth: AuthContext, project_id: int, item: di
     if isinstance(target_id, int):
         res = PointService.update_point(
             db, auth, project_id, target_id,
-            TestPointUpdate(title=item.get("title"), description=item.get("description"), priority=item.get("priority")),
+            TestPointUpdate(**_pick_defined(item, "title", "description", "priority")),
         )
         return {"resource_type": "test_point", "id": res.id, "action": "updated", "title": res.title}
     res = PointService.create_point(
@@ -173,10 +171,9 @@ def _commit_api_definition(
         res = ApiTestingService.update_definition(
             db, auth, project_id, target_id,
             ApiDefinitionUpdate(
-                name=item.get("name"), method=item.get("method"), path=item.get("path"),
-                description=item.get("description"), headers=item.get("headers"),
-                query_params=item.get("query_params"), body_type=item.get("body_type"),
-                body_content=item.get("body_content"),
+                **_pick_defined(
+                    item, "name", "method", "path", "description", "headers", "query_params", "body_type", "body_content"
+                )
             ),
         )
         return {"resource_type": "api_definition", "id": res.id, "action": "updated", "version": res.version}
@@ -209,8 +206,7 @@ def _commit_scenario(
         res = ScenarioService.update_scenario(
             db, auth, project_id, target_id,
             BusinessScenarioUpdate(
-                name=item.get("name"), description=item.get("description"),
-                steps=item.get("steps"), input_params=item.get("input_params"),
+                **_pick_defined(item, "name", "description", "steps", "input_params"),
                 change_note="SuperAgent 审核入库更新",
             ),
         )
