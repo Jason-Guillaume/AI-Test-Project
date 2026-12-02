@@ -94,13 +94,10 @@ def build_pipeline_feishu_card(
     retry_count = int(canonical_summary.get("retry_count") or 0)
     template, verdict = _resolve_card_verdict(pipeline_status, failed + broken + unknown, allure_report_status)
 
-    trigger_map = {"schedule": "定时触发", "manual": "手动触发", "rerun": "失败重跑", "agent": "Agent 触发"}
-    short_sha = sanitize_message_text(commit_sha[:8] if commit_sha else "local", max_length=20)
     meta_lines = [
         f"项目：**{sanitize_message_text(project_name, max_length=80)}**",
-        f"流水线：{sanitize_message_text(pipeline_name, max_length=100)} (#{run_id})",
-        f"分支：{sanitize_message_text(branch or 'main', max_length=80)} ({short_sha})",
-        f"环境：{sanitize_message_text(environment_name or '默认环境', max_length=60)}　｜　触发：{trigger_map.get(trigger_source, trigger_source)}",
+        f"流水线：{sanitize_message_text(pipeline_name, max_length=100)}",
+        f"分支：{sanitize_message_text(branch or 'main', max_length=80)}",
     ]
     stat_lines = [
         f"总用例数：**{total}**",
@@ -126,7 +123,7 @@ def build_pipeline_feishu_card(
     actions = _build_card_actions(allure_report_url, run_detail_url)
     if actions:
         elements.append({"tag": "action", "actions": actions})
-    footer = "AI-Test 质效平台 · 自动化测试" + (" <at id=all></at>" if mention_all else "")
+    footer = "Quality Engineering · Continuous Verification" + (" <at id=all></at>" if mention_all else "")
     elements.append({"tag": "note", "elements": [{"tag": "lark_md", "content": footer}]})
     return {
         "msg_type": "interactive",
