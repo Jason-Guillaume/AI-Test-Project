@@ -20,11 +20,13 @@ from app.core.errors import AppError
 from app.modules.automation.models import Pipeline, PipelineRun, PipelineScheduleEvent
 from app.modules.automation.scheduler import resolve_timezone
 from app.modules.automation.schemas import PipelineTriggerRequest
+from app.modules.execution.models import Job
 from app.modules.system.models import User
 
 logger = logging.getLogger(__name__)
 
 ACTIVE_RUN_STATUSES = ("queued", "running", "waiting_approval")
+TERMINAL_JOB_STATUSES = ("succeeded", "failed", "cancelled", "timed_out")
 
 
 def build_occurrence_key(project_id: int, pipeline_id: int, schedule_revision: int, scheduled_for_utc: datetime) -> str:
@@ -105,6 +107,30 @@ def _resolve_service_auth(db: Session, pipe: Pipeline) -> tuple[AuthContext | No
     return auth, ""
 
 
+def _find_truly_active_run(db: Session, pipeline_id: int) -> PipelineRun | None:
+    """查找仍处于活跃态的运行记录；若底层 Job 已终态（如 Worker 重启中断），自动同步收口防永久阻塞。"""
+    candidates = db.scalars(
+        select(PipelineRun)
+        .where(PipelineRun.pipeline_id == pipeline_id, PipelineRun.status.in_(ACTIVE_RUN_STATUSES))
+        .order_by(PipelineRun.id.desc())
+    ).all()
+    reconciled = False
+    active: PipelineRun | None = None
+    for run in candidates:
+        job = db.get(Job, run.job_id)
+        if job is None or job.status in TERMINAL_JOB_STATUSES:
+            run.status = job.status if job is not None else "failed"
+            run.error_message = run.error_message or (job.error_message if job and job.error_message else "Worker 重启中断，状态已自动同步")
+            run.finished_at = run.finished_at or datetime.now(UTC)
+            reconciled = True
+            continue
+        if active is None:
+            active = run
+    if reconciled:
+        db.commit()
+    return active
+
+
 def _check_schedule_preconditions(
     db: Session, pipe: Pipeline, occ_key: str, scheduled_for: datetime
 ) -> tuple[AuthContext | None, PipelineScheduleEvent | None]:
@@ -120,9 +146,7 @@ def _check_schedule_preconditions(
             outcome="skipped_unauthorized", reason=auth_err,
         )
     if (pipe.schedule_overlap_policy or "skip").strip().lower() != "queue":
-        active_run = db.scalar(
-            select(PipelineRun).where(PipelineRun.pipeline_id == pipe.id, PipelineRun.status.in_(ACTIVE_RUN_STATUSES))
-        )
+        active_run = _find_truly_active_run(db, pipe.id)
         if active_run is not None:
             return None, _record_schedule_event(
                 db, pipe=pipe, occurrence_key=occ_key, scheduled_for=scheduled_for,
