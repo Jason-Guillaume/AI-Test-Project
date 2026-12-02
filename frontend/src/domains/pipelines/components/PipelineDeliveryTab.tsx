@@ -1,11 +1,12 @@
 /**
- * 流水线 Allure 报告与飞书通知配置/投递审计标签页。
+ * 流水线 Allure 报告与飞书通知配置/投递审计标签页（支持直接新建与测试项目级飞书通知渠道）。
  */
-import { CopyOutlined, DownloadOutlined, EyeOutlined, LinkOutlined, ReloadOutlined, SaveOutlined, SendOutlined } from '@ant-design/icons';
+import { CopyOutlined, DownloadOutlined, EyeOutlined, LinkOutlined, PlusOutlined, ReloadOutlined, SaveOutlined, SendOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Col, Form, InputNumber, Modal, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { pipelinesApi } from '@/domains/pipelines/api/pipelinesApi';
+import { FeishuChannelModal } from '@/domains/pipelines/components/FeishuChannelModal';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { PipelineOut, Schemas } from '@/shared/api/types';
@@ -24,6 +25,7 @@ export function PipelineDeliveryTab({ projectId, pipeline, runs, channels }: Pip
   const queryClient = useQueryClient();
   const [form] = Form.useForm();
   const [cardPreview, setCardPreview] = useState<Schemas['PipelineCardPreviewOut'] | null>(null);
+  const [channelModalOpen, setChannelModalOpen] = useState(false);
 
   useEffect(() => {
     if (!pipeline) return;
@@ -62,9 +64,7 @@ export function PipelineDeliveryTab({ projectId, pipeline, runs, channels }: Pip
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
-  if (!pipeline) return <EmptyState description="请先选择一条流水线" />;
-
-  const pipelineRuns = runs.filter((r) => r.pipeline_id === pipeline.id && r.allure_version_id);
+  const pipelineRuns = pipeline ? runs.filter((r) => r.pipeline_id === pipeline.id && r.allure_version_id) : [];
 
   async function openAllureShare(runId: number, copyOnly: boolean) {
     try {
@@ -100,46 +100,71 @@ export function PipelineDeliveryTab({ projectId, pipeline, runs, channels }: Pip
   return (
     <Row gutter={[16, 16]}>
       <Col xs={24} lg={10}>
-        <Card size="small" title="飞书卡片与报告分享策略">
-          <Form form={form} layout="vertical" onFinish={(v) => saveMutation.mutate(v)}>
-            <Form.Item name="notify_channel_id" label="飞书群通知渠道">
-              <Select
-                allowClear
-                placeholder="选择加密存储的飞书通知渠道"
-                options={channels.map((ch) => ({ value: ch.id, label: `${ch.name} (${ch.webhook_url_masked})` }))}
-              />
-            </Form.Item>
-            <Form.Item name="notify_on_events" label="触发推送事件">
-              <Select
-                mode="multiple"
-                options={[
-                  { value: 'succeeded', label: '执行成功' },
-                  { value: 'failed', label: '执行失败' },
-                  { value: 'timed_out', label: '执行超时' },
-                ]}
-              />
-            </Form.Item>
-            <Form.Item name="report_share_ttl_hours" label="报告分享链接有效期（小时）">
-              <InputNumber min={1} max={2160} style={{ width: '100%' }} />
-            </Form.Item>
-            <Form.Item name="notify_mention_all" label="卡片附带 @所有人（需显式开启）" valuePropName="checked">
-              <Switch />
-            </Form.Item>
-            <Space>
+        <Card
+          size="small"
+          title={`项目飞书通知渠道 (${channels.length})`}
+          extra={
+            <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => setChannelModalOpen(true)}>
+              新建飞书渠道
+            </Button>
+          }
+        >
+          <Table
+            size="small"
+            rowKey="id"
+            pagination={false}
+            locale={{ emptyText: '暂无飞书渠道，点击右上角“新建飞书渠道”录入 Webhook' }}
+            dataSource={channels}
+            columns={[
+              { title: '渠道名称', dataIndex: 'name' },
+              { title: 'Webhook（脱敏）', dataIndex: 'webhook_url_masked', ellipsis: true },
+              { title: '状态', dataIndex: 'is_enabled', width: 70, render: (v: boolean) => <Tag color={v ? 'green' : 'default'}>{v ? '启用' : '停用'}</Tag> },
+              {
+                title: '操作',
+                width: 85,
+                render: (_, ch) => (
+                  <Button size="small" type="link" icon={<SendOutlined />} loading={testChannelMutation.isPending} onClick={() => testChannelMutation.mutate(ch.id)}>
+                    测试
+                  </Button>
+                ),
+              },
+            ]}
+          />
+        </Card>
+
+        <Card size="small" title="流水线绑定与报告分享策略" style={{ marginTop: 12 }}>
+          {!pipeline ? (
+            <EmptyState description="新建并选择一条流水线后，可在此绑定上方飞书渠道与推送事件" />
+          ) : (
+            <Form form={form} layout="vertical" onFinish={(v) => saveMutation.mutate(v)}>
+              <Form.Item name="notify_channel_id" label="绑定飞书群通知渠道">
+                <Select
+                  allowClear
+                  placeholder="选择上方已配置的飞书通知渠道"
+                  options={channels.map((ch) => ({ value: ch.id, label: `${ch.name} (${ch.webhook_url_masked})` }))}
+                />
+              </Form.Item>
+              <Form.Item name="notify_on_events" label="触发推送事件">
+                <Select
+                  mode="multiple"
+                  options={[
+                    { value: 'succeeded', label: '执行成功' },
+                    { value: 'failed', label: '执行失败' },
+                    { value: 'timed_out', label: '执行超时' },
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item name="report_share_ttl_hours" label="报告分享链接有效期（小时）">
+                <InputNumber min={1} max={2160} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item name="notify_mention_all" label="卡片附带 @所有人（需显式开启）" valuePropName="checked">
+                <Switch />
+              </Form.Item>
               <Button type="primary" htmlType="submit" icon={<SaveOutlined />} loading={saveMutation.isPending}>
                 保存通知策略
               </Button>
-              {pipeline.notify_channel_id && (
-                <Button
-                  icon={<SendOutlined />}
-                  loading={testChannelMutation.isPending}
-                  onClick={() => testChannelMutation.mutate(pipeline.notify_channel_id!)}
-                >
-                  测试渠道连通
-                </Button>
-              )}
-            </Space>
-          </Form>
+            </Form>
+          )}
         </Card>
       </Col>
 
@@ -153,38 +178,16 @@ export function PipelineDeliveryTab({ projectId, pipeline, runs, channels }: Pip
             columns={[
               { title: 'Run', dataIndex: 'id', width: 70, render: (v: number) => `#${v}` },
               { title: '分支 / SHA', render: (_, r) => `${r.branch} @ ${(r.resolved_commit_sha || 'local').slice(0, 7)}` },
-              {
-                title: '通过率',
-                width: 90,
-                render: (_, r) => String((r.canonical_summary_json as Record<string, unknown>)?.pass_rate_display ?? '-'),
-              },
+              { title: '通过率', width: 90, render: (_, r) => String((r.canonical_summary_json as Record<string, unknown>)?.pass_rate_display ?? '-') },
               {
                 title: '操作',
                 width: 240,
                 render: (_, r) => (
                   <Space size={4}>
-                    <Button size="small" type="link" icon={<LinkOutlined />} onClick={() => void openAllureShare(r.id, false)}>
-                      在线查看
-                    </Button>
-                    <Button size="small" type="link" icon={<CopyOutlined />} onClick={() => void openAllureShare(r.id, true)}>
-                      复制链接
-                    </Button>
-                    <Button size="small" type="link" icon={<DownloadOutlined />} onClick={() => void downloadAllureZip(r.allure_version_id!, r.id)}>
-                      ZIP
-                    </Button>
-                    <Button
-                      size="small"
-                      type="link"
-                      icon={<EyeOutlined />}
-                      onClick={() =>
-                        void pipelinesApi
-                          .previewRunCard(projectId, r.id)
-                          .then(setCardPreview)
-                          .catch((e) => message.error(getErrorMessage(e)))
-                      }
-                    >
-                      预览卡片
-                    </Button>
+                    <Button size="small" type="link" icon={<LinkOutlined />} onClick={() => void openAllureShare(r.id, false)}>在线查看</Button>
+                    <Button size="small" type="link" icon={<CopyOutlined />} onClick={() => void openAllureShare(r.id, true)}>复制链接</Button>
+                    <Button size="small" type="link" icon={<DownloadOutlined />} onClick={() => void downloadAllureZip(r.allure_version_id!, r.id)}>ZIP</Button>
+                    <Button size="small" type="link" icon={<EyeOutlined />} onClick={() => void pipelinesApi.previewRunCard(projectId, r.id).then(setCardPreview).catch((e) => message.error(getErrorMessage(e)))}>预览卡片</Button>
                   </Space>
                 ),
               },
@@ -201,22 +204,15 @@ export function PipelineDeliveryTab({ projectId, pipeline, runs, channels }: Pip
             dataSource={deliveriesQuery.data ?? []}
             columns={[
               { title: 'Run', dataIndex: 'pipeline_run_id', width: 70, render: (v: number | null) => (v ? `#${v}` : '-') },
-              {
-                title: '状态',
-                dataIndex: 'status',
-                width: 100,
-                render: (v: string) => <Tag color={v === 'sent' ? 'green' : v === 'uncertain' ? 'orange' : 'red'}>{v}</Tag>,
-              },
-              { title: '重试次数', dataIndex: 'attempt_count', width: 80 },
+              { title: '状态', dataIndex: 'status', width: 100, render: (v: string) => <Tag color={v === 'sent' ? 'green' : v === 'uncertain' ? 'orange' : 'red'}>{v}</Tag> },
+              { title: '重试', dataIndex: 'attempt_count', width: 65 },
               { title: '时间', dataIndex: 'created_at', width: 150, render: (v: string) => formatDateTime(v) },
               { title: '说明', dataIndex: 'error_message', ellipsis: true },
               {
                 title: '操作',
-                width: 80,
+                width: 75,
                 render: (_, d) => (
-                  <Button size="small" type="link" icon={<ReloadOutlined />} loading={resendMutation.isPending} onClick={() => resendMutation.mutate(d.id)}>
-                    重发
-                  </Button>
+                  <Button size="small" type="link" icon={<ReloadOutlined />} loading={resendMutation.isPending} onClick={() => resendMutation.mutate(d.id)}>重发</Button>
                 ),
               },
             ]}
@@ -224,20 +220,16 @@ export function PipelineDeliveryTab({ projectId, pipeline, runs, channels }: Pip
         </Card>
       </Col>
 
-      <Modal
-        title="飞书交互式卡片载荷预览（已脱敏）"
-        open={Boolean(cardPreview)}
-        onCancel={() => setCardPreview(null)}
-        footer={null}
-        width={680}
-        destroyOnHidden
-      >
-        {cardPreview?.allure_report_url && (
-          <Typography.Paragraph copyable>报告链接：{cardPreview.allure_report_url}</Typography.Paragraph>
-        )}
-        <pre style={{ maxHeight: 380, overflow: 'auto', fontSize: 12 }}>
-          {safeJsonStringify(cardPreview?.card ?? {})}
-        </pre>
+      <FeishuChannelModal
+        projectId={projectId}
+        open={channelModalOpen}
+        onClose={() => setChannelModalOpen(false)}
+        onCreated={(ch) => { if (pipeline) form.setFieldValue('notify_channel_id', ch.id); }}
+      />
+
+      <Modal title="飞书交互式卡片载荷预览（已脱敏）" open={Boolean(cardPreview)} onCancel={() => setCardPreview(null)} footer={null} width={680} destroyOnHidden>
+        {cardPreview?.allure_report_url && <Typography.Paragraph copyable>报告链接：{cardPreview.allure_report_url}</Typography.Paragraph>}
+        <pre style={{ maxHeight: 380, overflow: 'auto', fontSize: 12 }}>{safeJsonStringify(cardPreview?.card ?? {})}</pre>
       </Modal>
     </Row>
   );

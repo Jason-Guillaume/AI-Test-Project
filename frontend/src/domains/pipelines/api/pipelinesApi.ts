@@ -25,6 +25,10 @@ export const pipelinesApi = {
     httpClient.get<Schemas['EnvironmentOut'][]>(`/projects/${projectId}/environments`).then((r) => r.data),
   listNotificationChannels: (projectId: number) =>
     httpClient.get<Schemas['NotificationChannelOut'][]>(`/projects/${projectId}/notification-channels`).then((r) => r.data),
+  createNotificationChannel: (projectId: number, body: Schemas['NotificationChannelCreate']) =>
+    httpClient
+      .post<Schemas['NotificationChannelOut']>(`/projects/${projectId}/notification-channels`, body)
+      .then((r) => r.data),
   testNotificationChannel: (projectId: number, channelId: number) =>
     httpClient
       .post<Schemas['NotificationDeliveryOut']>(`/projects/${projectId}/notification-channels/${channelId}/test`)
