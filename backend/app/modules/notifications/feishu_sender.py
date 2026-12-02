@@ -95,24 +95,33 @@ def build_pipeline_feishu_card(
     template, verdict = _resolve_card_verdict(pipeline_status, failed + broken + unknown, allure_report_status)
 
     trigger_map = {"schedule": "定时触发", "manual": "手动触发", "rerun": "失败重跑", "agent": "Agent 触发"}
-    lines = [
-        f"**执行结果：{verdict}**",
-        f"项目：{sanitize_message_text(project_name, max_length=80)} ｜ 流水线：{sanitize_message_text(pipeline_name, max_length=100)} (#{run_id})",
-        f"环境：{sanitize_message_text(environment_name or '默认环境', max_length=60)} ｜ 分支：`{sanitize_message_text(branch or 'main', max_length=80)}` @ `{sanitize_message_text(commit_sha[:8] if commit_sha else 'local', max_length=20)}` ｜ 触发：{trigger_map.get(trigger_source, trigger_source)}",
-        "---",
+    short_sha = sanitize_message_text(commit_sha[:8] if commit_sha else "local", max_length=20)
+    meta_lines = [
+        f"项目：**{sanitize_message_text(project_name, max_length=80)}**",
+        f"流水线：{sanitize_message_text(pipeline_name, max_length=100)} (#{run_id})",
+        f"分支：{sanitize_message_text(branch or 'main', max_length=80)} ({short_sha})",
+        f"环境：{sanitize_message_text(environment_name or '默认环境', max_length=60)}　｜　触发：{trigger_map.get(trigger_source, trigger_source)}",
+    ]
+    stat_lines = [
         f"总用例数：**{total}**",
-        f"成功：**{passed}** ｜ 失败：**{failed}** ｜ 异常：**{broken}** ｜ 跳过：**{skipped}**",
+        f"成功：**{passed}**　｜　失败：**{failed}**　｜　异常：**{broken}**　｜　跳过：**{skipped}**",
     ]
     if unknown > 0:
-        lines.append(f"未知：**{unknown}**")
-    lines.append(f"通过率：**{pass_rate_display}**（分母不含跳过）")
+        stat_lines.append(f"未知：**{unknown}**")
+    stat_lines.append(f"通过率：**{pass_rate_display}**（不含跳过）")
     if retry_count > 0:
-        lines.append(f"原始尝试：{canonical_summary.get('raw_attempt_count', total)}（含重试 {retry_count} 次）")
-    lines.append(f"执行耗时：**{_format_duration(duration_ms)}**")
+        stat_lines.append(f"原始尝试：{canonical_summary.get('raw_attempt_count', total)}（含重试 {retry_count} 次）")
+    stat_lines.append(f"执行耗时：**{_format_duration(duration_ms)}**")
     if allure_report_status == "failed":
-        lines.append(f"⚠️ 报告生成异常：{sanitize_message_text(allure_report_error or 'Allure 报告生成失败', max_length=180)}")
+        stat_lines.append(f"⚠️ 报告生成异常：{sanitize_message_text(allure_report_error or 'Allure 报告生成失败', max_length=180)}")
 
-    elements: list[dict[str, Any]] = [{"tag": "div", "text": {"tag": "lark_md", "content": "\n".join(lines)}}]
+    elements: list[dict[str, Any]] = [
+        {"tag": "div", "text": {"tag": "lark_md", "content": f"**执行结果：{verdict}**"}},
+        {"tag": "hr"},
+        {"tag": "div", "text": {"tag": "lark_md", "content": "\n".join(meta_lines)}},
+        {"tag": "hr"},
+        {"tag": "div", "text": {"tag": "lark_md", "content": "\n".join(stat_lines)}},
+    ]
     actions = _build_card_actions(allure_report_url, run_detail_url)
     if actions:
         elements.append({"tag": "action", "actions": actions})
