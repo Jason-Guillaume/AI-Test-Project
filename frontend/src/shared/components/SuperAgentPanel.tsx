@@ -43,7 +43,7 @@ export function SuperAgentPanel() {
     removeExtraRef,
     clearExtraRefs,
   } = usePageContext();
-  const [mode, setMode] = useState<TaskMode>('execute');
+  const [mode, setMode] = useState<TaskMode>('auto');
   const [prompt, setPrompt] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [quickResult, setQuickResult] = useState<{ taskId: number; reply: SupervisorDirectReply } | null>(null);
@@ -67,7 +67,7 @@ export function SuperAgentPanel() {
       });
       setPrompt('');
       setActiveTaskId(res.task.id);
-      if (mode === 'direct' && res.supervisor_reply) {
+      if ((mode === 'direct' || mode === 'auto') && res.supervisor_reply && !res.plan) {
         setQuickResult({ taskId: res.task.id, reply: res.supervisor_reply });
         message.success(`Supervisor 已完成直聊回复（任务 #${res.task.id}）`);
         return;
@@ -171,7 +171,8 @@ export function SuperAgentPanel() {
             <Select
               size="small" aria-label="协作调度模式" value={mode} style={{ width: 142 }} onChange={setMode}
               options={[
-                { value: 'execute', label: '自动调度执行' },
+                { value: 'auto', label: '自动路由' },
+                { value: 'execute', label: '直接执行' },
                 { value: 'plan_first', label: '先规划后确认' },
                 { value: 'direct', label: '快速直接问答' },
               ]}

@@ -16,13 +16,13 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
-from app.modules.agents.artifact_committers import commit_artifact_item
 from app.modules.agents.artifact_diff import (
     compute_structured_diff,
     extract_items_list,
     item_identity,
     merge_selective_content,
 )
+from app.modules.agents.artifact_identity import apply_one_commit
 from app.modules.agents.event_store import emit_event
 from app.modules.agents.workspace_models import (
     SuperAgentArtifact,
@@ -320,24 +320,17 @@ class ArtifactService:
         skipped_unselected = len(indexed) - len(selected)
         committed_map = dict(art.committed_refs_json or {})
         revision_prefix = f"artifact:{art.id}:rev:{approved_revision}:item:"
+        explicit_ids = {str(item) for item in (extra_options or {}).get("explicit_item_ids") or []}
         results: list[dict[str, Any]] = []
         # 业务服务中的 commit 只释放保存点，业务写入和审批幂等记录由同一外层事务提交。
         with Session(bind=db.connection(), join_transaction_mode="create_savepoint") as business_db:
             for idx, (item_id, item) in enumerate(indexed.items(), start=1):
                 if item_id not in selected:
                     continue
-                commit_key = revision_prefix + item_id
-                if commit_key in committed_map:
-                    results.append({"item_id": item_id, "idempotent_reused": True, **committed_map[commit_key]})
-                    continue
-                ref = commit_artifact_item(
-                    business_db, auth, project_id, org_id,
-                    artifact_id=art.id, artifact_type=art.artifact_type, item=item, idx=idx,
-                    target_expected_versions=target_expected_versions or {}, extra_options=extra_options or {},
-                )
-                ref["trace"] = {"task_id": art.task_id, "artifact_id": art.id, "artifact_revision": approved_revision, "worker_run_id": art.worker_run_id}
-                committed_map[commit_key] = ref
-                results.append({"item_id": item_id, "idempotent_reused": False, **ref})
+                results.append(apply_one_commit(
+                    business_db, auth, project_id, org_id, art, item_id, item, idx, committed_map, revision_prefix,
+                    target_expected_versions or {}, extra_options or {}, explicit_ids,
+                ))
             business_db.commit()
 
         art.committed_refs_json = committed_map

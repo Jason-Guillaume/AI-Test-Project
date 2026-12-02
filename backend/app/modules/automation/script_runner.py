@@ -10,7 +10,6 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.core.crypto import decrypt_secret
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
@@ -21,6 +20,7 @@ from app.modules.automation.runner_utils import (
     mask_sensitive_text,
     terminate_process_tree,
 )
+from app.modules.automation.script_isolation import isolation_capability, script_workspace
 from app.modules.automation.script_schemas import ScriptRunOut
 from app.modules.automation.workspace import validate_authorized_path, validate_subpath_within_workspace
 from app.modules.execution.models import Job, TestRun
@@ -251,8 +251,9 @@ def run_script_file(
     if lp is None:
         raise AppError(404, "LOCAL_PROJECT_NOT_FOUND", "本地项目不存在")
 
-    if settings.ENVIRONMENT != "test":
-        raise AppError(503, "SCRIPT_SANDBOX_UNAVAILABLE", "当前部署未提供隔离脚本运行环境，已禁止执行工作区 Python 脚本")
+    gate = isolation_capability()
+    if not gate["enabled"]:
+        raise AppError(503, "SCRIPT_SANDBOX_UNAVAILABLE", str(gate["reason"]))
 
     root = validate_authorized_path(lp.root_path, must_exist=True)
     target = validate_subpath_within_workspace(root, rel_path)
@@ -286,12 +287,11 @@ def run_script_file(
         job_id=job.id,
         environment_id=environment_id,
     )
-    exit_code, stdout_raw, stderr_raw, timed_out, duration_ms = _execute_whitelist_process(
-        cmd=[sys.executable, "-m", "pytest", str(target), "-q", "--tb=short"],
-        cwd=root,
-        env=safe_env,
-        timeout_seconds=safe_timeout,
-    )
+    with script_workspace(gate, root, target, norm_rel) as (run_root, run_target):
+        exit_code, stdout_raw, stderr_raw, timed_out, duration_ms = _execute_whitelist_process(
+            cmd=[sys.executable, "-m", "pytest", str(run_target), "-q", "--tb=short"],
+            cwd=run_root, env=safe_env, timeout_seconds=safe_timeout,
+        )
     return _persist_script_run_records(
         db,
         auth=auth,

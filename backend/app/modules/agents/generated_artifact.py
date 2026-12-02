@@ -60,12 +60,31 @@ def validate_script_body(code: str, rel_path: str) -> None:
 
 
 def _has_behavior_assertion(test: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    return any(
-        isinstance(node, ast.Assert)
-        and any(isinstance(part, (ast.Name, ast.Attribute, ast.Call, ast.Subscript)) for part in ast.walk(node.test))
-        for stmt in test.body if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-        for node in ast.walk(stmt)
-    )
+    constants = _constant_true_names(test)
+    found = False
+    for stmt in test.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        for node in ast.walk(stmt):
+            if isinstance(node, ast.Assert) and _assertion_observes_behavior(node.test, constants):
+                found = True
+    return found
+
+
+def _constant_true_names(test: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    names: set[str] = set()
+    for stmt in test.body:
+        if isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Constant) and stmt.value.value is True:
+            names.update(target.id for target in stmt.targets if isinstance(target, ast.Name))
+    return names
+
+
+def _assertion_observes_behavior(test: ast.AST, constants: set[str]) -> bool:
+    names = [node.id for node in ast.walk(test) if isinstance(node, ast.Name)]
+    observed = any(isinstance(node, (ast.Attribute, ast.Call, ast.Subscript)) for node in ast.walk(test))
+    if names and all(name in constants for name in names) and not observed:
+        return False
+    return bool(names or observed)
 
 
 class ScriptDraft(DraftIdentity):

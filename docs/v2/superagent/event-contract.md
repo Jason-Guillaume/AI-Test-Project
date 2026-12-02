@@ -4,6 +4,8 @@
 
 Supervisor 流式请求中的 delta 为临时文本。completed 在会话写入提交后发送，工作台原有任务 SSE 游标继续用来重放持久事件。
 
+需要评审的 Worker 在接受前发出 `worker.progress`，阶段为 `review_pending`。只有评审接受后才发出 `worker.completed`。下游完成判定同时要求 Worker 阶段为 `completed` 且对应 Job 状态为 `succeeded`。
+
 ## 1. 持久化与游标模型
 
 所有 SuperAgent 任务与会话实时事件均在服务端写入 PostgreSQL `superagent_events` 表（并在关联底层作业时同步写入 `job_events`），每条事件拥有全局单调自增整数主键 `id` 作为唯一事件游标：

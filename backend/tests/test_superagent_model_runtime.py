@@ -288,7 +288,7 @@ def test_model_script_commits_and_checks_real_http_contract(
         assert failed.status_code == 200 and failed.json()["status"] == "failed" and failed.json()["exit_code"] == 1, failed.text
         assert server.received == ["/contract", "/contract"]
 
-        monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+        monkeypatch.setattr(settings, "SCRIPT_ISOLATION_BACKEND", "")
         denied = client.post(run_url, headers=tester, json=body)
         assert denied.status_code == 503 and denied.json()["code"] == "SCRIPT_SANDBOX_UNAVAILABLE", denied.text
     finally:

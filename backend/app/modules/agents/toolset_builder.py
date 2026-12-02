@@ -18,6 +18,7 @@ from app.core.observability import TraceRecorder
 from app.core.redaction import redact_sensitive_data, redact_sensitive_text
 from app.modules.agents.mcp_manager import McpManagerService
 from app.modules.agents.models import AgentConfig, AgentSession, McpServer
+from app.modules.agents.tool_permission import mcp_tool_visible
 from app.modules.agents.tool_registry import PLATFORM_TOOLS, ToolSpec, execute_platform_tool
 
 # 运行中会话的即时取消标记集合
@@ -151,7 +152,7 @@ def _register_platform_tools(
 
 
 def _register_mcp_server_tools(
-    toolset: FunctionToolset[AgentRunDeps], srv: McpServer, schema_docs: list[str]
+    toolset: FunctionToolset[AgentRunDeps], srv: McpServer, schema_docs: list[str], access: str = "all",
 ) -> None:
     disabled = set(srv.disabled_tools or [])
     allowed = set(srv.allowed_tools or [])
@@ -159,7 +160,7 @@ def _register_mcp_server_tools(
         if not isinstance(t_meta, dict) or not t_meta.get("name"):
             continue
         raw_name = str(t_meta["name"])
-        if raw_name in disabled or (allowed and raw_name not in allowed):
+        if raw_name in disabled or (allowed and raw_name not in allowed) or not mcp_tool_visible(t_meta, access):
             continue
         mcp_tool_name = f"mcp_{srv.id}_{raw_name}"
         raw_schema = t_meta.get("inputSchema")
@@ -184,22 +185,24 @@ def build_agent_toolset(
     agent_cfg: AgentConfig,
     allowed_tool_names: list[str],
     include_mcp: bool = True,
+    mcp_access: str = "all",
+    mcp_ids: list[int] | None = None,
 ) -> tuple[FunctionToolset[AgentRunDeps], str]:
     """使用 Pydantic AI 原生 FunctionToolset + Tool.from_schema 动态挂载平台工具与 MCP 工具。"""
     toolset: FunctionToolset[AgentRunDeps] = FunctionToolset()
     schema_docs: list[str] = []
     _register_platform_tools(toolset, allowed_tool_names, schema_docs)
 
-    mcp_ids = [int(mid) for mid in (agent_cfg.allowed_mcp_ids or []) if str(mid).isdigit()]
-    if include_mcp and mcp_ids:
+    selected_ids = [int(mid) for mid in (agent_cfg.allowed_mcp_ids or []) if str(mid).isdigit()] if mcp_ids is None else mcp_ids
+    if include_mcp and selected_ids:
         servers = db.scalars(
             select(McpServer).where(
                 McpServer.project_id == project_id,
-                McpServer.id.in_(mcp_ids),
+                McpServer.id.in_(selected_ids),
                 McpServer.enabled.is_(True),
             )
         ).all()
         for srv in servers:
-            _register_mcp_server_tools(toolset, srv, schema_docs)
+            _register_mcp_server_tools(toolset, srv, schema_docs, mcp_access)
 
     return toolset, "\n".join(schema_docs)

@@ -12161,7 +12161,7 @@ export interface components {
              * @default execute
              * @enum {string}
              */
-            mode: "direct" | "execute" | "plan_first";
+            mode: "auto" | "direct" | "execute" | "plan_first";
             /** Nodes */
             nodes?: {
                 [key: string]: unknown;

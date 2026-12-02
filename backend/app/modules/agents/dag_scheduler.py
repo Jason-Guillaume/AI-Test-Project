@@ -20,7 +20,9 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.deps import AuthContext
+from app.modules.agents.budget_ledger import merge_budget_ledger
 from app.modules.agents.event_store import emit_event
+from app.modules.agents.review_barrier import has_unsettled_review
 from app.modules.agents.reviewer_service import ReviewerService
 from app.modules.agents.worker_executor import WorkerExecutor
 from app.modules.agents.workspace_models import (
@@ -91,7 +93,7 @@ def _finalize_dag_outcome(
     db: Session, task: SuperAgentTask, parent_job: Job | None, workers: list[SuperAgentWorkerRun]
 ) -> None:
     now = datetime.now(UTC)
-    usage = aggregate_task_usage(workers)
+    usage = merge_budget_ledger(aggregate_task_usage(workers), task.usage_json)
     task.usage_json = usage
     phases = {w.phase for w in workers}
     completed_cnt = sum(1 for w in workers if w.phase == "completed")
@@ -171,6 +173,9 @@ def _select_next_wave(db: Session, task_id: int) -> tuple[list[int], int]:
     completed_keys = {w.node_key for w in workers if w.phase == "completed"}
     ready = [w for w in workers if w.phase in {"queued", "ready"} and all(d in completed_keys for d in (w.depends_on_keys or []))]
     if not ready:
+        if has_unsettled_review(workers):
+            db.commit()
+            return [], 0
         _finalize_dag_outcome(db, task, parent_job, workers)
         return [], 0
 

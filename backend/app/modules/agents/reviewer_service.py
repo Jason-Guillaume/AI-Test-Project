@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_data
+from app.modules.agents.artifact_identity import semantic_findings
 from app.modules.agents.event_store import emit_event
 from app.modules.agents.generated_artifact import validate_script_body
 from app.modules.agents.role_runtime import render_context, resolve_role_agent, run_role
@@ -152,6 +153,9 @@ def _run_deterministic_checks(
         schema_errors = _check_script_items(items)
     elif artifact.artifact_type in {"api_definition", "api_request"}:
         schema_errors = _check_api_items(items)
+    semantic_errors, semantic_warnings = semantic_findings(artifact.artifact_type, items)
+    schema_errors.extend(semantic_errors)
+    warnings.extend(semantic_warnings)
 
     return {
         "schema_ok": len(schema_errors) == 0,
@@ -264,6 +268,7 @@ class ReviewerService:
             "reviewer_model": provenance.get("model_id"), "reviewer_provider": provenance.get("provider"),
             "provenance": provenance, "revision": artifact.current_revision,
             "rework_round": task.rework_count, "max_rework_rounds": task.max_rework_rounds, "should_rework": should_rework,
+            "verification_state": "unverified" if artifact.artifact_type == "script" else "not_applicable",
         }
         artifact.review_status = decision
         artifact.review_report_json = report

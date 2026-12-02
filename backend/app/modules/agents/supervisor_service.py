@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, resolve_project_context
 from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_text
+from app.modules.agents.intent_router import authorize_route, build_change_proposal
 from app.modules.agents.models import AgentMessage, AgentSession
 from app.modules.agents.role_runtime import RoleStream, render_context, resolve_role_agent, run_role
 from app.modules.agents.run_persistence import record_user_message
@@ -27,6 +28,15 @@ class SupervisorOutput(BaseModel):
     intent: Literal["answer", "clarify", "plan", "delegate", "task_query", "task_control"]
     action: Literal["pause", "resume", "cancel", "retry"] | None = None
     worker_id: int | None = None
+    normalized_goal: str = ""
+    required_input_refs: list[str] = Field(default_factory=list)
+    complexity: Literal["low", "medium", "high"] = "low"
+    candidate_role: str = ""
+    risk: Literal["low", "medium", "high"] = "low"
+    execution_path: Literal["answer", "clarify", "delegate", "plan"] | None = None
+    change_kind: Literal["none", "revise_goal", "add_node", "update_pending_node", "composite"] = "none"
+    change_summary: str = ""
+    target_node_key: str = ""
 
 
 _ACTION_PHASES = {
@@ -86,12 +96,14 @@ def run_supervisor_turn(
     )
     if stream and stream.cancelled():
         raise AppError(409, "SESSION_CANCELLED", "已取消本次 Supervisor 对话")
-    proposal = (validate_proposal(output.action, output.worker_id, snapshot)
-                if snapshot and output.intent == "task_control" and output.action and context.effective_role != "viewer" else None)
+    routing = authorize_route(output, user_role=context.effective_role, stale=bool(page_context.get("stale_warning")))
+    proposal = build_change_proposal(output, snapshot)
+    if proposal is None and snapshot and output.intent == "task_control" and output.action and context.effective_role != "viewer":
+        proposal = validate_proposal(output.action, output.worker_id, snapshot)
     reply = redact_sensitive_text(output.reply)
     citations = [{k: v for k, v in item.items() if k != "content"} for item in model_data["knowledge"]]
     trace_id = uuid.uuid4().hex
-    detail = {"intent": output.intent, "proposal": proposal, "citations": citations, "model": result.metadata(), "trace_id": trace_id}
+    detail = {"intent": output.intent, "proposal": proposal, "routing": routing, "citations": citations, "model": result.metadata(), "trace_id": trace_id}
     record_user_message(db, session.id, redact_sensitive_text(message), job_id=task.parent_job_id)
     assistant = AgentMessage(
         session_id=session.id, role="assistant", content=reply, job_id=task.parent_job_id, trace_id=trace_id,

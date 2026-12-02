@@ -23,6 +23,7 @@ from app.modules.agents.artifact_service import ArtifactService
 from app.modules.agents.event_store import emit_event
 from app.modules.agents.generated_artifact import ARTIFACT_OUTPUTS
 from app.modules.agents.plan_validator import ROLE_TEMPLATES
+from app.modules.agents.review_barrier import apply_generation_gate, settle_worker_review
 from app.modules.agents.worker_helpers import run_workspace_worker
 from app.modules.agents.workspace_models import (
     SuperAgentArtifact,
@@ -236,35 +237,31 @@ def _finalize_worker_success(
         "citations": [r for r in ctx_data["source_refs"] if r.get("ref_type") == "knowledge_chunk"][:10],
         "rag_hit_count": len(ctx_data["rag_hits"]),
     }
-    worker.status = "succeeded"
-    worker.phase = "completed"
-    worker.finished_at = finished
     if job is not None:
-        job.status = "succeeded"
-        job.phase = "completed"
-        job.progress = 100
         job.usage_json = model_res["usage"]
-        job.finished_at = finished
         job.result_summary = {"worker_run_id": worker.id, "artifact_id": artifact_id, "actual_model_name": worker.actual_model_name}
-
+    gate = apply_generation_gate(worker, job, artifact_id, finished)
+    attempt_no = worker.attempt_no
     emit_event(
         db, project_id=task.project_id, task_id=task.id, session_id=task.session_id,
         worker_run_id=worker.id, job_id=worker.job_id,
         event_family="usage.updated", payload=model_res["usage"],
     )
-    emit_event(
-        db, project_id=task.project_id, task_id=task.id, session_id=task.session_id,
-        worker_run_id=worker.id, job_id=worker.job_id,
-        event_family="worker.completed",
-        payload={
-            "worker_run_id": worker.id, "node_key": worker.node_key, "role_template": worker.role_template,
-            "attempt_no": worker.attempt_no, "model_used": worker.actual_model_name, "provider": worker.actual_provider,
-            "fallback_used": model_res["fallback_used"], "artifact_id": artifact_id,
-            "started_at": worker.started_at.isoformat() if worker.started_at else None,
-            "finished_at": finished.isoformat(),
-        },
-    )
+    if gate == "complete":
+        emit_event(
+            db, project_id=task.project_id, task_id=task.id, session_id=task.session_id,
+            worker_run_id=worker.id, job_id=worker.job_id, event_family="worker.completed",
+            payload={"worker_run_id": worker.id, "node_key": worker.node_key, "attempt_no": attempt_no, "artifact_id": artifact_id},
+        )
+    else:
+        emit_event(
+            db, project_id=task.project_id, task_id=task.id, session_id=task.session_id,
+            worker_run_id=worker.id, job_id=worker.job_id, event_family="worker.progress",
+            payload={"worker_run_id": worker.id, "node_key": worker.node_key, "phase": "review_pending", "artifact_id": artifact_id},
+        )
     db.commit()
+    if gate == "review":
+        return settle_worker_review(db, task.id, worker.id, artifact_id or 0, attempt_no)
     return {"worker_run_id": worker.id, "status": "succeeded", "phase": "completed", "artifact_id": artifact_id}
 
 
@@ -320,6 +317,8 @@ def _execute_worker_in_session(db: Session, worker_run_id: int, auth: AuthContex
     if artifact_type and artifact_type not in ARTIFACT_OUTPUTS:
         raise ValueError("节点指定了不受支持的产物类型")
     model_res, ctx_data = run_workspace_worker(db, auth, task, worker, _load_upstream_outputs(db, task, worker), artifact_type)
+    if model_res.get("suspended"):
+        return model_res
 
     sig = _check_control_signal(db, task, worker, job)
     if sig:

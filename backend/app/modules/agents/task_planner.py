@@ -20,6 +20,7 @@ from app.modules.agents.plan_validator import (
 )
 from app.modules.agents.role_runtime import render_context, resolve_role_agent, run_role
 from app.modules.agents.task_context import task_knowledge
+from app.modules.agents.tool_permission import reject_unapproved_mcp
 from app.modules.agents.tool_registry import PLATFORM_TOOLS
 from app.modules.agents.workspace_models import SuperAgentTask
 
@@ -77,6 +78,7 @@ def generate_structured_plan(
         except ValidationError as exc:
             raise AppError(422, "PLAN_VALIDATION_FAILED", "手工计划字段不符合结构化契约") from exc
         errors = _validate_plan(plan, task, user_role, from_model=False)
+        errors.extend(reject_unapproved_mcp(db, task.project_id, plan.nodes))
         if errors:
             raise AppError(422, "PLAN_VALIDATION_FAILED", f"计划校验未通过：{'；'.join(errors)}")
         _normalize_edges(plan)
@@ -103,6 +105,7 @@ def _generate_model_plan(
     def check_plan(plan: StructuredTaskPlan) -> StructuredTaskPlan:
         plan.goal = goal
         errors = _validate_plan(plan, task, user_role, from_model=True)
+        errors.extend(reject_unapproved_mcp(db, task.project_id, plan.nodes))
         if errors:
             raise ModelRetry("；".join(errors)[:1500])
         _normalize_edges(plan)

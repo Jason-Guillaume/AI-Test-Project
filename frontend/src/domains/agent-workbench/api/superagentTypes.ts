@@ -2,7 +2,7 @@
  * SuperAgent 协作任务、版本化 DAG 计划、Worker 实例、产物审核、人工 Inbox 与 Trace 类型契约。
  */
 
-export type TaskMode = 'direct' | 'execute' | 'plan_first';
+export type TaskMode = 'auto' | 'direct' | 'execute' | 'plan_first';
 export type WorkerControlAction = 'pause' | 'cancel' | 'retry';
 export type HumanRequestType = 'plan_confirm' | 'missing_input' | 'risk_approval' | 'artifact_review';
 export type HumanDecision = 'approve' | 'approved' | 'reject' | 'rejected' | 'submit' | 'submitted';
@@ -258,7 +258,15 @@ export interface TaskChatResponse {
   message_id: number;
   reply: string;
   task_phase: string;
-  proposal?: { action: 'pause' | 'resume' | 'cancel' | 'retry'; worker_id: number | null; plan_version: number } | null;
+  proposal?: {
+    kind?: 'plan_change';
+    action?: 'pause' | 'resume' | 'cancel' | 'retry';
+    change_kind?: string;
+    summary?: string;
+    worker_id: number | null;
+    plan_version: number;
+    preview?: { summary?: string; risk?: string; target_node_key?: string };
+  } | null;
 }
 export interface PlanReviseResponse {
   task: SuperAgentTask;

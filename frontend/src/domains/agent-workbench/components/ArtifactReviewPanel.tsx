@@ -14,6 +14,7 @@ import { ArtifactDiffSection } from './ArtifactDiffSection';
 import { ArtifactReportAndCommits, extractSelectableItems } from './ArtifactReportAndCommits';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { ArtifactRenderer, getArtifactMeta } from '@/shared/artifacts/ArtifactRegistry';
+import { committedItemIds } from '@/shared/artifacts/DomainDraftEditors';
 import { EmptyState, ErrorState, LoadingState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
 
@@ -210,6 +211,7 @@ export function ArtifactReviewPanel({
           ) : null}
           <ArtifactRenderer
             artifactType={art.artifact_type} content={draftContent}
+            lockedItemIds={committedItemIds(art.committed_refs_json)}
             selectedItemIds={selectedItemIds} onSelectItemIds={setSelectedItemIds}
             onChange={(next) => { setDraftContent(next); setDirty(true); }}
           />

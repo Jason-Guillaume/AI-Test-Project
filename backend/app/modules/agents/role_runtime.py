@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from pydantic import BaseModel
-from pydantic_ai import Agent, UsageLimits
+from pydantic_ai import Agent, DeferredToolRequests, UsageLimits
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.deps import AuthContext, resolve_project_context
 from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_data, redact_sensitive_text
+from app.modules.agents.budget_ledger import reconcile_task_budget, reserve_task_budget
 from app.modules.agents.context_manager import estimate_tokens_marked
 from app.modules.agents.model_center import ModelCenterService, classify_model_error
 from app.modules.agents.models import AgentConfig, ModelConfig
@@ -176,81 +177,107 @@ async def _read_role_model(
             await asyncio.gather(running, return_exceptions=True)
 
 
-def run_role(
-    db: Session,
-    task: SuperAgentTask,
-    role: str,
-    agent_cfg: AgentConfig,
-    agent: Agent,
-    prompt: str,
-    output_type: type[Output],
-    *,
-    deps: Any = None,
-    request_limit: int | None = None,
-    explicit_model_id: int | None = None,
-    routing_tag: str | None = None,
-    timeout_seconds: int | None = None,
-    token_budget: int | None = None,
-    stream: RoleStream | None = None,
-) -> tuple[Output, RoleResult]:
-    """对安全的角色调用进行有限重试，持久化由调用方统一提交。"""
-    candidates = role_model_candidates(db, task, role, agent_cfg, explicit_model_id=explicit_model_id, routing_tag=routing_tag)
+async def _invoke_bounded(agent: Agent, prompt: str, options: dict[str, Any], stream: RoleStream | None, started: float, timeout_seconds: float, model: Any) -> tuple[Any, Any]:
+    try:
+        return await asyncio.wait_for(
+            _read_role_model(agent, redact_sensitive_text(prompt), options, stream, started), timeout=timeout_seconds,
+        )
+    finally:
+        client = getattr(model, "client", None)
+        if client is not None and hasattr(client, "close"):
+            await client.close()
 
+
+def _role_success(db: Session, task: SuperAgentTask, cfg: ModelConfig | None, usage: Any, prompt: str, output: Any, started: float, index: int, stream: RoleStream | None, hold: dict[str, Any]) -> RoleResult:
+    rendered = output.model_dump_json() if hasattr(output, "model_dump_json") else ""
+    input_tokens, output_tokens, source = extract_usage(usage, prompt, rendered)
+    if cfg is None or cfg.provider == "test_double":
+        source = "estimated"
+    cost = ModelCenterService.record_model_usage(cfg, input_tokens=input_tokens, output_tokens=output_tokens, usage_source=source)
+    reconcile_task_budget(db, task, hold, input_tokens + output_tokens, cost, charge_actual=source == "provider")
+    return RoleResult(cfg, input_tokens, output_tokens, source, round((time.monotonic() - started) * 1000), cost, index > 0, stream.first_token_ms if stream else None)
+
+
+def run_role(
+    db: Session, task: SuperAgentTask, role: str, agent_cfg: AgentConfig, agent: Agent, prompt: str, output_type: type[Output], *,
+    deps: Any = None, request_limit: int | None = None, explicit_model_id: int | None = None, routing_tag: str | None = None,
+    timeout_seconds: int | None = None, token_budget: int | None = None, stream: RoleStream | None = None, allow_deferred: bool = False,
+) -> tuple[Any, RoleResult]:
+    """对安全的角色调用进行有限重试。每次尝试先占用预算，结束时释放未使用部分。"""
+    candidates = role_model_candidates(db, task, role, agent_cfg, explicit_model_id=explicit_model_id, routing_tag=routing_tag)
     started = time.monotonic()
     limit = request_limit or agent_cfg.max_model_calls
     timeout = min(task.timeout_seconds, agent_cfg.timeout_seconds, timeout_seconds or task.timeout_seconds)
     effective_budget = min(agent_cfg.token_budget, task.token_budget, token_budget or task.token_budget)
     last_category = "unknown_error"
     for index, cfg in enumerate(candidates[:4]):
-        tries = min((cfg.max_retries if cfg else 0) + 1, 3) if deps is None else 1
-        for attempt in range(tries):
-            remaining = timeout - (time.monotonic() - started)
-            if remaining <= 0:
-                raise AppError(504, "ROLE_MODEL_TIMEOUT", f"{role} 模型调用超时")
-            try:
-                if cfg is not None:
-                    ModelCenterService.validate_model_capabilities(cfg, require_structured_output=True, require_tool_calling=bool(deps))
-                model = build_pydantic_ai_model(db, cfg)
-
-                options = {
-                    "deps": deps, "model": model, "model_settings": build_model_settings(cfg),
-                    "usage_limits": UsageLimits(request_limit=limit, total_tokens_limit=effective_budget),
-                }
-                active_stream = stream if cfg is None or cfg.supports_streaming else None
-
-                async def invoke():
-                    try:
-                        return await asyncio.wait_for(
-                            _read_role_model(agent, redact_sensitive_text(prompt), options, active_stream, started), timeout=remaining,
-                        )
-                    finally:
-                        client = getattr(model, "client", None)
-                        if client is not None and hasattr(client, "close"):
-                            await client.close()
-
-                raw_output, usage = asyncio.run(invoke())
-                output = output_type.model_validate(raw_output)
-            except AppError as exc:
-                if exc.code == "SESSION_CANCELLED":
-                    raise
-                last_category = exc.code
-                break
-            except UnexpectedModelBehavior as exc:
-                raise AppError(422, "ROLE_OUTPUT_INVALID", f"{role} 模型在修复后仍未返回有效结构化结果") from exc
-            except Exception as exc:
-                error = classify_model_error(exc)
-                last_category = "timeout" if isinstance(exc, TimeoutError) else error.category
-                if deps is not None and deps.tool_call_count:
-                    raise AppError(502, "ROLE_MODEL_FAILED", f"{role} 工具调用后模型失败（{last_category}）") from exc
-                if error.retryable and attempt + 1 < tries:
-                    time.sleep(0.15 * (attempt + 1))
-                    continue
-                if not error.fallback_eligible:
-                    raise AppError(502, "ROLE_MODEL_FAILED", f"{role} 模型调用失败（{last_category}）") from exc
-                break
-            input_tokens, output_tokens, source = extract_usage(usage, prompt, output.model_dump_json())
-            if cfg is None or cfg.provider == "test_double":
-                source = "estimated"
-            cost = ModelCenterService.record_model_usage(cfg, input_tokens=input_tokens, output_tokens=output_tokens, usage_source=source)
-            return output, RoleResult(cfg, input_tokens, output_tokens, source, round((time.monotonic() - started) * 1000), cost, index > 0, stream.first_token_ms if stream else None)
+        outcome = _try_role_candidate(
+            db, task, role, agent, prompt, output_type, cfg, index, deps, limit, timeout, effective_budget, started, stream, allow_deferred,
+        )
+        if outcome is not None:
+            return outcome
+        last_category = "fallback"
     raise AppError(502, "ROLE_MODEL_FAILED", f"{role} 模型与降级链调用失败（{last_category}）")
+
+
+def _try_role_candidate(
+    db: Session, task: SuperAgentTask, role: str, agent: Agent, prompt: str, output_type: type[Output], cfg: ModelConfig | None,
+    index: int, deps: Any, limit: int, timeout: float, effective_budget: int, started: float, stream: RoleStream | None, allow_deferred: bool,
+) -> tuple[Any, RoleResult] | None:
+    tries = min((cfg.max_retries if cfg else 0) + 1, 3) if deps is None else 1
+    for attempt in range(tries):
+        remaining = timeout - (time.monotonic() - started)
+        if remaining <= 0:
+            raise AppError(504, "ROLE_MODEL_TIMEOUT", f"{role} 模型调用超时")
+        try:
+            return _read_one_role(db, task, role, agent, prompt, output_type, cfg, index, deps, limit, effective_budget, remaining, started, stream, allow_deferred)
+        except AppError as exc:
+            if exc.code in {"SESSION_CANCELLED", "BUDGET_EXCEEDED", "TOOL_DEFERRED_UNEXPECTED"}:
+                raise
+            return None
+        except UnexpectedModelBehavior as exc:
+            raise AppError(422, "ROLE_OUTPUT_INVALID", f"{role} 模型在修复后仍未返回有效结构化结果") from exc
+        except Exception as exc:
+            if not _role_exception_continues(exc, deps, attempt, tries):
+                return None
+            time.sleep(0.15 * (attempt + 1))
+    return None
+
+
+def _read_one_role(
+    db: Session, task: SuperAgentTask, role: str, agent: Agent, prompt: str, output_type: type[Output], cfg: ModelConfig | None,
+    index: int, deps: Any, limit: int, effective_budget: int, remaining: float, started: float, stream: RoleStream | None, allow_deferred: bool,
+) -> tuple[Any, RoleResult]:
+    hold: dict[str, Any] | None = None
+    settled = False
+    try:
+        hold = reserve_task_budget(db, task, 64, 0)
+        if cfg is not None:
+            ModelCenterService.validate_model_capabilities(cfg, require_structured_output=True, require_tool_calling=bool(deps))
+        model = build_pydantic_ai_model(db, cfg)
+        options = {"deps": deps, "model": model, "model_settings": build_model_settings(cfg), "usage_limits": UsageLimits(request_limit=limit, total_tokens_limit=effective_budget)}
+        active_stream = stream if cfg is None or cfg.supports_streaming else None
+        raw_output, usage = asyncio.run(_invoke_bounded(agent, prompt, options, active_stream, started, remaining, model))
+        if isinstance(raw_output, DeferredToolRequests):
+            if not allow_deferred:
+                raise AppError(409, "TOOL_DEFERRED_UNEXPECTED", f"{role} 返回了未允许的待审批工具调用")
+            result = _role_success(db, task, cfg, usage, prompt, raw_output, started, index, stream, hold)
+            settled = True
+            return raw_output, result
+        output = output_type.model_validate(raw_output)
+        result = _role_success(db, task, cfg, usage, prompt, output, started, index, stream, hold)
+        settled = True
+        return output, result
+    finally:
+        if hold is not None and not settled:
+            reconcile_task_budget(db, task, hold, 0, 0, uncertain=True)
+
+
+def _role_exception_continues(exc: Exception, deps: Any, attempt: int, tries: int) -> bool:
+    error = classify_model_error(exc)
+    category = "timeout" if isinstance(exc, TimeoutError) else error.category
+    if deps is not None and deps.tool_call_count:
+        raise AppError(502, "ROLE_MODEL_FAILED", f"工具调用后模型失败（{category}）") from exc
+    if not error.fallback_eligible:
+        raise AppError(502, "ROLE_MODEL_FAILED", f"模型调用失败（{category}）") from exc
+    return bool(error.retryable and attempt + 1 < tries)

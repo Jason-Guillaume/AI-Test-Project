@@ -6,6 +6,7 @@ import { Checkbox, Form, Input, Select, Space, Table, Tag, Typography } from 'an
 import { CodeEditor, type SupportedCodeLanguage } from '@/shared/components/CodeEditor';
 import { MarkdownViewer } from '@/shared/components/MarkdownViewer';
 import { CaseDraftDetails } from './CaseDraftDetails';
+import { DomainDraftEditor, supportsDomainEditor } from './DomainDraftEditors';
 
 export type ArtifactTypeKey =
   | 'requirement'
@@ -57,6 +58,7 @@ export interface ArtifactRendererProps {
   content: Record<string, unknown>;
   readOnly?: boolean;
   selectedItemIds?: string[];
+  lockedItemIds?: string[];
   onSelectItemIds?: (ids: string[]) => void;
   onChange?: (next: Record<string, unknown>) => void;
 }
@@ -81,12 +83,18 @@ export function ArtifactRenderer({
   content,
   readOnly = false,
   selectedItemIds = [],
+  lockedItemIds = [],
   onSelectItemIds,
   onChange,
 }: ArtifactRendererProps) {
   const meta = getArtifactMeta(artifactType);
+  const locked = new Set(lockedItemIds);
 
   const items = Array.isArray(content.items) ? (content.items as StructuredDraftItem[]) : null;
+  const rowLocked = (row: StructuredDraftItem, index: number) => readOnly || locked.has(itemIdentity(row, index));
+  if (items && supportsDomainEditor(artifactType)) {
+    return <DomainDraftEditor artifactType={artifactType} content={content} items={items} readOnly={readOnly} lockedItemIds={lockedItemIds} onChange={onChange} />;
+  }
   if (meta.editorMode === 'code') {
     const selectedIndex = items?.findIndex((item, index) => itemIdentity(item, index) === selectedItemIds[0]) ?? -1;
     const itemIndex = selectedIndex >= 0 ? selectedIndex : 0;
@@ -134,8 +142,8 @@ export function ArtifactRenderer({
         rowKey={(row) => itemIdentity(row, items.indexOf(row))}
         pagination={false}
         dataSource={items}
-        expandable={artifactType === 'test_case' && !readOnly ? {
-          expandedRowRender: (row, index) => <CaseDraftDetails item={row} onChange={(patch) => updateItem(index, patch)} />,
+        expandable={artifactType === 'test_case' ? {
+          expandedRowRender: (row, index) => rowLocked(row, index) ? null : <CaseDraftDetails item={row} onChange={(patch) => updateItem(index, patch)} />,
         } : undefined}
         columns={[
           ...(onSelectItemIds
@@ -164,7 +172,7 @@ export function ArtifactRenderer({
           {
             title: '标题 / 名称',
             dataIndex: 'title',
-            render: (val: string, _row: StructuredDraftItem, idx: number) => readOnly
+            render: (val: string, row: StructuredDraftItem, idx: number) => rowLocked(row, idx)
               ? <Typography.Text strong>{val}</Typography.Text>
               : <Input size="small" value={val ?? ''} onChange={(e) => updateItem(idx, { title: e.target.value })} />,
           },
@@ -178,7 +186,7 @@ export function ArtifactRenderer({
             title: '优先级',
             dataIndex: 'priority',
             width: 96,
-            render: (val: string, _row: StructuredDraftItem, idx: number) => readOnly
+            render: (val: string, row: StructuredDraftItem, idx: number) => rowLocked(row, idx)
               ? <Tag color="cyan">{val || 'P1'}</Tag>
               : (
                 <Select
@@ -193,7 +201,7 @@ export function ArtifactRenderer({
           {
             title: '预期结果 / 说明',
             dataIndex: 'expected_result',
-            render: (val: string, _row: StructuredDraftItem, idx: number) => readOnly
+            render: (val: string, row: StructuredDraftItem, idx: number) => rowLocked(row, idx)
               ? <Typography.Text type="secondary">{val || '—'}</Typography.Text>
               : <Input size="small" value={val ?? ''} onChange={(e) => updateItem(idx, { expected_result: e.target.value })} />,
           },

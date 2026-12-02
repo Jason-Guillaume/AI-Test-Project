@@ -18,6 +18,7 @@ TEST_DB_URL = os.getenv(
 )
 os.environ["DATABASE_URL"] = TEST_DB_URL
 os.environ["ENVIRONMENT"] = "test"
+os.environ["SCRIPT_ISOLATION_BACKEND"] = "process_fixture"
 os.environ["SECRET_KEY"] = "test-v2-secret-key-at-least-32-characters-long"
 
 from app.core.database import SessionLocal, engine  # noqa: E402

@@ -22,6 +22,7 @@ from app.modules.agents.dag_scheduler import (
     aggregate_task_usage,
 )
 from app.modules.agents.event_store import emit_event
+from app.modules.agents.review_barrier import has_unsettled_review, predecessor_ready
 from app.modules.agents.worker_executor import WorkerExecutor
 from app.modules.agents.workspace_models import SuperAgentTask, SuperAgentWorkerRun
 from app.modules.execution.engine import execution_engine
@@ -88,7 +89,7 @@ def _ready_workers(db: Session, task: SuperAgentTask, queue: Queue | None) -> li
         if worker.phase == "blocked_by_dependency" and job.status == "queued":
             job.status, job.phase, job.finished_at = "failed", "blocked_by_dependency", now
     active = sum(job.status == "running" for _, job in rows)
-    complete = {worker.node_key for worker, job in rows if job.status == "succeeded" and worker.phase == "completed"}
+    complete = {worker.node_key for worker, job in rows if predecessor_ready(worker, job)}
     ready = [(worker, job) for worker, job in rows if worker.phase in {"queued", "ready"}
              and job.status != "running" and set(worker.depends_on_keys) <= complete]
     if parent and parent.pause_requested:
@@ -96,6 +97,8 @@ def _ready_workers(db: Session, task: SuperAgentTask, queue: Queue | None) -> li
             _finalize_dag_outcome(db, task, parent, workers)
         return []
     if not active and not ready:
+        if has_unsettled_review(workers):
+            return []
         _finalize_dag_outcome(db, task, parent, workers)
         return []
 

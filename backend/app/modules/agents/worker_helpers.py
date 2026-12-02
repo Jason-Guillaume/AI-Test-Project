@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.deps import AuthContext
+from app.modules.agents.budget_ledger import reconcile_task_budget, reserve_task_budget
 from app.modules.agents.context_manager import estimate_tokens_marked
 from app.modules.agents.event_store import emit_event
 from app.modules.agents.model_center import ModelCenterService, classify_model_error
@@ -304,7 +305,22 @@ def run_workspace_worker(
     )
     if (task.effective_team_snapshot_json.get("requested_role_model_ids") or {}).get("worker") or (chain and chain[0].provider != "test_double"):
         return execute_model_worker(db, auth, task, worker, upstream, "" if inputs.get("skip_artifact") else artifact_type)
-    # 历史执行回归使用受控测试数据，真实模型输出由独立集成测试覆盖。
+    reserve_tokens = int(inputs.get("budget_reserve_tokens") or 0)
+    hold = reserve_task_budget(db, task, reserve_tokens, 0) if reserve_tokens else None
+    try:
+        delay_ms = int(inputs.get("budget_hold_ms") or 0)
+        if hold is not None and delay_ms > 0 and settings.ENVIRONMENT == "test":
+            time.sleep(min(delay_ms, 1000) / 1000)
+        return _run_controlled_worker(db, auth, task, worker, artifact_type, inputs, chain)
+    finally:
+        reconcile_task_budget(db, task, hold, 0, 0)
+
+
+def _run_controlled_worker(
+    db: Session, auth: AuthContext, task: SuperAgentTask, worker: SuperAgentWorkerRun, artifact_type: str,
+    inputs: dict[str, Any], chain: list[ModelConfig],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """历史执行回归使用受控测试数据，真实模型输出由独立集成测试覆盖。"""
     ctx_data = gather_project_context(db, auth, task, worker)
     if inputs.get("simulate_hard_failure") and worker.attempt_no <= int(inputs.get("simulate_hard_failure_attempts") or 1):
         raise RuntimeError(str(inputs.get("simulate_hard_failure_reason") or "受控模拟分支执行失败"))

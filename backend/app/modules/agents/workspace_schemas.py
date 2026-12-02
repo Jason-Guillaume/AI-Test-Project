@@ -119,7 +119,8 @@ class ToolDebugRequest(BaseModel):
 class SuperAgentTaskCreate(BaseModel):
     title: str | None = Field(default=None, max_length=240)
     goal: str = Field(..., min_length=1, max_length=4000)
-    mode: Literal["direct", "execute", "plan_first"] = "execute"
+    mode: Literal["auto", "direct", "execute", "plan_first"] = "execute"
+    idempotency_key: str | None = Field(default=None, max_length=80)
     team_id: int | None = None
     role_model_ids: dict[Literal["supervisor", "planner", "worker", "reviewer"], int] = Field(default_factory=dict)
     session_id: int | None = None

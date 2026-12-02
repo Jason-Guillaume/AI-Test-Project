@@ -33,7 +33,25 @@ export function useSupervisorChat({
         page_context: pageContext.resource_type || pageContext.extra_refs.length ? { ...pageContext } : undefined,
       }, setChatDraft, request.signal);
       await onRefresh();
-      if (result.proposal) {
+      if (result.proposal?.kind === 'plan_change') {
+        const preview = result.proposal.preview?.summary || result.proposal.summary || '已完成节点会保持不变。';
+        modal.confirm({
+          title: '确认计划变更',
+          content: `计划 v${result.proposal.plan_version}：${preview}`,
+          okText: '确认变更',
+          cancelText: '取消',
+          onOk: async () => {
+            try {
+              await superagentApi.confirmChatAction(projectId, activeTaskId, result.message_id);
+              await onRefresh();
+              onBumpStream();
+              message.success('已确认计划变更');
+            } catch (cause) {
+              message.error(getErrorMessage(cause));
+            }
+          },
+        });
+      } else if (result.proposal?.action) {
         const { action, worker_id: workerId, plan_version: version } = result.proposal;
         const label = { pause: '暂停', resume: '恢复', cancel: '取消', retry: '重试' }[action];
         const target = workerId === null ? `任务 #${activeTaskId}` : `节点 #${workerId}`;

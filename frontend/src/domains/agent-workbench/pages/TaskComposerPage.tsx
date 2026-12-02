@@ -43,7 +43,7 @@ function TaskComposerBody({ projectId, projectName, organizationId }: { projectI
   const { context, addExtraRef, removeExtraRef, clearExtraRefs, setActiveTaskId } = usePageContext();
 
   const [goal, setGoal] = useState('');
-  const [mode, setMode] = useState<TaskMode>('execute');
+  const [mode, setMode] = useState<TaskMode>('auto');
   const [teamId, setTeamId] = useState<number>();
   const [roleModelIds, setRoleModelIds] = useState<Partial<Record<TaskModelRole, number>>>({});
   const [maxConcurrency, setMaxConcurrency] = useState(3);
@@ -148,7 +148,7 @@ function TaskComposerBody({ projectId, projectName, organizationId }: { projectI
             <span className="atp-brand-icon"><RobotOutlined /></span>
             <div>
               <Typography.Title level={4} style={{ margin: 0 }}>描述你的测试研发目标</Typography.Title>
-              <Typography.Text type="secondary">支持自动并发调度（execute）、先规划确认（plan_first）或轻量直聊（direct）。</Typography.Text>
+              <Typography.Text type="secondary">默认按目标自动路由；手动模式仍可切换为执行、先规划或直聊。</Typography.Text>
             </div>
           </Space>
 
@@ -157,9 +157,10 @@ function TaskComposerBody({ projectId, projectName, organizationId }: { projectI
               value={mode}
               onChange={(val) => setMode(val as TaskMode)}
               options={[
-                { label: '自动调度执行 (execute)', value: 'execute' },
-                { label: '先规划后确认 (plan_first)', value: 'plan_first' },
-                { label: '快速直接问答 (direct)', value: 'direct' },
+                { label: '自动路由 (auto)', value: 'auto' },
+                { label: '直接执行 (execute)', value: 'execute' },
+                { label: '先规划 (plan_first)', value: 'plan_first' },
+                { label: '直聊 (direct)', value: 'direct' },
               ]}
             />
             {enabledTeams.length > 0 ? (

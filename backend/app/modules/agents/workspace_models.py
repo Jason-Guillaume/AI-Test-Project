@@ -91,7 +91,7 @@ class SuperAgentTask(Base):
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(240), nullable=False)
     goal: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    mode: Mapped[str] = mapped_column(String(24), nullable=False, default="execute")  # direct / execute / plan_first
+    mode: Mapped[str] = mapped_column(String(24), nullable=False, default="execute")  # auto / direct / execute / plan_first
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued", index=True)
     phase: Mapped[str] = mapped_column(String(32), nullable=False, default="planning")
     status_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")

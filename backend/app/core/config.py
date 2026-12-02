@@ -41,6 +41,8 @@ class Settings(BaseSettings):
 
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5180,http://127.0.0.1:5180"
     OUTBOUND_ALLOWED_HOSTS: str = ""
+    SCRIPT_ISOLATION_BACKEND: str = ""
+    SUPERAGENT_PROVIDER_INFLIGHT_LIMIT: int = 0
 
     @property
     def cors_origin_list(self) -> list[str]:

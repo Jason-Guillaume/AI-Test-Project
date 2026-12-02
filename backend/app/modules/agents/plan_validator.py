@@ -82,6 +82,7 @@ class PlanNodeSpec(BaseModel):
     inputs: dict[str, Any] = Field(default_factory=dict)
     output_schema: str = Field(default="", max_length=80)
     tool_scope: list[str] = Field(default_factory=list)
+    tool_scope_explicit: bool = False
     skill_slugs: list[str] = Field(default_factory=list)
     mcp_ids: list[int] = Field(default_factory=list)
     token_budget: int = Field(default=16000, ge=512, le=500000)

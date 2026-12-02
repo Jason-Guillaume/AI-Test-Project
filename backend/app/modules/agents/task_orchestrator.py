@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -13,14 +13,16 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, require_project_role, resolve_project_context
 from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_text
+from app.modules.agents.chat_actions import confirm_chat_proposal
 from app.modules.agents.context_resolver import resolve_page_context
 from app.modules.agents.dag_scheduler import launch_dag_scheduler, wait_all_tasks_idle
 from app.modules.agents.event_store import emit_event
-from app.modules.agents.models import AgentMessage, AgentSession
+from app.modules.agents.intent_router import dispatch_auto_task, find_idempotent_task
+from app.modules.agents.models import AgentSession
 from app.modules.agents.plan_validator import StructuredTaskPlan, validate_plan_revision
 from app.modules.agents.role_runtime import RoleStream, validate_role_model_overrides
 from app.modules.agents.service import AgentPlatformService
-from app.modules.agents.supervisor_service import run_supervisor_turn, validate_proposal
+from app.modules.agents.supervisor_service import run_supervisor_turn
 from app.modules.agents.task_control_service import (
     _load_task_checked,
     cancel_task_state,
@@ -65,7 +67,7 @@ def _setup_task_and_session(
     db: Session, auth: AuthContext, project_id: int, body: dict[str, Any]
 ) -> tuple[SuperAgentTask, Job, dict[str, Any], str]:
     mode = str(body.get("mode") or "execute")
-    ctx = resolve_project_context(db, auth, project_id, min_role="viewer" if mode == "direct" else "tester")
+    ctx = resolve_project_context(db, auth, project_id, min_role="viewer" if mode in {"direct", "auto"} else "tester")
     team_id = body.get("team_id")
     team: AgentTeam = (
         TeamGovernanceService.get_team(db, auth, project_id, int(team_id))
@@ -77,7 +79,7 @@ def _setup_task_and_session(
     team_snap = snapshot_team_config(db, project_id, team)
     team_snap["requested_role_model_ids"] = validate_role_model_overrides(db, auth, project_id, body.get("role_model_ids") or {})
     page_ctx = resolve_page_context(db, auth, project_id, body.get("page_context"))
-    if page_ctx["stale_warning"] and mode != "direct":
+    if page_ctx["stale_warning"] and mode not in {"direct", "auto"}:
         raise AppError(409, "TASK_CONTEXT_STALE", "所选资产版本已变化，请刷新后重新选择")
     goal = redact_sensitive_text(str(body.get("goal") or body.get("title") or "").strip())
     if not goal:
@@ -103,6 +105,7 @@ def _setup_task_and_session(
         status="running", phase="planning", role_name="supervisor",
         effective_config_json={"team_id": team.id, "team_version": team.version, "mode": mode},
         payload={"goal": goal[:400], "mode": mode}, triggered_by=auth.user_id, started_at=datetime.now(UTC),
+        idempotency_key=f"sa:{project_id}:{body['idempotency_key']}"[:120] if body.get("idempotency_key") else None,
     )
     db.add(parent_job)
     db.flush()
@@ -137,7 +140,12 @@ class TaskOrchestrator:
 
     @staticmethod
     def create_task(db: Session, auth: AuthContext, project_id: int, body: dict[str, Any]) -> dict[str, Any]:
+        reused = find_idempotent_task(db, project_id, body.get("idempotency_key"))
+        if reused:
+            return reused
         task, parent_job, page_ctx, eff_role = _setup_task_and_session(db, auth, project_id, body)
+        if task.mode == "auto":
+            return dispatch_auto_task(db, auth, task, parent_job, page_ctx, eff_role)
         if task.mode == "direct":
             reply = run_supervisor_turn(db, auth, task, page_ctx, task.goal)
             task.phase, task.status, task.status_reason = "completed", "succeeded", "Supervisor 直聊完成"
@@ -231,36 +239,7 @@ class TaskOrchestrator:
 
     @staticmethod
     def confirm_chat_action(db: Session, auth: AuthContext, project_id: int, task_id: int, message_id: int) -> dict[str, Any]:
-        task = _load_task_checked(db, auth, project_id, task_id, min_role="tester")
-        db.refresh(task, with_for_update={"key_share": True})
-        message = db.scalar(select(AgentMessage).where(
-            AgentMessage.id == message_id, AgentMessage.session_id == task.session_id,
-            AgentMessage.job_id == task.parent_job_id, AgentMessage.role == "assistant",
-        ).with_for_update())
-        detail = (message.structured_output or {}) if message else {}
-        if not message or not (proposal := detail.get("proposal")) or task.created_by != auth.user_id:
-            raise AppError(404, "ACTION_PROPOSAL_NOT_FOUND", "当前任务的操作提案不存在")
-        if (detail.get("action_confirmed") or proposal["plan_version"] != task.current_plan_version
-                or message.created_at + timedelta(minutes=15) <= datetime.now(UTC)):
-            raise AppError(409, "ACTION_PROPOSAL_STALE", "提案已处理或当前计划已变化")
-        action = proposal["action"]
-        target = proposal.get("worker_id")
-        worker = db.get(SuperAgentWorkerRun, target) if target is not None else None
-        if worker and (worker.task_id != task.id or worker.plan_version != task.current_plan_version):
-            raise AppError(409, "ACTION_PROPOSAL_STALE", "提案节点已不属于当前计划")
-        snapshot = {
-            "phase": task.phase, "plan_version": task.current_plan_version,
-            "workers": [{"id": worker.id, "phase": worker.phase}] if worker else [],
-        }
-        if not validate_proposal(action, target, snapshot):
-            raise AppError(409, "ACTION_PROPOSAL_STALE", "任务或节点状态已变化，请重新提议操作")
-        message.structured_output = {**detail, "action_confirmed": True}
-        if target is not None:
-            result = TaskOrchestrator.control_worker(db, auth, project_id, task_id, target, action=action)
-        else:
-            controls = {"pause": TaskOrchestrator.pause_task, "resume": TaskOrchestrator.resume_task, "cancel": TaskOrchestrator.cancel_task}
-            result = controls[action](db, auth, project_id, task_id)
-        return {"action": action, "worker_id": target, "phase": result.phase}
+        return confirm_chat_proposal(db, auth, project_id, task_id, message_id)
 
     @staticmethod
     def confirm_plan(

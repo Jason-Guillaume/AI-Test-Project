@@ -2,7 +2,7 @@
 
 ## 本轮整改
 
-本轮继续使用已安装的 Pydantic AI Slim 2.77.0、RQ 3.0.1 和 MCP SDK 2.3.0。主要复用结构化输出、流式输出、FunctionToolset、RQ 队列和现有受控 HTTP 传输。
+本轮继续使用已安装的 Pydantic AI Slim 2.77.0、RQ 3.0.1 和 MCP SDK 2.3.0。主要复用结构化输出、流式输出、FunctionToolset、延迟工具请求、RQ 队列和现有受控 HTTP 传输。没有引入 Docker、gVisor 或新的 Agent 框架。脚本夹具只使用现有受控子进程。
 
 > **核验时间**：2026-12-02  
 > **核验方法**：逐项核实规范 GitHub 仓库地址（纠正 2 处非规范路径：`dnd-kit/dnd-kit` → `clauderic/dnd-kit`、`MockServer/MockServer` → `mock-server/mockserver`）、默认分支 `HEAD` Commit SHA、原始 `LICENSE` 文本、本地已安装依赖源码及公开文档。  
