@@ -198,7 +198,7 @@ export function ApiTestingPage() {
         onCancel={() => setModalMode(null)}
         onOk={() => form.submit()}
         confirmLoading={createApiMutation.isPending || createCollectionMutation.isPending || importMutation.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         {modalMode === 'api' ? (
           <Form form={form} layout="vertical" onFinish={(v) => createApiMutation.mutate(v)}>

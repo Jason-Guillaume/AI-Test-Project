@@ -251,7 +251,7 @@ export function KnowledgeBasePage() {
         onCancel={() => setCreateOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={createMutation.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical" onFinish={(v) => createMutation.mutate(v)}>
           <Form.Item name="title" label="文档标题" rules={[{ required: true, message: '请输入文档标题' }]}>

@@ -70,7 +70,7 @@ export function AgentEditorModal({
       onCancel={onCancel}
       onOk={() => form.submit()}
       confirmLoading={loading}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical" size="small" onFinish={onSubmit}>
         <Row gutter={12}>

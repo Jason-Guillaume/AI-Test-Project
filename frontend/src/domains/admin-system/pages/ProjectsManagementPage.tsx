@@ -224,7 +224,7 @@ export function ProjectsManagementPage() {
         onCancel={() => setCreateOpen(false)}
         onOk={() => createForm.submit()}
         confirmLoading={createMutation.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form
           form={createForm}
@@ -260,7 +260,7 @@ export function ProjectsManagementPage() {
         onCancel={() => setEditingProject(null)}
         onOk={() => editForm.submit()}
         confirmLoading={updateMutation.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form
           form={editForm}

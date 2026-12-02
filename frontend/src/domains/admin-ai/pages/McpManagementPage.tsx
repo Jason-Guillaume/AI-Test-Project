@@ -194,7 +194,7 @@ export function McpManagementPage() {
         onCancel={() => setCreateOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={createMutation.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical" onFinish={(v) => createMutation.mutate(v)}>
           <Form.Item name="name" label="服务名称" rules={[{ required: true, message: '请输入名称' }]}>

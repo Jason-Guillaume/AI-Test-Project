@@ -114,7 +114,7 @@ export function ScriptHistoryDrawer({
       open={open}
       onClose={onClose}
       width="min(920px, 100vw)"
-      destroyOnClose
+      destroyOnHidden
     >
       {!relPath ? (
         <EmptyState description="请先在左侧打开一个脚本文件" />

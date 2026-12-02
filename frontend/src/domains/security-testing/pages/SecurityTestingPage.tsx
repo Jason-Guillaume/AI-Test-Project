@@ -160,7 +160,7 @@ export function SecurityTestingPage() {
         onCancel={() => setModalOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={createScanMutation.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical" onFinish={(v) => createScanMutation.mutate(v)}>
           <Form.Item name="name" label="配置名称" rules={[{ required: true, message: '请输入名称' }]}>

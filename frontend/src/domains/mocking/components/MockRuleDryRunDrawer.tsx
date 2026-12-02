@@ -84,7 +84,7 @@ export function MockRuleDryRunDrawer({
       open={Boolean(rule)}
       onClose={onClose}
       width="min(760px, 100vw)"
-      destroyOnClose
+      destroyOnHidden
       extra={
         <Button type="primary" icon={<PlayCircleOutlined />} loading={testMutation.isPending} onClick={() => form.submit()}>
           立即试跑

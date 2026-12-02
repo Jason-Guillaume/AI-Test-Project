@@ -118,7 +118,7 @@ export function OrgMembersDrawer({
       open={Boolean(organization)}
       onClose={onClose}
       width={700}
-      destroyOnClose
+      destroyOnHidden
     >
       <Space direction="vertical" style={{ width: '100%' }} size={16}>
         <Tabs

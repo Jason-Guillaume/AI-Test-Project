@@ -88,7 +88,7 @@ export function PublicDefectSharePage() {
         onCancel={() => setFeedbackDefectId(null)}
         onOk={() => form.submit()}
         confirmLoading={feedbackMutation.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical" onFinish={(v) => feedbackMutation.mutate(v)}>
           <Form.Item name="operator_name" label="处理人姓名" rules={[{ required: true, message: '请输入姓名' }]}>

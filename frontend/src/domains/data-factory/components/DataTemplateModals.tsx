@@ -70,7 +70,7 @@ export function DataTemplateCreateModal({
       onCancel={onCancel}
       onOk={() => form.submit()}
       confirmLoading={createMutation.isPending}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical" size="small" onFinish={(v) => createMutation.mutate(v)}>
         <Form.Item name="name" label="模板名称" rules={[{ required: true, message: '请输入模板名称' }]}>
@@ -123,7 +123,7 @@ export function DataTemplatePreviewDrawer({
       open={Boolean(template)}
       onClose={onClose}
       width="min(760px, 100vw)"
-      destroyOnClose
+      destroyOnHidden
     >
       <Space direction="vertical" className="atp-full-width" size={14}>
         <Space wrap>

@@ -120,7 +120,7 @@ export function TestAssetCreateModal({
       okText={mode === 'ai' ? '确认草稿入库' : '确认创建'}
       okButtonProps={{ disabled: mode === 'ai' && aiDrafts.length === 0 }}
       confirmLoading={createCaseMutation.isPending || createSuiteMutation.isPending || commitAiMutation.isPending}
-      destroyOnClose
+      destroyOnHidden
     >
       {mode === 'case' ? (
         <Form form={form} layout="vertical" onFinish={(v) => createCaseMutation.mutate(v)}>

@@ -190,7 +190,7 @@ export function WebTestingPage() {
         onCancel={() => setModalMode(null)}
         onOk={() => form.submit()}
         confirmLoading={createPageMutation.isPending || createAuthMutation.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         {modalMode === 'page' ? (
           <Form form={form} layout="vertical" onFinish={(v) => createPageMutation.mutate(v)}>

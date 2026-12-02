@@ -59,7 +59,7 @@ export function TaskPageContextView({ task }: { task: SuperAgentTask }) {
         ) : (
           <Table<Record<string, unknown>>
             size="small"
-            rowKey={(r, idx) => `${String(r.resource_type ?? 'res')}-${String(r.id ?? idx)}`}
+            rowKey={(r) => `${String(r.resource_type ?? 'res')}-${String(r.id ?? r.title ?? '')}`}
             pagination={false}
             dataSource={resolved}
             columns={[

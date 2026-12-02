@@ -1,7 +1,10 @@
-# 前端开发约定
+# 前端开发约定（AI-Test-Project V2）
 
-- 在 frontend 目录使用 npm，按 `package-lock.json` 安装依赖（`npm ci`）。页面入口、业务功能和跨页面组合组件分别参考 `src/pages/`、`src/features/`、`src/widgets/` 的同类实现。
-- 业务请求复用 `src/shared/api/client.ts` 的 Axios 客户端。改动接口时同步核对后端 schema、调用方和分页结构。使用 React Query 的功能应沿用同域查询键，写入成功后更新或失效受影响的列表和详情。
-- 保持现有中文界面用语，复用 `src/shared/ui/` 的表格、筛选栏、状态和抽屉组件。修改公共组件前检查调用方，验证键盘操作、错误反馈以及窄屏布局。
-- 可选字段、空列表和数值 0 按各自业务含义展示。异步表单保留提交中、失败和成功反馈，避免重复提交。跨页面的格式化规则先查 `src/shared/lib/`。
-- 代码改动运行 `npm run typecheck`、`npm run lint` 和 `npm test`。影响构建或懒加载时补跑 `npm run build`。页面交互改动选取 `e2e/` 中对应的 Playwright 场景，按项目的隔离环境配置运行。
+- 在 `frontend` 目录使用 npm，按 `package-lock.json` 安装依赖（`npm ci`）。代码遵循领域分层组织：
+  - `src/app/`：应用入口、设计 Token（`designTokens.ts`）、主题提供者（`ThemeProvider.tsx`）、路由表（`workspaceRoutes.tsx` / `adminRoutes.tsx`）。
+  - `src/domains/<domain>/`：各业务域按 `api/`、`components/`、`hooks/`、`pages/` 组织，同域高内聚、严禁循环依赖。
+  - `src/shared/`：跨领域共享能力，包括统一 Axios 客户端（`src/shared/api/httpClient.ts`）、OpenAPI 强类型映射（`src/shared/api/types.ts` & `src/api/schema.d.ts`）、认证与项目上下文（`src/shared/auth/`、`src/shared/project/`）、页面上下文（`src/shared/context/PageContext.tsx`）、共享布局与组件（`src/shared/layouts/`、`src/shared/components/`）及产物编辑器注册表（`src/shared/artifacts/`）。
+- 业务请求统一复用 `src/shared/api/httpClient.ts`，SSE 流式读取使用带 Bearer Token 与 `Last-Event-ID` 的 fetch reader（禁止将 JWT 拼入 URL 查询参数）。改动后端接口后必须同步重新生成 `frontend/openapi.json` 与 `src/api/schema.d.ts`。
+- 保持统一简体中文界面用语与设计系统 Token（50px 顶部栏、212px 左侧导航、400px 可折叠右侧 `SuperAgentPanel`），严禁硬编码脱离主题的色值，弹窗与抽屉统一使用 Ant Design 5 的 `destroyOnHidden`（禁止使用已废弃的 `destroyOnClose`）。
+- 文件物理行数硬红线：页面文件 `*Page.tsx <= 300` 行，普通组件 `<= 250` 行，自定义 Hook `<= 200` 行，API/服务模块 `<= 300` 行；禁止在文件路径中使用阶段编号或临时命名（`phase`/`p0`..`p7`/`new`/`old`/`final`/`temp`/`refactor` 等）。
+- 提交前必须执行 `npm run typecheck`、`npm run lint`（`--max-warnings=0`）、`npm test` 与 `npm run build`，并在仓库根目录通过 `python3 scripts/quality_gate.py`。

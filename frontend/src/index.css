@@ -36,7 +36,7 @@ html, body, #root {
   gap: var(--atp-space-sm);
 }
 
-.atp-brand { color: var(--atp-text); text-decoration: none; font-size: var(--atp-size-section); }
+.atp-brand { color: var(--atp-text); text-decoration: none; font-size: var(--atp-size-section); white-space: nowrap; flex-shrink: 0; }
 .atp-brand-icon {
   display: grid;
   place-items: center;
@@ -219,6 +219,15 @@ html, body, #root {
 .atp-login-title { display: flex; align-items: center; gap: var(--atp-space-md); margin-bottom: var(--atp-space-xxl); }
 .atp-login-title h1 { font-size: var(--atp-size-heading); margin: 0; line-height: 1.2; }
 .atp-login-note { display: block; margin-top: var(--atp-space-lg); font-size: var(--atp-size-small); text-align: center; }
+
+@media (max-width: 1180px) {
+  .atp-topbar { gap: var(--atp-space-sm); padding-inline: var(--atp-space-md); }
+  .atp-space-name { display: none; }
+  .atp-project-selector { width: clamp(110px, 14vw, 170px); }
+  .atp-route-search { width: clamp(100px, 13vw, 150px); }
+  .atp-topbar-actions { gap: var(--atp-space-xs); }
+  .atp-user-button > span:last-child { max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 
 @media (max-width: 960px) {
   .atp-page-container { padding: var(--atp-space-lg); }

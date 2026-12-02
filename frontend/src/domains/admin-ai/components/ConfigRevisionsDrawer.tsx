@@ -79,7 +79,7 @@ export function ConfigRevisionsDrawer({
         onClose();
       }}
       width="min(840px, 100vw)"
-      destroyOnClose
+      destroyOnHidden
     >
       <Space direction="vertical" className="atp-full-width" size={14}>
         {onPublish ? (

@@ -255,7 +255,7 @@ export function DataFactoryPage() {
         onCancel={() => setPoolModalOpen(false)}
         onOk={() => poolForm.submit()}
         confirmLoading={generatePoolMutation.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={poolForm} layout="vertical" onFinish={(v) => generatePoolMutation.mutate(v)}>
           <Form.Item name="name" label="数据池名称" rules={[{ required: true, message: '请输入名称' }]}><Input placeholder="例如：压测账号池-01" /></Form.Item>

@@ -78,7 +78,7 @@ export function PipelineCreateModal({
       onCancel={handleClose}
       onOk={() => form.submit()}
       confirmLoading={createWorkspaceMutation.isPending || createPipelineMutation.isPending}
-      destroyOnClose
+      destroyOnHidden
     >
       {mode === 'workspace' ? (
         <Form form={form} layout="vertical" onFinish={(v) => createWorkspaceMutation.mutate(v)}>

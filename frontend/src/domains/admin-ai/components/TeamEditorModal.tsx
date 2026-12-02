@@ -142,7 +142,7 @@ export function TeamEditorModal({
       onCancel={onCancel}
       onOk={() => form.submit()}
       confirmLoading={loading}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical" size="small" onFinish={handleFinish}>
         <Row gutter={12}>

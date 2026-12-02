@@ -152,7 +152,7 @@ export function ScriptFileActionModal({
       onCancel={onCancel}
       onOk={() => form.submit()}
       confirmLoading={loading}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical" onFinish={(v) => onSubmit(v.path.trim())}>
         <Form.Item

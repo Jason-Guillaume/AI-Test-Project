@@ -125,7 +125,7 @@ export function ArtifactRenderer({
     return (
       <Table<StructuredDraftItem>
         size="small"
-        rowKey={(row, idx) => row.id || String(idx)}
+        rowKey={(row) => row.id || `${row.title}-${row.expected}`}
         pagination={false}
         dataSource={items}
         columns={[

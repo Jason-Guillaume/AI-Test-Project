@@ -146,7 +146,7 @@ export function UsersManagementPage() {
         onCancel={() => setCreateOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={createMutation.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical" onFinish={(v) => createMutation.mutate(v)}>
           <Form.Item name="username" label="用户名" rules={[{ required: true, message: '请输入用户名' }]}>
@@ -173,7 +173,7 @@ export function UsersManagementPage() {
         onCancel={() => setResetTarget(null)}
         onOk={() => pwdForm.submit()}
         confirmLoading={resetPwdMutation.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={pwdForm} layout="vertical" onFinish={(v: { new_password: string }) => resetPwdMutation.mutate(v.new_password)}>
           <Form.Item name="new_password" label="新密码" rules={[{ required: true, min: 8, message: '密码至少 8 位' }]}>

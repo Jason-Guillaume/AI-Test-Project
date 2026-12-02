@@ -69,7 +69,7 @@ export function AgentDebugModal({
           </Button>
         </Space>
       }
-      destroyOnClose
+      destroyOnHidden
     >
       <Space direction="vertical" className="atp-full-width" size={12}>
         <Alert

@@ -53,7 +53,7 @@ export function DefectCreateModal({ projectId, open, onClose }: DefectCreateModa
       onCancel={onClose}
       onOk={() => form.submit()}
       confirmLoading={createMutation.isPending}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical" onFinish={(v) => createMutation.mutate(v)}>
         <Form.Item name="title" label="缺陷标题" rules={[{ required: true, message: '请输入缺陷标题' }]}>

@@ -225,7 +225,7 @@ export function TestPlansPage() {
         onCancel={() => setPlanModalOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={createPlanMutation.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical" onFinish={(v) => createPlanMutation.mutate(v)}>
           <Form.Item name="name" label="计划名称" rules={[{ required: true, message: '请输入计划名称' }]}>

@@ -128,7 +128,7 @@ export function TestCaseDetailDrawer({
       open={Boolean(testCase)}
       onClose={onClose}
       width="min(780px, 100vw)"
-      destroyOnClose
+      destroyOnHidden
       extra={
         <Space>
           <Button onClick={onClose}>取消</Button>

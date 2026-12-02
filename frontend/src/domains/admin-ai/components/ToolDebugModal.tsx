@@ -75,7 +75,7 @@ export function ToolDebugModal({
           </Button>
         </Space>
       }
-      destroyOnClose
+      destroyOnHidden
     >
       <Space direction="vertical" className="atp-full-width" size={12}>
         {tool?.has_side_effects ? (

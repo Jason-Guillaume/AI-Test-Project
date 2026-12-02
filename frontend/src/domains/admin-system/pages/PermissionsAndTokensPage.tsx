@@ -148,7 +148,7 @@ export function PermissionsAndTokensPage() {
         onCancel={() => setModalOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={createTokenMutation.isPending}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical" onFinish={(v) => createTokenMutation.mutate(v)}>
           <Form.Item name="name" label="令牌用途名称" rules={[{ required: true, message: '请输入名称' }]}>

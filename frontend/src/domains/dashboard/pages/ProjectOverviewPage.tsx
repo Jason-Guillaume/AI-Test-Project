@@ -106,14 +106,14 @@ export function ProjectOverviewPage() {
       />
 
       <Card size="small" title="当前项目基本信息">
-        <Descriptions size="small" column={{ xs: 1, sm: 2, md: 4 }}>
+        <Descriptions size="small" column={{ xs: 1, sm: 2, md: 3, lg: 4, xl: 4, xxl: 4 }}>
           <Descriptions.Item label="项目名称">{currentProject.name}</Descriptions.Item>
           <Descriptions.Item label="项目标识">
             <Tag>{currentProject.key}</Tag>
           </Descriptions.Item>
           <Descriptions.Item label="我的项目角色">{roleLabels[currentProject.my_role ?? ''] ?? '—'}</Descriptions.Item>
           <Descriptions.Item label="最近更新">{formatDateTime(currentProject.updated_at)}</Descriptions.Item>
-          <Descriptions.Item label="项目描述" span={4}>
+          <Descriptions.Item label="项目描述" span={{ xs: 1, sm: 2, md: 2, lg: 4, xl: 4, xxl: 4 }}>
             {currentProject.description || '暂无项目描述'}
           </Descriptions.Item>
         </Descriptions>
