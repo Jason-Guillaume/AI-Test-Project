@@ -122,12 +122,26 @@ def _decide_test_double_action(messages: list[ModelMessage], info: AgentInfo) ->
         if tool_name in available_names and matcher(user_text, lower):
             return "tool", (tool_name, args_builder(user_text), call_id)
 
+    if info.output_tools and not available_names:
+        return _structured_action_from_info(info, user_text)
     if "query_project" in available_names:
         return "tool", ("query_project", {}, "tc_proj_1")
     return "text", f"[test_double] 已收到消息：{user_text[:120]}"
 
 
 def _build_structured_test_double_args(tool_name: str, user_text: str) -> dict[str, Any]:
+    if tool_name == "SupervisorOutput":
+        return {"reply": "[test_double] 当前会话模型响应", "intent": "answer"}
+    if tool_name == "ReviewerModelOutput":
+        return {"decision": "passed", "summary": "[test_double] 结构化复审夹具"}
+    if tool_name == "StructuredTaskPlan":
+        task = json.loads(user_text)
+        return {
+            "goal": task["goal"], "budget": task["budget"],
+            "nodes": [{"node_key": "research", "title": "检索项目知识", "role_template": "rag_researcher",
+                       "inputs": {"skip_artifact": True}, "token_budget": min(16000, task["budget"]["token_budget"]),
+                       "timeout_seconds": min(300, task["timeout_seconds"])}],
+        }
     if "TestPoints" in tool_name:
         return {
             "summary": f"针对「{user_text[:40]}」的测试点分析",

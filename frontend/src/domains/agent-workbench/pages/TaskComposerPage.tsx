@@ -10,6 +10,8 @@ import { App, Button, Card, Col, Collapse, Input, InputNumber, Row, Segmented, S
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { superagentApi, type SuperAgentTask, type TaskMode } from '../api/superagentApi';
+import type { TaskModelRole } from '../api/superagentTypes';
+import { TaskRoleModels } from '../components/TaskRoleModels';
 import { getErrorMessage, httpClient } from '@/shared/api/httpClient';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { ProjectRequiredState } from '@/shared/components/StateViews';
@@ -26,16 +28,16 @@ const TEMPLATES = [
 ];
 
 interface AssetBrief {
-  id: number; name?: string; title?: string; method?: string; path?: string; version?: number; current_version?: number;
+  id: number; name?: string; title?: string; method?: string; path?: string; version?: number; current_version?: number; updated_at?: string;
 }
 
 export function TaskComposerPage() {
   const { projectId, currentProject } = useWorkspace();
   if (!projectId || !currentProject) return <ProjectRequiredState />;
-  return <TaskComposerBody projectId={projectId} projectName={currentProject.name} />;
+  return <TaskComposerBody projectId={projectId} projectName={currentProject.name} organizationId={currentProject.organization_id} />;
 }
 
-function TaskComposerBody({ projectId, projectName }: { projectId: number; projectName: string }) {
+function TaskComposerBody({ projectId, projectName, organizationId }: { projectId: number; projectName: string; organizationId: number }) {
   const { message } = App.useApp();
   const navigate = useNavigate();
   const { context, addExtraRef, removeExtraRef, clearExtraRefs, setActiveTaskId } = usePageContext();
@@ -43,15 +45,22 @@ function TaskComposerBody({ projectId, projectName }: { projectId: number; proje
   const [goal, setGoal] = useState('');
   const [mode, setMode] = useState<TaskMode>('execute');
   const [teamId, setTeamId] = useState<number>();
+  const [roleModelIds, setRoleModelIds] = useState<Partial<Record<TaskModelRole, number>>>({});
   const [maxConcurrency, setMaxConcurrency] = useState(3);
   const [tokenBudget, setTokenBudget] = useState(120000);
   const [costBudgetUsd, setCostBudgetUsd] = useState(5);
   const [timeoutSeconds, setTimeoutSeconds] = useState(1800);
-  const [assetType, setAssetType] = useState<'api_definition' | 'test_case' | 'knowledge_base'>('api_definition');
+  const [assetType, setAssetType] = useState<'api_definition' | 'test_case' | 'knowledge_base' | 'knowledge_document'>('api_definition');
   const [submitting, setSubmitting] = useState(false);
 
   const teamsQuery = useQuery({ queryKey: ['superagent', projectId, 'teams'], queryFn: () => superagentApi.listTeams(projectId) });
   const recentTasksQuery = useQuery({ queryKey: ['superagent', projectId, 'recent-tasks'], queryFn: () => superagentApi.listTasks(projectId, { limit: 12 }) });
+  const modelsQuery = useQuery({
+    queryKey: ['task-role-models', organizationId],
+    queryFn: () => httpClient.get<Array<{ id: number; name: string; model_id: string; is_active: boolean; supports_structured_output: boolean }>>(
+      `/organizations/${organizationId}/models`, { params: { model_kind: 'chat' } },
+    ).then((result) => result.data),
+  });
   const assetsQuery = useQuery({
     queryKey: ['superagent', projectId, 'composer-assets', assetType],
     queryFn: async (): Promise<AssetBrief[]> => {
@@ -63,7 +72,8 @@ function TaskComposerBody({ projectId, projectName }: { projectId: number; proje
         const resp = await httpClient.get<{ items: AssetBrief[] }>(`/projects/${projectId}/test-cases`, { params: { page: 1, page_size: 40 } });
         return resp.data.items ?? [];
       }
-      return (await httpClient.get<AssetBrief[]>(`/projects/${projectId}/knowledge/documents`)).data ?? [];
+      const kind = assetType === 'knowledge_base' ? 'bases' : 'documents';
+      return (await httpClient.get<AssetBrief[]>(`/projects/${projectId}/knowledge/${kind}`)).data ?? [];
     },
   });
 
@@ -77,13 +87,13 @@ function TaskComposerBody({ projectId, projectName }: { projectId: number; proje
       ? `[接口] ${found.method ?? ''} ${found.name ?? found.path ?? `#${found.id}`}`
       : assetType === 'test_case'
         ? `[用例] #${found.id} ${found.title ?? ''}`
-        : `[知识] #${found.id} ${found.title ?? ''}`;
+        : `[知识] #${found.id} ${found.title ?? found.name ?? ''}`;
     const ref: ContextReferenceItem = {
       key: `${assetType}:${found.id}`,
       resource_type: assetType,
       resource_id: found.id,
       label: label.trim(),
-      revision: found.version ?? found.current_version,
+      revision: assetType === 'knowledge_base' ? undefined : found.version ?? found.current_version,
     };
     addExtraRef(ref);
   }
@@ -98,6 +108,7 @@ function TaskComposerBody({ projectId, projectName }: { projectId: number; proje
         goal: trimmed,
         mode,
         team_id: effectiveTeamId ?? null,
+        role_model_ids: roleModelIds,
         max_concurrency: maxConcurrency,
         token_budget: tokenBudget,
         cost_budget_usd: costBudgetUsd,
@@ -177,7 +188,8 @@ function TaskComposerBody({ projectId, projectName }: { projectId: number; proje
                   options={[
                     { value: 'api_definition', label: '接口定义' },
                     { value: 'test_case', label: '测试用例' },
-                    { value: 'knowledge_base', label: '知识库文档' },
+                    { value: 'knowledge_base', label: '知识库' },
+                    { value: 'knowledge_document', label: '知识库文档' },
                   ]}
                 />
                 <Select
@@ -223,9 +235,14 @@ function TaskComposerBody({ projectId, projectName }: { projectId: number; proje
             ghost size="small"
             items={[{
               key: 'advanced',
-              label: <Space size={4}><SettingOutlined /><span>高级预算与并发策略</span></Space>,
+              label: <Space size={4}><SettingOutlined /><span>模型、预算与并发</span></Space>,
               children: (
                 <Space wrap size={16}>
+                  <TaskRoleModels
+                    roles={roleModelIds} onChange={setRoleModelIds} loading={modelsQuery.isPending}
+                    options={(modelsQuery.data ?? []).filter((entry) => entry.is_active && entry.supports_structured_output)
+                      .map((entry) => ({ value: entry.id, label: `${entry.name} · ${entry.model_id}` }))}
+                  />
                   <Space size={6}><Typography.Text type="secondary">并发上限</Typography.Text><InputNumber min={1} max={16} value={maxConcurrency} onChange={(v) => setMaxConcurrency(v ?? 3)} /></Space>
                   <Space size={6}><Typography.Text type="secondary">Token 预算</Typography.Text><InputNumber min={4096} max={2000000} step={8000} value={tokenBudget} onChange={(v) => setTokenBudget(v ?? 120000)} /></Space>
                   <Space size={6}><Typography.Text type="secondary">成本上限($)</Typography.Text><InputNumber min={0} max={1000} step={1} value={costBudgetUsd} onChange={(v) => setCostBudgetUsd(v ?? 5)} /></Space>

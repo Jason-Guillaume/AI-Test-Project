@@ -4,6 +4,7 @@
  */
 import { App } from 'antd';
 import { useState } from 'react';
+import { useSupervisorChat } from './useSupervisorChat';
 import {
   superagentApi,
   type HumanDecision,
@@ -17,6 +18,7 @@ import type { PageContextState } from '@/shared/context/PageContext';
 interface UseWorkbenchActionsOptions {
   projectId: number;
   activeTaskId?: number;
+  planVersion?: number;
   pageContext: PageContextState;
   onRefresh: () => Promise<void>;
   onBumpStream: () => void;
@@ -25,35 +27,18 @@ interface UseWorkbenchActionsOptions {
 export function useWorkbenchActions({
   projectId,
   activeTaskId,
+  planVersion,
   pageContext,
   onRefresh,
   onBumpStream,
 }: UseWorkbenchActionsOptions) {
   const { message } = App.useApp();
-  const [sendingChat, setSendingChat] = useState(false);
+  const chat = useSupervisorChat({ projectId, activeTaskId, pageContext, onRefresh, onBumpStream });
   const [taskActionBusy, setTaskActionBusy] = useState(false);
   const [busyWorkerId, setBusyWorkerId] = useState<number | null>(null);
   const [confirmingPlan, setConfirmingPlan] = useState(false);
   const [revisingPlan, setRevisingPlan] = useState(false);
   const [respondingReqId, setRespondingReqId] = useState<number | null>(null);
-
-  async function sendChat(text: string): Promise<boolean> {
-    if (!activeTaskId) return false;
-    setSendingChat(true);
-    try {
-      await superagentApi.chatWithSupervisor(projectId, activeTaskId, {
-        message: text,
-        page_context: pageContext.resource_type || pageContext.extra_refs.length ? { ...pageContext } : undefined,
-      });
-      await onRefresh();
-      return true;
-    } catch (cause) {
-      message.error(getErrorMessage(cause));
-      return false;
-    } finally {
-      setSendingChat(false);
-    }
-  }
 
   async function controlTask(action: 'pause' | 'resume' | 'cancel' | 'recover') {
     if (!activeTaskId) return;
@@ -121,7 +106,7 @@ export function useWorkbenchActions({
     if (!activeTaskId) return false;
     setRevisingPlan(true);
     try {
-      const res = await superagentApi.revisePlan(projectId, activeTaskId, { nodes, edges });
+      const res = await superagentApi.revisePlan(projectId, activeTaskId, { expected_version: planVersion, nodes, edges });
       message.success(`已生成修订计划 v${res.plan.version_no}（新增 ${res.revision_impact.added_nodes.length} 节点）`);
       onBumpStream();
       await onRefresh();
@@ -158,13 +143,12 @@ export function useWorkbenchActions({
   }
 
   return {
-    sendingChat,
     taskActionBusy,
     busyWorkerId,
     confirmingPlan,
     revisingPlan,
     respondingReqId,
-    sendChat,
+    ...chat,
     controlTask,
     controlWorker,
     confirmPlan,

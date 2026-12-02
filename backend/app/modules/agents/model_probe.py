@@ -4,7 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
+from anthropic import AsyncAnthropic
+from openai import AsyncOpenAI
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.anthropic import AnthropicProvider
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.crypto import decrypt_secret
 from app.core.errors import AppError
+from app.core.outbound_http import build_guarded_async_client, build_guarded_client
 from app.modules.agents.models import ModelConfig, ModelProvider
 
 
@@ -54,6 +56,8 @@ def resolve_effective_credentials(db: Session, cfg: ModelConfig) -> tuple[str, s
     extra_headers: dict[str, str] = {}
     if cfg.provider_id:
         provider = db.get(ModelProvider, cfg.provider_id)
+        if provider is None or provider.organization_id != cfg.organization_id or not provider.is_active:
+            raise AppError(409, "MODEL_PROVIDER_DISABLED", "关联的模型供应商不可用")
         if provider:
             base_url = base_url or provider.base_url
             enc_key = enc_key or provider.encrypted_api_key
@@ -81,7 +85,7 @@ def probe_models_endpoint(
         url = f"{base}/models"
         headers["Authorization"] = f"Bearer {api_key}"
     try:
-        with httpx.Client(timeout=min(timeout_seconds, 10), trust_env=False) as client:
+        with build_guarded_client(timeout=min(timeout_seconds, 10)) as client:
             resp = client.get(url, headers=headers)
         if resp.status_code < 400:
             models: list[dict[str, Any]] = []
@@ -171,7 +175,7 @@ def _probe_chat_capability(
         else:
             body["response_format"] = {"type": "json_object"}
     try:
-        with httpx.Client(timeout=min(timeout_seconds, 8), trust_env=False) as client:
+        with build_guarded_client(timeout=min(timeout_seconds, 8)) as client:
             resp = client.post(url, headers=headers, json=body)
         if resp.status_code < 400:
             return {"ok": True, "supported": True, "verified": True, "status_code": resp.status_code, "detail": f"{mode} 实测探针通过"}
@@ -284,14 +288,15 @@ def validate_model_capabilities(
 
 def build_real_pydantic_model(db: Session, cfg: ModelConfig):
     """构建真实供应商对应的 Pydantic AI Model 实例（OpenAI Compatible / Anthropic）。"""
-    base_url, api_key, _ = resolve_effective_credentials(db, cfg)
+    base_url, api_key, headers = resolve_effective_credentials(db, cfg)
     if not api_key:
         raise AppError(400, "MODEL_API_KEY_MISSING", f"模型 {cfg.name} 未配置有效 API Key")
+    http_client = build_guarded_async_client(timeout=cfg.timeout_seconds)
     if cfg.provider == "anthropic":
-        provider = AnthropicProvider(api_key=api_key, base_url=base_url or None)
-        return AnthropicModel(cfg.model_id, provider=provider)
-    provider = OpenAIProvider(base_url=base_url or None, api_key=api_key)
-    return OpenAIChatModel(cfg.model_id, provider=provider)
+        client = AsyncAnthropic(api_key=api_key, base_url=base_url or None, default_headers=headers, http_client=http_client, max_retries=0)
+        return AnthropicModel(cfg.model_id, provider=AnthropicProvider(anthropic_client=client))
+    client = AsyncOpenAI(api_key=api_key, base_url=base_url or None, default_headers=headers, http_client=http_client, max_retries=0)
+    return OpenAIChatModel(cfg.model_id, provider=OpenAIProvider(openai_client=client))
 
 
 def record_model_usage(

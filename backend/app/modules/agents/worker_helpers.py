@@ -7,21 +7,21 @@
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import time
 from typing import Any
 
-from pydantic_ai import Agent
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.deps import AuthContext
 from app.modules.agents.context_manager import estimate_tokens_marked
 from app.modules.agents.event_store import emit_event
 from app.modules.agents.model_center import ModelCenterService, classify_model_error
 from app.modules.agents.models import ModelConfig
-from app.modules.agents.run_persistence import build_model_settings, build_pydantic_ai_model
+from app.modules.agents.plan_validator import ROLE_TEMPLATES
+from app.modules.agents.worker_model import execute_model_worker
 from app.modules.agents.workspace_models import SuperAgentTask, SuperAgentWorkerRun
 from app.modules.api_testing.models import ApiDefinition
 from app.modules.knowledge.schemas import KnowledgeSearchRequest
@@ -117,19 +117,8 @@ def _raise_simulated_error(kind: str) -> None:
 def _run_single_model_attempt(
     db: Session, cfg: ModelConfig | None, *, task: SuperAgentTask, worker: SuperAgentWorkerRun, prompt_text: str
 ) -> tuple[str, int, int, str, float]:
-    if cfg is not None and cfg.provider != "test_double":
-        model = build_pydantic_ai_model(db, cfg)
-        agent: Agent[None, str] = Agent(model=model, system_prompt=f"你是 {worker.role_template} 专家，请基于项目真实上下文输出准确分析。")
-        res = asyncio.run(agent.run(prompt_text, model_settings=build_model_settings(cfg)))
-        reply_text = str(res.output)
-        usage = res.usage()
-        in_tok, out_tok = int(getattr(usage, "input_tokens", 0) or 0), int(getattr(usage, "output_tokens", 0) or 0)
-        source = "provider" if (in_tok + out_tok) > 0 else "estimated"
-        if source == "estimated":
-            in_tok, out_tok = estimate_tokens_marked(prompt_text), estimate_tokens_marked(reply_text)
-    else:
-        reply_text = f"[{worker.role_template}] 已完成项目资产与知识库分析（目标：{task.goal[:120]}）。"
-        in_tok, out_tok, source = estimate_tokens_marked(prompt_text), estimate_tokens_marked(reply_text), "estimated"
+    reply_text = f"[test_double] {worker.role_template} 受控回归数据"
+    in_tok, out_tok, source = estimate_tokens_marked(prompt_text), estimate_tokens_marked(reply_text), "estimated"
     cost = ModelCenterService.record_model_usage(cfg, input_tokens=in_tok, output_tokens=out_tok, usage_source=source)
     return reply_text, in_tok, out_tok, source, cost
 
@@ -278,7 +267,9 @@ def build_artifact_payload(
         }
     if artifact_type == "script":
         rel_path = str(inputs.get("rel_path") or f"tests/test_{worker.node_key}.py")
-        code = str(inputs.get("draft_code") or f'"""SuperAgent 自动化测试脚本（目标：{task.goal[:60]}）。"""\ndef test_{worker.node_key}_contract() -> None:\n    assert True, "请在审核确认后补充真实断言目标"\n')
+        code = str(inputs.get("draft_code") or "")
+        if not code:
+            raise ValueError("回归夹具必须提供实际脚本内容")
         return {"rel_path": rel_path, "code": code, "items": [{"item_id": "script_1", "rel_path": rel_path, "code": code}]}
     if artifact_type == "requirement":
         return {"items": [{"item_id": "req_1", "title": task.goal[:120], "description": model_reply, "priority": "P1"}]}
@@ -297,3 +288,27 @@ def build_artifact_payload(
     if artifact_type == "pipeline":
         return {"items": [{"item_id": "pipe_1", "name": f"{task.title[:60]} 本地流水线", "definition_format": "json", "definition_json": {"steps": [{"id": "unit", "name": "单元测试", "command": "pytest -q"}]}}]}
     return {"markdown": model_reply, "rag_hits": ctx_data["rag_hits"], "apis_count": len(ctx_data["apis"]), "cases_count": len(ctx_data["existing_cases"])}
+
+
+def run_workspace_worker(
+    db: Session, auth: AuthContext, task: SuperAgentTask, worker: SuperAgentWorkerRun,
+    upstream: dict[str, Any], artifact_type: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    inputs = worker.input_json or {}
+    if settings.ENVIRONMENT != "test":
+        return execute_model_worker(db, auth, task, worker, upstream, "" if inputs.get("skip_artifact") else artifact_type)
+    tpl = ROLE_TEMPLATES[worker.role_template]
+    chain = ModelCenterService.resolve_role_model_chain(
+        db, task.organization_id, role=worker.role_template, team_snapshot=task.effective_team_snapshot_json,
+        explicit_model_id=worker.model_config_id, routing_tag=tpl.routing_tag,
+    )
+    if (task.effective_team_snapshot_json.get("requested_role_model_ids") or {}).get("worker") or (chain and chain[0].provider != "test_double"):
+        return execute_model_worker(db, auth, task, worker, upstream, "" if inputs.get("skip_artifact") else artifact_type)
+    # 历史执行回归使用受控测试数据，真实模型输出由独立集成测试覆盖。
+    ctx_data = gather_project_context(db, auth, task, worker)
+    if inputs.get("simulate_hard_failure") and worker.attempt_no <= int(inputs.get("simulate_hard_failure_attempts") or 1):
+        raise RuntimeError(str(inputs.get("simulate_hard_failure_reason") or "受控模拟分支执行失败"))
+    result = invoke_worker_model_with_resilience(db, task=task, worker=worker, model_chain=chain, prompt_text=json.dumps(ctx_data, ensure_ascii=False))
+    if artifact_type and not inputs.get("skip_artifact"):
+        result["structured_output"] = build_artifact_payload(task, worker, artifact_type, ctx_data, result["text"])
+    return result, ctx_data

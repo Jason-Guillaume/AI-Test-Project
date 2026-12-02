@@ -5,9 +5,11 @@ import http.server
 import json
 import threading
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
+from app.core.config import settings
 from app.core.database import SessionLocal
 from app.modules.agents.context_manager import dump_native_messages, prepare_context_window
 from app.modules.agents.local_pipeline_contract import DefaultLocalPipelineAdapter
@@ -48,8 +50,9 @@ class _MockModelEndpointHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def test_model_center_providers_discovery_routing_and_error_classification(client: TestClient) -> None:
+def test_model_center_providers_discovery_routing_and_error_classification(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """验收模型管理中心：供应商、真实连通性与模型发现、Embedding/Rerank、启停、路由标签与错误分类。"""
+    monkeypatch.setattr(settings, "OUTBOUND_ALLOWED_HOSTS", "127.0.0.1")
     srv = http.server.HTTPServer(("127.0.0.1", 0), _MockModelEndpointHandler)
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()

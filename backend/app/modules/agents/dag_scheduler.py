@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.deps import AuthContext
 from app.modules.agents.event_store import emit_event
@@ -205,7 +206,9 @@ def _run_dag_loop(task_id: int, auth: AuthContext) -> None:
 
 
 def launch_dag_scheduler(task_id: int, auth: AuthContext) -> None:
-    """以守护线程启动任务 DAG 后台并发调度，避免同任务重复拉起调度线程。"""
+    """协作任务由独立调度器领取；测试夹具使用进程内调度。"""
+    if settings.ENVIRONMENT != "test":
+        return
     auth_copy = AuthContext(user_id=auth.user_id, username=auth.username, is_admin=auth.is_admin)
     with _SCHEDULER_LOCK:
         existing = _ACTIVE_TASK_THREADS.get(task_id)

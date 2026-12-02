@@ -3816,6 +3816,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/superagent/tasks/{task_id}/chat/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Chat With Supervisor Stream */
+        post: operations["chat_with_supervisor_stream_api_v1_projects__project_id__superagent_tasks__task_id__chat_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/superagent/tasks/{task_id}/chat/{message_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Chat Action */
+        post: operations["confirm_chat_action_api_v1_projects__project_id__superagent_tasks__task_id__chat__message_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/superagent/tasks/{task_id}/events": {
         parameters: {
             query?: never;
@@ -10808,6 +10842,8 @@ export interface components {
             edges?: {
                 [key: string]: unknown;
             }[] | null;
+            /** Expected Version */
+            expected_version?: number | null;
             /** Goal */
             goal?: string | null;
             /** Nodes */
@@ -12134,6 +12170,10 @@ export interface components {
             page_context?: {
                 [key: string]: unknown;
             } | null;
+            /** Role Model Ids */
+            role_model_ids?: {
+                [key: string]: number;
+            };
             /** Session Id */
             session_id?: number | null;
             /** Team Id */
@@ -23326,6 +23366,75 @@ export interface operations {
                 "application/json": components["schemas"]["TaskChatRequest"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    chat_with_supervisor_stream_api_v1_projects__project_id__superagent_tasks__task_id__chat_stream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskChatRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_chat_action_api_v1_projects__project_id__superagent_tasks__task_id__chat__message_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                task_id: number;
+                message_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

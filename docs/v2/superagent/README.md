@@ -1,5 +1,9 @@
 # AI-Test-Project V2 · SuperAgent 协作工作空间文档总索引
 
+## 本轮整改
+
+最新进度见 [整改进度](remediation-progress.md)，发布条件见 [发布门禁](remediation-release.md)。
+
 > **工作分支**：`feature/v2-superagent-workspace`（基于 `rebuild/v2` `@ 830a0c83756904226e7b7ceb45a8077fd2eddc02` 并完整保留本地已有 29 项未提交基线修改）  
 > **目标定位**：升级 AI-Test-Project V2，使测试工程师在同一项目工作空间内既可手工操作全部测试资产，也可将受权任务委派给 SuperAgent，多角色并发执行后在共享编辑器中修改/比对/审核草稿，并幂等入库至真实业务服务。  
 > **单一事实来源原则**：每项事实只在其归属文档维护，其余文档通过相对链接引用，不重复抄写。

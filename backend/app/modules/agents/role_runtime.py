@@ -1,0 +1,256 @@
+"""使用已有模型中心和 Pydantic AI 为协作角色运行受限的结构化模型调用。"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, TypeVar
+
+from pydantic import BaseModel
+from pydantic_ai import Agent, UsageLimits
+from pydantic_ai.exceptions import UnexpectedModelBehavior
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.deps import AuthContext, resolve_project_context
+from app.core.errors import AppError
+from app.core.redaction import redact_sensitive_data, redact_sensitive_text
+from app.modules.agents.context_manager import estimate_tokens_marked
+from app.modules.agents.model_center import ModelCenterService, classify_model_error
+from app.modules.agents.models import AgentConfig, ModelConfig
+from app.modules.agents.run_persistence import build_model_settings, build_pydantic_ai_model, extract_usage
+from app.modules.agents.workspace_models import SuperAgentTask
+
+Output = TypeVar("Output", bound=BaseModel)
+
+
+@dataclass
+class RoleResult:
+    """角色调用的模型路由与用量证据。"""
+
+    model: ModelConfig | None
+    input_tokens: int
+    output_tokens: int
+    usage_source: str
+    duration_ms: int
+    estimated_cost: float
+    fallback_used: bool
+    first_token_ms: int | None = None
+
+    def metadata(self) -> dict[str, Any]:
+        return {
+            "model_config_id": self.model.id if self.model else None,
+            "model_id": self.model.model_id if self.model else "test_double",
+            "provider": self.model.provider if self.model else "test_double",
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "usage_source": self.usage_source,
+            "duration_ms": self.duration_ms,
+            "fallback_used": self.fallback_used,
+            "first_token_ms": self.first_token_ms,
+        }
+
+
+def resolve_role_agent(db: Session, task: SuperAgentTask, role: str) -> AgentConfig:
+    snapshot = task.effective_team_snapshot_json or {}
+    agent_id = snapshot.get(f"{role}_agent_id")
+    if role == "planner" and agent_id is None:
+        agent_id = snapshot.get("supervisor_agent_id")
+    agent = db.scalar(select(AgentConfig).where(
+        AgentConfig.id == agent_id, AgentConfig.project_id == task.project_id,
+        AgentConfig.enabled.is_(True), AgentConfig.deleted_at.is_(None),
+    ))
+    if agent is None:
+        raise AppError(409, "ROLE_AGENT_UNAVAILABLE", f"请在当前团队配置启用的 {role} Agent")
+    return agent
+
+
+def render_context(data: dict[str, Any], budget: int) -> dict[str, Any]:
+    """逐条保留数据的边界，以便模型接收可解析且经过脱敏的上下文。"""
+    included: dict[str, Any] = {}
+    remaining = budget
+    for key, raw in data.items():
+        values = raw if isinstance(raw, list) else [raw]
+        kept = []
+        for value in values:
+            safe = redact_sensitive_data(value, max_depth=20)
+            cost = estimate_tokens_marked(json.dumps(safe, ensure_ascii=False, default=str))
+            if cost <= remaining:
+                kept.append(safe)
+                remaining -= cost
+        if isinstance(raw, list):
+            included[key] = kept
+        elif kept:
+            included[key] = kept[0]
+    return included
+
+
+def validate_role_model_overrides(
+    db: Session, auth: AuthContext, project_id: int, overrides: dict[str, int],
+) -> dict[str, int]:
+    if not overrides:
+        return {}
+    ctx = resolve_project_context(db, auth, project_id, min_role="tester")
+    choices = db.scalars(select(ModelConfig).where(
+        ModelConfig.organization_id == ctx.organization_id, ModelConfig.id.in_(overrides.values()),
+        ModelConfig.model_kind == "chat", ModelConfig.is_active.is_(True), ModelConfig.supports_structured_output.is_(True),
+    )).all()
+    eligible = {row.id for row in choices if row.provider != "test_double" or settings.ENVIRONMENT == "test"}
+    if not set(overrides.values()) <= eligible:
+        raise AppError(422, "ROLE_MODEL_INVALID", "所选模型未启用、超出组织范围或不支持结构化输出")
+    return overrides
+
+
+def role_model_candidates(
+    db: Session, task: SuperAgentTask, role: str, agent_cfg: AgentConfig, *,
+    explicit_model_id: int | None = None, routing_tag: str | None = None,
+) -> list[ModelConfig | None]:
+    overrides = (task.effective_team_snapshot_json or {}).get("requested_role_model_ids") or {}
+    model_id = overrides.get(role if role in {"supervisor", "planner", "reviewer"} else "worker")
+    if model_id is not None:
+        availability = db.scalar(select(ModelConfig.id).where(
+            ModelConfig.id == model_id, ModelConfig.organization_id == task.organization_id,
+            ModelConfig.model_kind == "chat", ModelConfig.is_active.is_(True),
+        ))
+        if availability is None:
+            raise AppError(409, "ROLE_MODEL_UNAVAILABLE", f"指定的 {role} 模型已不可用，请更新任务配置")
+    chain = ModelCenterService.resolve_role_model_chain(
+        db, task.organization_id, role=role, team_snapshot=task.effective_team_snapshot_json,
+        agent_default_model_id=agent_cfg.default_model_id, explicit_model_id=model_id or explicit_model_id, routing_tag=routing_tag,
+    )
+    if agent_cfg.fallback_model_id and agent_cfg.fallback_model_id not in {cfg.id for cfg in chain}:
+        fallback = ModelCenterService.resolve_model_chain(
+            db, task.organization_id, explicit_model_id=agent_cfg.fallback_model_id,
+        )
+        chain.extend(cfg for cfg in fallback if cfg.id not in {item.id for item in chain})
+    candidates: list[ModelConfig | None] = [cfg for cfg in chain if cfg.model_kind == "chat"]
+    if settings.ENVIRONMENT == "test" and not chain:
+        candidates = [None]
+    if settings.ENVIRONMENT != "test":
+        candidates = [cfg for cfg in candidates if cfg is not None and cfg.provider != "test_double"]
+    if not candidates:
+        raise AppError(409, "ROLE_MODEL_REQUIRED", f"请在模型中心为当前团队的 {role} 角色配置可用的对话模型")
+
+    return candidates
+
+
+@dataclass
+class RoleStream:
+    on_reply: Callable[[str], None]
+    cancelled: Callable[[], bool]
+    first_token_ms: int | None = None
+
+
+async def _read_role_model(
+    agent: Agent, prompt: str, options: dict[str, Any], stream: RoleStream | None, started: float,
+) -> tuple[Any, Any]:
+    if stream is None:
+        result = await agent.run(prompt, **options)
+        return result.output, result.usage
+
+    async def consume() -> tuple[Any, Any]:
+        last = ""
+        async with agent.run_stream(prompt, **options) as response:
+            async for draft in response.stream_output(debounce_by=None):
+                reply = redact_sensitive_text(getattr(draft, "reply", ""))
+                if reply and reply != last:
+                    if stream.first_token_ms is None:
+                        stream.first_token_ms = round((time.monotonic() - started) * 1000)
+                    stream.on_reply(reply)
+                    last = reply
+            return await response.get_output(), response.usage
+
+    running = asyncio.create_task(consume())
+    try:
+        while not running.done():
+            if stream.cancelled():
+                raise AppError(409, "SESSION_CANCELLED", "已取消本次 Supervisor 对话")
+            await asyncio.wait({running}, timeout=0.2)
+        return running.result()
+    finally:
+        if not running.done():
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+
+
+def run_role(
+    db: Session,
+    task: SuperAgentTask,
+    role: str,
+    agent_cfg: AgentConfig,
+    agent: Agent,
+    prompt: str,
+    output_type: type[Output],
+    *,
+    deps: Any = None,
+    request_limit: int | None = None,
+    explicit_model_id: int | None = None,
+    routing_tag: str | None = None,
+    timeout_seconds: int | None = None,
+    token_budget: int | None = None,
+    stream: RoleStream | None = None,
+) -> tuple[Output, RoleResult]:
+    """对安全的角色调用进行有限重试，持久化由调用方统一提交。"""
+    candidates = role_model_candidates(db, task, role, agent_cfg, explicit_model_id=explicit_model_id, routing_tag=routing_tag)
+
+    started = time.monotonic()
+    limit = request_limit or agent_cfg.max_model_calls
+    timeout = min(task.timeout_seconds, agent_cfg.timeout_seconds, timeout_seconds or task.timeout_seconds)
+    effective_budget = min(agent_cfg.token_budget, task.token_budget, token_budget or task.token_budget)
+    last_category = "unknown_error"
+    for index, cfg in enumerate(candidates[:4]):
+        tries = min((cfg.max_retries if cfg else 0) + 1, 3) if deps is None else 1
+        for attempt in range(tries):
+            remaining = timeout - (time.monotonic() - started)
+            if remaining <= 0:
+                raise AppError(504, "ROLE_MODEL_TIMEOUT", f"{role} 模型调用超时")
+            try:
+                if cfg is not None:
+                    ModelCenterService.validate_model_capabilities(cfg, require_structured_output=True, require_tool_calling=bool(deps))
+                model = build_pydantic_ai_model(db, cfg)
+
+                options = {
+                    "deps": deps, "model": model, "model_settings": build_model_settings(cfg),
+                    "usage_limits": UsageLimits(request_limit=limit, total_tokens_limit=effective_budget),
+                }
+                active_stream = stream if cfg is None or cfg.supports_streaming else None
+
+                async def invoke():
+                    try:
+                        return await asyncio.wait_for(
+                            _read_role_model(agent, redact_sensitive_text(prompt), options, active_stream, started), timeout=remaining,
+                        )
+                    finally:
+                        client = getattr(model, "client", None)
+                        if client is not None and hasattr(client, "close"):
+                            await client.close()
+
+                raw_output, usage = asyncio.run(invoke())
+                output = output_type.model_validate(raw_output)
+            except AppError as exc:
+                if exc.code == "SESSION_CANCELLED":
+                    raise
+                last_category = exc.code
+                break
+            except UnexpectedModelBehavior as exc:
+                raise AppError(422, "ROLE_OUTPUT_INVALID", f"{role} 模型在修复后仍未返回有效结构化结果") from exc
+            except Exception as exc:
+                error = classify_model_error(exc)
+                last_category = "timeout" if isinstance(exc, TimeoutError) else error.category
+                if deps is not None and deps.tool_call_count:
+                    raise AppError(502, "ROLE_MODEL_FAILED", f"{role} 工具调用后模型失败（{last_category}）") from exc
+                if error.retryable and attempt + 1 < tries:
+                    time.sleep(0.15 * (attempt + 1))
+                    continue
+                if not error.fallback_eligible:
+                    raise AppError(502, "ROLE_MODEL_FAILED", f"{role} 模型调用失败（{last_category}）") from exc
+                break
+            input_tokens, output_tokens, source = extract_usage(usage, prompt, output.model_dump_json())
+            if cfg is None or cfg.provider == "test_double":
+                source = "estimated"
+            cost = ModelCenterService.record_model_usage(cfg, input_tokens=input_tokens, output_tokens=output_tokens, usage_source=source)
+            return output, RoleResult(cfg, input_tokens, output_tokens, source, round((time.monotonic() - started) * 1000), cost, index > 0, stream.first_token_ms if stream else None)
+    raise AppError(502, "ROLE_MODEL_FAILED", f"{role} 模型与降级链调用失败（{last_category}）")

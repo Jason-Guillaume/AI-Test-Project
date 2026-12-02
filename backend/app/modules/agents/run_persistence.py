@@ -11,7 +11,9 @@ from pydantic_ai.messages import ModelMessage
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.deps import AuthContext
+from app.core.errors import AppError
 from app.modules.agents.context_manager import (
     ContextBudgetPlan,
     dump_native_messages,
@@ -77,6 +79,8 @@ STRUCTURED_OUTPUT_TYPES: dict[str, type[BaseModel]] = {
 def build_pydantic_ai_model(db: Session, model_cfg: ModelConfig | None):
     """唯一模型适配入口：支持 OpenAI Compatible / Anthropic 真实模型与受控 test_double。"""
     if model_cfg is None or model_cfg.provider == "test_double":
+        if settings.ENVIRONMENT != "test":
+            raise AppError(409, "ROLE_MODEL_REQUIRED", "请在模型中心配置启用的真实对话模型")
         return build_test_double_model()
     return ModelCenterService.build_real_pydantic_model(db, model_cfg)
 

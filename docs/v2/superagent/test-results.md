@@ -1,5 +1,9 @@
 # SuperAgent 协作工作空间验收测试结果与实测证据（P7–P8）
 
+## 本轮整改
+
+本文为基线历史。新增整改测试、运行环境和浏览器截图另见 [整改测试记录](remediation-test-results.md)。
+
 > **执行日期**：2026-12-02  
 > **测试分支**：`feature/v2-superagent-workspace`  
 > **隔离数据库**：PostgreSQL 16 (`pgvector/pgvector:0.8.0-pg16`, `127.0.0.1:5433/testplatform_v2_test`) + Redis 7 (`127.0.0.1:6380/1`)  

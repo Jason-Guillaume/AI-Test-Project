@@ -102,6 +102,7 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
   const actions = useWorkbenchActions({
     projectId,
     activeTaskId,
+    planVersion: detailQuery.data?.task.current_plan_version,
     pageContext: context,
     onRefresh: refreshAll,
     onBumpStream: () => setStreamNonce((n) => n + 1),
@@ -176,7 +177,7 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
             streamState={stream.connectionState} streamCursor={stream.cursor} streamError={stream.error}
             onReconnectStream={stream.reconnect} sendingChat={actions.sendingChat}
             confirmingPlan={actions.confirmingPlan} respondingReqId={actions.respondingReqId}
-            onSendChat={actions.sendChat} onConfirmPlan={(v) => void actions.confirmPlan(v)}
+            onSendChat={actions.sendChat} chatDraft={actions.chatDraft} onCancelChat={actions.cancelChat} onConfirmPlan={(v) => void actions.confirmPlan(v)}
             onRespondHuman={actions.respondHuman}
             onJumpTab={(tabKey, artifactId) => {
               setActiveTab(tabKey);

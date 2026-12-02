@@ -15,6 +15,7 @@ from app.modules.agents.event_store import (
     serialize_event_envelope,
     stream_task_events_sse,
 )
+from app.modules.agents.supervisor_stream import stream_supervisor
 from app.modules.agents.task_control_service import _load_task_checked
 from app.modules.agents.task_orchestrator import TaskOrchestrator
 from app.modules.agents.team_router import team_router
@@ -97,6 +98,26 @@ def chat_with_supervisor(
     )
 
 
+@superagent_router.post("/projects/{project_id}/superagent/tasks/{task_id}/chat/stream", response_class=StreamingResponse)
+def chat_with_supervisor_stream(
+    project_id: int, task_id: int, body: TaskChatRequest,
+    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
+) -> StreamingResponse:
+    _load_task_checked(db, auth, project_id, task_id, min_role="viewer")
+    return StreamingResponse(
+        stream_supervisor(auth, project_id, task_id, body.message, body.page_context), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@superagent_router.post("/projects/{project_id}/superagent/tasks/{task_id}/chat/{message_id}/confirm")
+def confirm_chat_action(
+    project_id: int, task_id: int, message_id: int,
+    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return TaskOrchestrator.confirm_chat_action(db, auth, project_id, task_id, message_id)
+
+
 @superagent_router.post("/projects/{project_id}/superagent/tasks/{task_id}/pause", response_model=SuperAgentTaskOut)
 def pause_task(
     project_id: int, task_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
@@ -164,7 +185,7 @@ def revise_plan(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     res = TaskOrchestrator.revise_plan(
-        db, auth, project_id, task_id, goal=body.goal, nodes=body.nodes, edges=body.edges
+        db, auth, project_id, task_id, goal=body.goal, nodes=body.nodes, edges=body.edges, expected_version=body.expected_version
     )
     return {
         "task": SuperAgentTaskOut.model_validate(res["task"]).model_dump(mode="json"),

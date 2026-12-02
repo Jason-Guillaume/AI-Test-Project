@@ -1,5 +1,9 @@
 # 数据库迁移契约（接续 `drop_ai_evaluation_tables`）
 
+## 本轮整改
+
+整改复用现有列，迁移 Head 仍为 add_superagent_workspace_tables。Job 记录 RQ 投递试次和租约，Worker 表继续作为工作台投影。
+
 > **铁律**：严禁修改任何已发布迁移的 `revision`、`down_revision` 与历史语义；所有新迁移使用「动词 + 业务实体」纯英文 `snake_case` 命名，且必须通过 `alembic upgrade head -> downgrade -1 -> upgrade head` 与空库初始化验证。
 
 ## 1. 新迁移脚本规划

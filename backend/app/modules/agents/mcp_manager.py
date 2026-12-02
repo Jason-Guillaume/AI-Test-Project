@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.core.crypto import decrypt_secret
 from app.core.deps import PROJECT_ROLE_RANK, AuthContext, require_project_role
 from app.core.errors import AppError
+from app.core.outbound_http import AsyncGuardedTransport
 from app.modules.agents.models import McpServer
 from app.modules.agents.tool_registry import record_tool_execution_log
 from app.modules.projects.models import Credential
@@ -194,7 +195,7 @@ class McpManagerService:
 
         if srv.transport == "streamable_http":
             async with asyncio.timeout(timeout):
-                async with httpx.AsyncClient(headers=headers, timeout=timeout, trust_env=False) as http_client:
+                async with httpx.AsyncClient(headers=headers, timeout=timeout, trust_env=False, transport=AsyncGuardedTransport(), follow_redirects=False) as http_client:
                     async with streamable_http_client(srv.endpoint_url, http_client=http_client) as (
                         read_stream,
                         write_stream,
@@ -213,7 +214,7 @@ class McpManagerService:
                             ]
 
         # 兼容旧版 SSE JSON-RPC 端点（如测试桩或历史 SSE MCP 服务端）
-        async with httpx.AsyncClient(headers=headers, timeout=timeout, trust_env=False) as client:
+        async with httpx.AsyncClient(headers=headers, timeout=timeout, trust_env=False, transport=AsyncGuardedTransport(), follow_redirects=False) as client:
             resp = await client.post(
                 srv.endpoint_url,
                 json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
@@ -347,7 +348,7 @@ class McpManagerService:
         headers = _resolve_mcp_auth_headers(db, srv)
         if srv.transport == "streamable_http":
             async with asyncio.timeout(timeout):
-                async with httpx.AsyncClient(headers=headers, timeout=timeout, trust_env=False) as http_client:
+                async with httpx.AsyncClient(headers=headers, timeout=timeout, trust_env=False, transport=AsyncGuardedTransport(), follow_redirects=False) as http_client:
                     async with streamable_http_client(srv.endpoint_url, http_client=http_client) as (
                         read_stream,
                         write_stream,
@@ -358,7 +359,7 @@ class McpManagerService:
                             res = await session.call_tool(tool_name, arguments)
                             return [c.model_dump(mode="json") for c in res.content]
 
-        async with httpx.AsyncClient(headers=headers, timeout=timeout, trust_env=False) as client:
+        async with httpx.AsyncClient(headers=headers, timeout=timeout, trust_env=False, transport=AsyncGuardedTransport(), follow_redirects=False) as client:
             resp = await client.post(
                 srv.endpoint_url,
                 json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool_name, "arguments": arguments}},

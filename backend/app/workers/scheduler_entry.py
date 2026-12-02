@@ -19,6 +19,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.logging import configure_logging
+from app.modules.agents.workspace_dispatch import dispatch_workspace_jobs
 from app.modules.execution.engine import execution_engine
 from app.workers.rq_worker import register_all_handlers
 
@@ -92,6 +93,11 @@ def sync_published_pipeline_schedules() -> int:
 def _register_maintenance_jobs(scheduler: Any) -> None:
     """注册周期性流水线定时同步与租约过期任务恢复巡检。"""
     scheduler.ensure_started()
+    scheduler._scheduler.add_job(
+        dispatch_workspace_jobs, trigger="interval", seconds=2, id="atp_dispatch_workspace_jobs",
+        replace_existing=True, max_instances=1, coalesce=True, next_run_time=None,
+    )
+    scheduler._scheduler.resume_job("atp_dispatch_workspace_jobs")
     scheduler._scheduler.add_job(
         sync_published_pipeline_schedules,
         trigger="interval",

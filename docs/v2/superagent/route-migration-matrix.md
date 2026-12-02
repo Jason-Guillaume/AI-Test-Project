@@ -1,5 +1,9 @@
 # 全量路由与设计资产映射矩阵（Route Migration Matrix）
 
+## 本轮整改
+
+新增 POST /projects/{project_id}/superagent/tasks/{task_id}/chat/stream 和 POST /projects/{project_id}/superagent/tasks/{task_id}/chat/{message_id}/confirm。已有 chat 和计划接口保持兼容。
+
 > 说明：`docs/design/superagent/` 本地目录缺失（详见 [development-progress.md](./development-progress.md) §2），下表同时记录原规范 15 张内嵌参考图路径与本轮 P1 补齐的交互原型视图（`docs/v2/superagent/prototype/index.html#<view>`）及独立参考截图（`docs/v2/superagent/screenshots/reference/<name>.png`）。所有原有路由深链接均通过兼容路由或重定向保留。
 
 ## 1. 项目工作区导航与路由映射（`/workspace/*`）

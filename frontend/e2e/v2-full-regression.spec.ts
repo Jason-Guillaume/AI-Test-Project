@@ -13,7 +13,7 @@ test('真实用例、需求、接口调试、场景编排、数据生成与会�
 
   await login(page);
   await openProject(page, project.id);
-  await page.getByRole('link', { name: '测试资产', exact: true }).first().click();
+  await page.getByRole('link', { name: '测试用例', exact: true }).click();
   await page.getByRole('button', { name: '新建用例' }).click();
   const dialog = page.getByRole('dialog', { name: '新建测试用例' });
   await dialog.getByRole('button', { name: /确\s*[认定]/ }).click();
@@ -26,7 +26,7 @@ test('真实用例、需求、接口调试、场景编排、数据生成与会�
   await page.reload();
   await expect(page.getByText(caseName, { exact: true })).toBeVisible();
 
-  await page.getByRole('tab', { name: '测试需求与测试点' }).click();
+  await page.getByRole('link', { name: '需求与测试点', exact: true }).click();
   await page.getByRole('button', { name: '新建需求' }).click();
   const requirement = page.getByRole('dialog', { name: '新建测试需求' });
   await requirement.getByLabel('需求编号').fill('VISUAL-REQ');
@@ -76,9 +76,13 @@ test('真实用例、需求、接口调试、场景编排、数据生成与会�
   expect(await generated.json()).toMatchObject({ count: 2, seed: 123 });
   await expect(page.getByRole('button', { name: '导出 JSON' })).toBeEnabled();
 
-  await page.getByRole('link', { name: 'Agent 工作台', exact: true }).click();
-  await page.getByRole('button', { name: '新建会话' }).click();
-  const session = page.getByRole('button', { name: /^测试会话 / }).first();
+  await page.getByRole('link', { name: '新建任务', exact: true }).click();
+  await page.getByText('快速直接问答 (direct)', { exact: true }).click();
+  const question = '健康探针会话持久化检查';
+  await page.getByRole('textbox', { name: '任务目标', exact: true }).fill(question);
+  await page.getByRole('button', { name: '发起 SuperAgent 任务' }).click();
+  await expect(page).toHaveURL(/\/workspace\/ai\/workbench\/\d+$/);
+  const session = page.getByText('[test_double] 当前会话模型响应', { exact: true });
   await expect(session).toBeVisible();
   await page.reload();
   await expect(session).toBeVisible();

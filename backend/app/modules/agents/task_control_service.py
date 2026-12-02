@@ -83,11 +83,12 @@ def _spawn_worker_for_node(
 
 
 def materialize_plan_workers(
-    db: Session, *, task: SuperAgentTask, plan_rev: SuperAgentPlanRevision, plan: StructuredTaskPlan, user_id: int
+    db: Session, *, task: SuperAgentTask, plan_rev: SuperAgentPlanRevision, plan: StructuredTaskPlan, user_id: int,
+    previous_version: int | None = None,
 ) -> list[SuperAgentWorkerRun]:
     """按结构化计划节点实例化单层 SuperAgentWorkerRun（不覆写已运行或已完成的既有节点）。"""
     existing_rows = list(
-        db.scalars(select(SuperAgentWorkerRun).where(SuperAgentWorkerRun.task_id == task.id, SuperAgentWorkerRun.plan_version == task.current_plan_version)).all()
+        db.scalars(select(SuperAgentWorkerRun).where(SuperAgentWorkerRun.task_id == task.id, SuperAgentWorkerRun.plan_version == (previous_version or task.current_plan_version))).all()
     )
     existing_by_key = {w.node_key: w for w in existing_rows}
     result: list[SuperAgentWorkerRun] = []
@@ -112,6 +113,9 @@ def materialize_plan_workers(
     for key, old_w in existing_by_key.items():
         if key not in new_keys and old_w.status == "queued":
             old_w.status, old_w.phase = "cancelled", "cancelled"
+            if old_w.job_id and (job := db.get(Job, old_w.job_id)):
+                job.status, job.phase = "cancelled", "cancelled"
+                job.finished_at = datetime.now(UTC)
             old_w.status_reason = f"已在计划 v{plan_rev.version_no} 中移除"
     return result
 

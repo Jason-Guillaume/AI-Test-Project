@@ -121,6 +121,7 @@ class SuperAgentTaskCreate(BaseModel):
     goal: str = Field(..., min_length=1, max_length=4000)
     mode: Literal["direct", "execute", "plan_first"] = "execute"
     team_id: int | None = None
+    role_model_ids: dict[Literal["supervisor", "planner", "worker", "reviewer"], int] = Field(default_factory=dict)
     session_id: int | None = None
     page_context: dict[str, Any] | None = None
     nodes: list[dict[str, Any]] | None = None
@@ -219,6 +220,7 @@ class PlanConfirmRequest(BaseModel):
 
 
 class PlanReviseRequest(BaseModel):
+    expected_version: int | None = Field(default=None, ge=1)
     goal: str | None = None
     nodes: list[dict[str, Any]] = Field(..., min_length=1)
     edges: list[dict[str, Any]] | None = None

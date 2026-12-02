@@ -8,7 +8,7 @@ import { CheckCircleOutlined, ReloadOutlined, RollbackOutlined, SaveOutlined } f
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, App, Button, Card, Checkbox, Input, Select, Space, Tag, Typography } from 'antd';
 import axios from 'axios';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { superagentApi, type CommittedRecordRef, type SuperAgentArtifact } from '../api/superagentApi';
 import { ArtifactDiffSection } from './ArtifactDiffSection';
 import { ArtifactReportAndCommits, extractSelectableItems } from './ArtifactReportAndCommits';
@@ -37,6 +37,7 @@ export function ArtifactReviewPanel({
   const [dirty, setDirty] = useState(false);
   const [changeNote, setChangeNote] = useState('');
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
+  const lastArtifactId = useRef<number | null>(null);
   const [conflictNotice, setConflictNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [reworkOpen, setReworkOpen] = useState(false);
@@ -58,7 +59,12 @@ export function ArtifactReviewPanel({
     setDirty(false);
     setConflictNotice('');
     setLatestCommitted([]);
-    setSelectedItemIds(extractSelectableItems(detail.current_content ?? {}).map((x) => x.id));
+    const ids = extractSelectableItems(detail.current_content ?? {}).map((x) => x.id);
+    const sameArtifact = lastArtifactId.current === detail.artifact.id;
+    lastArtifactId.current = detail.artifact.id;
+    setSelectedItemIds((previous) => sameArtifact
+      ? previous.filter((id) => ids.includes(id))
+      : detail.artifact.artifact_type === 'script' ? ids.slice(0, 1) : ids);
   }, [detail]);
 
   if (artifacts.length === 0) {
@@ -187,7 +193,7 @@ export function ArtifactReviewPanel({
         )}
       >
         <Space direction="vertical" size={10} className="atp-full-width">
-          {selectableItems.length > 0 && !Array.isArray(draftContent.items) ? (
+          {selectableItems.length > 0 && (meta.editorMode !== 'structured_list' || !Array.isArray(draftContent.items)) ? (
             <Space wrap size={8}>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>勾选入库子集：</Typography.Text>
               {selectableItems.map((it) => (

@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -12,12 +12,15 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role, resolve_project_context
 from app.core.errors import AppError
+from app.core.redaction import redact_sensitive_text
 from app.modules.agents.context_resolver import resolve_page_context
 from app.modules.agents.dag_scheduler import launch_dag_scheduler, wait_all_tasks_idle
 from app.modules.agents.event_store import emit_event
 from app.modules.agents.models import AgentMessage, AgentSession
 from app.modules.agents.plan_validator import StructuredTaskPlan, validate_plan_revision
+from app.modules.agents.role_runtime import RoleStream, validate_role_model_overrides
 from app.modules.agents.service import AgentPlatformService
+from app.modules.agents.supervisor_service import run_supervisor_turn, validate_proposal
 from app.modules.agents.task_control_service import (
     _load_task_checked,
     cancel_task_state,
@@ -28,11 +31,7 @@ from app.modules.agents.task_control_service import (
     resume_task_state,
     submit_human_request_state,
 )
-from app.modules.agents.task_planner import (
-    build_supervisor_status_reply,
-    generate_structured_plan,
-    run_supervisor_direct_reply,
-)
+from app.modules.agents.task_planner import generate_structured_plan
 from app.modules.agents.team_service import TeamGovernanceService, snapshot_team_config
 from app.modules.agents.workspace_models import (
     AgentTeam,
@@ -64,7 +63,7 @@ def _create_plan_revision(
 
 def _setup_task_and_session(
     db: Session, auth: AuthContext, project_id: int, body: dict[str, Any]
-) -> tuple[SuperAgentTask, Job, dict[str, Any], dict[str, Any], str]:
+) -> tuple[SuperAgentTask, Job, dict[str, Any], str]:
     mode = str(body.get("mode") or "execute")
     ctx = resolve_project_context(db, auth, project_id, min_role="viewer" if mode == "direct" else "tester")
     team_id = body.get("team_id")
@@ -73,9 +72,14 @@ def _setup_task_and_session(
         if team_id
         else TeamGovernanceService.ensure_default_team(db, auth, project_id)
     )
+    if not team.enabled:
+        raise AppError(409, "TEAM_DISABLED", "所选协作团队已停用")
     team_snap = snapshot_team_config(db, project_id, team)
+    team_snap["requested_role_model_ids"] = validate_role_model_overrides(db, auth, project_id, body.get("role_model_ids") or {})
     page_ctx = resolve_page_context(db, auth, project_id, body.get("page_context"))
-    goal = str(body.get("goal") or body.get("title") or "").strip()
+    if page_ctx["stale_warning"] and mode != "direct":
+        raise AppError(409, "TASK_CONTEXT_STALE", "所选资产版本已变化，请刷新后重新选择")
+    goal = redact_sensitive_text(str(body.get("goal") or body.get("title") or "").strip())
     if not goal:
         raise AppError(422, "TASK_GOAL_REQUIRED", "任务目标不能为空")
 
@@ -89,7 +93,7 @@ def _setup_task_and_session(
         sess = AgentSession(
             project_id=project_id, user_id=auth.user_id,
             agent_id=team.supervisor_agent_id or (agents[0].id if agents else None),
-            title=str(body.get("title") or goal)[:200], page_context_json=page_ctx,
+            title=redact_sensitive_text(str(body.get("title") or goal))[:200], page_context_json=page_ctx,
         )
         db.add(sess)
         db.flush()
@@ -106,12 +110,12 @@ def _setup_task_and_session(
     task = SuperAgentTask(
         organization_id=ctx.organization_id, project_id=project_id, session_id=sess.id,
         parent_job_id=parent_job.id, team_id=team.id, created_by=auth.user_id,
-        title=str(body.get("title") or goal)[:240], goal=goal, mode=mode,
+        title=redact_sensitive_text(str(body.get("title") or goal))[:240], goal=goal, mode=mode,
         status="running", phase="planning",
-        max_concurrency=int(body.get("max_concurrency") or team.max_concurrency),
-        token_budget=int(body.get("token_budget") or team.token_budget),
-        cost_budget_usd=float(body.get("cost_budget_usd") or team.cost_budget_usd),
-        timeout_seconds=int(body.get("timeout_seconds") or team.timeout_seconds),
+        max_concurrency=min(int(body["max_concurrency"]), team.max_concurrency) if body.get("max_concurrency") is not None else team.max_concurrency,
+        token_budget=min(int(body["token_budget"]), team.token_budget) if body.get("token_budget") is not None else team.token_budget,
+        cost_budget_usd=min(float(body["cost_budget_usd"]), team.cost_budget_usd) if body.get("cost_budget_usd") is not None else team.cost_budget_usd,
+        timeout_seconds=min(int(body["timeout_seconds"]), team.timeout_seconds) if body.get("timeout_seconds") is not None else team.timeout_seconds,
         max_rework_rounds=int(team.max_rework_rounds),
         page_context_json=page_ctx, context_refs_json=page_ctx.get("resolved_resources", []),
         effective_team_snapshot_json=team_snap,
@@ -123,7 +127,7 @@ def _setup_task_and_session(
         db, project_id=project_id, task_id=task.id, session_id=sess.id, job_id=parent_job.id,
         event_family="task.created", payload={"task_id": task.id, "title": task.title, "mode": mode, "phase": task.phase},
     )
-    return task, parent_job, page_ctx, team_snap, ctx.effective_role
+    return task, parent_job, page_ctx, ctx.effective_role
 
 
 class TaskOrchestrator:
@@ -133,9 +137,9 @@ class TaskOrchestrator:
 
     @staticmethod
     def create_task(db: Session, auth: AuthContext, project_id: int, body: dict[str, Any]) -> dict[str, Any]:
-        task, parent_job, page_ctx, team_snap, eff_role = _setup_task_and_session(db, auth, project_id, body)
+        task, parent_job, page_ctx, eff_role = _setup_task_and_session(db, auth, project_id, body)
         if task.mode == "direct":
-            reply = run_supervisor_direct_reply(db, auth, task, page_ctx, task.goal)
+            reply = run_supervisor_turn(db, auth, task, page_ctx, task.goal)
             task.phase, task.status, task.status_reason = "completed", "succeeded", "Supervisor 直聊完成"
             parent_job.phase, parent_job.status, parent_job.progress, parent_job.finished_at = "completed", "succeeded", 100, datetime.now(UTC)
             emit_event(
@@ -149,11 +153,12 @@ class TaskOrchestrator:
             db.commit()
             return {"task": task, "supervisor_reply": reply, "plan": None}
 
-        plan = generate_structured_plan(
-            goal=task.goal, page_context=page_ctx, team_snapshot=team_snap, user_role=eff_role,
+        plan, planning = generate_structured_plan(
+            db, auth, task, goal=task.goal, user_role=eff_role,
             custom_nodes=body.get("nodes"), custom_edges=body.get("edges"),
         )
-        if task.mode == "plan_first":
+        task.effective_team_snapshot_json = {**task.effective_team_snapshot_json, "planning": planning}
+        if task.mode == "plan_first" or any(node.requires_confirmation for node in plan.nodes):
             plan_rev = _create_plan_revision(db, task=task, plan=plan, status="draft", created_by_role="planner")
             req = SuperAgentHumanRequest(
                 project_id=project_id, task_id=task.id, request_type="plan_confirm",
@@ -202,44 +207,87 @@ class TaskOrchestrator:
 
     @staticmethod
     def chat_with_supervisor(
-        db: Session, auth: AuthContext, project_id: int, task_id: int, *, message: str, page_context: dict[str, Any] | None = None
+        db: Session, auth: AuthContext, project_id: int, task_id: int, *, message: str, page_context: dict[str, Any] | None = None, stream: RoleStream | None = None,
     ) -> dict[str, Any]:
         """后台 Worker 运行期间始终保持非阻塞可对话：汇报真实进度或补充上下文。"""
         task = _load_task_checked(db, auth, project_id, task_id, min_role="viewer")
-        if page_context:
-            task.page_context_json = resolve_page_context(db, auth, project_id, page_context)
-        workers = list(db.scalars(select(SuperAgentWorkerRun).where(SuperAgentWorkerRun.task_id == task.id, SuperAgentWorkerRun.plan_version == task.current_plan_version)).all())
-        pending = list(db.scalars(select(SuperAgentHumanRequest).where(SuperAgentHumanRequest.task_id == task.id, SuperAgentHumanRequest.status == "pending")).all())
-        artifacts = list(db.scalars(select(SuperAgentArtifact).where(SuperAgentArtifact.task_id == task.id)).all())
-
-        reply = build_supervisor_status_reply(task, workers, pending, artifacts, message)
-        db.add(AgentMessage(session_id=task.session_id, role="user", content=message, message_parts_json=[{"kind": "user_prompt", "content": message}]))
-        a_msg = AgentMessage(session_id=task.session_id, role="assistant", content=reply, message_parts_json=[{"kind": "text", "content": reply}])
-        db.add(a_msg)
-        db.flush()
+        selected = resolve_page_context(db, auth, project_id, page_context) if page_context else task.page_context_json or {}
+        workers = db.scalars(select(SuperAgentWorkerRun).where(
+            SuperAgentWorkerRun.task_id == task.id, SuperAgentWorkerRun.plan_version == task.current_plan_version,
+        )).all()
+        snapshot = {
+            "task_id": task.id, "title": task.title, "plan_version": task.current_plan_version,
+            "phase": task.phase, "status": task.status,
+            "workers": [{"id": row.id, "node_key": row.node_key, "title": row.title, "phase": row.phase} for row in workers],
+        }
+        reply = run_supervisor_turn(db, auth, task, selected, message, snapshot=snapshot, stream=stream)
         emit_event(
             db, project_id=project_id, task_id=task.id, session_id=task.session_id, job_id=task.parent_job_id,
-            event_family="session.message.completed", payload={"session_id": task.session_id, "message_id": a_msg.id, "role": "assistant", "content": reply},
+            event_family="session.message.completed",
+            payload={"session_id": task.session_id, "role": "assistant", "content": reply["reply"], **reply},
         )
         db.commit()
-        return {"task_id": task.id, "session_id": task.session_id, "message_id": a_msg.id, "reply": reply, "task_phase": task.phase}
+        return {"task_id": task.id, "session_id": task.session_id, "task_phase": task.phase, **reply}
+
+    @staticmethod
+    def confirm_chat_action(db: Session, auth: AuthContext, project_id: int, task_id: int, message_id: int) -> dict[str, Any]:
+        task = _load_task_checked(db, auth, project_id, task_id, min_role="tester")
+        db.refresh(task, with_for_update={"key_share": True})
+        message = db.scalar(select(AgentMessage).where(
+            AgentMessage.id == message_id, AgentMessage.session_id == task.session_id,
+            AgentMessage.job_id == task.parent_job_id, AgentMessage.role == "assistant",
+        ).with_for_update())
+        detail = (message.structured_output or {}) if message else {}
+        if not message or not (proposal := detail.get("proposal")) or task.created_by != auth.user_id:
+            raise AppError(404, "ACTION_PROPOSAL_NOT_FOUND", "当前任务的操作提案不存在")
+        if (detail.get("action_confirmed") or proposal["plan_version"] != task.current_plan_version
+                or message.created_at + timedelta(minutes=15) <= datetime.now(UTC)):
+            raise AppError(409, "ACTION_PROPOSAL_STALE", "提案已处理或当前计划已变化")
+        action = proposal["action"]
+        target = proposal.get("worker_id")
+        worker = db.get(SuperAgentWorkerRun, target) if target is not None else None
+        if worker and (worker.task_id != task.id or worker.plan_version != task.current_plan_version):
+            raise AppError(409, "ACTION_PROPOSAL_STALE", "提案节点已不属于当前计划")
+        snapshot = {
+            "phase": task.phase, "plan_version": task.current_plan_version,
+            "workers": [{"id": worker.id, "phase": worker.phase}] if worker else [],
+        }
+        if not validate_proposal(action, target, snapshot):
+            raise AppError(409, "ACTION_PROPOSAL_STALE", "任务或节点状态已变化，请重新提议操作")
+        message.structured_output = {**detail, "action_confirmed": True}
+        if target is not None:
+            result = TaskOrchestrator.control_worker(db, auth, project_id, task_id, target, action=action)
+        else:
+            controls = {"pause": TaskOrchestrator.pause_task, "resume": TaskOrchestrator.resume_task, "cancel": TaskOrchestrator.cancel_task}
+            result = controls[action](db, auth, project_id, task_id)
+        return {"action": action, "worker_id": target, "phase": result.phase}
 
     @staticmethod
     def confirm_plan(
         db: Session, auth: AuthContext, project_id: int, task_id: int, *, plan_version: int | None = None, edited_nodes: list[dict[str, Any]] | None = None, edited_edges: list[dict[str, Any]] | None = None
     ) -> dict[str, Any]:
         task = _load_task_checked(db, auth, project_id, task_id, min_role="tester")
+        db.refresh(task, with_for_update={"key_share": True})
         _, role = require_project_role(db, auth, project_id, min_role="tester")
         target_ver = plan_version or task.current_plan_version
         plan_rev = db.scalar(select(SuperAgentPlanRevision).where(SuperAgentPlanRevision.task_id == task.id, SuperAgentPlanRevision.version_no == target_ver))
         if plan_rev is None:
             raise AppError(404, "PLAN_NOT_FOUND", f"未找到计划版本 v{target_ver}")
+        if target_ver != task.current_plan_version:
+            raise AppError(409, "PLAN_VERSION_CONFLICT", "计划版本已变化，请刷新后重新确认")
+        if plan_rev.status == "confirmed" and edited_nodes is None:
+            return {"task": task, "plan": plan_rev}
+        if plan_rev.status != "draft" or task.status != "waiting_approval":
+            raise AppError(409, "PLAN_NOT_CONFIRMABLE", "当前任务没有可确认的计划")
         if edited_nodes is not None:
-            plan = generate_structured_plan(goal=plan_rev.goal, page_context=task.page_context_json or {}, team_snapshot=task.effective_team_snapshot_json or {}, user_role=role, custom_nodes=edited_nodes, custom_edges=edited_edges)
+            plan, _ = generate_structured_plan(db, auth, task, goal=plan_rev.goal, user_role=role, custom_nodes=edited_nodes, custom_edges=edited_edges)
             plan_rev.status = "superseded"
             plan_rev = _create_plan_revision(db, task=task, plan=plan, status="confirmed", created_by_role="human", confirmed_by=auth.user_id)
         else:
-            plan = StructuredTaskPlan(goal=plan_rev.goal, nodes=plan_rev.nodes_json, edges=plan_rev.edges_json)
+            plan, _ = generate_structured_plan(
+                db, auth, task, goal=plan_rev.goal, user_role=role,
+                custom_nodes=plan_rev.nodes_json, custom_edges=plan_rev.edges_json,
+            )
             plan_rev.status, plan_rev.confirmed_by, plan_rev.confirmed_at = "confirmed", auth.user_id, datetime.now(UTC)
 
         for req in db.scalars(select(SuperAgentHumanRequest).where(SuperAgentHumanRequest.task_id == task.id, SuperAgentHumanRequest.request_type == "plan_confirm", SuperAgentHumanRequest.status == "pending")).all():
@@ -258,14 +306,16 @@ class TaskOrchestrator:
 
     @staticmethod
     def revise_plan(
-        db: Session, auth: AuthContext, project_id: int, task_id: int, *, goal: str | None = None, nodes: list[dict[str, Any]], edges: list[dict[str, Any]] | None = None
+        db: Session, auth: AuthContext, project_id: int, task_id: int, *, goal: str | None = None, nodes: list[dict[str, Any]], edges: list[dict[str, Any]] | None = None, expected_version: int | None = None
     ) -> dict[str, Any]:
         """生成 v+1 修订计划：校验已开始/已完成节点不可原地篡改，并仅更新/新增未启动节点。"""
         task = _load_task_checked(db, auth, project_id, task_id, min_role="tester")
+        db.refresh(task, with_for_update={"key_share": True})
         _, role = require_project_role(db, auth, project_id, min_role="tester")
-        new_plan = generate_structured_plan(
-            goal=goal or task.goal, page_context=task.page_context_json or {},
-            team_snapshot=task.effective_team_snapshot_json or {}, user_role=role, custom_nodes=nodes, custom_edges=edges,
+        if expected_version is not None and expected_version != task.current_plan_version:
+            raise AppError(409, "PLAN_VERSION_CONFLICT", "计划修订基于过期版本，请先刷新")
+        new_plan, _ = generate_structured_plan(
+            db, auth, task, goal=goal or task.goal, user_role=role, custom_nodes=nodes, custom_edges=edges,
         )
         existing_workers = list(db.scalars(select(SuperAgentWorkerRun).where(SuperAgentWorkerRun.task_id == task.id, SuperAgentWorkerRun.plan_version == task.current_plan_version)).all())
         rev_check = validate_plan_revision(existing_workers, new_plan)
@@ -276,7 +326,7 @@ class TaskOrchestrator:
         if old_rev is not None:
             old_rev.status = "superseded"
         new_rev = _create_plan_revision(db, task=task, plan=new_plan, status="confirmed", created_by_role="human", confirmed_by=auth.user_id)
-        materialize_plan_workers(db, task=task, plan_rev=new_rev, plan=new_plan, user_id=auth.user_id)
+        materialize_plan_workers(db, task=task, plan_rev=new_rev, plan=new_plan, user_id=auth.user_id, previous_version=old_rev.version_no if old_rev else None)
         if task.phase in {"completed", "partially_failed", "waiting_input"}:
             task.phase, task.status = "running", "running"
         emit_event(db, project_id=project_id, task_id=task.id, session_id=task.session_id, job_id=task.parent_job_id, event_family="task.plan.updated", payload={"task_id": task.id, "plan_version": new_rev.version_no, **rev_check})

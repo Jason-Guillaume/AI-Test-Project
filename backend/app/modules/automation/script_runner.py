@@ -10,6 +10,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.crypto import decrypt_secret
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
@@ -249,6 +250,9 @@ def run_script_file(
     )
     if lp is None:
         raise AppError(404, "LOCAL_PROJECT_NOT_FOUND", "本地项目不存在")
+
+    if settings.ENVIRONMENT != "test":
+        raise AppError(503, "SCRIPT_SANDBOX_UNAVAILABLE", "当前部署未提供隔离脚本运行环境，已禁止执行工作区 Python 脚本")
 
     root = validate_authorized_path(lp.root_path, must_exist=True)
     target = validate_subpath_within_workspace(root, rel_path)

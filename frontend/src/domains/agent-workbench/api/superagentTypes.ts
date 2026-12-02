@@ -233,11 +233,14 @@ export interface TaskDetailResponse {
   artifacts: SuperAgentArtifact[];
 }
 
+export type TaskModelRole = 'supervisor' | 'planner' | 'worker' | 'reviewer';
+
 export interface TaskCreateRequest {
   title?: string;
   goal: string;
   mode?: TaskMode;
   team_id?: number | null;
+  role_model_ids?: Partial<Record<TaskModelRole, number>>;
   session_id?: number | null;
   page_context?: Record<string, unknown> | null;
   nodes?: PlanNodeSpec[];
@@ -249,7 +252,14 @@ export interface TaskCreateRequest {
 }
 export interface SupervisorDirectReply { message_id: number; reply: string; citations?: Array<Record<string, unknown>> }
 export interface TaskCreateResponse { task: SuperAgentTask; plan: PlanRevision | null; supervisor_reply?: SupervisorDirectReply; human_request_id?: number }
-export interface TaskChatResponse { task_id: number; session_id: number; message_id: number; reply: string; task_phase: string }
+export interface TaskChatResponse {
+  task_id: number;
+  session_id: number;
+  message_id: number;
+  reply: string;
+  task_phase: string;
+  proposal?: { action: 'pause' | 'resume' | 'cancel' | 'retry'; worker_id: number | null; plan_version: number } | null;
+}
 export interface PlanReviseResponse {
   task: SuperAgentTask;
   plan: PlanRevision;

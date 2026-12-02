@@ -1,5 +1,9 @@
 # 页面上下文绑定与服务端鉴权装配契约（Context Contract）
 
+## 本轮整改
+
+资产内容和版本通过服务端解析。知识库与知识文档分别使用 knowledge_base 和 knowledge_document，选中的多个知识库按团队和角色授权交集检索。
+
 ## 1. 前端 `PageContext` 提示数据结构
 
 全项目工作空间由共享 `PageContextProvider` 维护当前页面上下文，并通过 `SuperAgentPanel` 展示、增删引用与透传至服务端：

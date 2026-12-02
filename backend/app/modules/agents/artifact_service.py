@@ -11,7 +11,7 @@ import copy
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
@@ -183,6 +183,13 @@ class ArtifactService:
         )
         art.current_revision = new_rev_no
         art.version += 1
+        art.review_status = "pending"
+        art.review_report_json = {}
+        db.execute(update(SuperAgentHumanRequest).where(
+            SuperAgentHumanRequest.artifact_id == art.id,
+            SuperAgentHumanRequest.request_type == "artifact_review",
+            SuperAgentHumanRequest.status == "pending",
+        ).values(status="superseded"))
         emit_event(
             db, project_id=project_id, task_id=art.task_id, worker_run_id=art.worker_run_id,
             event_family="artifact.updated",
@@ -302,40 +309,49 @@ class ArtifactService:
 
         content = _get_revision_row(db, art.id, approved_revision).content_json or {}
         _, raw_items = extract_items_list(content)
-        selected_set = set(selected_item_ids) if selected_item_ids is not None else None
+        indexed = {item_identity(item, idx): item for idx, item in enumerate(raw_items)}
+        if len(indexed) != len(raw_items):
+            raise AppError(422, "ARTIFACT_ITEM_DUPLICATE", "草稿中存在重复条目 ID")
+        selected = set(selected_item_ids) if selected_item_ids is not None else set(indexed)
+        if not selected or not selected <= indexed.keys():
+            raise AppError(422, "ARTIFACT_SELECTION_INVALID", "请选择当前修订中至少一个有效条目")
+        if art.artifact_type == "script" and len(selected) != 1:
+            raise AppError(422, "SCRIPT_SELECTION_INVALID", "每次只能保存一个脚本文件")
+        skipped_unselected = len(indexed) - len(selected)
         committed_map = dict(art.committed_refs_json or {})
+        revision_prefix = f"artifact:{art.id}:rev:{approved_revision}:item:"
         results: list[dict[str, Any]] = []
-        skipped_unselected = 0
-
-        for idx, item in enumerate(raw_items):
-            item_id = item_identity(item, idx)
-            if selected_set is not None and item_id not in selected_set:
-                skipped_unselected += 1
-                continue
-            commit_key = f"artifact:{art.id}:rev:{approved_revision}:item:{item_id}"
-            if commit_key in committed_map:
-                results.append({"item_id": item_id, "idempotent_reused": True, **committed_map[commit_key]})
-                continue
-            ref = commit_artifact_item(
-                db, auth, project_id, org_id,
-                artifact_id=art.id, artifact_type=art.artifact_type, item=item, idx=idx + 1,
-                target_expected_versions=target_expected_versions or {}, extra_options=extra_options or {},
-            )
-            ref["trace"] = {"task_id": art.task_id, "artifact_id": art.id, "artifact_revision": approved_revision, "worker_run_id": art.worker_run_id}
-            committed_map[commit_key] = ref
-            results.append({"item_id": item_id, "idempotent_reused": False, **ref})
+        # 业务服务中的 commit 只释放保存点，业务写入和审批幂等记录由同一外层事务提交。
+        with Session(bind=db.connection(), join_transaction_mode="create_savepoint") as business_db:
+            for idx, (item_id, item) in enumerate(indexed.items(), start=1):
+                if item_id not in selected:
+                    continue
+                commit_key = revision_prefix + item_id
+                if commit_key in committed_map:
+                    results.append({"item_id": item_id, "idempotent_reused": True, **committed_map[commit_key]})
+                    continue
+                ref = commit_artifact_item(
+                    business_db, auth, project_id, org_id,
+                    artifact_id=art.id, artifact_type=art.artifact_type, item=item, idx=idx,
+                    target_expected_versions=target_expected_versions or {}, extra_options=extra_options or {},
+                )
+                ref["trace"] = {"task_id": art.task_id, "artifact_id": art.id, "artifact_revision": approved_revision, "worker_run_id": art.worker_run_id}
+                committed_map[commit_key] = ref
+                results.append({"item_id": item_id, "idempotent_reused": False, **ref})
+            business_db.commit()
 
         art.committed_refs_json = committed_map
-        art.status = "partially_committed" if skipped_unselected > 0 else "committed"
+        art.status = "committed" if all(revision_prefix + item_id in committed_map for item_id in indexed) else "partially_committed"
         for req in db.scalars(
             select(SuperAgentHumanRequest).where(
                 SuperAgentHumanRequest.artifact_id == art.id,
                 SuperAgentHumanRequest.request_type == "artifact_review",
                 SuperAgentHumanRequest.status == "pending",
+                SuperAgentHumanRequest.bound_revision == approved_revision,
             )
         ).all():
             req.status, req.decided_by, req.decided_at = "approved", auth.user_id, datetime.now(UTC)
-            req.response_json = {"approved_revision": approved_revision, "committed_count": len(results)}
+            req.response_json = {"approved_revision": approved_revision, "selected_item_ids": sorted(selected), "committed_count": len(results)}
 
         record_audit(
             db, action="superagent.artifact.commit", resource_type="superagent_artifact", resource_id=art.id,

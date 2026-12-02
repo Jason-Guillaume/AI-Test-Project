@@ -32,6 +32,8 @@ interface SupervisorChatPaneProps {
   streamError: string;
   onReconnectStream: () => void;
   sendingChat: boolean;
+  chatDraft: string;
+  onCancelChat: () => void;
   confirmingPlan: boolean;
   respondingReqId: number | null;
   onSendChat: (text: string) => Promise<boolean>;
@@ -51,7 +53,7 @@ const STREAM_LABEL: Record<StreamConnectionState, { color: string; text: string 
 
 export function SupervisorChatPane({
   task, latestPlan, humanRequests, messages, messagesLoading, messagesError, onRetryMessages,
-  streamState, streamCursor, streamError, onReconnectStream, sendingChat, confirmingPlan,
+  streamState, streamCursor, streamError, onReconnectStream, sendingChat, chatDraft, onCancelChat, confirmingPlan,
   respondingReqId, onSendChat, onConfirmPlan, onRespondHuman, onJumpTab,
 }: SupervisorChatPaneProps) {
   const [chatInput, setChatInput] = useState('');
@@ -59,10 +61,11 @@ export function SupervisorChatPane({
 
   const pendingReqs = humanRequests.filter((r) => r.status === 'pending');
   const streamMeta = STREAM_LABEL[streamState];
+  const planning = task.effective_team_snapshot_json.planning as { source?: string; model_id?: string; fallback_used?: boolean } | undefined;
 
   async function submitChat() {
     const trimmed = chatInput.trim();
-    if (!trimmed) return;
+    if (!trimmed || sendingChat) return;
     if (await onSendChat(trimmed)) setChatInput('');
   }
 
@@ -95,6 +98,9 @@ export function SupervisorChatPane({
           >
             <Space direction="vertical" size={6} className="atp-full-width">
               <Typography.Text style={{ fontSize: 12.5 }}>{latestPlan.goal}</Typography.Text>
+              {planning?.source === 'model' && planning.model_id ? (
+                <Tag>{planning.fallback_used ? '降级规划模型' : '规划模型'} {planning.model_id}</Tag>
+              ) : planning?.source === 'manual' ? <Tag>手工计划</Tag> : null}
               <Space wrap size={6}>
                 {latestPlan.nodes_json.map((n) => (
                   <Tag key={n.node_key} color="blue">{n.title} ({n.role_template})</Tag>
@@ -183,7 +189,7 @@ export function SupervisorChatPane({
         ) : messagesLoading ? (
           <LoadingState tip="正在加载 Supervisor 对话记录…" />
         ) : (
-          <AgentConversation messages={messages} running={sendingChat} draft="" />
+          <AgentConversation messages={messages} running={sendingChat} draft={chatDraft} />
         )}
 
         <Space direction="vertical" size={6} className="atp-full-width">
@@ -204,10 +210,13 @@ export function SupervisorChatPane({
             <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
               非阻塞协调通道 · 回车发送（Shift+Enter 换行）
             </Typography.Text>
-            <Button type="primary" size="small" icon={<SendOutlined />} loading={sendingChat}
-              disabled={!chatInput.trim()} onClick={() => void submitChat()}>
-              发送给 Supervisor
-            </Button>
+            {sendingChat ? (
+              <Button size="small" onClick={onCancelChat}>停止本轮对话</Button>
+            ) : (
+              <Button type="primary" size="small" icon={<SendOutlined />} disabled={!chatInput.trim()} onClick={() => void submitChat()}>
+                发送给 Supervisor
+              </Button>
+            )}
           </Space>
         </Space>
       </Space>

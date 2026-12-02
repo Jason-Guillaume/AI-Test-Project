@@ -1,0 +1,98 @@
+import { expect, test } from '@playwright/test';
+import { join } from 'node:path';
+import { createVisualProject, login, openProject } from './visual-fixture';
+
+test('从任务发起页选择模型并在协作工作台恢复会话', async ({ page, request }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const project = await createVisualProject(request);
+  const { organization_id: organizationId } = await (
+    await request.get(`/api/v1/projects/${project.id}`, { headers: project.headers })
+  ).json();
+  const setup = await request.post(`/api/v1/organizations/${organizationId}/models`, {
+    headers: project.headers,
+    data: { name: '验收协调模型', provider: 'test_double', model_id: 'browser-test-supervisor', routing_tags: ['fast_chat'], is_default: true },
+  });
+  expect(setup.ok()).toBeTruthy();
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page);
+  await openProject(page, project.id);
+  await page.goto('/workspace/ai/new');
+  await page.getByText('快速直接问答 (direct)', { exact: true }).click();
+  await page.getByText('模型、预算与并发', { exact: true }).click();
+  await page.getByRole('combobox', { name: '协调模型', exact: true }).click();
+  await page.getByText('验收协调模型 · browser-test-supervisor', { exact: true }).click();
+  await page.getByLabel('任务目标', { exact: true }).fill('请解释测试点和用例的区别');
+  const screenshotDirectory = process.env.E2E_SCREENSHOT_DIR;
+  if (screenshotDirectory) await page.screenshot({ path: join(screenshotDirectory, 'composer-model-selection.png') });
+  const createdPromise = page.waitForResponse((res) => res.url().endsWith('/superagent/tasks') && res.request().method() === 'POST');
+  await page.getByRole('button', { name: '发起 SuperAgent 任务' }).click();
+  const created = await createdPromise;
+  expect(created.status()).toBe(201);
+  expect((await created.json()).supervisor_reply.model.model_id).toBe('browser-test-supervisor');
+  await expect(page).toHaveURL(/\/workspace\/ai\/workbench\/\d+$/);
+  await expect(page.getByText('[test_double] 当前会话模型响应', { exact: true })).toBeVisible();
+  await page.getByRole('textbox', { name: '向 Supervisor 提问或补充上下文' }).fill('如何编写可验证的预期结果？');
+  await page.getByRole('button', { name: '发送给 Supervisor' }).click();
+  await expect(page.getByText('[test_double] 当前会话模型响应', { exact: true })).toHaveCount(2);
+  await page.reload();
+  await expect(page.getByText('[test_double] 当前会话模型响应', { exact: true })).toHaveCount(2);
+
+  for (const width of [1024, 1440, 1920, 2560]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (screenshotDirectory && (width === 1024 || width === 1440)) {
+      await page.screenshot({ path: join(screenshotDirectory, `supervisor-conversation-${width}.png`) });
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test('编辑用例草稿并仅提交选定的一个条目', async ({ page, request }) => {
+  const project = await createVisualProject(request);
+  const tasks = `/api/v1/projects/${project.id}/superagent/tasks`;
+  const created = await request.post(tasks, {
+    headers: project.headers,
+    data: {
+      goal: '测试用例草稿编辑和入库验收',
+      nodes: [{ node_key: 'case_draft', title: '用例草稿', role_template: 'case_designer' }],
+    },
+  });
+  expect(created.status()).toBe(201);
+  const taskId = (await created.json()).task.id;
+  await expect.poll(async () => {
+    const response = await request.get(`${tasks}/${taskId}`, { headers: project.headers });
+    return (await response.json()).task.phase;
+  }).toBe('completed');
+
+  await login(page);
+  await openProject(page, project.id);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/workspace/ai/workbench/${taskId}`);
+  await page.getByRole('tab', { name: /产物审核与 Diff/ }).click();
+  const checkboxes = page.getByRole('checkbox', { name: /^选择 / });
+  await expect(checkboxes).toHaveCount(4);
+  for (const checkbox of (await checkboxes.all()).slice(1)) await checkbox.uncheck();
+  await page.locator('.ant-table-row-expand-icon').first().click();
+  const action = page.getByPlaceholder('操作步骤（如：调用登录接口）').first();
+  await action.fill('访问隔离环境的健康探针');
+  await page.getByRole('spinbutton', { name: '预期状态码 1' }).fill('204');
+  const screenshotDirectory = process.env.E2E_SCREENSHOT_DIR;
+  if (screenshotDirectory) await page.screenshot({ path: join(screenshotDirectory, 'case-artifact-review.png') });
+  const saved = page.waitForResponse((response) =>
+    response.url().includes('/superagent/artifacts/') && response.request().method() === 'PUT');
+  await page.getByRole('button', { name: '保存草稿' }).click();
+  expect((await saved).ok()).toBeTruthy();
+  const commit = page.waitForResponse((response) => response.url().endsWith('/commit') && response.request().method() === 'POST');
+  await page.getByRole('button', { name: '审核入库 (1/4)' }).click();
+  const committed = await commit;
+  expect(committed.ok()).toBeTruthy();
+  const { committed: results } = await committed.json();
+  expect(results).toHaveLength(1);
+  const business = await request.get(`/api/v1/projects/${project.id}/test-cases/${results[0].id}`, { headers: project.headers });
+  expect(await business.json()).toMatchObject({
+    steps: [{ action: '访问隔离环境的健康探针' }],
+    assertions: [{ type: 'status_code', expected: 204 }],
+  });
+});

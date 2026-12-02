@@ -5,6 +5,7 @@
 import { Checkbox, Form, Input, Select, Space, Table, Tag, Typography } from 'antd';
 import { CodeEditor, type SupportedCodeLanguage } from '@/shared/components/CodeEditor';
 import { MarkdownViewer } from '@/shared/components/MarkdownViewer';
+import { CaseDraftDetails } from './CaseDraftDetails';
 
 export type ArtifactTypeKey =
   | 'requirement'
@@ -60,8 +61,13 @@ export interface ArtifactRendererProps {
   onChange?: (next: Record<string, unknown>) => void;
 }
 
+function itemIdentity(item: StructuredDraftItem, index: number): string {
+  return String(item.item_id ?? item.id ?? item.key ?? item.code ?? `idx_${index}`);
+}
+
 interface StructuredDraftItem {
-  id: string;
+  item_id?: string;
+  id?: string | number;
   title?: string;
   category?: string;
   priority?: string;
@@ -80,24 +86,25 @@ export function ArtifactRenderer({
 }: ArtifactRendererProps) {
   const meta = getArtifactMeta(artifactType);
 
+  const items = Array.isArray(content.items) ? (content.items as StructuredDraftItem[]) : null;
   if (meta.editorMode === 'code') {
-    const code = String(content.content ?? content.code ?? '');
-    const path = String(content.rel_path ?? content.path ?? 'script.py');
-    const lang: SupportedCodeLanguage = path.endsWith('.ts') || path.endsWith('.tsx')
-      ? 'typescript'
-      : path.endsWith('.json')
-        ? 'json'
-        : path.endsWith('.yml') || path.endsWith('.yaml')
-          ? 'yaml'
-          : 'python';
+    const selectedIndex = items?.findIndex((item, index) => itemIdentity(item, index) === selectedItemIds[0]) ?? -1;
+    const itemIndex = selectedIndex >= 0 ? selectedIndex : 0;
+    const item = items?.[itemIndex] ?? content;
+    const code = String(item.code ?? item.content ?? '');
+    const path = String(item.rel_path ?? item.path ?? 'script.py');
     return (
       <CodeEditor
         title={path}
-        language={lang}
+        language={meta.codeLanguage ?? 'python'}
         value={code}
         height={320}
         readOnly={readOnly}
-        onChange={(next) => onChange?.({ ...content, content: next })}
+        onChange={(next) => onChange?.(
+          items?.length
+            ? { ...content, items: items.map((entry, index) => index === itemIndex ? { ...entry, code: next } : entry) }
+            : { ...content, code: next },
+        )}
       />
     );
   }
@@ -116,7 +123,6 @@ export function ArtifactRenderer({
     );
   }
 
-  const items = Array.isArray(content.items) ? (content.items as StructuredDraftItem[]) : null;
   if (meta.editorMode === 'structured_list' && items) {
     const updateItem = (idx: number, patch: Partial<StructuredDraftItem>) => {
       const nextItems = items.map((item, i) => (i === idx ? { ...item, ...patch } : item));
@@ -125,25 +131,29 @@ export function ArtifactRenderer({
     return (
       <Table<StructuredDraftItem>
         size="small"
-        rowKey={(row) => row.id || `${row.title}-${row.expected}`}
+        rowKey={(row) => itemIdentity(row, items.indexOf(row))}
         pagination={false}
         dataSource={items}
+        expandable={artifactType === 'test_case' && !readOnly ? {
+          expandedRowRender: (row, index) => <CaseDraftDetails item={row} onChange={(patch) => updateItem(index, patch)} />,
+        } : undefined}
         columns={[
           ...(onSelectItemIds
             ? [{
               title: '选入',
               key: 'select',
               width: 56,
-              render: (_: unknown, row: StructuredDraftItem) => {
-                const checked = selectedItemIds.includes(row.id);
+              render: (_: unknown, row: StructuredDraftItem, index: number) => {
+                const id = itemIdentity(row, index);
+                const checked = selectedItemIds.includes(id);
                 return (
                   <Checkbox
                     checked={checked}
-                    aria-label={`选择 ${row.title ?? row.id}`}
+                    aria-label={`选择 ${row.title ?? id}`}
                     onChange={(e) => {
                       const next = e.target.checked
-                        ? Array.from(new Set([...selectedItemIds, row.id]))
-                        : selectedItemIds.filter((x) => x !== row.id);
+                        ? Array.from(new Set([...selectedItemIds, id]))
+                        : selectedItemIds.filter((x) => x !== id);
                       onSelectItemIds(next);
                     }}
                   />

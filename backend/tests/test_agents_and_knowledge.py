@@ -7,8 +7,10 @@ import json
 import threading
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from app.modules.agents.models import AgentMessage
 from app.modules.agents.runtime import trim_history_by_budget
 from tests.conftest import create_admin_and_login, register_and_login
@@ -47,8 +49,9 @@ def test_zero_langgraph_across_codebase_and_env() -> None:
         assert "import langgraph" not in text and "from langgraph" not in text, f"发现禁止的 langgraph 引用: {py_file}"
 
 
-def test_p4_agent_runtime_sse_approval_skill_mcp_and_casegen(client: TestClient) -> None:
+def test_p4_agent_runtime_sse_approval_skill_mcp_and_casegen(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """验证 P4 完整闭环：模型中心/能力拦截、预置 Agent、Skill 按需加载、MCP 白名单发现、SSE、审批防篡改执行、上下文裁剪与用例生成入库。"""
+    monkeypatch.setattr(settings, "OUTBOUND_ALLOWED_HOSTS", "127.0.0.1")
     srv = http.server.HTTPServer(("127.0.0.1", 0), _MockMcpHandler)
     mcp_port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()

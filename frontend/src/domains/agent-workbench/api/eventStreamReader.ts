@@ -2,7 +2,7 @@
  * SuperAgent GET SSE 流式读取器与 sessionStorage 游标工具。
  */
 import { tokenStore } from '@/shared/api/httpClient';
-import type { SuperAgentEventEnvelope } from './superagentTypes';
+import type { SuperAgentEventEnvelope, TaskChatResponse } from './superagentTypes';
 
 export interface SseReadCallbacks {
   onOpen?: () => void;
@@ -59,11 +59,55 @@ export async function consumeTaskEventSse(
   }
 
   callbacks.onOpen?.();
-  const reader = resp.body.getReader();
+  let closedByDone = false;
+  for await (const frame of readFrames(resp.body, signal)) {
+    if (frame.name === 'done') {
+      closedByDone = true;
+      callbacks.onDone();
+    } else if (frame.name === 'error') {
+      callbacks.onErrorEvent?.(frame.data);
+    } else {
+      try {
+        callbacks.onEvent(JSON.parse(frame.data) as SuperAgentEventEnvelope);
+      } catch {
+        // 忽略非标准 JSON 帧。
+      }
+    }
+  }
+  return closedByDone;
+}
+
+export async function streamSupervisorChat(
+  projectId: number,
+  taskId: number,
+  body: { message: string; page_context?: Record<string, unknown> },
+  onDraft: (text: string) => void,
+  signal: AbortSignal,
+): Promise<TaskChatResponse> {
+  const token = tokenStore.get();
+  const response = await fetch(`/api/v1/projects/${projectId}/superagent/tasks/${taskId}/chat/stream`, {
+    method: 'POST',
+    headers: {
+      Accept: 'text/event-stream', 'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok || !response.body) throw new Error(`模型对话连接失败（HTTP ${response.status}）`);
+  for await (const frame of readFrames(response.body, signal)) {
+    const item = JSON.parse(frame.data);
+    if (frame.name === 'delta' && typeof item.text === 'string') onDraft(item.text);
+    if (frame.name === 'error') throw new Error(item.message || '模型对话失败');
+    if (frame.name === 'completed') return item as TaskChatResponse;
+  }
+  throw new Error('模型对话连接中断，请重试');
+}
+
+async function* readFrames(body: ReadableStream<Uint8Array>, signal: AbortSignal) {
+  const reader = body.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
-  let closedByDone = false;
-
   try {
     while (!signal.aborted) {
       const { done, value } = await reader.read();
@@ -71,34 +115,18 @@ export async function consumeTaskEventSse(
       buffer += decoder.decode(value, { stream: true });
       const frames = buffer.split(/\r?\n\r?\n/);
       buffer = frames.pop() ?? '';
-
       for (const frame of frames) {
-        let eventName = 'message';
+        let name = 'message';
         const dataLines: string[] = [];
         for (const line of frame.split(/\r?\n/)) {
-          if (line.startsWith(':')) continue;
-          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          if (line.startsWith('event:')) name = line.slice(6).trim();
           else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
         }
-        if (!dataLines.length) continue;
-        const rawData = dataLines.join('\n');
-        if (eventName === 'done') {
-          closedByDone = true;
-          callbacks.onDone();
-        } else if (eventName === 'error') {
-          callbacks.onErrorEvent?.(rawData);
-        } else {
-          try {
-            callbacks.onEvent(JSON.parse(rawData) as SuperAgentEventEnvelope);
-          } catch {
-            // 忽略非标准 JSON 帧
-          }
-        }
+        if (dataLines.length) yield { name, data: dataLines.join('\n') };
       }
     }
   } finally {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
-  return closedByDone;
 }

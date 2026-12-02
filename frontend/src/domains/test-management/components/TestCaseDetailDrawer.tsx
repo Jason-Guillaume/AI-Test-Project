@@ -6,7 +6,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Drawer, Form, Input, Select, Space, Tabs, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
-import { SortableStepsEditor, type EditableTestStep } from '@/domains/test-management/components/SortableStepsEditor';
+import { SortableStepsEditor, type EditableTestStep } from '@/shared/components/SortableStepsEditor';
 import { TestCaseDiffTab } from '@/domains/test-management/components/TestCaseDiffTab';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import type { TestCaseOut, TestSuiteOut } from '@/shared/api/types';

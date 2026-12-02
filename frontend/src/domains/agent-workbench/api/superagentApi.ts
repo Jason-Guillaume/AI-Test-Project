@@ -58,6 +58,11 @@ export const superagentApi = {
       .post<TaskChatResponse>(`/projects/${projectId}/superagent/tasks/${taskId}/chat`, body)
       .then((r) => r.data),
 
+  confirmChatAction: (projectId: number, taskId: number, messageId: number) =>
+    httpClient
+      .post<{ phase: string }>(`/projects/${projectId}/superagent/tasks/${taskId}/chat/${messageId}/confirm`)
+      .then((r) => r.data),
+
   pauseTask: (projectId: number, taskId: number) =>
     httpClient
       .post<SuperAgentTask>(`/projects/${projectId}/superagent/tasks/${taskId}/pause`)
@@ -93,7 +98,7 @@ export const superagentApi = {
   revisePlan: (
     projectId: number,
     taskId: number,
-    body: { goal?: string; nodes: PlanNodeSpec[]; edges?: PlanEdgeSpec[] },
+    body: { expected_version?: number; goal?: string; nodes: PlanNodeSpec[]; edges?: PlanEdgeSpec[] },
   ) =>
     httpClient
       .post<PlanReviseResponse>(

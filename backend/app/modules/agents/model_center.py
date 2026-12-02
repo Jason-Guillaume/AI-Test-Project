@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.crypto import decrypt_secret, encrypt_secret, mask_secret
 from app.core.deps import AuthContext, require_org_role
 from app.core.errors import AppError
@@ -28,6 +29,11 @@ from app.modules.agents.models import ModelConfig, ModelProvider
 from app.modules.system.service import record_audit
 
 __all__ = ["ModelCenterService", "ModelErrorClassification", "classify_model_error"]
+
+
+def _ensure_real_provider(provider_type: Any) -> None:
+    if provider_type == "test_double" and settings.ENVIRONMENT != "test":
+        raise AppError(422, "TEST_PROVIDER_DISABLED", "测试模型仅在隔离测试环境中可配置")
 
 
 class ModelCenterService:
@@ -49,6 +55,7 @@ class ModelCenterService:
     @staticmethod
     def create_provider(db: Session, auth: AuthContext, organization_id: int, data: dict[str, Any]) -> ModelProvider:
         require_org_role(db, auth, organization_id, min_role="admin")
+        _ensure_real_provider(data.get("provider_type"))
         raw_key = str(data.pop("api_key", "") or "")
         enc = encrypt_secret(raw_key) if raw_key else ""
         masked = mask_secret(raw_key) if raw_key else "未配置"
@@ -79,6 +86,7 @@ class ModelCenterService:
         db: Session, auth: AuthContext, organization_id: int, provider_id: int, data: dict[str, Any]
     ) -> ModelProvider:
         require_org_role(db, auth, organization_id, min_role="admin")
+        _ensure_real_provider(data.get("provider_type"))
         provider = db.scalar(
             select(ModelProvider).where(
                 ModelProvider.id == provider_id, ModelProvider.organization_id == organization_id
@@ -111,6 +119,7 @@ class ModelCenterService:
         if provider is None:
             raise AppError(404, "PROVIDER_NOT_FOUND", "模型供应商不存在")
         if provider.provider_type == "test_double":
+            _ensure_real_provider(provider.provider_type)
             return {
                 "ok": True,
                 "provider_type": "test_double",
@@ -143,6 +152,7 @@ class ModelCenterService:
     @staticmethod
     def create_model(db: Session, auth: AuthContext, organization_id: int, data: dict[str, Any]) -> ModelConfig:
         require_org_role(db, auth, organization_id, min_role="admin")
+        _ensure_real_provider(data.get("provider"))
         raw_key = str(data.pop("api_key", "") or "")
         provider_id = data.get("provider_id")
         if provider_id is not None:
@@ -203,6 +213,7 @@ class ModelCenterService:
         db: Session, auth: AuthContext, organization_id: int, model_id: int, data: dict[str, Any]
     ) -> ModelConfig:
         require_org_role(db, auth, organization_id, min_role="admin")
+        _ensure_real_provider(data.get("provider"))
         cfg = db.scalar(
             select(ModelConfig).where(ModelConfig.id == model_id, ModelConfig.organization_id == organization_id)
         )
@@ -250,6 +261,7 @@ class ModelCenterService:
         if cfg is None:
             raise AppError(404, "MODEL_NOT_FOUND", "模型配置不存在")
         now = datetime.now(UTC)
+        _ensure_real_provider(cfg.provider)
         res = probe_model_capabilities(db, cfg)
         probe_record = {
             "probed_at": now.isoformat(),
@@ -279,13 +291,16 @@ class ModelCenterService:
         model_kind: str = "chat",
     ) -> list[ModelConfig]:
         """按优先级解析主模型及降级链（显式指定 > Agent 绑定 > 路由标签 > 组织默认）。"""
+        eligible = select(ModelConfig).where(
+            ModelConfig.organization_id == organization_id, ModelConfig.model_kind == model_kind,
+        )
+        if settings.ENVIRONMENT != "test":
+            eligible = eligible.where(ModelConfig.provider != "test_double")
         primary: ModelConfig | None = None
         for candidate_id in (explicit_model_id, agent_default_model_id):
             if candidate_id:
                 m = db.scalar(
-                    select(ModelConfig).where(
-                        ModelConfig.id == candidate_id, ModelConfig.organization_id == organization_id
-                    )
+                    eligible.where(ModelConfig.id == candidate_id)
                 )
                 if m is not None:
                     if not m.is_active:
@@ -295,22 +310,13 @@ class ModelCenterService:
 
         if primary is None and routing_tag:
             candidates = db.scalars(
-                select(ModelConfig).where(
-                    ModelConfig.organization_id == organization_id,
-                    ModelConfig.model_kind == model_kind,
-                    ModelConfig.is_active.is_(True),
-                )
+                eligible.where(ModelConfig.is_active.is_(True)).order_by((ModelConfig.provider == "test_double").asc(), ModelConfig.is_default.desc(), ModelConfig.id.asc())
             ).all()
             primary = next((c for c in candidates if routing_tag in (c.routing_tags or [])), None)
 
         if primary is None:
             primary = db.scalar(
-                select(ModelConfig).where(
-                    ModelConfig.organization_id == organization_id,
-                    ModelConfig.model_kind == model_kind,
-                    ModelConfig.is_active.is_(True),
-                    ModelConfig.is_default.is_(True),
-                )
+                eligible.where(ModelConfig.is_active.is_(True), ModelConfig.is_default.is_(True))
             )
         if primary is None:
             return []
@@ -320,11 +326,7 @@ class ModelCenterService:
         curr = primary
         while curr.fallback_model_id and curr.fallback_model_id not in visited and len(chain) < 4:
             fb = db.scalar(
-                select(ModelConfig).where(
-                    ModelConfig.id == curr.fallback_model_id,
-                    ModelConfig.organization_id == organization_id,
-                    ModelConfig.is_active.is_(True),
-                )
+                eligible.where(ModelConfig.id == curr.fallback_model_id, ModelConfig.is_active.is_(True))
             )
             if fb is None:
                 break

@@ -7,11 +7,13 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.agents.approval_service import ApprovalService
 from app.modules.agents.artifact_service import ArtifactService
 from app.modules.agents.event_store import emit_event
+from app.modules.agents.workspace_dispatch import reconcile_project_workspace_jobs
 from app.modules.agents.workspace_models import (
     SuperAgentHumanRequest,
     SuperAgentTask,
@@ -143,6 +145,8 @@ def recover_interrupted_tasks_state(
 ) -> dict[str, Any]:
     """重启后严格按项目隔离恢复中断任务：幂等 Worker 安全重入队，非幂等明确标记失败原因与手动重试路径。"""
     require_project_role(db, auth, project_id, min_role="owner")
+    if settings.ENVIRONMENT != "test":
+        return reconcile_project_workspace_jobs(db, project_id, task_id)
     stmt = select(SuperAgentWorkerRun).where(
         SuperAgentWorkerRun.project_id == project_id, SuperAgentWorkerRun.phase == "running"
     )

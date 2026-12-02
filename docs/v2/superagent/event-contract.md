@@ -1,5 +1,9 @@
 # 持久化 SSE 实时事件流与断线重连契约
 
+## 本轮整改
+
+Supervisor 流式请求中的 delta 为临时文本。completed 在会话写入提交后发送，工作台原有任务 SSE 游标继续用来重放持久事件。
+
 ## 1. 持久化与游标模型
 
 所有 SuperAgent 任务与会话实时事件均在服务端写入 PostgreSQL `superagent_events` 表（并在关联底层作业时同步写入 `job_events`），每条事件拥有全局单调自增整数主键 `id` 作为唯一事件游标：

@@ -5,6 +5,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+import jsonschema
 from pydantic_ai import ApprovalRequired, RunContext
 from pydantic_ai.tools import Tool
 from pydantic_ai.toolsets import FunctionToolset
@@ -14,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext
 from app.core.errors import AppError
 from app.core.observability import TraceRecorder
+from app.core.redaction import redact_sensitive_data, redact_sensitive_text
 from app.modules.agents.mcp_manager import McpManagerService
 from app.modules.agents.models import AgentConfig, AgentSession, McpServer
 from app.modules.agents.tool_registry import PLATFORM_TOOLS, ToolSpec, execute_platform_tool
@@ -50,12 +52,15 @@ class AgentRunDeps:
     tool_events: list[dict[str, Any]]
     pending_approvals: list[dict[str, Any]]
     tool_call_count: int = 0
+    knowledge_base_ids: tuple[int | None, ...] | None = None
+    skill_scope: frozenset[str] | None = None
+    check_session_cancellation: bool = True
 
 
 def _make_platform_handler(t_name: str, t_spec: ToolSpec):
     def _handler(ctx: RunContext[AgentRunDeps], **kwargs: Any) -> str:
         deps = ctx.deps
-        if is_session_cancelled(deps.session.id) or deps.session.status == "cancelled":
+        if deps.check_session_cancellation and (is_session_cancelled(deps.session.id) or deps.session.status == "cancelled"):
             raise AppError(400, "SESSION_CANCELLED", "会话已取消，终止工具执行")
         if deps.tool_call_count >= deps.agent_cfg.max_tool_calls:
             return json.dumps({"error": "已达到单次对话最大工具调用次数限制"}, ensure_ascii=False)
@@ -72,6 +77,14 @@ def _make_platform_handler(t_name: str, t_spec: ToolSpec):
             )
 
         try:
+            jsonschema.validate(kwargs, t_spec.json_schema)
+            if t_name == "load_skill_content" and deps.skill_scope is not None and kwargs.get("slug") not in deps.skill_scope:
+                raise AppError(403, "SKILL_SCOPE_DENIED", "该 Skill 超出当前节点授权范围")
+            if t_name == "search_knowledge" and deps.knowledge_base_ids is not None:
+                scope = deps.knowledge_base_ids
+                if len(scope) != 1:
+                    raise AppError(403, "KNOWLEDGE_SCOPE_DENIED", "请使用已提供的多知识库检索片段")
+                kwargs["knowledge_base_id"] = scope[0]
             result = execute_platform_tool(
                 deps.db,
                 deps.auth,
@@ -81,12 +94,13 @@ def _make_platform_handler(t_name: str, t_spec: ToolSpec):
                 session_id=deps.session.id,
                 trace_id=deps.trace.trace_id,
             )
-            deps.tool_events.append({"tool": t_name, "args": kwargs, "status": "succeeded", "result": result})
+            safe_result = redact_sensitive_data(result, max_depth=20)
+            deps.tool_events.append({"tool": t_name, "args": redact_sensitive_data(kwargs), "status": "succeeded", "result": safe_result})
             deps.trace.log_event("tool_call", {"tool": t_name, "status": "succeeded"})
-            return json.dumps(result, ensure_ascii=False)[:6000]
+            return json.dumps(safe_result, ensure_ascii=False)[:6000]
         except Exception as exc:  # noqa: BLE001
-            err = str(exc)
-            deps.tool_events.append({"tool": t_name, "args": kwargs, "status": "failed", "error": err})
+            err = redact_sensitive_text(str(exc))
+            deps.tool_events.append({"tool": t_name, "args": redact_sensitive_data(kwargs), "status": "failed", "error": err})
             return json.dumps({"error": err}, ensure_ascii=False)
 
     _handler.__name__ = t_name
@@ -131,6 +145,7 @@ def _register_platform_tools(
                 description=spec.description,
                 json_schema=spec.json_schema,
                 takes_ctx=True,
+                sequential=True,
             )
         )
 
@@ -157,6 +172,7 @@ def _register_mcp_server_tools(
                 description=f"[MCP:{srv.name}] {t_meta.get('description') or raw_name}",
                 json_schema=input_schema,
                 takes_ctx=True,
+                sequential=True,
             )
         )
 
@@ -167,6 +183,7 @@ def build_agent_toolset(
     project_id: int,
     agent_cfg: AgentConfig,
     allowed_tool_names: list[str],
+    include_mcp: bool = True,
 ) -> tuple[FunctionToolset[AgentRunDeps], str]:
     """使用 Pydantic AI 原生 FunctionToolset + Tool.from_schema 动态挂载平台工具与 MCP 工具。"""
     toolset: FunctionToolset[AgentRunDeps] = FunctionToolset()
@@ -174,7 +191,7 @@ def build_agent_toolset(
     _register_platform_tools(toolset, allowed_tool_names, schema_docs)
 
     mcp_ids = [int(mid) for mid in (agent_cfg.allowed_mcp_ids or []) if str(mid).isdigit()]
-    if mcp_ids:
+    if include_mcp and mcp_ids:
         servers = db.scalars(
             select(McpServer).where(
                 McpServer.project_id == project_id,

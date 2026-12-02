@@ -104,6 +104,7 @@ def recover_stale_job_records(
         now = datetime.now(UTC)
         stmt = select(Job).where(
             Job.status == "running",
+            Job.job_type != "superagent_worker",
             Job.lease_expires_at.is_not(None),
             Job.lease_expires_at < now,
         )

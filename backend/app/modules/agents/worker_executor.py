@@ -8,7 +8,6 @@
 """
 from __future__ import annotations
 
-import json
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -16,17 +15,15 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import SessionLocal
-from app.core.deps import AuthContext
+from app.core.deps import AuthContext, resolve_project_context
+from app.core.redaction import redact_sensitive_text
 from app.modules.agents.artifact_service import ArtifactService
 from app.modules.agents.event_store import emit_event
-from app.modules.agents.model_center import ModelCenterService
+from app.modules.agents.generated_artifact import ARTIFACT_OUTPUTS
 from app.modules.agents.plan_validator import ROLE_TEMPLATES
-from app.modules.agents.worker_helpers import (
-    build_artifact_payload,
-    gather_project_context,
-    invoke_worker_model_with_resilience,
-)
+from app.modules.agents.worker_helpers import run_workspace_worker
 from app.modules.agents.workspace_models import (
     SuperAgentArtifact,
     SuperAgentHumanRequest,
@@ -84,7 +81,7 @@ def _needs_missing_business_rule(task: SuperAgentTask, worker: SuperAgentWorkerR
 
 
 def _suspend_for_missing_input(
-    db: Session, task: SuperAgentTask, worker: SuperAgentWorkerRun, job: Job | None
+    db: Session, task: SuperAgentTask, worker: SuperAgentWorkerRun, job: Job | None, *, question: str | None = None,
 ) -> dict[str, Any]:
     """持久化 missing_input 人工介入请求并仅挂起当前 Worker，不阻塞无关兄弟分支。"""
     all_workers = list(
@@ -105,7 +102,7 @@ def _suspend_for_missing_input(
                 changed = True
     continuing = sorted(w.node_key for w in all_workers if w.node_key not in blocked)
 
-    question = str((worker.input_json or {}).get("missing_rule_prompt") or "请补充关键业务规则（例如：重复提交幂等窗口时长或异常码约定），提交后将自动继续当前分支。")
+    question = question or str((worker.input_json or {}).get("missing_rule_prompt") or "请补充关键业务规则（例如：重复提交幂等窗口时长或异常码约定），提交后将自动继续当前分支。")
     req = SuperAgentHumanRequest(
         project_id=task.project_id,
         task_id=task.id,
@@ -230,6 +227,7 @@ def _finalize_worker_success(
     worker.usage_json = model_res["usage"]
     worker.output_json = {
         "summary": model_res["text"],
+        "structured_output": model_res.get("structured_output"),
         "artifact_id": artifact_id,
         "artifact_type": artifact_type or None,
         "fallback_used": model_res["fallback_used"],
@@ -302,13 +300,14 @@ def _execute_worker_in_session(db: Session, worker_run_id: int, auth: AuthContex
     sig = _check_control_signal(db, task, worker, job)
     if sig:
         return _apply_checkpoint_stop(db, task, worker, job, sig)
+    resolve_project_context(db, auth, task.project_id, min_role="tester")
     _mark_worker_running(db, task, worker, job)
 
     if _needs_missing_business_rule(task, worker):
         return _suspend_for_missing_input(db, task, worker, job)
 
     inputs = dict(worker.input_json or {})
-    delay_ms = min(max(int(inputs.get("work_delay_ms") or 0), 0), 2000)
+    delay_ms = min(max(int(inputs.get("work_delay_ms") or 0), 0), 2000) if settings.ENVIRONMENT == "test" else 0
     if delay_ms > 0:
         time.sleep(delay_ms / 1000.0)
 
@@ -316,40 +315,26 @@ def _execute_worker_in_session(db: Session, worker_run_id: int, auth: AuthContex
     if sig:
         return _apply_checkpoint_stop(db, task, worker, job, sig)
 
-    ctx_data = gather_project_context(db, auth, task, worker)
-    upstream = _load_upstream_outputs(db, task, worker)
-    if inputs.get("simulate_hard_failure") and worker.attempt_no <= int(inputs.get("simulate_hard_failure_attempts") or 1):
-        raise RuntimeError(str(inputs.get("simulate_hard_failure_reason") or "受控模拟分支执行失败（用于局部失败与单节点重试验证）"))
-
-    sig = _check_control_signal(db, task, worker, job)
-    if sig:
-        return _apply_checkpoint_stop(db, task, worker, job, sig)
-
     tpl = ROLE_TEMPLATES.get(worker.role_template)
-    model_chain = ModelCenterService.resolve_role_model_chain(
-        db, task.organization_id, role=worker.role_template,
-        team_snapshot=task.effective_team_snapshot_json or {},
-        explicit_model_id=worker.model_config_id, routing_tag=tpl.routing_tag if tpl else "reasoning",
-    )
-    prompt_text = (
-        f"任务目标：{task.goal}\n节点：{worker.title} ({worker.role_template})\n"
-        f"节点输入：{json.dumps(inputs, ensure_ascii=False)[:1500]}\n"
-        f"前置依赖输出：{json.dumps(upstream, ensure_ascii=False)[:1500]}\n"
-        f"项目接口数={len(ctx_data['apis'])}, 需求数={len(ctx_data['requirements'])}, 知识库命中={len(ctx_data['rag_hits'])}"
-    )
-    model_res = invoke_worker_model_with_resilience(db, task=task, worker=worker, model_chain=model_chain, prompt_text=prompt_text)
+    artifact_type = str(inputs.get("produces_artifact_type") or (tpl.default_artifact_type if tpl else "") or "").strip()
+    if artifact_type and artifact_type not in ARTIFACT_OUTPUTS:
+        raise ValueError("节点指定了不受支持的产物类型")
+    model_res, ctx_data = run_workspace_worker(db, auth, task, worker, _load_upstream_outputs(db, task, worker), artifact_type)
 
     sig = _check_control_signal(db, task, worker, job)
     if sig:
         return _apply_checkpoint_stop(db, task, worker, job, sig)
 
-    artifact_type = str(inputs.get("produces_artifact_type") or (tpl.default_artifact_type if tpl else "") or "").strip()
+    content = model_res.get("structured_output") or {}
+    if content.get("missing_input"):
+        worker.usage_json = model_res["usage"]
+        return _suspend_for_missing_input(db, task, worker, job, question=content["missing_input"])
+
     artifact_id: int | None = None
     if artifact_type and not inputs.get("skip_artifact"):
-        art_content = build_artifact_payload(task, worker, artifact_type, ctx_data, model_res["text"])
         artifact_id = _persist_worker_artifact(
             db, task=task, worker=worker, artifact_type=artifact_type,
-            content_json=art_content, source_refs=ctx_data["source_refs"],
+            content_json=content, source_refs=ctx_data["source_refs"],
         )
     return _finalize_worker_success(
         db, task=task, worker=worker, job=job, model_res=model_res,
@@ -373,7 +358,7 @@ class WorkerExecutor:
                     now = datetime.now(UTC)
                     worker.status = "failed"
                     worker.phase = "failed"
-                    worker.status_reason = str(exc)[:1000]
+                    worker.status_reason = redact_sensitive_text(str(exc))[:1000]
                     worker.finished_at = now
                     job = db.get(Job, worker.job_id) if worker.job_id else None
                     if job is not None:
@@ -388,4 +373,4 @@ class WorkerExecutor:
                         payload={"worker_run_id": worker.id, "node_key": worker.node_key, "attempt_no": worker.attempt_no, "status_reason": worker.status_reason},
                     )
                     db.commit()
-                return {"worker_run_id": worker_run_id, "status": "failed", "phase": "failed", "error": str(exc)}
+                return {"worker_run_id": worker_run_id, "status": "failed", "phase": "failed", "error": redact_sensitive_text(str(exc))}

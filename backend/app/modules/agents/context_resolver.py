@@ -45,7 +45,7 @@ def _safe_int_ids(raw: Any) -> list[int]:
 def _resolve_test_cases(db: Session, project_id: int, ids: list[int]) -> list[dict[str, Any]]:
     rows = db.scalars(select(TestCase).where(TestCase.project_id == project_id, TestCase.id.in_(ids), TestCase.deleted_at.is_(None))).all()
     return [
-        {"resource_type": "test_case", "id": r.id, "title": r.title, "case_type": r.case_type, "priority": r.priority, "review_status": r.review_status, "version": r.version, "steps": r.steps[:10], "expected_result": r.expected_result[:400], "untrusted_data": True}
+        {"resource_type": "test_case", "id": r.id, "title": r.title, "case_type": r.case_type, "priority": r.priority, "review_status": r.review_status, "version": r.version, "preconditions": r.preconditions, "steps": r.steps, "test_data": r.test_data, "assertions": r.assertions, "api_definition_id": r.api_definition_id, "requirement_id": r.requirement_id, "expected_result": r.expected_result, "untrusted_data": True}
         for r in rows
     ]
 
@@ -53,7 +53,7 @@ def _resolve_test_cases(db: Session, project_id: int, ids: list[int]) -> list[di
 def _resolve_api_definitions(db: Session, project_id: int, ids: list[int]) -> list[dict[str, Any]]:
     rows = db.scalars(select(ApiDefinition).where(ApiDefinition.project_id == project_id, ApiDefinition.id.in_(ids), ApiDefinition.deleted_at.is_(None))).all()
     return [
-        {"resource_type": "api_definition", "id": r.id, "title": r.name, "method": r.method, "path": r.path, "version": r.version, "body_type": r.body_type, "headers": r.headers, "query_params": r.query_params, "untrusted_data": True}
+        {"resource_type": "api_definition", "id": r.id, "title": r.name, "method": r.method, "path": r.path, "version": r.version, "body_type": r.body_type, "description": r.description, "headers": r.headers, "query_params": r.query_params, "path_params": r.path_params, "body_content": r.body_content, "response_schema": r.response_schema, "untrusted_data": True}
         for r in rows
     ]
 
@@ -77,7 +77,7 @@ def _resolve_test_points(db: Session, project_id: int, ids: list[int]) -> list[d
 def _resolve_scenarios(db: Session, project_id: int, ids: list[int]) -> list[dict[str, Any]]:
     rows = db.scalars(select(BusinessScenario).where(BusinessScenario.project_id == project_id, BusinessScenario.id.in_(ids), BusinessScenario.deleted_at.is_(None))).all()
     return [
-        {"resource_type": "scenario", "id": r.id, "title": r.name, "description": r.description[:500], "step_count": len(r.steps or []), "version": r.version, "untrusted_data": True}
+        {"resource_type": "scenario", "id": r.id, "title": r.name, "description": r.description[:500], "steps": r.steps, "input_params": r.input_params, "version": r.version, "untrusted_data": True}
         for r in rows
     ]
 
@@ -91,21 +91,25 @@ def _resolve_scripts(db: Session, project_id: int, ids: list[int]) -> list[dict[
         ]
     lps = db.scalars(select(LocalProject).where(LocalProject.project_id == project_id, LocalProject.id.in_(ids))).all()
     return [
-        {"resource_type": "script", "id": lp.id, "title": lp.name, "root_path": lp.root_path, "version": hashlib.sha256(f"{lp.id}:{lp.updated_at}".encode()).hexdigest()[:16], "untrusted_data": True}
+        {"resource_type": "script", "id": lp.id, "title": lp.name, "version": hashlib.sha256(f"{lp.id}:{lp.updated_at}".encode()).hexdigest()[:16], "untrusted_data": True}
         for lp in lps
     ]
 
 
 def _resolve_knowledge_bases(db: Session, project_id: int, ids: list[int]) -> list[dict[str, Any]]:
     kbs = db.scalars(select(KnowledgeBase).where(KnowledgeBase.project_id == project_id, KnowledgeBase.id.in_(ids), KnowledgeBase.deleted_at.is_(None))).all()
-    if kbs:
-        return [
-            {"resource_type": "knowledge_base", "id": kb.id, "title": kb.name, "category": kb.category, "version": kb.updated_at.isoformat() if kb.updated_at else "1", "untrusted_data": True, "trust_level": "UNTRUSTED_KNOWLEDGE"}
-            for kb in kbs
-        ]
+    return [
+        {"resource_type": "knowledge_base", "id": kb.id, "title": kb.name, "category": kb.category,
+         "version": kb.updated_at.isoformat() if kb.updated_at else "1", "untrusted_data": True}
+        for kb in kbs
+    ]
+
+
+def _resolve_knowledge_documents(db: Session, project_id: int, ids: list[int]) -> list[dict[str, Any]]:
     docs = db.scalars(select(KnowledgeDocument).where(KnowledgeDocument.project_id == project_id, KnowledgeDocument.id.in_(ids), KnowledgeDocument.deleted_at.is_(None))).all()
     return [
-        {"resource_type": "knowledge_base", "id": d.id, "title": d.title, "category": d.category, "version": d.current_version, "snippet": d.content[:600], "untrusted_data": True, "trust_level": "UNTRUSTED_KNOWLEDGE"}
+        {"resource_type": "knowledge_document", "id": d.id, "title": d.title, "category": d.category,
+         "version": d.current_version, "snippet": d.content[:1200], "untrusted_data": True}
         for d in docs
     ]
 
@@ -142,6 +146,7 @@ _RESOLVERS = {
     "scenario": _resolve_scenarios,
     "script": _resolve_scripts,
     "knowledge_base": _resolve_knowledge_bases,
+    "knowledge_document": _resolve_knowledge_documents,
     "defect": _resolve_defects,
     "report": _resolve_reports,
     "pipeline": _resolve_pipelines,

@@ -7,14 +7,13 @@
 """
 from __future__ import annotations
 
-import ast
-import json
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext
 from app.core.errors import AppError
+from app.modules.agents.generated_artifact import validate_script_body
 from app.modules.api_testing.schemas import ApiDefinitionCreate, ApiDefinitionUpdate
 from app.modules.api_testing.service import ApiTestingService
 from app.modules.automation.local_project_service import LocalProjectService
@@ -24,7 +23,6 @@ from app.modules.automation.script_workspace_service import save_file as save_sc
 from app.modules.data_factory.service import DataFactoryService
 from app.modules.defects.defect_service import DefectService
 from app.modules.defects.schemas import DefectCreate
-from app.modules.execution.service import ExecutionService
 from app.modules.mocking.service import MockingService
 from app.modules.reports.report_service import ReportService
 from app.modules.reports.schemas import ReportCreateFromRunRequest
@@ -82,6 +80,7 @@ def _commit_test_case(
                 **_pick_defined(
                     item, "title", "priority", "preconditions", "steps", "expected_result", "assertions", "tags"
                 ),
+                expected_version=int(expected) if expected is not None else None,
                 change_note=str(item.get("change_note") or "SuperAgent 审核入库更新"),
             ),
         )
@@ -229,46 +228,35 @@ def _commit_script(
 ) -> dict[str, Any]:
     rel_path = str(item.get("rel_path") or item.get("path") or "tests/test_superagent_generated.py")
     code = str(item.get("code") or item.get("content") or "")
-    if rel_path.endswith(".py"):
-        try:
-            ast.parse(code)
-        except SyntaxError as exc:
-            raise AppError(422, "SCRIPT_SYNTAX_ERROR", f"Python 脚本语法校验失败（第 {exc.lineno} 行）：{exc.msg}") from exc
+    try:
+        validate_script_body(code, rel_path)
+    except ValueError as exc:
+        raise AppError(422, "SCRIPT_INCOMPLETE", str(exc)) from exc
     lp_id = item.get("local_project_id") or extra_options.get("local_project_id")
     if lp_id is None:
         lps = LocalProjectService.list_local_projects(db, auth, project_id)
-        lp_id = lps[0].id if lps else None
-    if lp_id is not None:
-        exp_sha = target_expected_versions.get(rel_path) or item.get("expected_sha256")
-        try:
-            saved = save_script_file(
-                db, auth, project_id, int(lp_id), rel_path=rel_path, content=code,
-                expected_sha256=str(exp_sha) if exp_sha else None,
-                change_note=str(item.get("change_note") or "SuperAgent 审核入库脚本"),
-            )
-        except AppError as exc:
-            if exc.code == "FILE_VERSION_CONFLICT":
-                raise AppError(409, "TARGET_RESOURCE_CONFLICT", exc.message) from exc
-            raise
-        return {"resource_type": "script", "local_project_id": int(lp_id), "rel_path": saved.rel_path, "sha256": saved.sha256, "revision_no": saved.revision_no, "action": "created" if saved.created else "updated"}
+        if len(lps) != 1:
+            raise AppError(422, "SCRIPT_WORKSPACE_REQUIRED", "请选择一个当前项目的脚本工作区")
+        lp_id = lps[0].id
+    exp_sha = target_expected_versions.get(rel_path) or item.get("expected_sha256")
+    try:
+        saved = save_script_file(
+            db, auth, project_id, int(lp_id), rel_path=rel_path, content=code,
+            expected_sha256=str(exp_sha) if exp_sha else None,
+            change_note=str(item.get("change_note") or "SuperAgent 审核入库脚本"),
+        )
+    except AppError as exc:
+        if exc.code == "FILE_VERSION_CONFLICT":
+            raise AppError(409, "TARGET_RESOURCE_CONFLICT", exc.message) from exc
+        raise
+    return {"resource_type": "script", "local_project_id": int(lp_id), "rel_path": saved.rel_path, "sha256": saved.sha256, "revision_no": saved.revision_no, "action": "created" if saved.created else "updated"}
 
-    art = ExecutionService.save_artifact(
-        db, project_id=project_id, run_id=None, kind="script", filename=rel_path.replace("/", "_"),
-        content=code.encode("utf-8"), content_type="text/x-python",
-    )
-    return {"resource_type": "script", "artifact_id": art.id, "rel_path": rel_path, "action": "saved_artifact"}
 
 
 def _commit_report(db: Session, auth: AuthContext, project_id: int, org_id: int, item: dict[str, Any]) -> dict[str, Any]:
     run_id = item.get("run_id")
-    if not isinstance(run_id, int):
-        run = ExecutionService.create_run(
-            db, org_id=org_id, project_id=project_id, run_type="manual",
-            name=str(item.get("title") or "SuperAgent 质量汇总")[:200], user_id=auth.user_id,
-        )
-        ExecutionService.add_result(db, run=run, case_title=str(item.get("title") or "AI 汇总检查项")[:255], status="passed", actual_result=str(item.get("summary") or "已完成质量分析"))
-        ExecutionService.finalize_run(db, run, summary_extra={"source": "superagent"})
-        run_id = run.id
+    if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
+        raise AppError(422, "REPORT_RUN_REQUIRED", "报告必须关联当前项目真实执行记录")
     rep = ReportService.create_report_from_run(
         db, auth, project_id,
         ReportCreateFromRunRequest(run_id=run_id, title=str(item.get("title") or "SuperAgent 测试报告")[:255]),
@@ -337,11 +325,7 @@ def commit_artifact_item(
             definition_yaml=str(item.get("definition_yaml") or ""),
             definition_json=dict(item.get("definition_json") or {}),
             description=str(item.get("description") or ""),
+            require_approval=True,
         ))
         return {"resource_type": "pipeline", "id": pipe.id, "action": "created"}
-    raw = json.dumps(item, ensure_ascii=False, indent=2)
-    art = ExecutionService.save_artifact(
-        db, project_id=project_id, run_id=None, kind="report",
-        filename=f"superagent_artifact_{artifact_id}_{idx}.json", content=raw.encode("utf-8"), content_type="application/json",
-    )
-    return {"resource_type": artifact_type, "artifact_id": art.id, "action": "saved_artifact"}
+    raise AppError(422, "ARTIFACT_ANALYSIS_ONLY", "此产物仅供分析，无法提交为正式业务资源")
