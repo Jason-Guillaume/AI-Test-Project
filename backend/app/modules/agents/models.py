@@ -253,6 +253,9 @@ class AgentMessage(Base):
     """Agent 会话消息与原生工具调用/响应结构记录表。"""
 
     __tablename__ = "agent_messages"
+    __table_args__ = (
+        Index("ix_agent_messages_session_id_id", "session_id", "id"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     session_id: Mapped[int] = mapped_column(
@@ -302,7 +305,7 @@ class AgentApproval(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     status: Mapped[str] = mapped_column(
         String(24), nullable=False, default="pending"
-    )  # pending / approved / rejected / executed / expired / superseded
+    )  # pending / approved / executing / executed / failed / uncertain / rejected / expired / superseded
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -315,6 +318,11 @@ class AgentApproval(Base):
     tool_version: Mapped[str] = mapped_column(String(32), nullable=False, default="1.0")
     idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     human_request_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    operation_id: Mapped[str] = mapped_column(String(64), nullable=False, default="", index=True)
+    claim_token: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    claim_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    receipt_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
@@ -350,6 +358,7 @@ class ToolExecutionLog(Base):
     approval_id: Mapped[int | None] = mapped_column(
         ForeignKey("agent_approvals.id", ondelete="SET NULL"), nullable=True
     )
+    operation_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     trace_id: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 

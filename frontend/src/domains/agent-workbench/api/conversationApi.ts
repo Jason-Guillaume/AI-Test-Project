@@ -48,9 +48,19 @@ export interface ConversationLinkedTask {
   current_plan_version: number;
 }
 
+export interface ConversationMessagesPageResponse {
+  messages: ConversationMessage[];
+  has_more: boolean;
+  next_before_cursor: string | null;
+  page_size: number;
+}
+
 export interface ConversationDetailResponse {
   conversation: ConversationSummary;
   messages: ConversationMessage[];
+  has_more: boolean;
+  next_before_cursor: string | null;
+  page_size: number;
   tasks: ConversationLinkedTask[];
   has_active_chat_model: boolean;
 }
@@ -65,14 +75,34 @@ export interface ConversationSendPayload {
   token_budget?: number;
   cost_budget_usd?: number;
   idempotency_key?: string;
+  client_message_id?: string;
+}
+
+export interface ConversationTurnStatusResponse {
+  client_message_id: string;
+  session_id: number;
+  phase: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | string;
+  user_message_id?: number | null;
+  assistant_message_id?: number | null;
+  task_id?: number | null;
+  task_phase?: string | null;
+  task_created?: boolean;
+  reply?: string | null;
+  error_code?: string | null;
+  error_message?: string | null;
+  result?: ConversationStreamDone | null;
 }
 
 export interface ConversationStreamDone {
   session_id: number;
+  client_message_id?: string;
+  turn_phase?: string;
+  idempotent_reused?: boolean;
   task_id?: number | null;
   task_phase?: string | null;
   task_created?: boolean;
   message_id?: number;
+  user_message_id?: number;
   reply?: string;
   clarification_pending?: boolean;
   proposal?: {
@@ -116,9 +146,24 @@ export const conversationApi = {
       .post<ConversationSummary>(`/projects/${projectId}/superagent/conversations`, body ?? {})
       .then((r) => r.data),
 
-  get: (projectId: number, sessionId: number) =>
+  get: (projectId: number, sessionId: number, params?: { before?: string; limit?: number }) =>
     httpClient
-      .get<ConversationDetailResponse>(`/projects/${projectId}/superagent/conversations/${sessionId}`)
+      .get<ConversationDetailResponse>(`/projects/${projectId}/superagent/conversations/${sessionId}`, { params })
+      .then((r) => r.data),
+
+  listMessages: (projectId: number, sessionId: number, params?: { before?: string; limit?: number }) =>
+    httpClient
+      .get<ConversationMessagesPageResponse>(
+        `/projects/${projectId}/superagent/conversations/${sessionId}/messages`,
+        { params },
+      )
+      .then((r) => r.data),
+
+  getTurnStatus: (projectId: number, sessionId: number, clientMessageId: string) =>
+    httpClient
+      .get<ConversationTurnStatusResponse>(
+        `/projects/${projectId}/superagent/conversations/${sessionId}/turns/${encodeURIComponent(clientMessageId)}`,
+      )
       .then((r) => r.data),
 
   update: (
@@ -171,6 +216,7 @@ export async function streamConversationMessage(
   sessionId: number,
   payload: ConversationSendPayload,
   callbacks: {
+    onAccepted?: (info: { client_message_id: string; user_message_id?: number; phase?: string }) => void;
     onToken: (reply: string) => void;
     onTaskCreated?: (info: { task_id: number; task_phase?: string }) => void;
   },
@@ -205,7 +251,13 @@ export async function streamConversationMessage(
 
   for await (const frame of parseSseFrames(response.body, signal)) {
     const data = JSON.parse(frame.data) as Record<string, unknown>;
-    if (frame.name === 'token' && typeof data.reply === 'string') {
+    if (frame.name === 'accepted' && typeof data.client_message_id === 'string') {
+      callbacks.onAccepted?.({
+        client_message_id: data.client_message_id,
+        user_message_id: typeof data.user_message_id === 'number' ? data.user_message_id : undefined,
+        phase: typeof data.phase === 'string' ? data.phase : undefined,
+      });
+    } else if (frame.name === 'token' && typeof data.reply === 'string') {
       callbacks.onToken(data.reply);
     } else if (frame.name === 'task_created' && typeof data.task_id === 'number') {
       callbacks.onTaskCreated?.({

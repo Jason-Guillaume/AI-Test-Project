@@ -9,8 +9,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -34,6 +35,7 @@ class SuperAgentIdempotencyRecord(Base):
             name="uq_sa_idempotency_scope",
         ),
         Index("ix_sa_idempotency_expires_at", "expires_at"),
+        Index("ix_sa_idempotency_op_status", "project_id", "operation", "status"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -44,9 +46,12 @@ class SuperAgentIdempotencyRecord(Base):
     request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     resource_type: Mapped[str] = mapped_column(String(32), nullable=False, default="task")
     resource_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="completed")
     response_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
 
 class SuperAgentWorkerContinuation(Base):
@@ -85,6 +90,7 @@ class SuperAgentBudgetReservation(Base):
     __table_args__ = (
         Index("ix_sa_budget_res_task_status", "task_id", "status"),
         Index("ix_sa_budget_res_scope_status", "organization_id", "project_id", "provider", "status"),
+        Index("ix_sa_budget_res_session_status", "session_id", "status"),
         Index("ix_sa_budget_res_lease", "lease_expires_at"),
     )
 
@@ -96,6 +102,9 @@ class SuperAgentBudgetReservation(Base):
     task_id: Mapped[int | None] = mapped_column(
         ForeignKey("superagent_tasks.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    session_id: Mapped[int | None] = mapped_column(
+        ForeignKey("agent_sessions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     worker_run_id: Mapped[int | None] = mapped_column(
         ForeignKey("superagent_worker_runs.id", ondelete="SET NULL"), nullable=True
     )
@@ -103,10 +112,20 @@ class SuperAgentBudgetReservation(Base):
     provider: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     model_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
     pricing_status: Mapped[str] = mapped_column(String(24), nullable=False, default="unknown")
+    pricing_version: Mapped[str] = mapped_column(String(48), nullable=False, default="")
+    pricing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="model_config")
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="USD")
+    request_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     reserved_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     reserved_cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cached_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reasoning_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     actual_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     actual_cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    estimated_cost_usd: Mapped[Decimal] = mapped_column(Numeric(14, 6), nullable=False, default=Decimal("0"))
+    actual_billed_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(14, 6), nullable=True)
     usage_source: Mapped[str] = mapped_column(String(24), nullable=False, default="reserved")
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="reserved", index=True)
     lease_token: Mapped[str] = mapped_column(String(64), nullable=False, default="")

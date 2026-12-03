@@ -1,25 +1,31 @@
 /**
  * SuperAgent 共享对话消息流组件：
- * - 展示持久化时间线消息、流式 Supervisor 回答、知识库引用来源；
- * - 当会话关联了协作任务时，展示紧凑的任务摘要卡片与内嵌人工补充/审批卡片，避免大块表单打断对话节奏。
+ * - 支持轻量「加载更早消息」与上滚触发分页、滚动锚点保持与错误重试；
+ * - 展示持久化时间线消息、流式 Supervisor 回答、知识库引用来源与紧凑任务摘要卡片；
+ * - 委托 ConversationInlineRequests 渲染内嵌人工补充、审批与不确定态对账卡片。
  */
 import {
   CheckCircleOutlined,
-  CloseCircleOutlined,
-  FileSearchOutlined,
+  HistoryOutlined,
   PauseCircleOutlined,
+  ReloadOutlined,
   ShareAltOutlined,
 } from '@ant-design/icons';
-import { Button, Card, Input, Space, Spin, Tag, Typography } from 'antd';
-import { useState } from 'react';
+import { Alert, Button, Card, Space, Spin, Tag, Typography } from 'antd';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { ConversationMessage } from '../api/conversationApi';
 import type { HumanDecision, HumanRequest, PlanRevision, SuperAgentTask, WorkerRun } from '../api/superagentTypes';
+import { ConversationInlineRequests } from './ConversationInlineRequests';
 import { MarkdownViewer } from '@/shared/components/MarkdownViewer';
 import { StatusTag } from '@/shared/components/StatusTag';
 import { formatDateTime } from '@/shared/lib/formatters';
 
 interface ConversationMessageStreamProps {
   messages: ConversationMessage[];
+  hasMore?: boolean;
+  loadingEarlier?: boolean;
+  earlierError?: string | null;
+  onLoadEarlier?: () => void | Promise<void>;
   streaming: boolean;
   streamDraft: string;
   pendingUserText?: string;
@@ -39,17 +45,62 @@ interface ConversationMessageStreamProps {
 }
 
 export function ConversationMessageStream({
-  messages, streaming, streamDraft, pendingUserText, task, latestPlan, workers = [],
+  messages, hasMore = false, loadingEarlier = false, earlierError = null, onLoadEarlier,
+  streaming, streamDraft, pendingUserText, task, latestPlan, workers = [],
   humanRequests = [], confirmingPlan, respondingReqId, onConfirmPlan, onRespondHuman,
   onPauseTask, onOpenWorkspaceTab, compact = false,
 }: ConversationMessageStreamProps) {
-  const [answers, setAnswers] = useState<Record<number, string>>({});
-  const pendingReqs = humanRequests.filter((r) => r.status === 'pending');
+  const streamRef = useRef<HTMLDivElement | null>(null);
+  const anchorRef = useRef<{ height: number; top: number; firstId: number } | null>(null);
   const runningWorkers = workers.filter((w) => ['running', 'ready', 'review_pending'].includes(w.phase));
   const showTaskCard = Boolean(task && (latestPlan || workers.length > 0 || task.phase === 'planning'));
 
+  const triggerLoadEarlier = () => {
+    if (!onLoadEarlier || loadingEarlier || !hasMore) return;
+    const scroller = streamRef.current?.parentElement;
+    if (scroller && messages[0]) {
+      anchorRef.current = { height: scroller.scrollHeight, top: scroller.scrollTop, firstId: messages[0].id };
+    }
+    void onLoadEarlier();
+  };
+
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current;
+    const scroller = streamRef.current?.parentElement;
+    if (!anchor || !scroller || !messages[0] || messages[0].id >= anchor.firstId) return;
+    scroller.scrollTop = anchor.top + (scroller.scrollHeight - anchor.height);
+    anchorRef.current = null;
+  }, [messages]);
+
+  useEffect(() => {
+    const scroller = streamRef.current?.parentElement;
+    if (!scroller || !hasMore || !onLoadEarlier) return;
+    const onScroll = () => {
+      if (scroller.scrollTop <= 36 && !loadingEarlier && !earlierError) triggerLoadEarlier();
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => scroller.removeEventListener('scroll', onScroll);
+  });
+
   return (
-    <div className="atp-chat-stream" data-compact={compact}>
+    <div ref={streamRef} className="atp-chat-stream" data-compact={compact}>
+      {hasMore && onLoadEarlier ? (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, paddingBlock: 4 }}>
+          {earlierError ? (
+            <Alert
+              type="warning"
+              showIcon
+              message="加载更早消息失败"
+              action={<Button size="small" icon={<ReloadOutlined />} onClick={triggerLoadEarlier}>重试</Button>}
+            />
+          ) : (
+            <Button size="small" type="text" icon={<HistoryOutlined />} loading={loadingEarlier} onClick={triggerLoadEarlier}>
+              {loadingEarlier ? '正在加载更早消息…' : '加载更早消息'}
+            </Button>
+          )}
+        </div>
+      ) : null}
+
       {messages.map((msg) => {
         const isUser = msg.role === 'user';
         const citations = Array.isArray(msg.structured_output?.citations)
@@ -58,13 +109,9 @@ export function ConversationMessageStream({
         return (
           <div key={msg.id} className="atp-chat-turn" data-role={isUser ? 'user' : 'assistant'}>
             <div className="atp-chat-meta">
-              <Typography.Text strong className="atp-chat-author">
-                {isUser ? '你' : 'Supervisor'}
-              </Typography.Text>
+              <Typography.Text strong className="atp-chat-author">{isUser ? '你' : 'Supervisor'}</Typography.Text>
               {msg.created_at ? (
-                <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-                  {formatDateTime(msg.created_at)}
-                </Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>{formatDateTime(msg.created_at)}</Typography.Text>
               ) : null}
             </div>
             <div className="atp-chat-bubble" data-role={isUser ? 'user' : 'assistant'}>
@@ -87,9 +134,7 @@ export function ConversationMessageStream({
         <Card size="small" className="atp-task-summary-card">
           <div className="atp-task-summary-head">
             <Space wrap size={6}>
-              <Typography.Text strong>
-                任务计划{latestPlan ? ` · v${latestPlan.version_no}` : ''}
-              </Typography.Text>
+              <Typography.Text strong>任务计划{latestPlan ? ` · v${latestPlan.version_no}` : ''}</Typography.Text>
               <Typography.Text type="secondary">
                 {workers.length > 0
                   ? `${runningWorkers.length > 0 ? `${runningWorkers.length} 个并行执行中 / ` : ''}共 ${workers.length} 个节点`
@@ -100,92 +145,30 @@ export function ConversationMessageStream({
           </div>
           <Space wrap size={8} style={{ marginTop: 8 }}>
             {latestPlan && (latestPlan.status === 'draft' || task.phase === 'waiting_input') && onConfirmPlan ? (
-              <Button
-                size="small" type="primary" icon={<CheckCircleOutlined />}
-                loading={confirmingPlan} onClick={() => onConfirmPlan(latestPlan.version_no)}
-              >
+              <Button size="small" type="primary" icon={<CheckCircleOutlined />} loading={confirmingPlan} onClick={() => onConfirmPlan(latestPlan.version_no)}>
                 确认计划并启动
               </Button>
             ) : null}
             {onOpenWorkspaceTab ? (
               <>
-                <Button size="small" type="link" style={{ padding: 0 }} icon={<ShareAltOutlined />} onClick={() => onOpenWorkspaceTab('dag')}>
-                  查看计划
-                </Button>
-                <Button size="small" type="link" style={{ padding: 0 }} onClick={() => onOpenWorkspaceTab('workers')}>
-                  查看执行进度
-                </Button>
-                <Button size="small" type="link" style={{ padding: 0 }} onClick={() => onOpenWorkspaceTab('artifacts')}>
-                  查看草稿
-                </Button>
+                <Button size="small" type="link" style={{ padding: 0 }} icon={<ShareAltOutlined />} onClick={() => onOpenWorkspaceTab('dag')}>查看计划</Button>
+                <Button size="small" type="link" style={{ padding: 0 }} onClick={() => onOpenWorkspaceTab('workers')}>查看执行进度</Button>
+                <Button size="small" type="link" style={{ padding: 0 }} onClick={() => onOpenWorkspaceTab('artifacts')}>查看草稿</Button>
               </>
             ) : null}
             {onPauseTask && ['running', 'planning'].includes(task.phase) ? (
-              <Button size="small" type="link" style={{ padding: 0 }} icon={<PauseCircleOutlined />} onClick={onPauseTask}>
-                暂停
-              </Button>
+              <Button size="small" type="link" style={{ padding: 0 }} icon={<PauseCircleOutlined />} onClick={onPauseTask}>暂停</Button>
             ) : null}
           </Space>
         </Card>
       ) : null}
 
-      {pendingReqs.map((req) => (
-        <Card key={req.id} size="small" className="atp-inline-request-card">
-          <Space direction="vertical" size={6} className="atp-full-width">
-            <Space style={{ justifyContent: 'space-between', width: '100%' }} wrap>
-              <Typography.Text strong>{req.title}</Typography.Text>
-              <StatusTag value={req.risk_level} />
-            </Space>
-            <Typography.Text style={{ fontSize: 13.5 }}>{req.prompt}</Typography.Text>
-            {req.impact_summary ? (
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>影响范围：{req.impact_summary}</Typography.Text>
-            ) : null}
-            {req.request_type === 'missing_input' && onRespondHuman ? (
-              <Space.Compact className="atp-full-width">
-                <Input
-                  size="small"
-                  aria-label={`回复 ${req.title}`}
-                  placeholder="补充业务规则或参数后继续执行…"
-                  value={answers[req.id] ?? ''}
-                  onChange={(e) => setAnswers((p) => ({ ...p, [req.id]: e.target.value }))}
-                />
-                <Button
-                  size="small" type="primary" loading={respondingReqId === req.id}
-                  disabled={!(answers[req.id] ?? '').trim()}
-                  onClick={() => {
-                    const val = (answers[req.id] ?? '').trim();
-                    void onRespondHuman(req.id, 'submit', { rule: val, answer: val }, val);
-                  }}
-                >
-                  提交并继续
-                </Button>
-              </Space.Compact>
-            ) : req.request_type === 'artifact_review' && onOpenWorkspaceTab ? (
-              <Button
-                size="small" type="primary" icon={<FileSearchOutlined />}
-                onClick={() => onOpenWorkspaceTab('artifacts', req.artifact_id ?? undefined)}
-              >
-                审阅产物草稿
-              </Button>
-            ) : onRespondHuman ? (
-              <Space size={8}>
-                <Button
-                  size="small" type="primary" icon={<CheckCircleOutlined />} loading={respondingReqId === req.id}
-                  onClick={() => void onRespondHuman(req.id, 'approve', undefined, '工作台批准')}
-                >
-                  批准执行
-                </Button>
-                <Button
-                  size="small" danger icon={<CloseCircleOutlined />} loading={respondingReqId === req.id}
-                  onClick={() => void onRespondHuman(req.id, 'reject', undefined, '工作台拒绝')}
-                >
-                  拒绝
-                </Button>
-              </Space>
-            ) : null}
-          </Space>
-        </Card>
-      ))}
+      <ConversationInlineRequests
+        requests={humanRequests}
+        respondingReqId={respondingReqId}
+        onRespondHuman={onRespondHuman}
+        onOpenWorkspaceTab={onOpenWorkspaceTab}
+      />
 
       {streaming && pendingUserText ? (
         <div className="atp-chat-turn" data-role="user">

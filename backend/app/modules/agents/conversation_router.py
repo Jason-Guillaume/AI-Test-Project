@@ -18,6 +18,7 @@ from app.core.redaction import redact_sensitive_text
 from app.modules.agents.conversation_service import (
     create_conversation,
     get_conversation_detail,
+    list_conversation_messages,
     list_conversations,
     send_conversation_message,
     update_conversation,
@@ -121,10 +122,24 @@ def create_project_conversation(
 def get_project_conversation(
     project_id: int,
     session_id: int,
+    before: str | None = Query(default=None, max_length=128),
+    limit: int = Query(default=50, ge=1, le=100),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return get_conversation_detail(db, auth, project_id, session_id)
+    return get_conversation_detail(db, auth, project_id, session_id, before=before, limit=limit)
+
+
+@conversation_router.get("/projects/{project_id}/superagent/conversations/{session_id}/messages")
+def get_project_conversation_messages(
+    project_id: int,
+    session_id: int,
+    before: str | None = Query(default=None, max_length=128),
+    limit: int = Query(default=50, ge=1, le=100),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return list_conversation_messages(db, auth, project_id, session_id, before=before, limit=limit)
 
 
 @conversation_router.patch("/projects/{project_id}/superagent/conversations/{session_id}")

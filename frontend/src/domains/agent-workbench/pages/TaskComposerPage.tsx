@@ -38,7 +38,6 @@ function ConversationHomeBody({ projectId, projectName, organizationId }: { proj
   const queryClient = useQueryClient();
   const { context, addExtraRef, removeExtraRef, setActiveTaskId } = usePageContext();
 
-  const [inputText, setInputText] = useState('');
   const [settings, setSettings] = useState<ComposerAdvancedSettings>(DEFAULT_SETTINGS);
   const [rightOpen, setRightOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('workers');
@@ -53,6 +52,8 @@ function ConversationHomeBody({ projectId, projectName, organizationId }: { proj
       setRightOpen(true);
     },
   });
+  const inputText = conv.draft;
+  const setInputText = conv.setDraft;
 
   const activeTaskId = conv.detail?.conversation.active_task_id ?? undefined;
   const detailQuery = useQuery({
@@ -119,8 +120,8 @@ function ConversationHomeBody({ projectId, projectName, organizationId }: { proj
     });
   }
 
-  const messages = conv.detail?.messages ?? [];
-  const isWelcome = messages.length === 0 && !conv.streaming;
+  const messages = conv.messages;
+  const isWelcome = messages.length === 0 && !conv.streaming && !conv.detailError;
   const runningCount = (detail?.workers ?? []).filter((w) => ['running', 'ready', 'review_pending'].includes(w.phase)).length;
 
   return (
@@ -163,8 +164,16 @@ function ConversationHomeBody({ projectId, projectName, organizationId }: { proj
             </div>
 
             <div className="atp-chat-main-body">
+              {conv.detailError ? (
+                <Space style={{ padding: 12 }}>
+                  <Typography.Text type="danger">对话详情加载失败，已保留当前会话</Typography.Text>
+                  <Button size="small" onClick={() => void conv.refetchDetail()}>重试加载</Button>
+                </Space>
+              ) : null}
               <ConversationMessageStream
-                messages={messages} streaming={conv.streaming} streamDraft={conv.streamDraft} pendingUserText={conv.pendingUserText}
+                messages={messages} hasMore={conv.hasMoreMessages} loadingEarlier={conv.loadingEarlier}
+                earlierError={conv.earlierError} onLoadEarlier={conv.loadEarlierMessages}
+                streaming={conv.streaming} streamDraft={conv.streamDraft} pendingUserText={conv.pendingUserText}
                 task={detail?.task} latestPlan={detail?.plans[0]} workers={detail?.workers} humanRequests={detail?.human_requests}
                 confirmingPlan={actions.confirmingPlan} respondingReqId={actions.respondingReqId}
                 onConfirmPlan={(ver) => void actions.confirmPlan(ver)} onRespondHuman={actions.respondHuman}

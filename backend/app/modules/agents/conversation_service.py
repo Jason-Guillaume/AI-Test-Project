@@ -20,6 +20,10 @@ from app.core.deps import AuthContext, resolve_project_context
 from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_text
 from app.modules.agents.context_resolver import resolve_page_context
+from app.modules.agents.conversation_paging import (
+    DEFAULT_MESSAGE_PAGE_SIZE,
+    fetch_conversation_messages_page,
+)
 from app.modules.agents.idempotency_policy import evaluate_server_route_policy
 from app.modules.agents.models import AgentMessage, AgentSession, ModelConfig
 from app.modules.agents.role_runtime import RoleStream, render_context, resolve_role_agent, run_role
@@ -114,12 +118,20 @@ def create_conversation(
     return _serialize_conversation(db, sess)
 
 
-def get_conversation_detail(db: Session, auth: AuthContext, project_id: int, session_id: int) -> dict[str, Any]:
+def get_conversation_detail(
+    db: Session,
+    auth: AuthContext,
+    project_id: int,
+    session_id: int,
+    *,
+    before: str | None = None,
+    limit: int = DEFAULT_MESSAGE_PAGE_SIZE,
+) -> dict[str, Any]:
     resolve_project_context(db, auth, project_id, min_role="viewer")
     sess = db.scalar(select(AgentSession).where(AgentSession.id == session_id, AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id))
     if sess is None:
         raise AppError(404, "CONVERSATION_NOT_FOUND", "对话不存在或不属于当前项目")
-    messages = list(db.scalars(select(AgentMessage).where(AgentMessage.session_id == sess.id).order_by(AgentMessage.id.asc()).limit(200)).all())
+    page = fetch_conversation_messages_page(db, sess.id, before=before, limit=limit)
     linked_tasks = list(
         db.scalars(select(SuperAgentTask).where(SuperAgentTask.session_id == sess.id, SuperAgentTask.project_id == project_id).order_by(SuperAgentTask.id.desc()).limit(20)).all()
     )
@@ -133,26 +145,33 @@ def get_conversation_detail(db: Session, auth: AuthContext, project_id: int, ses
     )
     return {
         "conversation": _serialize_conversation(db, sess),
-        "messages": [
-            {
-                "id": m.id,
-                "role": m.role,
-                "content": m.content,
-                "structured_output": m.structured_output,
-                "job_id": m.job_id,
-                "trace_id": m.trace_id,
-                "token_count": m.token_count,
-                "usage_source": m.usage_source,
-                "created_at": m.created_at.isoformat() if m.created_at else None,
-            }
-            for m in messages
-        ],
+        "messages": page["messages"],
+        "has_more": page["has_more"],
+        "next_before_cursor": page["next_before_cursor"],
+        "page_size": page["page_size"],
         "tasks": [
             {"id": t.id, "title": t.title, "mode": t.mode, "phase": t.phase, "status": t.status, "current_plan_version": t.current_plan_version}
             for t in linked_tasks
         ],
         "has_active_chat_model": active_models > 0,
     }
+
+
+def list_conversation_messages(
+    db: Session,
+    auth: AuthContext,
+    project_id: int,
+    session_id: int,
+    *,
+    before: str | None = None,
+    limit: int = DEFAULT_MESSAGE_PAGE_SIZE,
+) -> dict[str, Any]:
+    """按游标分页读取指定会话的历史消息页，强制校验项目与用户归属。"""
+    resolve_project_context(db, auth, project_id, min_role="viewer")
+    sess = db.scalar(select(AgentSession).where(AgentSession.id == session_id, AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id))
+    if sess is None:
+        raise AppError(404, "CONVERSATION_NOT_FOUND", "对话不存在或不属于当前项目")
+    return fetch_conversation_messages_page(db, sess.id, before=before, limit=limit)
 
 
 def update_conversation(

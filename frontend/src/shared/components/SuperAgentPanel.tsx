@@ -41,7 +41,6 @@ function SuperAgentPanelBody({ projectId, projectName, organizationId }: { proje
   const queryClient = useQueryClient();
   const { context, panelMaximized, setPanelOpen, setPanelMaximized, setActiveTaskId, addExtraRef, removeExtraRef } = usePageContext();
 
-  const [inputText, setInputText] = useState('');
   const [settings, setSettings] = useState<ComposerAdvancedSettings>(DEFAULT_SETTINGS);
   const [dockWidth, setDockWidth] = useState(() => {
     const saved = Number(localStorage.getItem('atp_sa_panel_width') || '420');
@@ -52,6 +51,8 @@ function SuperAgentPanelBody({ projectId, projectName, organizationId }: { proje
   const resizingRef = useRef(false);
 
   const conv = useConversationSession({ projectId, scopeKey: 'panel', onTaskCreated: (taskId) => setActiveTaskId(taskId) });
+  const inputText = conv.draft;
+  const setInputText = conv.setDraft;
   const activeTaskId = conv.detail?.conversation.active_task_id ?? undefined;
   const detailQuery = useQuery({
     queryKey: ['superagent', projectId, 'task-detail', activeTaskId],
@@ -105,7 +106,7 @@ function SuperAgentPanelBody({ projectId, projectName, organizationId }: { proje
     if (res) setInputText('');
   }
 
-  const messages = conv.detail?.messages ?? [];
+  const messages = conv.messages;
   const suggestions = QUICK_PROMPTS[context.resource_type ?? 'default'] ?? QUICK_PROMPTS.default;
   const currentSig = buildScopeSignature(context);
   const runningWorkers = (detail?.workers ?? []).filter((w) => ['running', 'ready', 'review_pending'].includes(w.phase));
@@ -150,7 +151,9 @@ function SuperAgentPanelBody({ projectId, projectName, organizationId }: { proje
           </div>
         ) : (
           <ConversationMessageStream
-            compact messages={messages} streaming={conv.streaming} streamDraft={conv.streamDraft} pendingUserText={conv.pendingUserText}
+            compact messages={messages} hasMore={conv.hasMoreMessages} loadingEarlier={conv.loadingEarlier}
+            earlierError={conv.earlierError} onLoadEarlier={conv.loadEarlierMessages}
+            streaming={conv.streaming} streamDraft={conv.streamDraft} pendingUserText={conv.pendingUserText}
             task={detail?.task} latestPlan={detail?.plans[0]} workers={detail?.workers} humanRequests={detail?.human_requests}
             confirmingPlan={actions.confirmingPlan} respondingReqId={actions.respondingReqId}
             onConfirmPlan={(ver) => void actions.confirmPlan(ver)} onRespondHuman={actions.respondHuman}
