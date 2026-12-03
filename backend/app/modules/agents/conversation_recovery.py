@@ -124,6 +124,74 @@ def _find_committed_turn_task(
     )
 
 
+def _recover_pending_handoff(
+    db: Session,
+    auth: AuthContext,
+    project_id: int,
+    sess: AgentSession,
+    msg_row: AgentMessage,
+    *,
+    turn_id: int,
+    client_message_id: str,
+    user_message_id: int,
+    attempt_token: str | None,
+    effective_role: str,
+    organization_id: int,
+    page_ctx: dict[str, Any],
+    payload: dict[str, Any],
+    message: str,
+    snap: dict[str, Any],
+    detail: dict[str, Any],
+) -> dict[str, Any]:
+    """在助手消息已提交、任务尚未创建的崩溃窗口中，重验权限与上下文策略后安全续接任务创建。"""
+    routing = dict(detail.get("routing") or snap.get("checkpoint_routing") or {})
+    team = (
+        TeamGovernanceService.get_team(db, auth, project_id, int(payload["team_id"]))
+        if payload.get("team_id")
+        else TeamGovernanceService.ensure_default_team(db, auth, project_id)
+    )
+    team_snap = {**snapshot_team_config(db, project_id, team), "organization_id": organization_id}
+    assert_and_checkpoint_turn(db, turn_id, attempt_token, updates={"checkpoint_kind": "handoff"})
+    handoff = ValidatedRouteHandoff(
+        actor_user_id=auth.user_id,
+        project_id=project_id,
+        session_id=sess.id,
+        user_message_id=user_message_id,
+        client_message_id=client_message_id,
+        context_revision=sess.revision,
+        context_fingerprint=compute_context_fingerprint(page_ctx),
+        team_id=team.id,
+        team_version=int(team_snap.get("team_version") or team.version),
+        policy_fingerprint=compute_policy_fingerprint(team_snap, effective_role),
+        decision=routing,
+        supervisor_reply={"message_id": msg_row.id, "reply": msg_row.content, **detail},
+    )
+    task_body = {
+        "goal": routing.get("normalized_goal") or message,
+        "mode": "auto",
+        "session_id": sess.id,
+        "team_id": payload.get("team_id"),
+        "role_model_ids": payload.get("role_model_ids") or {},
+        "page_context": payload.get("page_context") or sess.pinned_context_json,
+        "max_concurrency": payload.get("max_concurrency"),
+        "token_budget": payload.get("token_budget"),
+        "cost_budget_usd": payload.get("cost_budget_usd"),
+        "idempotency_key": build_turn_task_idempotency_key(sess.id, client_message_id),
+    }
+    created = TaskOrchestrator.create_task(db, auth, project_id, task_body, validated_route=handoff)
+    task = created["task"]
+    return {
+        "session_id": sess.id,
+        "task_id": task.id,
+        "task_phase": task.phase,
+        "task_created": True,
+        "message_id": msg_row.id,
+        "reply": msg_row.content,
+        **detail,
+        "recovered_from_checkpoint": True,
+    }
+
+
 def recover_committed_turn_outcome(
     db: Session,
     auth: AuthContext,
@@ -183,8 +251,8 @@ def recover_committed_turn_outcome(
 
     detail = dict(msg_row.structured_output or {})
     kind = str(snap.get("checkpoint_kind") or "")
-    if kind == "answer":
-        return {
+    if kind in {"answer", "clarify"}:
+        out: dict[str, Any] = {
             "session_id": sess.id,
             "task_id": sess.active_task_id,
             "task_created": False,
@@ -193,62 +261,14 @@ def recover_committed_turn_outcome(
             **detail,
             "recovered_from_checkpoint": True,
         }
-    if kind == "clarify":
-        return {
-            "session_id": sess.id,
-            "task_id": sess.active_task_id,
-            "task_created": False,
-            "clarification_pending": True,
-            "message_id": msg_row.id,
-            "reply": msg_row.content,
-            **detail,
-            "recovered_from_checkpoint": True,
-        }
+        if kind == "clarify":
+            out["clarification_pending"] = True
+        return out
     if kind == "handoff":
-        routing = dict(detail.get("routing") or snap.get("checkpoint_routing") or {})
-        team = (
-            TeamGovernanceService.get_team(db, auth, project_id, int(payload["team_id"]))
-            if payload.get("team_id")
-            else TeamGovernanceService.ensure_default_team(db, auth, project_id)
+        return _recover_pending_handoff(
+            db, auth, project_id, sess, msg_row,
+            turn_id=turn_id, client_message_id=client_message_id, user_message_id=user_message_id,
+            attempt_token=attempt_token, effective_role=effective_role, organization_id=organization_id,
+            page_ctx=page_ctx, payload=payload, message=message, snap=snap, detail=detail,
         )
-        team_snap = {**snapshot_team_config(db, project_id, team), "organization_id": organization_id}
-        assert_and_checkpoint_turn(db, turn_id, attempt_token, updates={"checkpoint_kind": "handoff"})
-        handoff = ValidatedRouteHandoff(
-            actor_user_id=auth.user_id,
-            project_id=project_id,
-            session_id=sess.id,
-            user_message_id=user_message_id,
-            client_message_id=client_message_id,
-            context_revision=sess.revision,
-            context_fingerprint=compute_context_fingerprint(page_ctx),
-            team_id=team.id,
-            team_version=int(team_snap.get("team_version") or team.version),
-            policy_fingerprint=compute_policy_fingerprint(team_snap, effective_role),
-            decision=routing,
-            supervisor_reply={"message_id": msg_row.id, "reply": msg_row.content, **detail},
-        )
-        task_body = {
-            "goal": routing.get("normalized_goal") or message,
-            "mode": "auto",
-            "session_id": sess.id,
-            "team_id": payload.get("team_id"),
-            "role_model_ids": payload.get("role_model_ids") or {},
-            "page_context": payload.get("page_context") or sess.pinned_context_json,
-            "max_concurrency": payload.get("max_concurrency"),
-            "token_budget": payload.get("token_budget"),
-            "cost_budget_usd": payload.get("cost_budget_usd"),
-            "idempotency_key": build_turn_task_idempotency_key(sess.id, client_message_id),
-        }
-        created = TaskOrchestrator.create_task(db, auth, project_id, task_body, validated_route=handoff)
-        task = created["task"]
-        return {
-            "session_id": sess.id,
-            "task_id": task.id,
-            "task_phase": task.phase,
-            "task_created": True,
-            "message_id": msg_row.id,
-            "reply": msg_row.content,
-            **detail,
-            "recovered_from_checkpoint": True,
-        }
     return None

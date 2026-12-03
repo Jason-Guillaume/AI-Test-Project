@@ -167,6 +167,24 @@ def accept_conversation_turn(
     return turn_id, client_msg_id, user_msg_id, replayed
 
 
+def _prepare_auto_team_snapshot(
+    db: Session, auth: AuthContext, project_id: int, organization_id: int, payload: dict[str, Any]
+) -> tuple[Any, dict[str, Any]]:
+    team = (
+        TeamGovernanceService.get_team(db, auth, project_id, int(payload["team_id"]))
+        if payload.get("team_id")
+        else TeamGovernanceService.ensure_default_team(db, auth, project_id)
+    )
+    team_snap = {**snapshot_team_config(db, project_id, team), "organization_id": organization_id}
+    if payload.get("role_model_ids"):
+        from app.modules.agents.role_runtime import validate_role_model_overrides
+
+        team_snap["requested_role_model_ids"] = validate_role_model_overrides(db, auth, project_id, payload["role_model_ids"])
+    if payload.get("cost_budget_usd") is not None or bool((team.approval_rules_json or {}).get("strict_cost_limit")):
+        team_snap["strict_cost_limit"] = True
+    return team, team_snap
+
+
 def _execute_auto_conversation_turn(
     db: Session,
     auth: AuthContext,
@@ -188,29 +206,14 @@ def _execute_auto_conversation_turn(
     state = dict(sess.task_state_json or {})
     clarify = state.get("clarification") or {}
     effective_message = f"{clarify['original_goal']}\n补充信息：{message}"[:4000] if clarify.get("pending") and clarify.get("original_goal") else message
-    team = (
-        TeamGovernanceService.get_team(db, auth, project_id, int(payload["team_id"]))
-        if payload.get("team_id")
-        else TeamGovernanceService.ensure_default_team(db, auth, project_id)
-    )
-    team_snap = {**snapshot_team_config(db, project_id, team), "organization_id": organization_id}
-    if payload.get("role_model_ids"):
-        from app.modules.agents.role_runtime import validate_role_model_overrides
-
-        team_snap["requested_role_model_ids"] = validate_role_model_overrides(db, auth, project_id, payload["role_model_ids"])
-    if payload.get("cost_budget_usd") is not None or bool((team.approval_rules_json or {}).get("strict_cost_limit")):
-        team_snap["strict_cost_limit"] = True
+    team, team_snap = _prepare_auto_team_snapshot(db, auth, project_id, organization_id, payload)
     reply_res = _run_session_only_supervisor(
         db, auth, project_id, sess, message=effective_message, page_ctx=page_ctx, team_snap=team_snap, effective_role=effective_role, stream=stream
     )
     routing = reply_res["routing"]
     db.refresh(sess, attribute_names=["task_state_json"])
     state = dict(sess.task_state_json or {})
-    ckpt_base = {
-        "assistant_message_id": reply_res["message_id"],
-        "checkpoint_reply": reply_res["reply"],
-        "checkpoint_routing": routing,
-    }
+    ckpt_base = {"assistant_message_id": reply_res["message_id"], "checkpoint_reply": reply_res["reply"], "checkpoint_routing": routing}
     if mode == "direct" or routing["execution_path"] == "answer":
         state["clarification"] = {"pending": False}
         sess.task_state_json = state
@@ -229,18 +232,12 @@ def _execute_auto_conversation_turn(
     assert_and_checkpoint_turn(db, turn_id, attempt_token, updates={**ckpt_base, "checkpoint_kind": "handoff"})
     db.commit()
     handoff = ValidatedRouteHandoff(
-        actor_user_id=auth.user_id,
-        project_id=project_id,
-        session_id=sess.id,
-        user_message_id=user_message_id,
-        client_message_id=client_message_id,
-        context_revision=sess.revision,
-        context_fingerprint=compute_context_fingerprint(page_ctx),
-        team_id=team.id,
+        actor_user_id=auth.user_id, project_id=project_id, session_id=sess.id, user_message_id=user_message_id,
+        client_message_id=client_message_id, context_revision=sess.revision,
+        context_fingerprint=compute_context_fingerprint(page_ctx), team_id=team.id,
         team_version=int(team_snap.get("team_version") or team.version),
         policy_fingerprint=compute_policy_fingerprint(team_snap, effective_role),
-        decision=routing,
-        supervisor_reply=reply_res,
+        decision=routing, supervisor_reply=reply_res,
     )
     created = TaskOrchestrator.create_task(
         db, auth, project_id,
