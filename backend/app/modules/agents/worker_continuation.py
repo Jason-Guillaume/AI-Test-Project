@@ -266,6 +266,60 @@ def decide_worker_approval(
     return {"approval_id": approval.id, "status": approval.status, "should_schedule": should_schedule}
 
 
+def _resolve_approval_for_continuation(
+    db: Session,
+    *,
+    auth: AuthContext,
+    task: SuperAgentTask,
+    worker: SuperAgentWorkerRun,
+    cont: SuperAgentWorkerContinuation,
+    row: AgentApproval,
+    exact_args_map: dict[str, dict[str, Any]],
+    agent_cfg: AgentConfig | None,
+    deferred_decisions: dict[str, Any],
+    deferred_calls: dict[str, Any],
+    deferred_metadata: dict[str, dict[str, Any]],
+) -> None:
+    call_meta = next((c for c in (cont.deferred_calls_json or []) if c.get("tool_call_id") == row.tool_call_id), {})
+    expected_hash = str(call_meta.get("args_hash") or row.args_hash)
+    supports_idem = bool(call_meta.get("supports_idempotency")) or check_tool_supports_idempotency(db, row)
+
+    if row.status in {"rejected", "expired", "failed"}:
+        if row.status == "expired":
+            reason = "工具调用已被拒绝：审批已过期"
+        elif row.status == "failed":
+            reason = f"工具调用未执行成功：{row.decision_note}" if row.decision_note else "工具调用未执行成功：已确认失败"
+        else:
+            reason = f"工具调用已被拒绝：{row.decision_note}" if row.decision_note else "工具调用已被拒绝：人工已拒绝该工具调用"
+        deferred_decisions[row.tool_call_id] = ToolDenied(message=reason)
+        return
+
+    revalidate_approval_authorization(db, auth, task, worker, cont, row, agent_cfg=agent_cfg)
+    if row.status == "executed":
+        persisted = row.execution_result if row.execution_result is not None else (row.receipt_json or {}).get("result") or {"reused_receipt": True}
+        deferred_calls[row.tool_call_id] = json.dumps(persisted, ensure_ascii=False)[:6000]
+        return
+    if row.status == "uncertain":
+        diag = str((row.receipt_json or {}).get("diagnostics") or (row.receipt_json or {}).get("error") or "外部工具结果不确定")
+        raise UncertainToolOutcomeError(row.id, row.operation_id, diag, continuation_id=cont.id)
+    if row.status == "executing":
+        if not supports_idem:
+            row.status, row.claim_expires_at = "uncertain", None
+            row.consumed_at = row.consumed_at or datetime.now(UTC)
+            diag = "上次执行在写入结果回执前中断，且工具不支持幂等键，外部副作用结果不确定"
+            row.receipt_json = {**(row.receipt_json or {}), "outcome": "uncertain", "diagnostics": diag}
+            db.commit()
+            raise UncertainToolOutcomeError(row.id, row.operation_id, diag, continuation_id=cont.id)
+        op_id, claim_tok = claim_approval_for_execution(row, expected_hash=expected_hash, allow_idempotent_reclaim=True)
+    else:
+        op_id, claim_tok = claim_approval_for_execution(row, expected_hash=expected_hash)
+
+    deferred_decisions[row.tool_call_id] = ToolApproved(override_args=exact_args_map.get(row.tool_call_id))
+    deferred_metadata[row.tool_call_id] = {
+        "approval_id": row.id, "operation_id": op_id, "claim_token": claim_tok, "supports_idempotency": supports_idem,
+    }
+
+
 def prepare_worker_continuation(
     db: Session,
     auth: AuthContext,
@@ -306,52 +360,11 @@ def prepare_worker_continuation(
     deferred_calls: dict[str, Any] = {}
     deferred_metadata: dict[str, dict[str, Any]] = {}
     for row in approvals_rows:
-        call_meta = next((c for c in (cont.deferred_calls_json or []) if c.get("tool_call_id") == row.tool_call_id), {})
-        expected_hash = str(call_meta.get("args_hash") or row.args_hash)
-        supports_idem = bool(call_meta.get("supports_idempotency")) or check_tool_supports_idempotency(db, row)
-
-        if row.status in {"rejected", "expired", "failed"}:
-            if row.status == "expired":
-                reason = "工具调用已被拒绝：审批已过期"
-            elif row.status == "failed":
-                reason = f"工具调用未执行成功：{row.decision_note}" if row.decision_note else "工具调用未执行成功：已确认失败"
-            else:
-                reason = f"工具调用已被拒绝：{row.decision_note}" if row.decision_note else "工具调用已被拒绝：人工已拒绝该工具调用"
-            deferred_decisions[row.tool_call_id] = ToolDenied(message=reason)
-            continue
-
-        revalidate_approval_authorization(db, auth, task, worker, cont, row, agent_cfg=agent_cfg)
-
-        if row.status == "executed":
-            persisted = row.execution_result if row.execution_result is not None else (row.receipt_json or {}).get("result") or {"reused_receipt": True}
-            deferred_calls[row.tool_call_id] = json.dumps(persisted, ensure_ascii=False)[:6000]
-            continue
-
-        if row.status == "uncertain":
-            diag = str((row.receipt_json or {}).get("diagnostics") or (row.receipt_json or {}).get("error") or "外部工具结果不确定")
-            raise UncertainToolOutcomeError(row.id, row.operation_id, diag, continuation_id=cont.id)
-
-        if row.status == "executing":
-            if not supports_idem:
-                row.status = "uncertain"
-                row.consumed_at = row.consumed_at or datetime.now(UTC)
-                row.claim_expires_at = None
-                diag = "上次执行在写入结果回执前中断，且工具不支持幂等键，外部副作用结果不确定"
-                row.receipt_json = {**(row.receipt_json or {}), "outcome": "uncertain", "diagnostics": diag}
-                db.commit()
-                raise UncertainToolOutcomeError(row.id, row.operation_id, diag, continuation_id=cont.id)
-            op_id, claim_tok = claim_approval_for_execution(row, expected_hash=expected_hash, allow_idempotent_reclaim=True)
-        else:
-            op_id, claim_tok = claim_approval_for_execution(row, expected_hash=expected_hash)
-
-        exact_args = exact_args_map.get(row.tool_call_id)
-        deferred_decisions[row.tool_call_id] = ToolApproved(override_args=exact_args)
-        deferred_metadata[row.tool_call_id] = {
-            "approval_id": row.id,
-            "operation_id": op_id,
-            "claim_token": claim_tok,
-            "supports_idempotency": supports_idem,
-        }
+        _resolve_approval_for_continuation(
+            db, auth=auth, task=task, worker=worker, cont=cont, row=row, exact_args_map=exact_args_map,
+            agent_cfg=agent_cfg, deferred_decisions=deferred_decisions, deferred_calls=deferred_calls,
+            deferred_metadata=deferred_metadata,
+        )
 
     # 在触发外部工具调用前提交 executing 租约，确保崩溃可观测且围栏生效
     db.commit()
@@ -364,8 +377,13 @@ def prepare_worker_continuation(
 
 
 def claim_approval_once(approval: AgentApproval, expected_hash: str) -> tuple[str, str]:
-    """兼容入口：将审批原子转入 executing（不再于执行前误标 executed）。"""
-    return claim_approval_for_execution(approval, expected_hash=expected_hash)
+    """兼容入口：将审批原子转入 executing（重复领取保持 APPROVAL_REPLAYED 兼容错误码）。"""
+    try:
+        return claim_approval_for_execution(approval, expected_hash=expected_hash)
+    except AppError as exc:
+        if exc.code == "APPROVAL_ALREADY_EXECUTING":
+            raise AppError(409, "APPROVAL_REPLAYED", exc.message) from exc
+        raise
 
 
 def _usage(model: RoleResult) -> dict[str, Any]:

@@ -175,6 +175,69 @@ def _handle_existing_turn(
     return rec, None
 
 
+def _create_turn_record_and_message(
+    db: Session,
+    *,
+    sess: AgentSession,
+    project_id: int,
+    actor_user_id: int,
+    op: str,
+    client_msg_id: str,
+    fingerprint: str,
+    message: str,
+    now: datetime,
+) -> tuple[SuperAgentIdempotencyRecord, dict[str, Any] | None]:
+    user_msg = AgentMessage(
+        session_id=sess.id,
+        role="user",
+        content=message,
+        message_parts_json=[{"kind": "user_prompt", "content": message}],
+        token_count=estimate_tokens_marked(message),
+        usage_source="estimated",
+    )
+    db.add(user_msg)
+    db.flush()
+    if sess.title in {"新对话", ""}:
+        sess.title = message[:60] or "新对话"
+    sess.last_activity_at = now
+    rec = SuperAgentIdempotencyRecord(
+        project_id=project_id,
+        actor_user_id=actor_user_id,
+        operation=op,
+        idempotency_key=client_msg_id,
+        request_fingerprint=fingerprint,
+        resource_type="conversation_turn",
+        resource_id=user_msg.id,
+        status="running",
+        lease_expires_at=now + timedelta(seconds=TURN_LEASE_SECONDS),
+        expires_at=now + timedelta(hours=TURN_TTL_HOURS),
+        response_json={
+            "phase": "running",
+            "session_id": sess.id,
+            "client_message_id": client_msg_id,
+            "user_message_id": user_msg.id,
+        },
+    )
+    try:
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+        return rec, None
+    except IntegrityError:
+        db.rollback()
+        race_rec = db.scalar(
+            select(SuperAgentIdempotencyRecord).where(
+                SuperAgentIdempotencyRecord.project_id == project_id,
+                SuperAgentIdempotencyRecord.actor_user_id == actor_user_id,
+                SuperAgentIdempotencyRecord.operation == op,
+                SuperAgentIdempotencyRecord.idempotency_key == client_msg_id,
+            )
+        )
+        if race_rec is None:
+            raise
+        return _handle_existing_turn(db, race_rec, session_id=sess.id, fingerprint=fingerprint, now=datetime.now(UTC))
+
+
 def begin_conversation_turn(
     db: Session,
     *,
@@ -221,56 +284,17 @@ def begin_conversation_turn(
     if active_other is not None:
         raise AppError(409, "CONVERSATION_TURN_IN_PROGRESS", "当前会话有正在进行的回复，请稍候完成后再发送")
 
-    user_msg = AgentMessage(
-        session_id=session_id,
-        role="user",
-        content=message,
-        message_parts_json=[{"kind": "user_prompt", "content": message}],
-        token_count=estimate_tokens_marked(message),
-        usage_source="estimated",
-    )
-    db.add(user_msg)
-    db.flush()
-    if sess.title in {"新对话", ""}:
-        sess.title = message[:60] or "新对话"
-    sess.last_activity_at = now
-
-    rec = SuperAgentIdempotencyRecord(
+    return _create_turn_record_and_message(
+        db,
+        sess=sess,
         project_id=project_id,
         actor_user_id=actor_user_id,
-        operation=op,
-        idempotency_key=client_msg_id,
-        request_fingerprint=fingerprint,
-        resource_type="conversation_turn",
-        resource_id=user_msg.id,
-        status="running",
-        lease_expires_at=now + timedelta(seconds=TURN_LEASE_SECONDS),
-        expires_at=now + timedelta(hours=TURN_TTL_HOURS),
-        response_json={
-            "phase": "running",
-            "session_id": session_id,
-            "client_message_id": client_msg_id,
-            "user_message_id": user_msg.id,
-        },
+        op=op,
+        client_msg_id=client_msg_id,
+        fingerprint=fingerprint,
+        message=message,
+        now=now,
     )
-    try:
-        db.add(rec)
-        db.commit()
-        db.refresh(rec)
-        return rec, None
-    except IntegrityError:
-        db.rollback()
-        race_rec = db.scalar(
-            select(SuperAgentIdempotencyRecord).where(
-                SuperAgentIdempotencyRecord.project_id == project_id,
-                SuperAgentIdempotencyRecord.actor_user_id == actor_user_id,
-                SuperAgentIdempotencyRecord.operation == op,
-                SuperAgentIdempotencyRecord.idempotency_key == client_msg_id,
-            )
-        )
-        if race_rec is None:
-            raise
-        return _handle_existing_turn(db, race_rec, session_id=session_id, fingerprint=fingerprint, now=datetime.now(UTC))
 
 
 def complete_conversation_turn(db: Session, record_id: int, result: dict[str, Any]) -> None:

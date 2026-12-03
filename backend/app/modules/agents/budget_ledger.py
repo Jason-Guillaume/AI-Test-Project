@@ -186,16 +186,18 @@ def _enforce_budget_policy(
     if strict_cost and pricing_status == "unknown" and cost_budget > ZERO_USD and model_cfg is not None and model_cfg.provider != "test_double":
         raise AppError(402, "PRICING_UNKNOWN_BLOCKED", f"模型 {model_cfg.name} 未配置单价，受成本预算约束的调用已按安全策略拒绝")
     if rem_tokens < requested:
-        raise AppError(429, "BUDGET_EXCEEDED", f"剩余 Token 预算不足（剩余 {max(0, rem_tokens)} tokens，需预留 {requested} tokens），请提高预算或精简上下文后重试")
+        raise AppError(429, "BUDGET_EXCEEDED", f"剩余预算不足（Token 剩余 {max(0, rem_tokens)}，需预留 {requested}），请提高预算或精简上下文后重试")
     if cost_budget > ZERO_USD and price > ZERO_USD and rem_cost < price:
         raise AppError(429, "BUDGET_EXCEEDED", f"剩余成本预算不足（剩余 ${max(ZERO_USD, rem_cost):.6f}，需预留 ${price:.6f}），请调高成本上限后重试")
 
 
 def _lock_budget_scope(side: Session, task: SuperAgentTask, now: datetime) -> tuple[Any, Any, dict[str, Any], int, Decimal, bool, str, int | None, int | None]:
-    locked_task = side.scalar(select(SuperAgentTask).where(SuperAgentTask.id == task.id).with_for_update()) if task.id else None
+    # 使用 PostgreSQL FOR NO KEY UPDATE（key_share=True）：对并发预留/核销严格互斥防超支，
+    # 同时不与外层事务写入子表（job_events / superagent_events / agent_messages）持有的 FOR KEY SHARE 外键锁死锁。
+    locked_task = side.scalar(select(SuperAgentTask).where(SuperAgentTask.id == task.id).with_for_update(key_share=True)) if task.id else None
     locked_sess = (
-        side.scalar(select(AgentSession).where(AgentSession.id == task.session_id).with_for_update())
-        if locked_task is None and task.session_id
+        side.scalar(select(AgentSession).where(AgentSession.id == task.session_id).with_for_update(key_share=True))
+        if not task.id and task.session_id
         else None
     )
     if locked_task is not None:
@@ -317,9 +319,9 @@ def reconcile_task_budget(
         lease_token = str(reservation.get("lease_token") or "")
         now = datetime.now(UTC)
         with SessionLocal() as side:
-            locked_task = side.scalar(select(SuperAgentTask).where(SuperAgentTask.id == reservation["task_id"]).with_for_update()) if reservation.get("task_id") else None
+            locked_task = side.scalar(select(SuperAgentTask).where(SuperAgentTask.id == reservation["task_id"]).with_for_update(key_share=True)) if reservation.get("task_id") else None
             locked_sess = (
-                side.scalar(select(AgentSession).where(AgentSession.id == reservation["session_id"]).with_for_update())
+                side.scalar(select(AgentSession).where(AgentSession.id == reservation["session_id"]).with_for_update(key_share=True))
                 if locked_task is None and reservation.get("session_id")
                 else None
             )

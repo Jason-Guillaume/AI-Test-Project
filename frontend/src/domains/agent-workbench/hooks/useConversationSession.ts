@@ -59,10 +59,13 @@ export function useConversationSession({
   const lastPayloadRef = useRef<ConversationSendPayload | null>(null);
   const unmountedRef = useRef(false);
 
-  useEffect(() => () => {
-    unmountedRef.current = true;
-    activeRequestRef.current?.controller.abort();
-    activeRequestRef.current = null;
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      activeRequestRef.current?.controller.abort();
+      activeRequestRef.current = null;
+    };
   }, []);
 
   const resetTransient = useCallback((nextSessionId: number | null) => {
@@ -118,8 +121,8 @@ export function useConversationSession({
     lastPayloadRef.current = requestPayload;
     setStreaming(true); setTurnPhase('accepted'); setStreamDraft(''); setPendingUserText(trimmed); setLastError(null);
     const isOwned = () => !unmountedRef.current && isCurrentRequestToken(activeRequestRef.current, token);
+    let sid = token.sessionId;
     try {
-      let sid = token.sessionId;
       if (!sid) {
         const created = await conversationApi.create(projectId, {
           title: trimmed.slice(0, 60), page_context: payload.page_context ?? undefined, pinned_context: payload.page_context ?? undefined,
@@ -146,12 +149,12 @@ export function useConversationSession({
       if (!isOwned()) return null;
       const code = cause instanceof ConversationStreamError ? cause.code : 'SEND_FAILED';
       const msg = cause instanceof ConversationStreamError ? cause.message : getErrorMessage(cause);
-      if (code === 'STREAM_INTERRUPTED' && activeSessionId && requestPayload.client_message_id) {
+      if (code === 'STREAM_INTERRUPTED' && sid && requestPayload.client_message_id) {
         setTurnPhase('reconnecting');
-        const snap = await conversationApi.getTurnStatus(projectId, activeSessionId, requestPayload.client_message_id).catch(() => null);
+        const snap = await conversationApi.getTurnStatus(projectId, sid, requestPayload.client_message_id).catch(() => null);
         if (isOwned() && snap?.phase === 'completed' && snap.result) {
-          setDraftState(''); writeStoredDraft(projectId, scopeKey, activeSessionId, ''); lastPayloadRef.current = null; setTurnPhase('idle');
-          await invalidateAll(activeSessionId);
+          setDraftState(''); writeStoredDraft(projectId, scopeKey, sid, ''); lastPayloadRef.current = null; setTurnPhase('idle');
+          await invalidateAll(sid);
           if (isOwned()) await onAfterSend?.(snap.result);
           return snap.result;
         }

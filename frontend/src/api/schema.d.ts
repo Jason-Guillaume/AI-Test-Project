@@ -4954,6 +4954,40 @@ export interface paths {
         patch: operations["patch_project_conversation_api_v1_projects__project_id__superagent_conversations__session_id__patch"];
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/superagent/conversations/{session_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project Conversation Messages */
+        get: operations["get_project_conversation_messages_api_v1_projects__project_id__superagent_conversations__session_id__messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/superagent/conversations/{session_id}/turns/{client_message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project Conversation Turn */
+        get: operations["get_project_conversation_turn_api_v1_projects__project_id__superagent_conversations__session_id__turns__client_message_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/superagent/conversations/{session_id}/messages/stream": {
         parameters: {
             query?: never;
@@ -7632,6 +7666,8 @@ export interface components {
             cost_budget_usd?: number | null;
             /** Idempotency Key */
             idempotency_key?: string | null;
+            /** Client Message Id */
+            client_message_id?: string | null;
         };
         /** ConversationUpdateRequest */
         ConversationUpdateRequest: {
@@ -26864,7 +26900,10 @@ export interface operations {
     };
     get_project_conversation_api_v1_projects__project_id__superagent_conversations__session_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
             header?: never;
             path: {
                 project_id: number;
@@ -26911,6 +26950,78 @@ export interface operations {
                 "application/json": components["schemas"]["ConversationUpdateRequest"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_conversation_messages_api_v1_projects__project_id__superagent_conversations__session_id__messages_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                session_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_conversation_turn_api_v1_projects__project_id__superagent_conversations__session_id__turns__client_message_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                session_id: number;
+                client_message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

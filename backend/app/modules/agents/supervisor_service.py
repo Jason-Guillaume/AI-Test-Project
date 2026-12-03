@@ -82,7 +82,7 @@ def run_supervisor_turn(
     session = db.scalar(select(AgentSession).where(
         AgentSession.id == task.session_id, AgentSession.project_id == task.project_id,
         AgentSession.user_id == auth.user_id,
-    ).with_for_update(key_share=True))
+    ))
     if session is None:
         raise AppError(404, "SESSION_NOT_FOUND", "关联会话不存在或不属于当前用户")
     if session.status == "cancelled":

@@ -229,7 +229,8 @@ class BudgetEnforcingModel(WrapperModel):
                 messages, bounded_settings, model_request_parameters, run_context
             ) as response_stream:
                 yield response_stream
-                usage = response_stream.usage()
+                raw_usage = response_stream.usage
+                usage = raw_usage() if callable(raw_usage) else raw_usage
                 resp = response_stream.get()
                 fallback_out = " ".join(str(getattr(p, "content", "") or getattr(p, "args", "")) for p in (resp.parts or []))
                 self._settle_call(hold, usage, fallback_input=input_est, fallback_output_text=fallback_out)

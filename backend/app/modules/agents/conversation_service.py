@@ -259,6 +259,7 @@ def _execute_conversation_turn_body(
     page_ctx = resolve_page_context(db, auth, project_id, payload.get("page_context") or sess.pinned_context_json or sess.page_context_json)
     if payload.get("page_context"):
         sess.page_context_json = page_ctx
+        db.commit()
 
     if sess.active_task_id and mode == "auto":
         active_task = db.get(SuperAgentTask, sess.active_task_id)

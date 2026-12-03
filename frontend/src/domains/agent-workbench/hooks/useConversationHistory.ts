@@ -24,8 +24,11 @@ export function useConversationHistory(
   const scopeRef = useRef({ projectId, sessionId: activeSessionId });
   const unmountedRef = useRef(false);
 
-  useEffect(() => () => {
-    unmountedRef.current = true;
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
   }, []);
 
   useEffect(() => {
