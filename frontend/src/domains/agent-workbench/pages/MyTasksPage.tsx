@@ -61,7 +61,7 @@ function MyTasksBody({ projectId }: { projectId: number }) {
 
   const tasksQuery = useQuery({
     queryKey: ['superagent', projectId, 'my-tasks'],
-    queryFn: () => superagentApi.listTasks(projectId, { limit: 100 }),
+    queryFn: () => superagentApi.listTasks(projectId, { limit: 100, execution_only: true }),
   });
   const jobsQuery = useQuery({
     queryKey: ['project', projectId, 'my-tasks-jobs'],

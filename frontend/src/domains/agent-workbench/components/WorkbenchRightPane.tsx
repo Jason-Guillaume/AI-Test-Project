@@ -7,7 +7,7 @@ import {
   RedoOutlined,
   StopOutlined,
 } from '@ant-design/icons';
-import { Alert, Badge, Button, Card, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, App, Badge, Button, Card, Space, Tabs, Tag, Typography } from 'antd';
 import type {
   PlanEdgeSpec,
   PlanNodeSpec,
@@ -60,6 +60,7 @@ export function WorkbenchRightPane({
   onRevisePlan,
   onRefreshAll,
 }: WorkbenchRightPaneProps) {
+  const { modal } = App.useApp();
   const { task, plans, workers, artifacts } = detail;
   const isTerminal = TERMINAL_PHASES.has(task.phase);
   const isPauseRequested = task.phase === 'pause_requested';
@@ -69,6 +70,23 @@ export function WorkbenchRightPane({
   const canResume = isPaused || isPauseRequested;
   const canCancel = !isTerminal;
   const canRecover = ['running', 'partially_failed', 'failed', 'timed_out', 'pause_requested'].includes(task.phase);
+
+  function confirmControl(action: 'pause' | 'resume' | 'cancel' | 'recover') {
+    if (action === 'resume' || action === 'recover') {
+      onTaskControl(action);
+      return;
+    }
+    modal.confirm({
+      title: action === 'cancel' ? `确认取消任务 #${task.id}？` : `确认暂停任务 #${task.id}？`,
+      content: action === 'cancel'
+        ? '取消后未完成的 Worker 将停止执行，已保存的草稿与对话记录仍会保留。'
+        : '暂停请求将等待当前步骤到达安全检查点后停驻，之后可随时恢复。',
+      okText: action === 'cancel' ? '确认取消' : '确认暂停',
+      okButtonProps: action === 'cancel' ? { danger: true } : undefined,
+      cancelText: '返回',
+      onOk: () => onTaskControl(action),
+    });
+  }
 
   return (
     <Space direction="vertical" size={12} className="atp-full-width">
@@ -88,7 +106,7 @@ export function WorkbenchRightPane({
                 icon={<PauseCircleOutlined />}
                 loading={taskActionBusy}
                 disabled={!canPause}
-                onClick={() => onTaskControl('pause')}
+                onClick={() => confirmControl('pause')}
               >
                 {isPauseRequested ? '暂停请求中…' : '暂停'}
               </Button>
@@ -99,7 +117,7 @@ export function WorkbenchRightPane({
                 icon={<PlayCircleOutlined />}
                 loading={taskActionBusy}
                 disabled={!canResume}
-                onClick={() => onTaskControl('resume')}
+                onClick={() => confirmControl('resume')}
               >
                 恢复
               </Button>
@@ -109,7 +127,7 @@ export function WorkbenchRightPane({
                 icon={<StopOutlined />}
                 loading={taskActionBusy}
                 disabled={!canCancel}
-                onClick={() => onTaskControl('cancel')}
+                onClick={() => confirmControl('cancel')}
               >
                 取消
               </Button>
@@ -118,7 +136,7 @@ export function WorkbenchRightPane({
                 icon={<RedoOutlined />}
                 loading={taskActionBusy}
                 disabled={!canRecover}
-                onClick={() => onTaskControl('recover')}
+                onClick={() => confirmControl('recover')}
               >
                 重启恢复
               </Button>
@@ -163,7 +181,7 @@ export function WorkbenchRightPane({
             },
             {
               key: 'dag',
-              label: `计划图 (v${task.current_plan_version})`,
+              label: `计划 (v${task.current_plan_version})`,
               children: (
                 <TaskPlanDagView
                   task={task}
@@ -180,7 +198,7 @@ export function WorkbenchRightPane({
               key: 'artifacts',
               label: (
                 <Space size={4}>
-                  <span>产物审核与 Diff</span>
+                  <span>草稿</span>
                   <Badge count={artifacts.length} size="small" color="#0284c7" />
                 </Space>
               ),
@@ -196,12 +214,12 @@ export function WorkbenchRightPane({
             },
             {
               key: 'context',
-              label: '页面上下文',
+              label: '上下文',
               children: <TaskPageContextView task={task} />,
             },
             {
               key: 'trace',
-              label: `执行 Trace (${liveEvents.length})`,
+              label: '诊断',
               children: <TaskTraceView projectId={projectId} taskId={task.id} liveEvents={liveEvents} />,
             },
           ]}

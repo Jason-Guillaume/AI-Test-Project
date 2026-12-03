@@ -1,0 +1,159 @@
+/**
+ * SuperAgent 三入口统一对话输入器：
+ * - 单主输入框，默认自动路由（Auto），Enter 发送 / Shift+Enter 换行 / 严防中文输入法合成期误提交；
+ * - 支持可移除上下文芯片、渐进式高级设置披露、停止本轮回复（不取消后台任务）、出错保留草稿与重试；
+ * - 未配置可用模型时给出明确修复入口引导。
+ */
+import { ReloadOutlined, SendOutlined, StopOutlined } from '@ant-design/icons';
+import { Alert, Button, Input, Space, Tag, Tooltip } from 'antd';
+import { useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import type { TaskMode } from '../api/superagentTypes';
+import { ContextPickerPopover } from './ContextPickerPopover';
+import { ConversationSettingsPopover, type ComposerAdvancedSettings } from './ConversationSettingsPopover';
+import { useAuth } from '@/shared/auth/AuthContext';
+import type { ContextReferenceItem } from '@/shared/context/PageContext';
+
+const MODE_LABELS: Record<TaskMode, string> = {
+  auto: '自动',
+  direct: '仅问答',
+  plan_first: '先规划',
+  execute: '直接执行',
+};
+
+interface ConversationComposerProps {
+  projectId: number;
+  organizationId?: number | null;
+  value: string;
+  onChange: (next: string) => void;
+  settings: ComposerAdvancedSettings;
+  onSettingsChange: (next: ComposerAdvancedSettings) => void;
+  extraRefs: ContextReferenceItem[];
+  onAttachRef: (item: ContextReferenceItem) => void;
+  onRemoveRef: (key: string) => void;
+  streaming: boolean;
+  hasActiveChatModel?: boolean;
+  lastError?: { code: string; message: string } | null;
+  onSend: () => unknown;
+  onCancelReply: () => void;
+  onRetry?: () => unknown;
+  placeholder?: string;
+  compact?: boolean;
+  ariaLabel?: string;
+}
+
+export function ConversationComposer({
+  projectId, organizationId, value, onChange, settings, onSettingsChange,
+  extraRefs, onAttachRef, onRemoveRef, streaming, hasActiveChatModel = true,
+  lastError, onSend, onCancelReply, onRetry, placeholder, compact = false, ariaLabel,
+}: ConversationComposerProps) {
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const composingRef = useRef(false);
+
+  const missingModel = !hasActiveChatModel || lastError?.code === 'ROLE_MODEL_REQUIRED';
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    const nativeComposing = (event.nativeEvent as KeyboardEvent).isComposing;
+    if (event.key === 'Enter' && !event.shiftKey && !composingRef.current && !nativeComposing) {
+      event.preventDefault();
+      if (!streaming && value.trim()) void onSend();
+    }
+  }
+
+  return (
+    <div className="atp-composer-shell" data-compact={compact}>
+      {missingModel ? (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 8 }}
+          message="尚未配置可用的对话模型"
+          description={user?.is_admin
+            ? '请在系统管理后台的模型中心启用至少一个支持结构化输出的对话模型后重试。'
+            : '请联系平台管理员在模型中心启用至少一个可用对话模型。'}
+          action={user?.is_admin ? (
+            <Button size="small" type="primary" onClick={() => navigate('/admin/models')}>
+              前往配置模型
+            </Button>
+          ) : undefined}
+        />
+      ) : null}
+
+      {lastError && !missingModel ? (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 8 }}
+          message={lastError.message}
+          action={onRetry ? (
+            <Button size="small" icon={<ReloadOutlined />} onClick={() => void onRetry()}>
+              重试
+            </Button>
+          ) : undefined}
+        />
+      ) : null}
+
+      {extraRefs.length > 0 ? (
+        <div className="atp-composer-chips">
+          {extraRefs.map((ref) => (
+            <Tag key={ref.key} closable onClose={() => onRemoveRef(ref.key)}>
+              {ref.label}
+            </Tag>
+          ))}
+        </div>
+      ) : null}
+
+      <Input.TextArea
+        aria-label={ariaLabel ?? '向 SuperAgent 提问或描述测试任务'}
+        variant="borderless"
+        className="atp-composer-textarea"
+        placeholder={placeholder ?? '输入关于当前项目的任何问题，或描述你想完成的测试任务…'}
+        autoSize={{ minRows: compact ? 2 : 3, maxRows: compact ? 5 : 8 }}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onCompositionStart={() => { composingRef.current = true; }}
+        onCompositionEnd={() => { composingRef.current = false; }}
+        onKeyDown={handleKeyDown}
+      />
+
+      <div className="atp-composer-toolbar">
+        <Space size={6} wrap>
+          <ContextPickerPopover projectId={projectId} onAttach={onAttachRef} />
+          <Tooltip title="默认自动判断直接回答、补充澄清还是启动并行协作；可在右侧「设置」中切换">
+            <Tag color="cyan" style={{ margin: 0, cursor: 'default' }}>
+              {MODE_LABELS[settings.mode]}
+            </Tag>
+          </Tooltip>
+        </Space>
+
+        <Space size={6}>
+          <ConversationSettingsPopover
+            projectId={projectId}
+            organizationId={organizationId}
+            value={settings}
+            onChange={onSettingsChange}
+            compact={compact}
+          />
+          {streaming ? (
+            <Tooltip title="仅停止当前回复流，不会取消后台运行中的协作任务">
+              <Button size="small" danger icon={<StopOutlined />} onClick={onCancelReply}>
+                停止回复
+              </Button>
+            </Tooltip>
+          ) : (
+            <Button
+              type="primary"
+              size="small"
+              icon={<SendOutlined />}
+              disabled={!value.trim()}
+              onClick={() => void onSend()}
+            >
+              发送
+            </Button>
+          )}
+        </Space>
+      </div>
+    </div>
+  );
+}

@@ -10,7 +10,7 @@ import {
   ShareAltOutlined,
 } from '@ant-design/icons';
 import { Alert, Button, Card, Input, Space, Tag, Typography } from 'antd';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { HumanDecision, HumanRequest, PlanRevision, SuperAgentTask } from '../api/superagentApi';
 import type { StreamConnectionState } from '../hooks/useTaskEventStream';
 import { AgentConversation } from './AgentConversation';
@@ -58,6 +58,7 @@ export function SupervisorChatPane({
 }: SupervisorChatPaneProps) {
   const [chatInput, setChatInput] = useState('');
   const [missingAnswers, setMissingAnswers] = useState<Record<number, string>>({});
+  const composingRef = useRef(false);
 
   const pendingReqs = humanRequests.filter((r) => r.status === 'pending');
   const streamMeta = STREAM_LABEL[streamState];
@@ -199,22 +200,25 @@ export function SupervisorChatPane({
             autoSize={{ minRows: 2, maxRows: 4 }}
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
-            onPressEnter={(e) => {
-              if (!e.shiftKey) {
+            onCompositionStart={() => { composingRef.current = true; }}
+            onCompositionEnd={() => { composingRef.current = false; }}
+            onKeyDown={(e) => {
+              const nativeComposing = (e.nativeEvent as KeyboardEvent).isComposing;
+              if (e.key === 'Enter' && !e.shiftKey && !composingRef.current && !nativeComposing) {
                 e.preventDefault();
                 void submitChat();
               }
             }}
           />
           <Space style={{ justifyContent: 'space-between', width: '100%' }}>
-            <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-              非阻塞协调通道 · 回车发送（Shift+Enter 换行）
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {sendingChat ? '停止本轮回复不会取消后台运行的任务' : 'Enter 发送 · Shift+Enter 换行'}
             </Typography.Text>
             {sendingChat ? (
-              <Button size="small" onClick={onCancelChat}>停止本轮对话</Button>
+              <Button size="small" danger onClick={onCancelChat}>停止本轮回复</Button>
             ) : (
               <Button type="primary" size="small" icon={<SendOutlined />} disabled={!chatInput.trim()} onClick={() => void submitChat()}>
-                发送给 Supervisor
+                发送
               </Button>
             )}
           </Space>

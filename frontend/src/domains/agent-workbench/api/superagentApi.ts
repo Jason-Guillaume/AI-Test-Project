@@ -34,7 +34,7 @@ export const superagentApi = {
   listTeams: (projectId: number) =>
     httpClient.get<AgentTeamSummary[]>(`/projects/${projectId}/teams`).then((r) => r.data),
 
-  listTasks: (projectId: number, params?: { phase?: string; limit?: number }) =>
+  listTasks: (projectId: number, params?: { phase?: string; limit?: number; execution_only?: boolean }) =>
     httpClient
       .get<SuperAgentTask[]>(`/projects/${projectId}/superagent/tasks`, { params })
       .then((r) => r.data),

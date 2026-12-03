@@ -13,7 +13,7 @@ import {
   UserOutlined,
 } from '@ant-design/icons';
 import { Avatar, Button, Dropdown, Grid, Menu, Select, Tooltip } from 'antd';
-import { Suspense, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Link, Outlet, matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { usePlatformTheme } from '@/app/ThemeProvider';
 import { useAuth } from '@/shared/auth/AuthContext';
@@ -101,6 +101,20 @@ export function PlatformLayout({
     routes.find((route) => matchPath({ path: route.path, end: false }, pathname));
   const spaceName = admin ? '系统管理后台' : '项目工作台';
   const switchTo = admin ? '/workspace/overview' : '/admin/overview';
+  const inAiRoute = pathname.startsWith('/workspace/ai') || pathname.startsWith('/workspace/agent-workbench');
+
+  // 业务页面快捷键 Alt+A / Cmd+Shift+K 呼出或收起上下文 SuperAgent 助手
+  useEffect(() => {
+    if (admin || inAiRoute) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if ((event.altKey && event.key.toLowerCase() === 'a') || ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'k')) {
+        event.preventDefault();
+        togglePanel();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [admin, inAiRoute, togglePanel]);
 
   return (
     <div className="atp-platform" data-space={space}>
@@ -136,16 +150,18 @@ export function PlatformLayout({
                   待处理
                 </Button>
               </Tooltip>
-              <Tooltip title={panelOpen ? '收起 SuperAgent 侧栏' : '展开 SuperAgent 协作侧栏'}>
-                <Button
-                  size="small"
-                  type={panelOpen ? 'primary' : 'default'}
-                  icon={<RobotOutlined />}
-                  onClick={togglePanel}
-                >
-                  SuperAgent
-                </Button>
-              </Tooltip>
+              {!inAiRoute ? (
+                <Tooltip title={panelOpen ? '收起 SuperAgent 助手（Alt+A）' : '展开 SuperAgent 助手（Alt+A）'}>
+                  <Button
+                    size="small"
+                    type={panelOpen ? 'primary' : 'default'}
+                    icon={<RobotOutlined />}
+                    onClick={togglePanel}
+                  >
+                    SuperAgent
+                  </Button>
+                </Tooltip>
+              ) : null}
             </>
           )}
           <NotificationsMenu userId={user?.id} />

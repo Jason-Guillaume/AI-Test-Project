@@ -28,7 +28,7 @@ const navigation = [
   {
     label: 'AI 工作台',
     routes: [
-      { path: '/workspace/ai/new', name: '新建任务', icon: <PlusCircleOutlined /> },
+      { path: '/workspace/ai/new', name: 'AI 对话', icon: <PlusCircleOutlined /> },
       { path: '/workspace/ai/workbench', name: '协作工作台', icon: <RobotOutlined /> },
       { path: '/workspace/ai/tasks', name: '我的任务', icon: <UnorderedListOutlined /> },
       { path: '/workspace/ai/inbox', name: '待处理事项', icon: <InboxOutlined /> },
