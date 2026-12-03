@@ -105,12 +105,27 @@ def submit_human_request_state(
                 if task.parent_job_id and (parent := db.get(Job, task.parent_job_id)):
                     parent.phase, parent.status, parent.finished_at = "cancelled", "cancelled", datetime.now(UTC)
     elif req.request_type == "risk_approval" and req.approval_id:
-        from app.modules.agents.worker_continuation import decide_worker_approval
+        reconciliation = str((response_json or {}).get("reconciliation") or "").strip()
+        if reconciliation:
+            from app.modules.agents.approval_execution import reconcile_uncertain_approval
 
-        res = decide_worker_approval(
-            db, auth, project_id, req.approval_id, approve=approved, decision_note=comment
-        )
-        should_schedule = bool(res.get("should_schedule"))
+            res = reconcile_uncertain_approval(
+                db,
+                auth,
+                project_id,
+                req.approval_id,
+                reconciliation=reconciliation,
+                note=comment,
+                provider_receipt=(response_json or {}).get("provider_receipt"),
+            )
+            should_schedule = bool(res.get("should_schedule"))
+        else:
+            from app.modules.agents.worker_continuation import decide_worker_approval
+
+            res = decide_worker_approval(
+                db, auth, project_id, req.approval_id, approve=approved, decision_note=comment
+            )
+            should_schedule = bool(res.get("should_schedule"))
     elif req.request_type == "artifact_review" and req.artifact_id and not approved:
         ArtifactService.request_rework(db, auth, project_id, req.artifact_id, feedback=comment or "人工审核退回返修")
 

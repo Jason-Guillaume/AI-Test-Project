@@ -41,6 +41,7 @@ class RoleResult:
     fallback_used: bool
     first_token_ms: int | None = None
     all_messages: list[Any] = field(default_factory=list)
+    actual_billed_cost: float | None = None
 
     def metadata(self) -> dict[str, Any]:
         return {
@@ -261,6 +262,10 @@ def _try_role_candidate(
         except UnexpectedModelBehavior as exc:
             raise AppError(422, "ROLE_OUTPUT_INVALID", f"{role} 模型在修复后仍未返回有效结构化结果") from exc
         except Exception as exc:
+            from app.modules.agents.approval_execution import UncertainToolOutcomeError
+
+            if isinstance(exc, UncertainToolOutcomeError):
+                raise
             if not _role_exception_continues(exc, deps, attempt, tries):
                 return None
             time.sleep(0.15 * (attempt + 1))

@@ -16,6 +16,11 @@ from app.core.deps import AuthContext
 from app.core.errors import AppError
 from app.core.observability import TraceRecorder
 from app.core.redaction import redact_sensitive_data, redact_sensitive_text
+from app.modules.agents.approval_execution import (
+    UncertainToolOutcomeError,
+    read_persisted_approval_receipt,
+    record_approval_execution_receipt,
+)
 from app.modules.agents.mcp_manager import McpManagerService
 from app.modules.agents.models import AgentConfig, AgentSession, McpServer
 from app.modules.agents.tool_permission import mcp_tool_visible
@@ -58,6 +63,67 @@ class AgentRunDeps:
     check_session_cancellation: bool = True
 
 
+def _approved_meta(ctx: RunContext[AgentRunDeps]) -> tuple[int | None, str, str, bool]:
+    meta = getattr(ctx, "tool_call_metadata", None) or {}
+    if not isinstance(meta, dict) or not meta.get("approval_id"):
+        return None, "", "", False
+    return (
+        int(meta["approval_id"]),
+        str(meta.get("operation_id") or ""),
+        str(meta.get("claim_token") or ""),
+        bool(meta.get("supports_idempotency")),
+    )
+
+
+def _replay_prior_receipt(approval_id: int | None, operation_id: str) -> str | None:
+    if approval_id is None:
+        return None
+    prior = read_persisted_approval_receipt(approval_id)
+    if prior is None:
+        return None
+    if prior["status"] == "executed":
+        return json.dumps(prior.get("execution_result") or prior["receipt"].get("result") or {}, ensure_ascii=False)[:6000]
+    if prior["status"] == "uncertain":
+        raise UncertainToolOutcomeError(approval_id, operation_id, str(prior["receipt"].get("error") or "前序执行结果不确定"))
+    return json.dumps({"error": str(prior["receipt"].get("error") or "审批执行已确认失败")}, ensure_ascii=False)
+
+
+def _handle_approved_tool_error(
+    exc: Exception,
+    *,
+    deps: AgentRunDeps,
+    tool_name: str,
+    safe_args: Any,
+    approval_id: int | None,
+    operation_id: str,
+    claim_token: str,
+    supports_idem: bool,
+) -> str:
+    err = redact_sensitive_text(exc.message if isinstance(exc, AppError) else str(exc))
+    if approval_id is not None:
+        is_confirmed_fail = isinstance(exc, jsonschema.ValidationError) or (
+            isinstance(exc, AppError) and exc.status_code in {400, 403, 404, 409, 422}
+        )
+        outcome = "failed" if is_confirmed_fail else "uncertain"
+        record_approval_execution_receipt(
+            approval_id, claim_token=claim_token, outcome=outcome, error=err, supports_idempotency=supports_idem, db=deps.db
+        )
+        if outcome == "uncertain":
+            raise UncertainToolOutcomeError(approval_id, operation_id, err) from exc
+    deps.tool_events.append({"tool": tool_name, "args": safe_args, "status": "failed", "error": err})
+    return json.dumps({"error": err}, ensure_ascii=False)
+
+
+def _validate_platform_tool_scope(deps: AgentRunDeps, t_name: str, t_spec: ToolSpec, kwargs: dict[str, Any]) -> None:
+    jsonschema.validate(kwargs, t_spec.json_schema)
+    if t_name == "load_skill_content" and deps.skill_scope is not None and kwargs.get("slug") not in deps.skill_scope:
+        raise AppError(403, "SKILL_SCOPE_DENIED", "该 Skill 超出当前节点授权范围")
+    if t_name == "search_knowledge" and deps.knowledge_base_ids is not None:
+        if len(deps.knowledge_base_ids) != 1:
+            raise AppError(403, "KNOWLEDGE_SCOPE_DENIED", "请使用已提供的多知识库检索片段")
+        kwargs["knowledge_base_id"] = deps.knowledge_base_ids[0]
+
+
 def _make_platform_handler(t_name: str, t_spec: ToolSpec):
     def _handler(ctx: RunContext[AgentRunDeps], **kwargs: Any) -> str:
         deps = ctx.deps
@@ -66,43 +132,43 @@ def _make_platform_handler(t_name: str, t_spec: ToolSpec):
         if deps.tool_call_count >= deps.agent_cfg.max_tool_calls:
             return json.dumps({"error": "已达到单次对话最大工具调用次数限制"}, ensure_ascii=False)
         deps.tool_call_count += 1
-
         if t_spec.requires_approval and deps.agent_cfg.require_approval_for_side_effects and not ctx.tool_call_approved:
             raise ApprovalRequired(
-                metadata={
-                    "tool_name": t_name,
-                    "risk_level": t_spec.risk_level,
-                    "permission": t_spec.permission,
-                    "description": t_spec.description,
-                }
+                metadata={"tool_name": t_name, "risk_level": t_spec.risk_level, "permission": t_spec.permission, "description": t_spec.description}
             )
 
+        approval_id, operation_id, claim_token, supports_idem = _approved_meta(ctx)
+        replayed = _replay_prior_receipt(approval_id, operation_id)
+        if replayed is not None:
+            return replayed
+
+        safe_args = redact_sensitive_data(kwargs)
         try:
-            jsonschema.validate(kwargs, t_spec.json_schema)
-            if t_name == "load_skill_content" and deps.skill_scope is not None and kwargs.get("slug") not in deps.skill_scope:
-                raise AppError(403, "SKILL_SCOPE_DENIED", "该 Skill 超出当前节点授权范围")
-            if t_name == "search_knowledge" and deps.knowledge_base_ids is not None:
-                scope = deps.knowledge_base_ids
-                if len(scope) != 1:
-                    raise AppError(403, "KNOWLEDGE_SCOPE_DENIED", "请使用已提供的多知识库检索片段")
-                kwargs["knowledge_base_id"] = scope[0]
+            _validate_platform_tool_scope(deps, t_name, t_spec, kwargs)
             result = execute_platform_tool(
-                deps.db,
-                deps.auth,
-                deps.project_id,
-                t_name,
-                kwargs,
-                session_id=deps.session.id,
-                trace_id=deps.trace.trace_id,
+                deps.db, deps.auth, deps.project_id, t_name, kwargs,
+                session_id=deps.session.id, approval_id=approval_id, operation_id=operation_id, trace_id=deps.trace.trace_id,
             )
             safe_result = redact_sensitive_data(result, max_depth=20)
-            deps.tool_events.append({"tool": t_name, "args": redact_sensitive_data(kwargs), "status": "succeeded", "result": safe_result})
-            deps.trace.log_event("tool_call", {"tool": t_name, "status": "succeeded"})
+            if approval_id is not None:
+                record_approval_execution_receipt(
+                    approval_id,
+                    claim_token=claim_token,
+                    outcome="executed",
+                    result=safe_result if isinstance(safe_result, dict) else {"value": safe_result},
+                    supports_idempotency=supports_idem,
+                    db=deps.db,
+                )
+            deps.tool_events.append({"tool": t_name, "args": safe_args, "status": "succeeded", "result": safe_result, "operation_id": operation_id})
+            deps.trace.log_event("tool_call", {"tool": t_name, "status": "succeeded", "operation_id": operation_id})
             return json.dumps(safe_result, ensure_ascii=False)[:6000]
+        except UncertainToolOutcomeError:
+            raise
         except Exception as exc:  # noqa: BLE001
-            err = redact_sensitive_text(str(exc))
-            deps.tool_events.append({"tool": t_name, "args": redact_sensitive_data(kwargs), "status": "failed", "error": err})
-            return json.dumps({"error": err}, ensure_ascii=False)
+            return _handle_approved_tool_error(
+                exc, deps=deps, tool_name=t_name, safe_args=safe_args,
+                approval_id=approval_id, operation_id=operation_id, claim_token=claim_token, supports_idem=supports_idem,
+            )
 
     _handler.__name__ = t_name
     return _handler
@@ -141,20 +207,38 @@ def _make_mcp_handler(server_id: int, raw_name: str, full_name: str, *, requires
                     "description": f"MCP 工具调用 {raw_name}",
                 }
             )
-        safe_args = redact_sensitive_data(kwargs)
-        res = await McpManagerService.call_mcp_tool(
-            deps.db,
-            deps.auth,
-            deps.project_id,
-            server_id,
-            raw_name,
-            kwargs,
-            session_id=deps.session.id,
-            trace_id=deps.trace.trace_id,
-        )
-        safe_res = redact_sensitive_data(res, max_depth=20)
-        deps.tool_events.append({"tool": full_name, "args": safe_args, "status": "succeeded", "result": safe_res})
-        return json.dumps(safe_res, ensure_ascii=False)[:6000]
+        approval_id, operation_id, claim_token, supports_idem = _approved_meta(ctx)
+        replayed = _replay_prior_receipt(approval_id, operation_id)
+        if replayed is not None:
+            return replayed
+
+        call_kwargs = dict(kwargs)
+        if supports_idem and operation_id and "idempotency_key" not in call_kwargs:
+            call_kwargs["idempotency_key"] = operation_id
+        safe_args = redact_sensitive_data(call_kwargs)
+        try:
+            res = await McpManagerService.call_mcp_tool(
+                deps.db, deps.auth, deps.project_id, server_id, raw_name, call_kwargs,
+                session_id=deps.session.id, trace_id=deps.trace.trace_id,
+            )
+            safe_res = redact_sensitive_data(res, max_depth=20)
+            if approval_id is not None:
+                record_approval_execution_receipt(
+                    approval_id, claim_token=claim_token, outcome="executed",
+                    result=safe_res if isinstance(safe_res, dict) else {"value": safe_res},
+                    provider_receipt={"mcp_server_id": server_id, "raw_tool_name": raw_name},
+                    supports_idempotency=supports_idem,
+                    db=deps.db,
+                )
+            deps.tool_events.append({"tool": full_name, "args": safe_args, "status": "succeeded", "result": safe_res, "operation_id": operation_id})
+            return json.dumps(safe_res, ensure_ascii=False)[:6000]
+        except UncertainToolOutcomeError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            return _handle_approved_tool_error(
+                exc, deps=deps, tool_name=full_name, safe_args=safe_args,
+                approval_id=approval_id, operation_id=operation_id, claim_token=claim_token, supports_idem=supports_idem,
+            )
 
     _mcp_handler.__name__ = full_name
     return _mcp_handler

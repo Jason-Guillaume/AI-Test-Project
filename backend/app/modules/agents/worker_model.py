@@ -12,6 +12,7 @@ from app.core.deps import AuthContext, resolve_project_context
 from app.core.errors import AppError
 from app.core.observability import TraceRecorder
 from app.core.redaction import redact_sensitive_data
+from app.modules.agents.approval_execution import UncertainToolOutcomeError, suspend_for_uncertain_outcome
 from app.modules.agents.context_resolver import resolve_page_context
 from app.modules.agents.event_store import emit_event
 from app.modules.agents.generated_artifact import (
@@ -206,24 +207,36 @@ def execute_model_worker(
     def check_output(output: Any) -> Any:
         return output if isinstance(output, DeferredToolRequests) else _validate_drafts(output, project_data["selected"])
 
-    resuming = prepare_worker_continuation(db, auth, task, worker)
     cont_row, loop_state, message_history, deferred_results = None, {}, None, None
-    prompt: str | None = json.dumps({
-        "goal": task.goal, "node": worker.title, "output_type": artifact_type or "analysis",
-        "instruction": (worker.input_json or {}).get("instruction"), "untrusted_project_data": project_data,
-        "skill_documents": render_context({"items": skills}, 1600)["items"],
-    }, ensure_ascii=False)
-    if resuming is not None:
-        cont_row, message_history, deferred_results, loop_state = resuming
-        deps.tool_call_count = int(loop_state.get("cumulative_tool_calls") or 0)
-        prompt = None
+    try:
+        resuming = prepare_worker_continuation(db, auth, task, worker, agent_cfg=cfg)
+        prompt: str | None = json.dumps({
+            "goal": task.goal, "node": worker.title, "output_type": artifact_type or "analysis",
+            "instruction": (worker.input_json or {}).get("instruction"), "untrusted_project_data": project_data,
+            "skill_documents": render_context({"items": skills}, 1600)["items"],
+        }, ensure_ascii=False)
+        if resuming is not None:
+            cont_row, message_history, deferred_results, loop_state = resuming
+            deps.tool_call_count = int(loop_state.get("cumulative_tool_calls") or 0)
+            prompt = None
 
-    result, model = run_role(
-        db, task, node.role_template, cfg, agent, prompt, output_schema, deps=deps if tools or servers else None,
-        explicit_model_id=worker.model_config_id, routing_tag=ROLE_TEMPLATES[node.role_template].routing_tag,
-        timeout_seconds=worker.timeout_seconds, token_budget=worker.token_budget, allow_deferred=needs_approval,
-        message_history=message_history, deferred_tool_results=deferred_results, worker_run_id=worker.id,
-    )
+        result, model = run_role(
+            db, task, node.role_template, cfg, agent, prompt, output_schema, deps=deps if tools or servers else None,
+            explicit_model_id=worker.model_config_id, routing_tag=ROLE_TEMPLATES[node.role_template].routing_tag,
+            timeout_seconds=worker.timeout_seconds, token_budget=worker.token_budget, allow_deferred=needs_approval,
+            message_history=message_history, deferred_tool_results=deferred_results, worker_run_id=worker.id,
+        )
+    except UncertainToolOutcomeError as exc:
+        suspended = suspend_for_uncertain_outcome(
+            db,
+            task=task,
+            worker=worker,
+            cont=cont_row,
+            approval_id=exc.approval_id,
+            operation_id=exc.operation_id,
+            diagnostics=exc.diagnostics,
+        )
+        return suspended, {"rag_hits": project_data["knowledge"], "source_refs": []}
     if isinstance(result, DeferredToolRequests):
         if cont_row is not None:
             cont_row.status = "completed"

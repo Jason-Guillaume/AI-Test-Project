@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -22,9 +23,15 @@ from app.core.crypto import decrypt_secret, encrypt_secret
 from app.core.deps import AuthContext, resolve_project_context
 from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_data, redact_sensitive_text
+from app.modules.agents.approval_execution import (
+    UncertainToolOutcomeError,
+    check_tool_supports_idempotency,
+    claim_approval_for_execution,
+    revalidate_approval_authorization,
+)
 from app.modules.agents.closure_models import SuperAgentWorkerContinuation
-from app.modules.agents.event_store import emit_event
-from app.modules.agents.models import AgentApproval
+from app.modules.agents.event_store import TERMINAL_TASK_PHASES, emit_event
+from app.modules.agents.models import AgentApproval, AgentConfig
 from app.modules.agents.role_runtime import RoleResult
 from app.modules.agents.run_persistence import persist_deferred_approvals
 from app.modules.agents.tool_registry import PLATFORM_TOOLS
@@ -79,10 +86,13 @@ def _bind_continuation_approvals(
         approval.worker_run_id = worker.id
         approval.job_id = worker.job_id
         approval.scope_version = worker.plan_version
+        approval.attempt_no = worker.attempt_no
+        approval.operation_id = approval.operation_id or f"op-{approval.id}-{uuid.uuid4().hex[:12]}"
         approval.continuation_id = continuation.id
         approval.tool_source = source
         approval.mcp_server_id = mcp_id
         approval.tool_version = tool_ver
+        supports_idem = check_tool_supports_idempotency(db, approval)
 
         req = SuperAgentHumanRequest(
             project_id=task.project_id,
@@ -98,10 +108,13 @@ def _bind_continuation_approvals(
             payload_json={
                 "approval_id": approval.id,
                 "continuation_id": continuation.id,
+                "operation_id": approval.operation_id,
                 "tool_call_id": approval.tool_call_id,
                 "tool_name": approval.tool_name,
                 "tool_source": source,
                 "mcp_server_id": mcp_id,
+                "supports_idempotency": supports_idem,
+                "approval_status": "pending",
                 "args_redacted": redact_sensitive_data(approval.actual_args or {}),
                 "args_hash": approval.args_hash,
                 "expires_at": approval.expires_at.isoformat() if approval.expires_at else None,
@@ -119,10 +132,12 @@ def _bind_continuation_approvals(
             {
                 "approval_id": approval.id,
                 "human_request_id": req.id,
+                "operation_id": approval.operation_id,
                 "tool_call_id": approval.tool_call_id,
                 "tool_name": approval.tool_name,
                 "tool_source": source,
                 "tool_version": tool_ver,
+                "supports_idempotency": supports_idem,
                 "args_hash": approval.args_hash,
                 "args_redacted": redact_sensitive_data(approval.actual_args or {}),
             }
@@ -213,6 +228,9 @@ def decide_worker_approval(
         approval.status = "expired"
         db.flush()
         raise AppError(409, "APPROVAL_EXPIRED", "审批已过期，请重新发起")
+    if approval.task_id and (linked_task := db.get(SuperAgentTask, approval.task_id)) is not None:
+        if linked_task.phase in TERMINAL_TASK_PHASES or linked_task.status in {"cancelled", "timeout", "failed", "succeeded"}:
+            raise AppError(409, "TASK_ALREADY_TERMINAL", f"任务已处于终态（{linked_task.phase}），无法通过审批恢复执行")
 
     approval.status = "approved" if approve else "rejected"
     approval.decided_by, approval.decided_at = auth.user_id, now
@@ -240,18 +258,23 @@ def decide_worker_approval(
                 worker.status, worker.phase, worker.status_reason = "queued", "queued", "审批裁决完成，准备沿原对话历史续跑"
                 if worker.job_id and (child_job := db.get(Job, worker.job_id)):
                     child_job.status, child_job.phase, child_job.worker_id = "queued", "queued", ""
-                if (task := db.get(SuperAgentTask, cont.task_id)) is not None and task.phase != "cancelled":
+                if (task := db.get(SuperAgentTask, cont.task_id)) is not None and task.phase not in TERMINAL_TASK_PHASES:
                     task.phase, task.status = "running", "running"
                     if task.parent_job_id and (parent := db.get(Job, task.parent_job_id)):
                         parent.phase, parent.status = "running", "running"
-                should_schedule = True
+                    should_schedule = True
     return {"approval_id": approval.id, "status": approval.status, "should_schedule": should_schedule}
 
 
 def prepare_worker_continuation(
-    db: Session, auth: AuthContext, task: SuperAgentTask, worker: SuperAgentWorkerRun
+    db: Session,
+    auth: AuthContext,
+    task: SuperAgentTask,
+    worker: SuperAgentWorkerRun,
+    *,
+    agent_cfg: AgentConfig | None = None,
 ) -> tuple[SuperAgentWorkerContinuation, list[Any], DeferredToolResults, dict[str, Any]] | None:
-    """加载待续跑快照：重验权限/版本/有效期，事务性单次领取已批审批，并构造 DeferredToolResults。"""
+    """加载待续跑快照：重验权限/版本/试次/非终态，认领 executing 租约或复用已持久化回执构造 DeferredToolResults。"""
     cont = db.scalar(
         select(SuperAgentWorkerContinuation)
         .where(
@@ -263,10 +286,10 @@ def prepare_worker_continuation(
     )
     if cont is None:
         return None
-    if cont.plan_version != worker.plan_version or cont.project_id != task.project_id:
+    if cont.plan_version != worker.plan_version or cont.project_id != task.project_id or cont.attempt_no != worker.attempt_no:
         cont.status = "expired"
-        db.flush()
-        raise AppError(409, "CONTINUATION_STALE", "续跑快照所属计划版本或项目已变更，拒绝恢复")
+        db.commit()
+        raise AppError(409, "CONTINUATION_STALE", "续跑快照所属计划版本、试次或项目已变更，拒绝恢复")
     resolve_project_context(db, auth, task.project_id, min_role="tester")
 
     messages = _deserialize_encrypted_messages(cont.encrypted_messages_blob)
@@ -280,40 +303,69 @@ def prepare_worker_continuation(
         ).all()
     )
     deferred_decisions: dict[str, Any] = {}
+    deferred_calls: dict[str, Any] = {}
+    deferred_metadata: dict[str, dict[str, Any]] = {}
     for row in approvals_rows:
         call_meta = next((c for c in (cont.deferred_calls_json or []) if c.get("tool_call_id") == row.tool_call_id), {})
         expected_hash = str(call_meta.get("args_hash") or row.args_hash)
-        if row.status == "approved":
-            claim_approval_once(row, expected_hash)
-            exact_args = exact_args_map.get(row.tool_call_id)
-            deferred_decisions[row.tool_call_id] = ToolApproved(override_args=exact_args)
-        else:
+        supports_idem = bool(call_meta.get("supports_idempotency")) or check_tool_supports_idempotency(db, row)
+
+        if row.status in {"rejected", "expired", "failed"}:
             if row.status == "expired":
                 reason = "工具调用已被拒绝：审批已过期"
-            elif row.decision_note:
-                reason = f"工具调用已被拒绝：{row.decision_note}"
+            elif row.status == "failed":
+                reason = f"工具调用未执行成功：{row.decision_note}" if row.decision_note else "工具调用未执行成功：已确认失败"
             else:
-                reason = "工具调用已被拒绝：人工已拒绝该工具调用"
+                reason = f"工具调用已被拒绝：{row.decision_note}" if row.decision_note else "工具调用已被拒绝：人工已拒绝该工具调用"
             deferred_decisions[row.tool_call_id] = ToolDenied(message=reason)
+            continue
 
-    db.flush()
-    return cont, messages, DeferredToolResults(approvals=deferred_decisions), dict(cont.loop_state_json or {})
+        revalidate_approval_authorization(db, auth, task, worker, cont, row, agent_cfg=agent_cfg)
+
+        if row.status == "executed":
+            persisted = row.execution_result if row.execution_result is not None else (row.receipt_json or {}).get("result") or {"reused_receipt": True}
+            deferred_calls[row.tool_call_id] = json.dumps(persisted, ensure_ascii=False)[:6000]
+            continue
+
+        if row.status == "uncertain":
+            diag = str((row.receipt_json or {}).get("diagnostics") or (row.receipt_json or {}).get("error") or "外部工具结果不确定")
+            raise UncertainToolOutcomeError(row.id, row.operation_id, diag, continuation_id=cont.id)
+
+        if row.status == "executing":
+            if not supports_idem:
+                row.status = "uncertain"
+                row.consumed_at = row.consumed_at or datetime.now(UTC)
+                row.claim_expires_at = None
+                diag = "上次执行在写入结果回执前中断，且工具不支持幂等键，外部副作用结果不确定"
+                row.receipt_json = {**(row.receipt_json or {}), "outcome": "uncertain", "diagnostics": diag}
+                db.commit()
+                raise UncertainToolOutcomeError(row.id, row.operation_id, diag, continuation_id=cont.id)
+            op_id, claim_tok = claim_approval_for_execution(row, expected_hash=expected_hash, allow_idempotent_reclaim=True)
+        else:
+            op_id, claim_tok = claim_approval_for_execution(row, expected_hash=expected_hash)
+
+        exact_args = exact_args_map.get(row.tool_call_id)
+        deferred_decisions[row.tool_call_id] = ToolApproved(override_args=exact_args)
+        deferred_metadata[row.tool_call_id] = {
+            "approval_id": row.id,
+            "operation_id": op_id,
+            "claim_token": claim_tok,
+            "supports_idempotency": supports_idem,
+        }
+
+    # 在触发外部工具调用前提交 executing 租约，确保崩溃可观测且围栏生效
+    db.commit()
+    return (
+        cont,
+        messages,
+        DeferredToolResults(calls=deferred_calls, approvals=deferred_decisions, metadata=deferred_metadata),
+        dict(cont.loop_state_json or {}),
+    )
 
 
-def claim_approval_once(approval: AgentApproval, expected_hash: str) -> None:
-    """同一审批只能领取一次。参数变化、过期和重放都拒绝。"""
-    if approval.args_hash != expected_hash:
-        raise AppError(409, "APPROVAL_ARGS_CHANGED", "工具参数已变化，需要重新审批")
-    if approval.consumed_at is not None or approval.status in {"executed", "rejected", "expired"}:
-        raise AppError(409, "APPROVAL_REPLAYED", "该审批已经处理，不能重复执行")
-    expires_at = approval.expires_at
-    if expires_at is not None and expires_at <= datetime.now(UTC):
-        approval.status = "expired"
-        raise AppError(409, "APPROVAL_EXPIRED", "审批已过期")
-    if approval.status != "approved":
-        raise AppError(409, "APPROVAL_NOT_GRANTED", "工具调用尚未获批")
-    approval.consumed_at = datetime.now(UTC)
-    approval.status = "executed"
+def claim_approval_once(approval: AgentApproval, expected_hash: str) -> tuple[str, str]:
+    """兼容入口：将审批原子转入 executing（不再于执行前误标 executed）。"""
+    return claim_approval_for_execution(approval, expected_hash=expected_hash)
 
 
 def _usage(model: RoleResult) -> dict[str, Any]:
@@ -322,6 +374,7 @@ def _usage(model: RoleResult) -> dict[str, Any]:
         "output_tokens": model.output_tokens,
         "total_tokens": model.input_tokens + model.output_tokens,
         "usage_source": model.usage_source,
-        "actual_cost_usd": model.estimated_cost if model.usage_source == "provider" else 0.0,
-        "estimated_cost_usd": model.estimated_cost if model.usage_source == "estimated" else 0.0,
+        "actual_billed_cost_usd": model.actual_billed_cost,
+        "actual_cost_usd": float(model.actual_billed_cost) if model.actual_billed_cost is not None else 0.0,
+        "estimated_cost_usd": float(model.estimated_cost),
     }

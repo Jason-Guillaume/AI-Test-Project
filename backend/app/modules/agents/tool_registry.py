@@ -83,6 +83,7 @@ def record_tool_execution_log(
     tool_source: str = "platform",
     mcp_server_id: int | None = None,
     approval_id: int | None = None,
+    operation_id: str = "",
     trace_id: str = "",
 ) -> ToolExecutionLog:
     """持久化工具执行审计日志（对敏感字段做键名脱敏）。"""
@@ -102,6 +103,7 @@ def record_tool_execution_log(
         duration_ms=duration_ms,
         error_message=error_message[:1000],
         approval_id=approval_id,
+        operation_id=operation_id[:64],
         trace_id=trace_id,
     )
     db.add(log)
@@ -118,6 +120,7 @@ def execute_platform_tool(
     *,
     session_id: int | None = None,
     approval_id: int | None = None,
+    operation_id: str = "",
     trace_id: str = "",
 ) -> dict[str, Any]:
     """受控执行平台工具：强制校验后端 RBAC 权限、记录执行耗时与审计日志。"""
@@ -142,6 +145,7 @@ def execute_platform_tool(
             duration_ms=elapsed_ms,
             session_id=session_id,
             approval_id=approval_id,
+            operation_id=operation_id,
             trace_id=trace_id,
         )
         return result
@@ -158,6 +162,7 @@ def execute_platform_tool(
             error_message=str(exc),
             session_id=session_id,
             approval_id=approval_id,
+            operation_id=operation_id,
             trace_id=trace_id,
         )
         raise
