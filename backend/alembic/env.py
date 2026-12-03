@@ -9,6 +9,7 @@ from sqlalchemy import engine_from_config, pool
 from app.core.config import settings
 from app.core.database import Base
 # 导入全部 V2 ORM 模型确保 Base.metadata 完整可见
+from app.modules.agents import closure_models as _agent_closure_models  # noqa: F401
 from app.modules.agents import models as _agent_models  # noqa: F401
 from app.modules.agents import workspace_models as _agent_workspace_models  # noqa: F401
 from app.modules.api_testing import models as _api_models  # noqa: F401

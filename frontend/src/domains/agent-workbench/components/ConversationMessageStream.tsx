@@ -200,7 +200,7 @@ export function ConversationMessageStream({
             <Typography.Text strong className="atp-chat-author">Supervisor</Typography.Text>
             <Spin size="small" />
           </div>
-          <div className="atp-chat-bubble" data-role="assistant">
+          <div className="atp-chat-bubble" data-role="assistant" data-streaming="true">
             {streamDraft ? <MarkdownViewer content={streamDraft} /> : <Typography.Text type="secondary">正在思考…</Typography.Text>}
           </div>
         </div>
