@@ -15,8 +15,9 @@ from app.core.database import SessionLocal, get_db
 from app.core.deps import AuthContext, get_auth_context
 from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_text
+from app.modules.agents.conversation_recovery import renew_conversation_turn_lease
 from app.modules.agents.conversation_service import (
-    accept_conversation_turn,
+    accept_conversation_turn_with_lease,
     create_conversation,
     get_conversation_detail,
     get_conversation_turn_status,
@@ -66,10 +67,10 @@ async def _stream_conversation_reply(
     session_id: int,
     payload: dict[str, Any],
     *,
-    accepted_turn: tuple[int, str, int],
+    accepted_turn: tuple[int, str, int, str],
     replayed: dict[str, Any] | None,
 ) -> AsyncIterator[str]:
-    _, client_msg_id, user_msg_id = accepted_turn
+    turn_id, client_msg_id, user_msg_id, attempt_token = accepted_turn
     if replayed is not None:
         yield _sse_frame("accepted", {"client_message_id": client_msg_id, "user_message_id": user_msg_id, "phase": replayed.get("turn_phase", "completed"), "idempotent_reused": True})
         if replayed.get("reply"):
@@ -83,12 +84,25 @@ async def _stream_conversation_reply(
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
     cancelled = False
+    lease_lost = False
+    last_renew = [0.0]
 
     def publish(event: str, data: dict[str, Any]) -> None:
         loop.call_soon_threadsafe(queue.put_nowait, (event, data))
 
+    def on_token(text: str) -> None:
+        nonlocal cancelled, lease_lost
+        now_m = loop.time()
+        if attempt_token and (now_m - last_renew[0]) >= 30.0:
+            last_renew[0] = now_m
+            if not renew_conversation_turn_lease(turn_id, attempt_token):
+                lease_lost = True
+                cancelled = True
+                return
+        publish("token", {"reply": text})
+
     def worker() -> None:
-        stream = RoleStream(on_reply=lambda text: publish("token", {"reply": text}), cancelled=lambda: cancelled)
+        stream = RoleStream(on_reply=on_token, cancelled=lambda: cancelled)
         try:
             with SessionLocal() as db:
                 result = send_conversation_message(
@@ -98,7 +112,10 @@ async def _stream_conversation_reply(
                 publish("task_created", {"task_id": result["task_id"], "task_phase": result.get("task_phase")})
             publish("done", result)
         except AppError as exc:
-            publish("error", {"code": exc.code, "message": exc.message})
+            if lease_lost and exc.code == "SESSION_CANCELLED":
+                publish("error", {"code": "CONVERSATION_TURN_STALE", "message": "本轮执行租约已失效并被新请求接管，已终止过期计算"})
+            else:
+                publish("error", {"code": exc.code, "message": exc.message})
         except Exception as exc:  # noqa: BLE001
             publish("error", {"code": "CONVERSATION_STREAM_FAILED", "message": redact_sensitive_text(str(exc))[:500]})
 
@@ -206,7 +223,7 @@ def stream_conversation_message(
 ) -> StreamingResponse:
     # 鉴权与消息级幂等/并发检查前置执行，404/409/422 直接返回标准 HTTP 状态码
     payload = body.model_dump()
-    turn_id, client_msg_id, user_msg_id, replayed = accept_conversation_turn(
+    turn_id, client_msg_id, user_msg_id, attempt_token, replayed = accept_conversation_turn_with_lease(
         db, auth, project_id, session_id, payload=payload
     )
     return StreamingResponse(
@@ -215,7 +232,7 @@ def stream_conversation_message(
             project_id,
             session_id,
             payload,
-            accepted_turn=(turn_id, client_msg_id, user_msg_id),
+            accepted_turn=(turn_id, client_msg_id, user_msg_id, attempt_token),
             replayed=replayed,
         ),
         media_type="text/event-stream",

@@ -1,0 +1,254 @@
+"""SuperAgent 会话轮次租约围栏检查点与崩溃恢复辅助模块。
+
+确保以下崩溃窗口与并发竞态全部收敛为单一权威结果：
+1. 助手消息落库前以 FOR UPDATE 校验 attempt_token 归属，过期尝试回滚丢弃，绝不写入重复助手消息；
+2. 助手消息提交后或任务创建后、complete_conversation_turn 提交前进程崩溃时，
+   重试直接从已提交的 SuperAgentTask / AgentMessage 与检查点恢复，绝不重复调用模型或重复建任务；
+3. 恢复待交接路由时重新校验权限、上下文与团队策略，确保不越权、不沿用过期上下文。
+"""
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.database import SessionLocal
+from app.core.deps import AuthContext
+from app.core.errors import AppError
+from app.modules.agents.closure_models import SuperAgentIdempotencyRecord
+from app.modules.agents.conversation_turns import (
+    TURN_LEASE_SECONDS,
+    ValidatedRouteHandoff,
+    build_turn_task_idempotency_key,
+    compute_context_fingerprint,
+    compute_policy_fingerprint,
+)
+from app.modules.agents.models import AgentMessage, AgentSession
+from app.modules.agents.task_orchestrator import TaskOrchestrator
+from app.modules.agents.team_service import TeamGovernanceService, snapshot_team_config
+from app.modules.agents.workspace_models import SuperAgentTask
+
+
+def renew_conversation_turn_lease(
+    record_id: int,
+    attempt_token: str,
+    *,
+    extend_seconds: int = TURN_LEASE_SECONDS,
+) -> bool:
+    """仅对当前活跃且 attempt_token 匹配的运行中轮次续期，过期或已被接管返回 False。"""
+    if not attempt_token:
+        return False
+    now = datetime.now(UTC)
+    with SessionLocal() as side:
+        rec = side.scalar(
+            select(SuperAgentIdempotencyRecord).where(SuperAgentIdempotencyRecord.id == record_id).with_for_update()
+        )
+        if rec is None or rec.status != "running":
+            return False
+        snap = dict(rec.response_json or {})
+        if snap.get("attempt_token") != attempt_token:
+            return False
+        if rec.lease_expires_at is not None and rec.lease_expires_at <= now:
+            return False
+        rec.lease_expires_at = now + timedelta(seconds=extend_seconds)
+        side.commit()
+        return True
+
+
+def checkpoint_conversation_turn(
+    db: Session,
+    record_id: int,
+    *,
+    attempt_token: str | None = None,
+    updates: dict[str, Any],
+) -> bool:
+    """在调用方事务内以行锁校验轮次归属并合并恢复检查点，租约失效时返回 False。"""
+    rec = db.scalar(
+        select(SuperAgentIdempotencyRecord).where(SuperAgentIdempotencyRecord.id == record_id).with_for_update()
+    )
+    if rec is None or rec.status != "running":
+        return False
+    snap = dict(rec.response_json or {})
+    if attempt_token and snap.get("attempt_token") != attempt_token:
+        return False
+    snap.update(updates)
+    rec.response_json = snap
+    db.flush()
+    return True
+
+
+def assert_and_checkpoint_turn(
+    db: Session,
+    turn_id: int | None,
+    attempt_token: str | None,
+    *,
+    updates: dict[str, Any],
+) -> None:
+    """在提交业务记录前以行锁校验当前尝试仍持有轮次租约并同事务写入恢复检查点。"""
+    if turn_id is None:
+        return
+    ok = checkpoint_conversation_turn(db, turn_id, attempt_token=attempt_token, updates=updates)
+    if not ok:
+        db.rollback()
+        raise AppError(409, "CONVERSATION_TURN_STALE", "本轮执行租约已失效并被新请求接管，已丢弃过期执行结果")
+
+
+def _find_committed_turn_task(
+    db: Session,
+    *,
+    project_id: int,
+    actor_user_id: int,
+    session_id: int,
+    client_message_id: str,
+) -> SuperAgentTask | None:
+    """按会话作用域化的确定性任务幂等键查找已提交任务（用于创建任务后崩溃恢复）。"""
+    task_key = build_turn_task_idempotency_key(session_id, client_message_id)
+    idem = db.scalar(
+        select(SuperAgentIdempotencyRecord).where(
+            SuperAgentIdempotencyRecord.project_id == project_id,
+            SuperAgentIdempotencyRecord.actor_user_id == actor_user_id,
+            SuperAgentIdempotencyRecord.operation == "superagent.task.create",
+            SuperAgentIdempotencyRecord.idempotency_key == task_key,
+        )
+    )
+    if idem is None:
+        return None
+    return db.scalar(
+        select(SuperAgentTask).where(
+            SuperAgentTask.id == idem.resource_id,
+            SuperAgentTask.project_id == project_id,
+            SuperAgentTask.session_id == session_id,
+        )
+    )
+
+
+def recover_committed_turn_outcome(
+    db: Session,
+    auth: AuthContext,
+    project_id: int,
+    sess: AgentSession,
+    *,
+    turn_id: int,
+    client_message_id: str,
+    user_message_id: int,
+    attempt_token: str | None,
+    effective_role: str,
+    organization_id: int,
+    page_ctx: dict[str, Any],
+    payload: dict[str, Any],
+    message: str,
+) -> dict[str, Any] | None:
+    """重试时先检查是否已有崩溃前提交的任务或助手消息；若存在则零重复调用直接恢复。"""
+    rec = db.get(SuperAgentIdempotencyRecord, turn_id)
+    snap = dict(rec.response_json or {}) if rec is not None else {}
+
+    existing_task = _find_committed_turn_task(
+        db,
+        project_id=project_id,
+        actor_user_id=auth.user_id,
+        session_id=sess.id,
+        client_message_id=client_message_id,
+    )
+    if existing_task is not None:
+        reply_text = str(snap.get("checkpoint_reply") or snap.get("reply") or "")
+        assistant_id = snap.get("assistant_message_id")
+        if not reply_text and assistant_id:
+            msg_row = db.get(AgentMessage, int(assistant_id))
+            if msg_row is not None and msg_row.session_id == sess.id:
+                reply_text = msg_row.content
+        return {
+            "session_id": sess.id,
+            "task_id": existing_task.id,
+            "task_phase": existing_task.phase,
+            "task_created": True,
+            "message_id": assistant_id,
+            "reply": reply_text or f"已恢复协作任务「{existing_task.title}」，请在右侧工作区查看进展。",
+            "recovered_from_checkpoint": True,
+        }
+
+    assistant_id = snap.get("assistant_message_id")
+    if not assistant_id:
+        return None
+    msg_row = db.scalar(
+        select(AgentMessage).where(
+            AgentMessage.id == int(assistant_id),
+            AgentMessage.session_id == sess.id,
+            AgentMessage.role == "assistant",
+        )
+    )
+    if msg_row is None:
+        return None
+
+    detail = dict(msg_row.structured_output or {})
+    kind = str(snap.get("checkpoint_kind") or "")
+    if kind == "answer":
+        return {
+            "session_id": sess.id,
+            "task_id": sess.active_task_id,
+            "task_created": False,
+            "message_id": msg_row.id,
+            "reply": msg_row.content,
+            **detail,
+            "recovered_from_checkpoint": True,
+        }
+    if kind == "clarify":
+        return {
+            "session_id": sess.id,
+            "task_id": sess.active_task_id,
+            "task_created": False,
+            "clarification_pending": True,
+            "message_id": msg_row.id,
+            "reply": msg_row.content,
+            **detail,
+            "recovered_from_checkpoint": True,
+        }
+    if kind == "handoff":
+        routing = dict(detail.get("routing") or snap.get("checkpoint_routing") or {})
+        team = (
+            TeamGovernanceService.get_team(db, auth, project_id, int(payload["team_id"]))
+            if payload.get("team_id")
+            else TeamGovernanceService.ensure_default_team(db, auth, project_id)
+        )
+        team_snap = {**snapshot_team_config(db, project_id, team), "organization_id": organization_id}
+        assert_and_checkpoint_turn(db, turn_id, attempt_token, updates={"checkpoint_kind": "handoff"})
+        handoff = ValidatedRouteHandoff(
+            actor_user_id=auth.user_id,
+            project_id=project_id,
+            session_id=sess.id,
+            user_message_id=user_message_id,
+            client_message_id=client_message_id,
+            context_revision=sess.revision,
+            context_fingerprint=compute_context_fingerprint(page_ctx),
+            team_id=team.id,
+            team_version=int(team_snap.get("team_version") or team.version),
+            policy_fingerprint=compute_policy_fingerprint(team_snap, effective_role),
+            decision=routing,
+            supervisor_reply={"message_id": msg_row.id, "reply": msg_row.content, **detail},
+        )
+        task_body = {
+            "goal": routing.get("normalized_goal") or message,
+            "mode": "auto",
+            "session_id": sess.id,
+            "team_id": payload.get("team_id"),
+            "role_model_ids": payload.get("role_model_ids") or {},
+            "page_context": payload.get("page_context") or sess.pinned_context_json,
+            "max_concurrency": payload.get("max_concurrency"),
+            "token_budget": payload.get("token_budget"),
+            "cost_budget_usd": payload.get("cost_budget_usd"),
+            "idempotency_key": build_turn_task_idempotency_key(sess.id, client_message_id),
+        }
+        created = TaskOrchestrator.create_task(db, auth, project_id, task_body, validated_route=handoff)
+        task = created["task"]
+        return {
+            "session_id": sess.id,
+            "task_id": task.id,
+            "task_phase": task.phase,
+            "task_created": True,
+            "message_id": msg_row.id,
+            "reply": msg_row.content,
+            **detail,
+            "recovered_from_checkpoint": True,
+        }
+    return None

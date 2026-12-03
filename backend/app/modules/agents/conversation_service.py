@@ -27,9 +27,14 @@ from app.modules.agents.conversation_paging import (
     list_conversations,
     update_conversation,
 )
+from app.modules.agents.conversation_recovery import (
+    assert_and_checkpoint_turn,
+    recover_committed_turn_outcome,
+)
 from app.modules.agents.conversation_turns import (
     ValidatedRouteHandoff,
     begin_conversation_turn,
+    build_turn_task_idempotency_key,
     complete_conversation_turn,
     compute_context_fingerprint,
     compute_policy_fingerprint,
@@ -139,24 +144,27 @@ def _build_conversation_task_body(
     }
 
 
-def accept_conversation_turn(
+def accept_conversation_turn_with_lease(
     db: Session, auth: AuthContext, project_id: int, session_id: int, *, payload: dict[str, Any]
-) -> tuple[int, str, int, dict[str, Any] | None]:
-    """在 SSE 建流或执行之前完成权限校验、消息幂等去重与用户消息原子落盘。"""
+) -> tuple[int, str, int, str, dict[str, Any] | None]:
+    """完成权限校验、消息幂等去重与用户消息原子落盘，并返回本次尝试的 attempt_token 围栏令牌。"""
     resolve_project_context(db, auth, project_id, min_role="viewer")
     message = redact_sensitive_text(str(payload.get("message") or "").strip())
     if not message:
         raise AppError(422, "MESSAGE_REQUIRED", "消息内容不能为空")
     rec, replayed = begin_conversation_turn(
-        db,
-        project_id=project_id,
-        actor_user_id=auth.user_id,
-        session_id=session_id,
-        message=message,
-        payload=payload,
+        db, project_id=project_id, actor_user_id=auth.user_id, session_id=session_id, message=message, payload=payload
     )
-    user_msg_id = int((rec.response_json or {}).get("user_message_id") or rec.resource_id)
-    return rec.id, rec.idempotency_key, user_msg_id, replayed
+    snap = rec.response_json or {}
+    return rec.id, rec.idempotency_key, int(snap.get("user_message_id") or rec.resource_id), str(snap.get("attempt_token") or ""), replayed
+
+
+def accept_conversation_turn(
+    db: Session, auth: AuthContext, project_id: int, session_id: int, *, payload: dict[str, Any]
+) -> tuple[int, str, int, dict[str, Any] | None]:
+    """兼容入口：返回 (turn_id, client_message_id, user_message_id, replayed)。"""
+    turn_id, client_msg_id, user_msg_id, _, replayed = accept_conversation_turn_with_lease(db, auth, project_id, session_id, payload=payload)
+    return turn_id, client_msg_id, user_msg_id, replayed
 
 
 def _execute_auto_conversation_turn(
@@ -173,6 +181,8 @@ def _execute_auto_conversation_turn(
     payload: dict[str, Any],
     client_message_id: str,
     user_message_id: int,
+    turn_id: int | None,
+    attempt_token: str | None,
     stream: RoleStream | None,
 ) -> dict[str, Any]:
     state = dict(sess.task_state_json or {})
@@ -196,19 +206,27 @@ def _execute_auto_conversation_turn(
     routing = reply_res["routing"]
     db.refresh(sess, attribute_names=["task_state_json"])
     state = dict(sess.task_state_json or {})
+    ckpt_base = {
+        "assistant_message_id": reply_res["message_id"],
+        "checkpoint_reply": reply_res["reply"],
+        "checkpoint_routing": routing,
+    }
     if mode == "direct" or routing["execution_path"] == "answer":
         state["clarification"] = {"pending": False}
         sess.task_state_json = state
+        assert_and_checkpoint_turn(db, turn_id, attempt_token, updates={**ckpt_base, "checkpoint_kind": "answer"})
         db.commit()
         return {"session_id": sess.id, "task_id": sess.active_task_id, "task_created": False, **reply_res}
     if routing["execution_path"] == "clarify":
         state["clarification"] = {"pending": True, "original_goal": effective_message, "question": reply_res["reply"][:1000]}
         sess.task_state_json = state
+        assert_and_checkpoint_turn(db, turn_id, attempt_token, updates={**ckpt_base, "checkpoint_kind": "clarify"})
         db.commit()
         return {"session_id": sess.id, "task_id": sess.active_task_id, "task_created": False, "clarification_pending": True, **reply_res}
 
     state["clarification"] = {"pending": False}
     sess.task_state_json = state
+    assert_and_checkpoint_turn(db, turn_id, attempt_token, updates={**ckpt_base, "checkpoint_kind": "handoff"})
     db.commit()
     handoff = ValidatedRouteHandoff(
         actor_user_id=auth.user_id,
@@ -225,15 +243,10 @@ def _execute_auto_conversation_turn(
         supervisor_reply=reply_res,
     )
     created = TaskOrchestrator.create_task(
-        db,
-        auth,
-        project_id,
+        db, auth, project_id,
         _build_conversation_task_body(
-            sess,
-            routing.get("normalized_goal") or effective_message,
-            "auto",
-            payload,
-            turn_idempotency_key=f"turn:{client_message_id}"[:80],
+            sess, routing.get("normalized_goal") or effective_message, "auto", payload,
+            turn_idempotency_key=build_turn_task_idempotency_key(sess.id, client_message_id),
         ),
         validated_route=handoff,
     )
@@ -253,6 +266,8 @@ def _execute_conversation_turn_body(
     payload: dict[str, Any],
     client_message_id: str,
     user_message_id: int,
+    turn_id: int,
+    attempt_token: str | None,
     stream: RoleStream | None,
 ) -> dict[str, Any]:
     mode = str(payload.get("mode") or "auto")
@@ -260,6 +275,15 @@ def _execute_conversation_turn_body(
     if payload.get("page_context"):
         sess.page_context_json = page_ctx
         db.commit()
+
+    recovered = recover_committed_turn_outcome(
+        db, auth, project_id, sess,
+        turn_id=turn_id, client_message_id=client_message_id, user_message_id=user_message_id,
+        attempt_token=attempt_token, effective_role=effective_role, organization_id=organization_id,
+        page_ctx=page_ctx, payload=payload, message=message,
+    )
+    if recovered is not None:
+        return recovered
 
     if sess.active_task_id and mode == "auto":
         active_task = db.get(SuperAgentTask, sess.active_task_id)
@@ -270,8 +294,13 @@ def _execute_conversation_turn_body(
             return {"session_id": sess.id, "task_id": active_task.id, "task_created": False, **res}
 
     if mode in {"execute", "plan_first"}:
+        assert_and_checkpoint_turn(db, turn_id, attempt_token, updates={"checkpoint_kind": "task_create"})
         created = TaskOrchestrator.create_task(
-            db, auth, project_id, _build_conversation_task_body(sess, message, mode, payload, turn_idempotency_key=f"turn:{client_message_id}"[:80])
+            db, auth, project_id,
+            _build_conversation_task_body(
+                sess, message, mode, payload,
+                turn_idempotency_key=build_turn_task_idempotency_key(sess.id, client_message_id),
+            ),
         )
         task = created["task"]
         return {
@@ -284,7 +313,8 @@ def _execute_conversation_turn_body(
     return _execute_auto_conversation_turn(
         db, auth, project_id, sess, effective_role=effective_role, organization_id=organization_id,
         message=message, mode=mode, page_ctx=page_ctx, payload=payload,
-        client_message_id=client_message_id, user_message_id=user_message_id, stream=stream,
+        client_message_id=client_message_id, user_message_id=user_message_id,
+        turn_id=turn_id, attempt_token=attempt_token, stream=stream,
     )
 
 
@@ -296,19 +326,22 @@ def send_conversation_message(
     *,
     payload: dict[str, Any],
     stream: RoleStream | None = None,
-    accepted_turn: tuple[int, str, int] | None = None,
+    accepted_turn: tuple[int, str, int] | tuple[int, str, int, str] | None = None,
 ) -> dict[str, Any]:
-    """统一会话消息发送：原子幂等落盘、单次 Auto 路由交接、失败/取消记录明确轮次状态。"""
+    """统一会话消息发送：原子幂等落盘、租约围栏防过期覆盖、崩溃检查点恢复与单次 Auto 路由交接。"""
     ctx = resolve_project_context(db, auth, project_id, min_role="viewer")
     message = redact_sensitive_text(str(payload.get("message") or "").strip())
     if not message:
         raise AppError(422, "MESSAGE_REQUIRED", "消息内容不能为空")
+    attempt_token: str | None = None
     if accepted_turn is None:
-        turn_id, client_msg_id, user_msg_id, replayed = accept_conversation_turn(
+        turn_id, client_msg_id, user_msg_id, attempt_token, replayed = accept_conversation_turn_with_lease(
             db, auth, project_id, session_id, payload=payload
         )
         if replayed is not None:
             return replayed
+    elif len(accepted_turn) == 4:
+        turn_id, client_msg_id, user_msg_id, attempt_token = accepted_turn
     else:
         turn_id, client_msg_id, user_msg_id = accepted_turn
 
@@ -318,7 +351,8 @@ def send_conversation_message(
     try:
         result = _execute_conversation_turn_body(
             db, auth, project_id, sess, effective_role=ctx.effective_role, organization_id=ctx.organization_id,
-            message=message, payload=payload, client_message_id=client_msg_id, user_message_id=user_msg_id, stream=stream,
+            message=message, payload=payload, client_message_id=client_msg_id, user_message_id=user_msg_id,
+            turn_id=turn_id, attempt_token=attempt_token, stream=stream,
         )
         result.update(
             {
@@ -328,21 +362,27 @@ def send_conversation_message(
                 "idempotent_reused": False,
             }
         )
-        complete_conversation_turn(db, turn_id, result)
+        committed = complete_conversation_turn(db, turn_id, result, attempt_token=attempt_token)
+        if not committed:
+            raise AppError(409, "CONVERSATION_TURN_STALE", "本轮执行租约已失效并由新尝试提交，当前过期结果已丢弃")
         return result
     except AppError as exc:
         db.rollback()
-        phase = "cancelled" if exc.code == "SESSION_CANCELLED" else "failed"
-        fail_conversation_turn(db, turn_id, phase=phase, code=exc.code, message=exc.message)
+        if exc.code != "CONVERSATION_TURN_STALE":
+            phase = "cancelled" if exc.code == "SESSION_CANCELLED" else "failed"
+            fail_conversation_turn(db, turn_id, phase=phase, code=exc.code, message=exc.message, attempt_token=attempt_token)
         raise
     except Exception as exc:  # noqa: BLE001
         db.rollback()
-        fail_conversation_turn(db, turn_id, phase="failed", code="CONVERSATION_STREAM_FAILED", message=str(exc))
+        fail_conversation_turn(
+            db, turn_id, phase="failed", code="CONVERSATION_STREAM_FAILED", message=str(exc), attempt_token=attempt_token
+        )
         raise
 
 
 __all__ = [
     "accept_conversation_turn",
+    "accept_conversation_turn_with_lease",
     "create_conversation",
     "get_conversation_detail",
     "get_conversation_turn_status",

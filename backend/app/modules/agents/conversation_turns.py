@@ -53,6 +53,12 @@ def turn_operation_name(session_id: int) -> str:
     return f"superagent.conv.msg:{session_id}"
 
 
+def build_turn_task_idempotency_key(session_id: int, client_message_id: str) -> str:
+    """构造绑定会话作用域且抗截断碰撞的任务派生幂等键（总长 <= 64 字符）。"""
+    digest = hashlib.sha256(f"{session_id}:{client_message_id}".encode()).hexdigest()[:40]
+    return f"turn:s{session_id}:{digest}"[:80]
+
+
 def compute_turn_fingerprint(session_id: int, payload: dict[str, Any]) -> str:
     """规范化消息请求摘要（覆盖消息正文、模式、上下文引用与预算/团队设置）。"""
     canonical = {
@@ -165,11 +171,17 @@ def _handle_existing_turn(
             "task_id": snap.get("task_id"),
             "reply": snap.get("reply") or "",
         }
-    # 失败、取消或过期租约轮次：保留原始用户消息 ID，重新进入 running 状态执行一次
+    # 失败、取消或过期租约轮次：原子递增 attempt_epoch 并颁发新围栏令牌，保留检查点以便恢复
     rec.status = "running"
     rec.lease_expires_at = now + timedelta(seconds=TURN_LEASE_SECONDS)
     rec.expires_at = now + timedelta(hours=TURN_TTL_HOURS)
-    snap.update({"phase": "running", "error_code": None, "error_message": None})
+    snap.update({
+        "phase": "running",
+        "attempt_epoch": int(snap.get("attempt_epoch") or 0) + 1,
+        "attempt_token": uuid.uuid4().hex,
+        "error_code": None,
+        "error_message": None,
+    })
     rec.response_json = snap
     db.commit()
     return rec, None
@@ -216,6 +228,8 @@ def _create_turn_record_and_message(
             "session_id": sess.id,
             "client_message_id": client_msg_id,
             "user_message_id": user_msg.id,
+            "attempt_epoch": 1,
+            "attempt_token": uuid.uuid4().hex,
         },
     )
     try:
@@ -263,12 +277,14 @@ def begin_conversation_turn(
         raise AppError(404, "CONVERSATION_NOT_FOUND", "对话不存在或不属于当前项目")
 
     existing = db.scalar(
-        select(SuperAgentIdempotencyRecord).where(
+        select(SuperAgentIdempotencyRecord)
+        .where(
             SuperAgentIdempotencyRecord.project_id == project_id,
             SuperAgentIdempotencyRecord.actor_user_id == actor_user_id,
             SuperAgentIdempotencyRecord.operation == op,
             SuperAgentIdempotencyRecord.idempotency_key == client_msg_id,
         )
+        .with_for_update()
     )
     if existing is not None:
         return _handle_existing_turn(db, existing, session_id=session_id, fingerprint=fingerprint, now=now)
@@ -297,40 +313,46 @@ def begin_conversation_turn(
     )
 
 
-def complete_conversation_turn(db: Session, record_id: int, result: dict[str, Any]) -> None:
-    rec = db.get(SuperAgentIdempotencyRecord, record_id)
-    if rec is None:
-        return
+def complete_conversation_turn(
+    db: Session, record_id: int, result: dict[str, Any], *, attempt_token: str | None = None
+) -> bool:
+    """基于行锁与 attempt_token 执行 CAS 完结，拒绝迟到写入并保护已提交结果。"""
+    rec = db.scalar(select(SuperAgentIdempotencyRecord).where(SuperAgentIdempotencyRecord.id == record_id).with_for_update())
+    if rec is None or rec.status == "completed":
+        return False
     snap = dict(rec.response_json or {})
-    snap.update(
-        {
-            "phase": "completed",
-            "assistant_message_id": result.get("message_id"),
-            "task_id": result.get("task_id"),
-            "task_phase": result.get("task_phase"),
-            "task_created": bool(result.get("task_created")),
-            "reply": result.get("reply"),
-            "result": result,
-            "error_code": None,
-            "error_message": None,
-        }
-    )
-    rec.status = "completed"
-    rec.lease_expires_at = None
-    rec.response_json = snap
+    if attempt_token and snap.get("attempt_token") != attempt_token:
+        return False
+    snap.update({
+        "phase": "completed",
+        "assistant_message_id": result.get("message_id") or snap.get("assistant_message_id"),
+        "task_id": result.get("task_id") or snap.get("task_id"),
+        "task_phase": result.get("task_phase"),
+        "task_created": bool(result.get("task_created")),
+        "reply": result.get("reply"),
+        "result": result,
+        "error_code": None,
+        "error_message": None,
+    })
+    rec.status, rec.lease_expires_at, rec.response_json = "completed", None, snap
     db.commit()
+    return True
 
 
-def fail_conversation_turn(db: Session, record_id: int, *, phase: str, code: str, message: str) -> None:
-    rec = db.get(SuperAgentIdempotencyRecord, record_id)
-    if rec is None:
-        return
+def fail_conversation_turn(
+    db: Session, record_id: int, *, phase: str, code: str, message: str, attempt_token: str | None = None
+) -> bool:
+    """基于行锁与 attempt_token 记录失败/取消态，绝不覆盖已提交完成态或新尝试。"""
+    rec = db.scalar(select(SuperAgentIdempotencyRecord).where(SuperAgentIdempotencyRecord.id == record_id).with_for_update())
+    if rec is None or rec.status == "completed":
+        return False
     snap = dict(rec.response_json or {})
+    if attempt_token and snap.get("attempt_token") != attempt_token:
+        return False
     snap.update({"phase": phase, "error_code": code, "error_message": redact_sensitive_text(message)[:500]})
-    rec.status = phase
-    rec.lease_expires_at = None
-    rec.response_json = snap
+    rec.status, rec.lease_expires_at, rec.response_json = phase, None, snap
     db.commit()
+    return True
 
 
 def get_conversation_turn_status(
