@@ -75,7 +75,7 @@ def validate_proposal(
 
 def run_supervisor_turn(
     db: Session, auth: AuthContext, task: SuperAgentTask, page_context: dict[str, Any], message: str,
-    *, snapshot: dict[str, Any] | None = None, stream: RoleStream | None = None,
+    *, snapshot: dict[str, Any] | None = None, stream: RoleStream | None = None, record_user: bool = True,
 ) -> dict[str, Any]:
     context = resolve_project_context(db, auth, task.project_id, min_role="viewer")
     agent_cfg = resolve_role_agent(db, task, "supervisor")
@@ -124,7 +124,8 @@ def run_supervisor_turn(
     citations = [{k: v for k, v in item.items() if k != "content"} for item in model_data["knowledge"]]
     trace_id = uuid.uuid4().hex
     detail = {"intent": output.intent, "proposal": proposal, "routing": routing, "citations": citations, "model": result.metadata(), "trace_id": trace_id}
-    record_user_message(db, session.id, redact_sensitive_text(message), job_id=task.parent_job_id)
+    if record_user:
+        record_user_message(db, session.id, redact_sensitive_text(message), job_id=task.parent_job_id)
     assistant = AgentMessage(
         session_id=session.id, role="assistant", content=reply, job_id=task.parent_job_id, trace_id=trace_id,
         message_parts_json=[{"kind": "text", "content": reply}], structured_output=detail,

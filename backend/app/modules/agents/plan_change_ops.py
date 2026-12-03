@@ -164,3 +164,79 @@ def apply_composite_dag_operations(
         else:
             raise AppError(422, "PLAN_CHANGE_INVALID", f"不支持的计划变更操作：{action}")
     return nodes, edges
+
+
+def apply_plan_change(
+    db: Session,
+    auth: Any,
+    project_id: int,
+    task: SuperAgentTask,
+    proposal: dict[str, Any],
+) -> dict[str, Any]:
+    """确认后的计划变更：校验版本号、复合操作、依赖拓扑与不可变节点后生成 v+1 计划。"""
+    from app.core.deps import require_project_role
+    from app.modules.agents.dag_scheduler import launch_dag_scheduler
+    from app.modules.agents.event_store import emit_event
+    from app.modules.agents.plan_validator import validate_plan_revision
+    from app.modules.agents.task_control_service import materialize_plan_workers
+    from app.modules.agents.task_orchestrator import _create_plan_revision
+    from app.modules.agents.task_planner import generate_structured_plan
+    from app.modules.execution.models import Job
+
+    revision = db.scalar(
+        select(SuperAgentPlanRevision).where(
+            SuperAgentPlanRevision.task_id == task.id,
+            SuperAgentPlanRevision.version_no == task.current_plan_version,
+        )
+    )
+    if revision is None:
+        raise AppError(409, "PLAN_NOT_FOUND", "当前没有可变更的计划")
+    if proposal.get("plan_version") is not None and int(proposal["plan_version"]) != task.current_plan_version:
+        raise AppError(409, "PLAN_VERSION_CONFLICT", "计划版本已变化，请刷新后再确认变更")
+    nodes, edges = apply_composite_dag_operations(db, task=task, revision=revision, proposal=proposal)
+    _, role = require_project_role(db, auth, project_id, min_role="tester")
+    if proposal["change_kind"] == "revise_goal" and proposal.get("summary"):
+        task.goal = str(proposal["summary"])[:4000]
+    plan, _ = generate_structured_plan(
+        db, auth, task, goal=task.goal, user_role=role, custom_nodes=nodes, custom_edges=edges,
+    )
+    existing_workers = list(
+        db.scalars(
+            select(SuperAgentWorkerRun).where(
+                SuperAgentWorkerRun.task_id == task.id,
+                SuperAgentWorkerRun.plan_version == task.current_plan_version,
+            )
+        ).all()
+    )
+    rev_check = validate_plan_revision(existing_workers, plan)
+    if not rev_check["valid"]:
+        raise AppError(409, "PLAN_REVISION_INVALID", f"计划变更被拒绝：{'；'.join(rev_check['errors'])}")
+
+    revision.status = "superseded"
+    created = _create_plan_revision(
+        db, task=task, plan=plan, status="confirmed", created_by_role="human", confirmed_by=auth.user_id,
+    )
+    materialize_plan_workers(
+        db, task=task, plan_rev=created, plan=plan, user_id=auth.user_id, previous_version=revision.version_no,
+    )
+    task.phase, task.status, task.status_reason = "running", "running", "已确认计划变更"
+    task.version += 1
+    if task.parent_job_id and (parent_job := db.get(Job, task.parent_job_id)):
+        parent_job.phase, parent_job.status = "running", "running"
+    emit_event(
+        db,
+        project_id=project_id,
+        task_id=task.id,
+        session_id=task.session_id,
+        job_id=task.parent_job_id,
+        event_family="task.plan.updated",
+        payload={"task_id": task.id, "plan_version": created.version_no, "change_kind": proposal["change_kind"]},
+    )
+    db.commit()
+    launch_dag_scheduler(task.id, auth)
+    return {
+        "action": proposal["change_kind"],
+        "worker_id": proposal.get("worker_id"),
+        "phase": task.phase,
+        "plan_version": created.version_no,
+    }

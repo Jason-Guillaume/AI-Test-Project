@@ -1,9 +1,9 @@
-"""SuperAgent 统一持久会话服务（驱动首页对话、协作工作台与全局侧栏助手三大入口）。
+"""SuperAgent 统一持久会话消息执行服务（驱动首页对话、协作工作台与全局侧栏助手三大入口）。
 
 设计原则：
 - 普通问答与澄清复用 AgentSession 持久化消息历史，绝不为闲聊/问答制造多余 SuperAgentTask 污染任务列表；
-- 当 Auto 路由或显式模式判定需要后台执行时，在当前会话原地绑定并创建 SuperAgentTask，支持流式推送任务卡片；
-- 严格项目 + 用户隔离，支持搜索、重命名、归档/恢复、钉选上下文与作用域切换前显式确认。
+- 在模型调用之前原子落盘用户消息与 client_message_id 幂等轮次状态；
+- 当 Auto 路由判定需要后台执行时，通过服务端内部 ValidatedRouteHandoff 复用首次裁决，避免重复调用 Supervisor 路由。
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pydantic_ai import Agent
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, resolve_project_context
@@ -21,199 +21,37 @@ from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_text
 from app.modules.agents.context_resolver import resolve_page_context
 from app.modules.agents.conversation_paging import (
-    DEFAULT_MESSAGE_PAGE_SIZE,
-    fetch_conversation_messages_page,
+    create_conversation,
+    get_conversation_detail,
+    list_conversation_messages,
+    list_conversations,
+    update_conversation,
+)
+from app.modules.agents.conversation_turns import (
+    ValidatedRouteHandoff,
+    begin_conversation_turn,
+    complete_conversation_turn,
+    compute_context_fingerprint,
+    compute_policy_fingerprint,
+    fail_conversation_turn,
+    get_conversation_turn_status,
 )
 from app.modules.agents.idempotency_policy import evaluate_server_route_policy
-from app.modules.agents.models import AgentMessage, AgentSession, ModelConfig
+from app.modules.agents.models import AgentMessage, AgentSession
 from app.modules.agents.role_runtime import RoleStream, render_context, resolve_role_agent, run_role
 from app.modules.agents.run_persistence import record_user_message
 from app.modules.agents.supervisor_service import SupervisorOutput
 from app.modules.agents.task_context import task_knowledge
 from app.modules.agents.task_orchestrator import TaskOrchestrator
 from app.modules.agents.team_service import TeamGovernanceService, snapshot_team_config
-from app.modules.agents.workspace_models import (
-    SuperAgentHumanRequest,
-    SuperAgentTask,
-    SuperAgentWorkerRun,
-)
-
-
-def _serialize_conversation(db: Session, sess: AgentSession) -> dict[str, Any]:
-    active_task = (
-        db.scalar(select(SuperAgentTask).where(SuperAgentTask.id == sess.active_task_id, SuperAgentTask.project_id == sess.project_id))
-        if sess.active_task_id else None
-    )
-    running_workers = pending_reqs = 0
-    if active_task is not None:
-        running_workers = int(db.scalar(
-            select(func.count()).select_from(SuperAgentWorkerRun).where(
-                SuperAgentWorkerRun.task_id == active_task.id,
-                SuperAgentWorkerRun.plan_version == active_task.current_plan_version,
-                SuperAgentWorkerRun.phase.in_(["running", "ready", "review_pending"]),
-            )
-        ) or 0)
-        pending_reqs = int(db.scalar(
-            select(func.count()).select_from(SuperAgentHumanRequest).where(
-                SuperAgentHumanRequest.task_id == active_task.id, SuperAgentHumanRequest.status == "pending",
-            )
-        ) or 0)
-    last_ts = sess.last_activity_at or sess.updated_at
-    return {
-        "id": sess.id, "project_id": sess.project_id, "user_id": sess.user_id,
-        "title": sess.title, "status": sess.status,
-        "active_task_id": sess.active_task_id,
-        "active_task_phase": active_task.phase if active_task else None,
-        "active_task_status": active_task.status if active_task else None,
-        "active_task_mode": active_task.mode if active_task else None,
-        "running_worker_count": running_workers, "pending_human_requests_count": pending_reqs,
-        "page_context_json": sess.page_context_json or {}, "pinned_context_json": sess.pinned_context_json or {},
-        "last_message_preview": sess.last_message_preview or "",
-        "last_activity_at": last_ts.isoformat() if last_ts else None, "revision": sess.revision,
-        "clarification_pending": bool(((sess.task_state_json or {}).get("clarification") or {}).get("pending")),
-        "created_at": sess.created_at.isoformat() if sess.created_at else None,
-        "updated_at": sess.updated_at.isoformat() if sess.updated_at else None,
-    }
-
-
-def list_conversations(
-    db: Session, auth: AuthContext, project_id: int, *, q: str = "", include_archived: bool = False, limit: int = 50
-) -> list[dict[str, Any]]:
-    resolve_project_context(db, auth, project_id, min_role="viewer")
-    stmt = select(AgentSession).where(AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id)
-    if not include_archived:
-        stmt = stmt.where(AgentSession.status != "archived")
-    if q.strip():
-        like = f"%{q.strip()}%"
-        stmt = stmt.where(AgentSession.title.ilike(like) | AgentSession.last_message_preview.ilike(like))
-    rows = list(db.scalars(stmt.order_by(AgentSession.updated_at.desc(), AgentSession.id.desc()).limit(min(max(limit, 1), 100))).all())
-    return [_serialize_conversation(db, row) for row in rows]
-
-
-def create_conversation(
-    db: Session,
-    auth: AuthContext,
-    project_id: int,
-    *,
-    title: str | None = None,
-    page_context: dict[str, Any] | None = None,
-    pinned_context: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    resolve_project_context(db, auth, project_id, min_role="viewer")
-    team = TeamGovernanceService.ensure_default_team(db, auth, project_id)
-    resolved_ctx = resolve_page_context(db, auth, project_id, page_context) if page_context else {}
-    sess = AgentSession(
-        project_id=project_id,
-        user_id=auth.user_id,
-        agent_id=team.supervisor_agent_id,
-        title=redact_sensitive_text((title or "新对话").strip())[:200] or "新对话",
-        status="active",
-        page_context_json=resolved_ctx,
-        pinned_context_json=pinned_context if pinned_context is not None else resolved_ctx,
-        last_activity_at=datetime.now(UTC),
-    )
-    db.add(sess)
-    db.commit()
-    db.refresh(sess)
-    return _serialize_conversation(db, sess)
-
-
-def get_conversation_detail(
-    db: Session,
-    auth: AuthContext,
-    project_id: int,
-    session_id: int,
-    *,
-    before: str | None = None,
-    limit: int = DEFAULT_MESSAGE_PAGE_SIZE,
-) -> dict[str, Any]:
-    resolve_project_context(db, auth, project_id, min_role="viewer")
-    sess = db.scalar(select(AgentSession).where(AgentSession.id == session_id, AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id))
-    if sess is None:
-        raise AppError(404, "CONVERSATION_NOT_FOUND", "对话不存在或不属于当前项目")
-    page = fetch_conversation_messages_page(db, sess.id, before=before, limit=limit)
-    linked_tasks = list(
-        db.scalars(select(SuperAgentTask).where(SuperAgentTask.session_id == sess.id, SuperAgentTask.project_id == project_id).order_by(SuperAgentTask.id.desc()).limit(20)).all()
-    )
-    active_models = int(
-        db.scalar(
-            select(func.count())
-            .select_from(ModelConfig)
-            .where(ModelConfig.model_kind == "chat", ModelConfig.is_active.is_(True))
-        )
-        or 0
-    )
-    return {
-        "conversation": _serialize_conversation(db, sess),
-        "messages": page["messages"],
-        "has_more": page["has_more"],
-        "next_before_cursor": page["next_before_cursor"],
-        "page_size": page["page_size"],
-        "tasks": [
-            {"id": t.id, "title": t.title, "mode": t.mode, "phase": t.phase, "status": t.status, "current_plan_version": t.current_plan_version}
-            for t in linked_tasks
-        ],
-        "has_active_chat_model": active_models > 0,
-    }
-
-
-def list_conversation_messages(
-    db: Session,
-    auth: AuthContext,
-    project_id: int,
-    session_id: int,
-    *,
-    before: str | None = None,
-    limit: int = DEFAULT_MESSAGE_PAGE_SIZE,
-) -> dict[str, Any]:
-    """按游标分页读取指定会话的历史消息页，强制校验项目与用户归属。"""
-    resolve_project_context(db, auth, project_id, min_role="viewer")
-    sess = db.scalar(select(AgentSession).where(AgentSession.id == session_id, AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id))
-    if sess is None:
-        raise AppError(404, "CONVERSATION_NOT_FOUND", "对话不存在或不属于当前项目")
-    return fetch_conversation_messages_page(db, sess.id, before=before, limit=limit)
-
-
-def update_conversation(
-    db: Session,
-    auth: AuthContext,
-    project_id: int,
-    session_id: int,
-    *,
-    title: str | None = None,
-    status: str | None = None,
-    pinned_context: dict[str, Any] | None = None,
-    expected_revision: int | None = None,
-) -> dict[str, Any]:
-    resolve_project_context(db, auth, project_id, min_role="viewer")
-    sess = db.scalar(
-        select(AgentSession)
-        .where(AgentSession.id == session_id, AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id)
-        .with_for_update()
-    )
-    if sess is None:
-        raise AppError(404, "CONVERSATION_NOT_FOUND", "对话不存在或不属于当前项目")
-    if expected_revision is not None and sess.revision != expected_revision:
-        raise AppError(409, "CONVERSATION_REVISION_CONFLICT", "对话状态已更新，请刷新后重试")
-    if title is not None:
-        cleaned = redact_sensitive_text(title.strip())[:200]
-        if not cleaned:
-            raise AppError(422, "TITLE_REQUIRED", "对话标题不能为空")
-        sess.title = cleaned
-    if status in {"active", "archived"}:
-        sess.status = status
-    if pinned_context is not None:
-        sess.pinned_context_json = resolve_page_context(db, auth, project_id, pinned_context) if pinned_context else {}
-    sess.revision += 1
-    db.commit()
-    db.refresh(sess)
-    return _serialize_conversation(db, sess)
+from app.modules.agents.workspace_models import SuperAgentTask
 
 
 def _persist_session_turn(
-    db: Session, sess: AgentSession, *, message: str, reply: str, detail: dict[str, Any], result: Any
+    db: Session, sess: AgentSession, *, message: str, reply: str, detail: dict[str, Any], result: Any, record_user: bool = False
 ) -> int:
-    record_user_message(db, sess.id, redact_sensitive_text(message))
+    if record_user:
+        record_user_message(db, sess.id, redact_sensitive_text(message))
     assistant = AgentMessage(
         session_id=sess.id, role="assistant", content=reply, trace_id=detail["trace_id"],
         message_parts_json=[{"kind": "text", "content": reply}], structured_output=detail,
@@ -280,12 +118,12 @@ def _run_session_only_supervisor(
     reply = redact_sensitive_text(output.reply)
     citations = [{k: v for k, v in item.items() if k != "content"} for item in model_data["knowledge"]]
     detail = {"intent": output.intent, "routing": routing, "citations": citations, "model": result.metadata(), "trace_id": uuid.uuid4().hex}
-    msg_id = _persist_session_turn(db, sess, message=message, reply=reply, detail=detail, result=result)
+    msg_id = _persist_session_turn(db, sess, message=message, reply=reply, detail=detail, result=result, record_user=False)
     return {"message_id": msg_id, "reply": reply, **detail}
 
 
 def _build_conversation_task_body(
-    sess: AgentSession, goal: str, mode: str, payload: dict[str, Any]
+    sess: AgentSession, goal: str, mode: str, payload: dict[str, Any], *, turn_idempotency_key: str | None = None
 ) -> dict[str, Any]:
     return {
         "goal": goal,
@@ -297,53 +135,63 @@ def _build_conversation_task_body(
         "max_concurrency": payload.get("max_concurrency"),
         "token_budget": payload.get("token_budget"),
         "cost_budget_usd": payload.get("cost_budget_usd"),
-        "idempotency_key": payload.get("idempotency_key"),
+        "idempotency_key": turn_idempotency_key or payload.get("idempotency_key"),
     }
 
 
-def send_conversation_message(
-    db: Session, auth: AuthContext, project_id: int, session_id: int, *, payload: dict[str, Any], stream: RoleStream | None = None
-) -> dict[str, Any]:
-    """统一会话消息发送：普通问答零任务落库；需要执行时原地创建并关联 SuperAgentTask。"""
-    ctx = resolve_project_context(db, auth, project_id, min_role="viewer")
-    sess = db.scalar(select(AgentSession).where(AgentSession.id == session_id, AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id))
-    if sess is None:
-        raise AppError(404, "CONVERSATION_NOT_FOUND", "对话不存在或不属于当前项目")
+def accept_conversation_turn(
+    db: Session, auth: AuthContext, project_id: int, session_id: int, *, payload: dict[str, Any]
+) -> tuple[int, str, int, dict[str, Any] | None]:
+    """在 SSE 建流或执行之前完成权限校验、消息幂等去重与用户消息原子落盘。"""
+    resolve_project_context(db, auth, project_id, min_role="viewer")
     message = redact_sensitive_text(str(payload.get("message") or "").strip())
     if not message:
         raise AppError(422, "MESSAGE_REQUIRED", "消息内容不能为空")
-    mode = str(payload.get("mode") or "auto")
-    page_ctx = resolve_page_context(db, auth, project_id, payload.get("page_context") or sess.pinned_context_json or sess.page_context_json)
-    if payload.get("page_context"):
-        sess.page_context_json = page_ctx
+    rec, replayed = begin_conversation_turn(
+        db,
+        project_id=project_id,
+        actor_user_id=auth.user_id,
+        session_id=session_id,
+        message=message,
+        payload=payload,
+    )
+    user_msg_id = int((rec.response_json or {}).get("user_message_id") or rec.resource_id)
+    return rec.id, rec.idempotency_key, user_msg_id, replayed
 
-    if sess.active_task_id and mode == "auto":
-        active_task = db.get(SuperAgentTask, sess.active_task_id)
-        if active_task is not None and active_task.phase in {"planning", "running", "waiting_input", "waiting_approval", "pause_requested", "paused"}:
-            res = TaskOrchestrator.chat_with_supervisor(db, auth, project_id, active_task.id, message=message, page_context=payload.get("page_context"), stream=stream)
-            return {"session_id": sess.id, "task_id": active_task.id, "task_created": False, **res}
 
-    if mode in {"execute", "plan_first"}:
-        created = TaskOrchestrator.create_task(db, auth, project_id, _build_conversation_task_body(sess, message, mode, payload))
-        task = created["task"]
-        return {
-            "session_id": sess.id, "task_id": task.id, "task_phase": task.phase, "task_created": True,
-            "reply": (created.get("supervisor_reply") or {}).get("reply") or f"已为你发起协作任务「{task.title}」，请在右侧工作区查看进展。",
-            "plan": created.get("plan").version_no if created.get("plan") else None,
-            "human_request_id": created.get("human_request_id"),
-        }
-
+def _execute_auto_conversation_turn(
+    db: Session,
+    auth: AuthContext,
+    project_id: int,
+    sess: AgentSession,
+    *,
+    effective_role: str,
+    organization_id: int,
+    message: str,
+    mode: str,
+    page_ctx: dict[str, Any],
+    payload: dict[str, Any],
+    client_message_id: str,
+    user_message_id: int,
+    stream: RoleStream | None,
+) -> dict[str, Any]:
     state = dict(sess.task_state_json or {})
     clarify = state.get("clarification") or {}
     effective_message = f"{clarify['original_goal']}\n补充信息：{message}"[:4000] if clarify.get("pending") and clarify.get("original_goal") else message
-    team = TeamGovernanceService.ensure_default_team(db, auth, project_id)
-    team_snap = {**snapshot_team_config(db, project_id, team), "organization_id": ctx.organization_id}
+    team = (
+        TeamGovernanceService.get_team(db, auth, project_id, int(payload["team_id"]))
+        if payload.get("team_id")
+        else TeamGovernanceService.ensure_default_team(db, auth, project_id)
+    )
+    team_snap = {**snapshot_team_config(db, project_id, team), "organization_id": organization_id}
     if payload.get("role_model_ids"):
         from app.modules.agents.role_runtime import validate_role_model_overrides
 
         team_snap["requested_role_model_ids"] = validate_role_model_overrides(db, auth, project_id, payload["role_model_ids"])
+    if payload.get("cost_budget_usd") is not None or bool((team.approval_rules_json or {}).get("strict_cost_limit")):
+        team_snap["strict_cost_limit"] = True
     reply_res = _run_session_only_supervisor(
-        db, auth, project_id, sess, message=effective_message, page_ctx=page_ctx, team_snap=team_snap, effective_role=ctx.effective_role, stream=stream
+        db, auth, project_id, sess, message=effective_message, page_ctx=page_ctx, team_snap=team_snap, effective_role=effective_role, stream=stream
     )
     routing = reply_res["routing"]
     if mode == "direct" or routing["execution_path"] == "answer":
@@ -360,8 +208,143 @@ def send_conversation_message(
     state["clarification"] = {"pending": False}
     sess.task_state_json = state
     db.commit()
+    handoff = ValidatedRouteHandoff(
+        actor_user_id=auth.user_id,
+        project_id=project_id,
+        session_id=sess.id,
+        user_message_id=user_message_id,
+        client_message_id=client_message_id,
+        context_revision=sess.revision,
+        context_fingerprint=compute_context_fingerprint(page_ctx),
+        team_id=team.id,
+        team_version=int(team_snap.get("team_version") or team.version),
+        policy_fingerprint=compute_policy_fingerprint(team_snap, effective_role),
+        decision=routing,
+        supervisor_reply=reply_res,
+    )
     created = TaskOrchestrator.create_task(
-        db, auth, project_id, _build_conversation_task_body(sess, routing.get("normalized_goal") or effective_message, "auto", payload)
+        db,
+        auth,
+        project_id,
+        _build_conversation_task_body(
+            sess,
+            routing.get("normalized_goal") or effective_message,
+            "auto",
+            payload,
+            turn_idempotency_key=f"turn:{client_message_id}"[:80],
+        ),
+        validated_route=handoff,
     )
     task = created["task"]
     return {"session_id": sess.id, "task_id": task.id, "task_phase": task.phase, "task_created": True, **reply_res}
+
+
+def _execute_conversation_turn_body(
+    db: Session,
+    auth: AuthContext,
+    project_id: int,
+    sess: AgentSession,
+    *,
+    effective_role: str,
+    organization_id: int,
+    message: str,
+    payload: dict[str, Any],
+    client_message_id: str,
+    user_message_id: int,
+    stream: RoleStream | None,
+) -> dict[str, Any]:
+    mode = str(payload.get("mode") or "auto")
+    page_ctx = resolve_page_context(db, auth, project_id, payload.get("page_context") or sess.pinned_context_json or sess.page_context_json)
+    if payload.get("page_context"):
+        sess.page_context_json = page_ctx
+
+    if sess.active_task_id and mode == "auto":
+        active_task = db.get(SuperAgentTask, sess.active_task_id)
+        if active_task is not None and active_task.phase in {"planning", "running", "waiting_input", "waiting_approval", "pause_requested", "paused"}:
+            res = TaskOrchestrator.chat_with_supervisor(
+                db, auth, project_id, active_task.id, message=message, page_context=payload.get("page_context"), stream=stream, record_user=False
+            )
+            return {"session_id": sess.id, "task_id": active_task.id, "task_created": False, **res}
+
+    if mode in {"execute", "plan_first"}:
+        created = TaskOrchestrator.create_task(
+            db, auth, project_id, _build_conversation_task_body(sess, message, mode, payload, turn_idempotency_key=f"turn:{client_message_id}"[:80])
+        )
+        task = created["task"]
+        return {
+            "session_id": sess.id, "task_id": task.id, "task_phase": task.phase, "task_created": True,
+            "reply": (created.get("supervisor_reply") or {}).get("reply") or f"已为你发起协作任务「{task.title}」，请在右侧工作区查看进展。",
+            "plan": created.get("plan").version_no if created.get("plan") else None,
+            "human_request_id": created.get("human_request_id"),
+        }
+
+    return _execute_auto_conversation_turn(
+        db, auth, project_id, sess, effective_role=effective_role, organization_id=organization_id,
+        message=message, mode=mode, page_ctx=page_ctx, payload=payload,
+        client_message_id=client_message_id, user_message_id=user_message_id, stream=stream,
+    )
+
+
+def send_conversation_message(
+    db: Session,
+    auth: AuthContext,
+    project_id: int,
+    session_id: int,
+    *,
+    payload: dict[str, Any],
+    stream: RoleStream | None = None,
+    accepted_turn: tuple[int, str, int] | None = None,
+) -> dict[str, Any]:
+    """统一会话消息发送：原子幂等落盘、单次 Auto 路由交接、失败/取消记录明确轮次状态。"""
+    ctx = resolve_project_context(db, auth, project_id, min_role="viewer")
+    message = redact_sensitive_text(str(payload.get("message") or "").strip())
+    if not message:
+        raise AppError(422, "MESSAGE_REQUIRED", "消息内容不能为空")
+    if accepted_turn is None:
+        turn_id, client_msg_id, user_msg_id, replayed = accept_conversation_turn(
+            db, auth, project_id, session_id, payload=payload
+        )
+        if replayed is not None:
+            return replayed
+    else:
+        turn_id, client_msg_id, user_msg_id = accepted_turn
+
+    sess = db.scalar(select(AgentSession).where(AgentSession.id == session_id, AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id))
+    if sess is None:
+        raise AppError(404, "CONVERSATION_NOT_FOUND", "对话不存在或不属于当前项目")
+    try:
+        result = _execute_conversation_turn_body(
+            db, auth, project_id, sess, effective_role=ctx.effective_role, organization_id=ctx.organization_id,
+            message=message, payload=payload, client_message_id=client_msg_id, user_message_id=user_msg_id, stream=stream,
+        )
+        result.update(
+            {
+                "client_message_id": client_msg_id,
+                "user_message_id": user_msg_id,
+                "turn_phase": "completed",
+                "idempotent_reused": False,
+            }
+        )
+        complete_conversation_turn(db, turn_id, result)
+        return result
+    except AppError as exc:
+        db.rollback()
+        phase = "cancelled" if exc.code == "SESSION_CANCELLED" else "failed"
+        fail_conversation_turn(db, turn_id, phase=phase, code=exc.code, message=exc.message)
+        raise
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        fail_conversation_turn(db, turn_id, phase="failed", code="CONVERSATION_STREAM_FAILED", message=str(exc))
+        raise
+
+
+__all__ = [
+    "accept_conversation_turn",
+    "create_conversation",
+    "get_conversation_detail",
+    "get_conversation_turn_status",
+    "list_conversation_messages",
+    "list_conversations",
+    "send_conversation_message",
+    "update_conversation",
+]

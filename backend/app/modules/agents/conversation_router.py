@@ -16,8 +16,10 @@ from app.core.deps import AuthContext, get_auth_context
 from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_text
 from app.modules.agents.conversation_service import (
+    accept_conversation_turn,
     create_conversation,
     get_conversation_detail,
+    get_conversation_turn_status,
     list_conversation_messages,
     list_conversations,
     send_conversation_message,
@@ -51,6 +53,7 @@ class ConversationMessageRequest(BaseModel):
     token_budget: int | None = Field(default=None, ge=1024, le=2000000)
     cost_budget_usd: float | None = Field(default=None, ge=0.0, le=1000.0)
     idempotency_key: str | None = Field(default=None, max_length=80)
+    client_message_id: str | None = Field(default=None, max_length=120)
 
 
 def _sse_frame(event: str, payload: dict[str, Any]) -> str:
@@ -58,8 +61,25 @@ def _sse_frame(event: str, payload: dict[str, Any]) -> str:
 
 
 async def _stream_conversation_reply(
-    auth: AuthContext, project_id: int, session_id: int, payload: dict[str, Any]
+    auth: AuthContext,
+    project_id: int,
+    session_id: int,
+    payload: dict[str, Any],
+    *,
+    accepted_turn: tuple[int, str, int],
+    replayed: dict[str, Any] | None,
 ) -> AsyncIterator[str]:
+    _, client_msg_id, user_msg_id = accepted_turn
+    if replayed is not None:
+        yield _sse_frame("accepted", {"client_message_id": client_msg_id, "user_message_id": user_msg_id, "phase": replayed.get("turn_phase", "completed"), "idempotent_reused": True})
+        if replayed.get("reply"):
+            yield _sse_frame("token", {"reply": replayed["reply"]})
+        if replayed.get("task_created") and replayed.get("task_id"):
+            yield _sse_frame("task_created", {"task_id": replayed["task_id"], "task_phase": replayed.get("task_phase")})
+        yield _sse_frame("done", replayed)
+        return
+
+    yield _sse_frame("accepted", {"client_message_id": client_msg_id, "user_message_id": user_msg_id, "phase": "running", "idempotent_reused": False})
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
     cancelled = False
@@ -72,7 +92,7 @@ async def _stream_conversation_reply(
         try:
             with SessionLocal() as db:
                 result = send_conversation_message(
-                    db, auth, project_id, session_id, payload=payload, stream=stream
+                    db, auth, project_id, session_id, payload=payload, stream=stream, accepted_turn=accepted_turn
                 )
             if result.get("task_created") and result.get("task_id"):
                 publish("task_created", {"task_id": result["task_id"], "task_phase": result.get("task_phase")})
@@ -162,6 +182,17 @@ def patch_project_conversation(
     )
 
 
+@conversation_router.get("/projects/{project_id}/superagent/conversations/{session_id}/turns/{client_message_id}")
+def get_project_conversation_turn(
+    project_id: int,
+    session_id: int,
+    client_message_id: str,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return get_conversation_turn_status(db, auth, project_id, session_id, client_message_id)
+
+
 @conversation_router.post(
     "/projects/{project_id}/superagent/conversations/{session_id}/messages/stream",
     response_class=StreamingResponse,
@@ -173,10 +204,20 @@ def stream_conversation_message(
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
-    # 鉴权前置校验会话归属与项目隔离
-    get_conversation_detail(db, auth, project_id, session_id)
+    # 鉴权与消息级幂等/并发检查前置执行，404/409/422 直接返回标准 HTTP 状态码
+    payload = body.model_dump()
+    turn_id, client_msg_id, user_msg_id, replayed = accept_conversation_turn(
+        db, auth, project_id, session_id, payload=payload
+    )
     return StreamingResponse(
-        _stream_conversation_reply(auth, project_id, session_id, body.model_dump()),
+        _stream_conversation_reply(
+            auth,
+            project_id,
+            session_id,
+            payload,
+            accepted_turn=(turn_id, client_msg_id, user_msg_id),
+            replayed=replayed,
+        ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

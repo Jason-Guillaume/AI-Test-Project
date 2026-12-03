@@ -49,7 +49,14 @@ class TaskOrchestrator:
     wait_all_idle = staticmethod(wait_all_tasks_idle)
 
     @staticmethod
-    def create_task(db: Session, auth: AuthContext, project_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    def create_task(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        body: dict[str, Any],
+        *,
+        validated_route: Any | None = None,
+    ) -> dict[str, Any]:
         mode = str(body.get("mode") or "execute")
         # F0: 严格先完成组织/项目/角色鉴权与上下文校验，再查询或重放幂等记录
         resolve_project_context(db, auth, project_id, min_role="viewer" if mode in {"direct", "auto"} else "tester")
@@ -67,7 +74,9 @@ class TaskOrchestrator:
             return reused
         task, parent_job, page_ctx, eff_role = _setup_task_and_session(db, auth, project_id, body)
         if task.mode == "auto":
-            return dispatch_auto_task(db, auth, task, parent_job, page_ctx, eff_role)
+            return dispatch_auto_task(
+                db, auth, task, parent_job, page_ctx, eff_role, validated_route=validated_route
+            )
         if task.mode == "direct":
             reply = run_supervisor_turn(db, auth, task, page_ctx, task.goal)
             task.phase, task.status, task.status_reason = "completed", "succeeded", "Supervisor 直聊完成"
@@ -141,13 +150,13 @@ class TaskOrchestrator:
 
     @staticmethod
     def chat_with_supervisor(
-        db: Session, auth: AuthContext, project_id: int, task_id: int, *, message: str, page_context: dict[str, Any] | None = None, stream: RoleStream | None = None,
+        db: Session, auth: AuthContext, project_id: int, task_id: int, *, message: str, page_context: dict[str, Any] | None = None, stream: RoleStream | None = None, record_user: bool = True,
     ) -> dict[str, Any]:
         """后台 Worker 运行期间始终保持非阻塞可对话：汇报真实进度或补充上下文。"""
         task = _load_task_checked(db, auth, project_id, task_id, min_role="viewer")
         selected = resolve_page_context(db, auth, project_id, page_context) if page_context else task.page_context_json or {}
         if task.phase == "waiting_input" and (task.clarification_state_json or {}).get("pending"):
-            resumed = resume_clarified_task(db, auth, task, message, page_context=selected)
+            resumed = resume_clarified_task(db, auth, task, message, page_context=selected, record_user=record_user)
             reply = resumed["supervisor_reply"]
             return {"task_id": task.id, "session_id": task.session_id, "task_phase": task.phase, **reply}
         workers = db.scalars(select(SuperAgentWorkerRun).where(
@@ -158,7 +167,7 @@ class TaskOrchestrator:
             "task_version": task.version, "phase": task.phase, "status": task.status,
             "workers": [{"id": row.id, "node_key": row.node_key, "title": row.title, "phase": row.phase} for row in workers],
         }
-        reply = run_supervisor_turn(db, auth, task, selected, message, snapshot=snapshot, stream=stream)
+        reply = run_supervisor_turn(db, auth, task, selected, message, snapshot=snapshot, stream=stream, record_user=record_user)
         emit_event(
             db, project_id=project_id, task_id=task.id, session_id=task.session_id, job_id=task.parent_job_id,
             event_family="session.message.completed",

@@ -146,6 +146,16 @@ export function useConversationSession({
       if (!isOwned()) return null;
       const code = cause instanceof ConversationStreamError ? cause.code : 'SEND_FAILED';
       const msg = cause instanceof ConversationStreamError ? cause.message : getErrorMessage(cause);
+      if (code === 'STREAM_INTERRUPTED' && activeSessionId && requestPayload.client_message_id) {
+        setTurnPhase('reconnecting');
+        const snap = await conversationApi.getTurnStatus(projectId, activeSessionId, requestPayload.client_message_id).catch(() => null);
+        if (isOwned() && snap?.phase === 'completed' && snap.result) {
+          setDraftState(''); writeStoredDraft(projectId, scopeKey, activeSessionId, ''); lastPayloadRef.current = null; setTurnPhase('idle');
+          await invalidateAll(activeSessionId);
+          if (isOwned()) await onAfterSend?.(snap.result);
+          return snap.result;
+        }
+      }
       setTurnPhase(code === 'STREAM_INTERRUPTED' ? 'reconnecting' : 'failed');
       setLastError({ code, message: msg });
       return null;
