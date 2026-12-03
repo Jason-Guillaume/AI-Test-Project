@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.database import check_database_ready, get_db
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
+from app.core.redaction import redact_request_path
 from app.modules.agents.router import router as agents_router
 from app.modules.api_testing.router import router as api_testing_router
 from app.modules.automation.router import router as automation_router
@@ -61,7 +62,8 @@ def create_app() -> FastAPI:
             response: Response = await call_next(request)
             response.headers["X-Request-ID"] = rid
             elapsed_ms = (time.perf_counter() - start) * 1000
-            logger.info("%s %s -> %s (%.1fms)", request.method, request.url.path, response.status_code, elapsed_ms)
+            safe_path = redact_request_path(request.url.path)
+            logger.info("%s %s -> %s (%.1fms)", request.method, safe_path, response.status_code, elapsed_ms)
             return response
         finally:
             request_id_ctx.reset(token)

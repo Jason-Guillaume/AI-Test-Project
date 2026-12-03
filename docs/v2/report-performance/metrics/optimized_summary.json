@@ -1,0 +1,742 @@
+{
+  "label": "optimized",
+  "captured_at": "2026-12-03T07:46:10.584160+00:00",
+  "sql_per_asset": {
+    "allure_300": {
+      "first_asset": {
+        "asset": "index.html",
+        "sql_count": 1,
+        "mime": "text/html; charset=utf-8"
+      },
+      "second_asset": {
+        "asset": "app.js",
+        "sql_count": 0,
+        "mime": "application/javascript; charset=utf-8"
+      },
+      "third_asset": {
+        "asset": "widgets/summary.json",
+        "sql_count": 0,
+        "mime": "application/json; charset=utf-8"
+      }
+    },
+    "allure_2000": {
+      "first_asset": {
+        "asset": "index.html",
+        "sql_count": 1,
+        "mime": "text/html; charset=utf-8"
+      },
+      "second_asset": {
+        "asset": "app.js",
+        "sql_count": 0,
+        "mime": "application/javascript; charset=utf-8"
+      },
+      "third_asset": {
+        "asset": "widgets/summary.json",
+        "sql_count": 0,
+        "mime": "application/json; charset=utf-8"
+      }
+    }
+  },
+  "curl": {
+    "allure_300": {
+      "index.html": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Accept-Encoding",
+        "cache_control": "private, no-store",
+        "size_download_bytes": 544,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 4.8,
+          "p50": 6.34,
+          "p95": 10.57,
+          "max": 14.04,
+          "mean": 7.09
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 5.19,
+          "p50": 7.04,
+          "p95": 11.03,
+          "max": 14.51,
+          "mean": 7.65
+        }
+      },
+      "app.js": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Accept-Encoding",
+        "cache_control": "private, no-cache, must-revalidate",
+        "size_download_bytes": 212695,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 4.64,
+          "p50": 7.19,
+          "p95": 11.48,
+          "max": 15.77,
+          "mean": 7.77
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 8.56,
+          "p50": 11.92,
+          "p95": 19.1,
+          "max": 20.64,
+          "mean": 12.8
+        }
+      },
+      "styles.css": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Accept-Encoding",
+        "cache_control": "private, no-cache, must-revalidate",
+        "size_download_bytes": 774005,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 4.42,
+          "p50": 7.28,
+          "p95": 12.59,
+          "max": 12.6,
+          "mean": 7.76
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 14.79,
+          "p50": 22.83,
+          "p95": 41.61,
+          "max": 95.02,
+          "mean": 25.66
+        }
+      },
+      "widgets/summary.json": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "identity",
+        "vary": "",
+        "cache_control": "private, no-store",
+        "size_download_bytes": 248,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 4.37,
+          "p50": 7.84,
+          "p95": 14.21,
+          "max": 20.84,
+          "mean": 8.89
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 4.77,
+          "p50": 8.5,
+          "p95": 14.9,
+          "max": 21.35,
+          "mean": 9.36
+        }
+      },
+      "data/suites.json": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Accept-Encoding",
+        "cache_control": "private, no-store",
+        "size_download_bytes": 8272,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 7.32,
+          "p50": 11.04,
+          "p95": 54.46,
+          "max": 73.41,
+          "mean": 17.42
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 8.07,
+          "p50": 12.22,
+          "p95": 55.56,
+          "max": 74.2,
+          "mean": 19.33
+        }
+      },
+      "data/attachments/75ca6a1d7fa87387.txt": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Accept-Encoding",
+        "cache_control": "private, no-store",
+        "size_download_bytes": 5384,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 8.22,
+          "p50": 14.2,
+          "p95": 26.58,
+          "max": 38.32,
+          "mean": 16.16
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 9.01,
+          "p50": 15.17,
+          "p95": 39.08,
+          "max": 93.32,
+          "mean": 20.96
+        }
+      }
+    },
+    "allure_2000": {
+      "index.html": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Accept-Encoding",
+        "cache_control": "private, no-store",
+        "size_download_bytes": 544,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 4.18,
+          "p50": 4.69,
+          "p95": 5.56,
+          "max": 6.24,
+          "mean": 4.92
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 4.48,
+          "p50": 5.13,
+          "p95": 5.95,
+          "max": 6.91,
+          "mean": 5.3
+        }
+      },
+      "app.js": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Accept-Encoding",
+        "cache_control": "private, no-cache, must-revalidate",
+        "size_download_bytes": 212695,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 4.43,
+          "p50": 4.97,
+          "p95": 5.69,
+          "max": 6.31,
+          "mean": 5.05
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 7.48,
+          "p50": 8.61,
+          "p95": 10.4,
+          "max": 11.03,
+          "mean": 8.77
+        }
+      },
+      "styles.css": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Accept-Encoding",
+        "cache_control": "private, no-cache, must-revalidate",
+        "size_download_bytes": 774005,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 4.26,
+          "p50": 4.74,
+          "p95": 8.91,
+          "max": 9.16,
+          "mean": 5.56
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 12.54,
+          "p50": 14.42,
+          "p95": 22.07,
+          "max": 22.15,
+          "mean": 15.48
+        }
+      },
+      "widgets/summary.json": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "identity",
+        "vary": "",
+        "cache_control": "private, no-store",
+        "size_download_bytes": 255,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 4.17,
+          "p50": 4.46,
+          "p95": 5.1,
+          "max": 7.25,
+          "mean": 4.67
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 4.45,
+          "p50": 4.7,
+          "p95": 5.42,
+          "max": 7.54,
+          "mean": 4.94
+        }
+      },
+      "data/suites.json": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Accept-Encoding",
+        "cache_control": "private, no-store",
+        "size_download_bytes": 51695,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 4.08,
+          "p50": 4.75,
+          "p95": 6.19,
+          "max": 6.97,
+          "mean": 4.89
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 5.41,
+          "p50": 6.45,
+          "p95": 7.77,
+          "max": 8.89,
+          "mean": 6.59
+        }
+      },
+      "data/attachments/56c539ac69c3c98b.txt": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Accept-Encoding",
+        "cache_control": "private, no-store",
+        "size_download_bytes": 5384,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 4.32,
+          "p50": 5.09,
+          "p95": 9.85,
+          "max": 10.43,
+          "mean": 5.76
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 4.79,
+          "p50": 5.75,
+          "p95": 10.46,
+          "max": 11.45,
+          "mean": 6.41
+        }
+      }
+    }
+  },
+  "system_before": {
+    "containers": {
+      "atp-v2-frontend": {
+        "cpu": "0.02%",
+        "mem": "15.64MiB / 7.75GiB",
+        "net_io": "1.31MB / 41.4MB",
+        "block_io": "5.26MB / 12.3kB"
+      },
+      "atp-v2-backend": {
+        "cpu": "0.19%",
+        "mem": "313.1MiB / 7.75GiB",
+        "net_io": "216kB / 272kB",
+        "block_io": "30.4MB / 41MB"
+      },
+      "atp-v2-postgres": {
+        "cpu": "0.12%",
+        "mem": "231.3MiB / 7.75GiB",
+        "net_io": "293MB / 295MB",
+        "block_io": "485MB / 6.84GB"
+      },
+      "atp-v2-redis": {
+        "cpu": "0.44%",
+        "mem": "3.418MiB / 7.75GiB",
+        "net_io": "2.4MB / 834kB",
+        "block_io": "27.5MB / 2.48MB"
+      },
+      "atp-v2-rq-worker": {
+        "cpu": "0.00%",
+        "mem": "77.99MiB / 7.75GiB",
+        "net_io": "5.22kB / 5.48kB",
+        "block_io": "0B / 0B"
+      }
+    },
+    "pg_active_conns": 1,
+    "pg_total_conns": 1,
+    "pg_xact_commit": 14387,
+    "pg_tup_fetched": 293586,
+    "rq_default_queue_len": 0
+  },
+  "system_after": {
+    "containers": {
+      "atp-v2-frontend": {
+        "cpu": "0.27%",
+        "mem": "16.08MiB / 7.75GiB",
+        "net_io": "6.32MB / 147MB",
+        "block_io": "5.26MB / 12.3kB"
+      },
+      "atp-v2-backend": {
+        "cpu": "0.59%",
+        "mem": "321.8MiB / 7.75GiB",
+        "net_io": "2.46MB / 2.13MB",
+        "block_io": "30.4MB / 41MB"
+      },
+      "atp-v2-postgres": {
+        "cpu": "0.16%",
+        "mem": "231.4MiB / 7.75GiB",
+        "net_io": "293MB / 295MB",
+        "block_io": "485MB / 6.84GB"
+      },
+      "atp-v2-redis": {
+        "cpu": "4.22%",
+        "mem": "4.34MiB / 7.75GiB",
+        "net_io": "2.87MB / 1.35MB",
+        "block_io": "27.5MB / 2.48MB"
+      },
+      "atp-v2-rq-worker": {
+        "cpu": "0.00%",
+        "mem": "77.99MiB / 7.75GiB",
+        "net_io": "5.22kB / 5.48kB",
+        "block_io": "0B / 0B"
+      }
+    },
+    "pg_active_conns": 1,
+    "pg_total_conns": 1,
+    "pg_xact_commit": 14393,
+    "pg_tup_fetched": 293914,
+    "rq_default_queue_len": 0
+  },
+  "pg_delta": {
+    "xact_commit_delta": 6,
+    "tup_fetched_delta": 328
+  },
+  "playwright_summary": {
+    "allure_300": {
+      "cold": {
+        "usable_overview_ms": {
+          "count": 20,
+          "min": 290.06,
+          "p50": 305.77,
+          "p95": 370.83,
+          "max": 413.49,
+          "mean": 320.09
+        },
+        "dom_content_loaded_ms": {
+          "count": 20,
+          "min": 210.57,
+          "p50": 225.8,
+          "p95": 258.39,
+          "max": 271.41,
+          "mean": 233.22
+        },
+        "entry_ttfb_ms": {
+          "count": 20,
+          "min": 5,
+          "p50": 5.8,
+          "p95": 8.7,
+          "max": 9,
+          "mean": 6.27
+        },
+        "network_idle_ms": {
+          "count": 20,
+          "min": 759.57,
+          "p50": 782.41,
+          "p95": 814.03,
+          "max": 843.08,
+          "mean": 788.25
+        },
+        "transfer_bytes": {
+          "count": 20,
+          "min": 992506,
+          "p50": 992506,
+          "p95": 992506,
+          "max": 992506,
+          "mean": 992506
+        },
+        "decoded_bytes": {
+          "count": 20,
+          "min": 2412743,
+          "p50": 2412743,
+          "p95": 2412743,
+          "max": 2412743,
+          "mean": 2412743
+        },
+        "request_count_p50": 14,
+        "gzip_count_p50": 7,
+        "failed_requests_total": 0,
+        "http_protocol": "http/1.1"
+      },
+      "warm": {
+        "usable_overview_ms": {
+          "count": 20,
+          "min": 99.61,
+          "p50": 119.64,
+          "p95": 178.62,
+          "max": 182.5,
+          "mean": 134.14
+        },
+        "dom_content_loaded_ms": {
+          "count": 20,
+          "min": 42.25,
+          "p50": 51.41,
+          "p95": 61.75,
+          "max": 72.18,
+          "mean": 52.53
+        },
+        "entry_ttfb_ms": {
+          "count": 20,
+          "min": 4,
+          "p50": 4.7,
+          "p95": 6.6,
+          "max": 7.7,
+          "mean": 5
+        },
+        "transfer_bytes": {
+          "count": 20,
+          "min": 1845,
+          "p50": 1845,
+          "p95": 1845,
+          "max": 1845,
+          "mean": 1845
+        },
+        "status_304_count_p50": 6,
+        "request_count_p50": 14,
+        "failed_requests_total": 0
+      },
+      "failed_case": {
+        "failed_case_detail_ms": {
+          "count": 5,
+          "min": 83,
+          "p50": 98.29,
+          "p95": 108.04,
+          "max": 108.04,
+          "mean": 96.37
+        },
+        "attachment_open_ms": {
+          "count": 5,
+          "min": 41.12,
+          "p50": 46.99,
+          "p95": 110.72,
+          "max": 110.72,
+          "mean": 69.74
+        },
+        "attachment_loaded_count": 5
+      },
+      "concurrent": [
+        {
+          "concurrency": 10,
+          "wall_ms": 2526.92,
+          "success_count": 10,
+          "error_count": 0,
+          "errors": [],
+          "usable_overview_ms": {
+            "count": 10,
+            "min": 1127.75,
+            "p50": 1647.32,
+            "p95": 1899.7,
+            "max": 1899.7,
+            "mean": 1543.32
+          },
+          "entry_ttfb_ms": {
+            "count": 10,
+            "min": 55.2,
+            "p50": 106.1,
+            "p95": 165.1,
+            "max": 165.1,
+            "mean": 111.86
+          },
+          "transfer_bytes_p50": 992506
+        },
+        {
+          "concurrency": 20,
+          "wall_ms": 4687.71,
+          "success_count": 20,
+          "error_count": 0,
+          "errors": [],
+          "usable_overview_ms": {
+            "count": 20,
+            "min": 2090.43,
+            "p50": 2727.62,
+            "p95": 3672.96,
+            "max": 3693.9,
+            "mean": 2973.55
+          },
+          "entry_ttfb_ms": {
+            "count": 20,
+            "min": 38.4,
+            "p50": 464,
+            "p95": 718.6,
+            "max": 783.2,
+            "mean": 432.15
+          },
+          "transfer_bytes_p50": 992506
+        }
+      ]
+    },
+    "allure_2000": {
+      "cold": {
+        "usable_overview_ms": {
+          "count": 20,
+          "min": 295.33,
+          "p50": 318.5,
+          "p95": 460.03,
+          "max": 636.18,
+          "mean": 347.85
+        },
+        "dom_content_loaded_ms": {
+          "count": 20,
+          "min": 206.94,
+          "p50": 231.27,
+          "p95": 293.86,
+          "max": 435.08,
+          "mean": 246.37
+        },
+        "entry_ttfb_ms": {
+          "count": 20,
+          "min": 4.8,
+          "p50": 6.1,
+          "p95": 9.9,
+          "max": 11.9,
+          "mean": 6.94
+        },
+        "network_idle_ms": {
+          "count": 20,
+          "min": 762,
+          "p50": 792.11,
+          "p95": 894.34,
+          "max": 1085.6,
+          "mean": 816.15
+        },
+        "transfer_bytes": {
+          "count": 20,
+          "min": 992514,
+          "p50": 992514,
+          "p95": 992514,
+          "max": 992514,
+          "mean": 992514
+        },
+        "decoded_bytes": {
+          "count": 20,
+          "min": 2412764,
+          "p50": 2412764,
+          "p95": 2412764,
+          "max": 2412764,
+          "mean": 2412764
+        },
+        "request_count_p50": 14,
+        "gzip_count_p50": 7,
+        "failed_requests_total": 0,
+        "http_protocol": "http/1.1"
+      },
+      "warm": {
+        "usable_overview_ms": {
+          "count": 20,
+          "min": 103.57,
+          "p50": 152.54,
+          "p95": 184.36,
+          "max": 192.86,
+          "mean": 143.16
+        },
+        "dom_content_loaded_ms": {
+          "count": 20,
+          "min": 43.49,
+          "p50": 54.56,
+          "p95": 75.7,
+          "max": 77.84,
+          "mean": 55.32
+        },
+        "entry_ttfb_ms": {
+          "count": 20,
+          "min": 4.3,
+          "p50": 4.9,
+          "p95": 6.5,
+          "max": 6.9,
+          "mean": 5.22
+        },
+        "transfer_bytes": {
+          "count": 20,
+          "min": 1853,
+          "p50": 1853,
+          "p95": 1853,
+          "max": 1853,
+          "mean": 1853
+        },
+        "status_304_count_p50": 6,
+        "request_count_p50": 14,
+        "failed_requests_total": 0
+      },
+      "failed_case": {
+        "failed_case_detail_ms": {
+          "count": 5,
+          "min": 96.31,
+          "p50": 103.94,
+          "p95": 143.26,
+          "max": 143.26,
+          "mean": 113.26
+        },
+        "attachment_open_ms": {
+          "count": 5,
+          "min": 43.54,
+          "p50": 52.97,
+          "p95": 121.11,
+          "max": 121.11,
+          "mean": 73.95
+        },
+        "attachment_loaded_count": 5
+      },
+      "concurrent": [
+        {
+          "concurrency": 10,
+          "wall_ms": 3328.92,
+          "success_count": 10,
+          "error_count": 0,
+          "errors": [],
+          "usable_overview_ms": {
+            "count": 10,
+            "min": 1199.29,
+            "p50": 2417.46,
+            "p95": 2556.71,
+            "max": 2556.71,
+            "mean": 2263.54
+          },
+          "entry_ttfb_ms": {
+            "count": 10,
+            "min": 83.1,
+            "p50": 148.1,
+            "p95": 479,
+            "max": 479,
+            "mean": 197.44
+          },
+          "transfer_bytes_p50": 992514
+        },
+        {
+          "concurrency": 20,
+          "wall_ms": 5104.52,
+          "success_count": 20,
+          "error_count": 0,
+          "errors": [],
+          "usable_overview_ms": {
+            "count": 20,
+            "min": 1279.75,
+            "p50": 3325.86,
+            "p95": 4205.21,
+            "max": 4394.36,
+            "mean": 3286.75
+          },
+          "entry_ttfb_ms": {
+            "count": 20,
+            "min": 53.8,
+            "p50": 550.8,
+            "p95": 821.9,
+            "max": 872.9,
+            "mean": 515.78
+          },
+          "transfer_bytes_p50": 992514
+        }
+      ]
+    }
+  }
+}

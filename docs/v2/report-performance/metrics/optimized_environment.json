@@ -1,0 +1,16 @@
+{
+  "captured_at": "2026-12-03T07:44:10.856498+00:00",
+  "label": "optimized",
+  "base_url": "http://127.0.0.1:5180",
+  "host_os": "Darwin 25.6.0",
+  "host_arch": "x86_64",
+  "cpu_count": 12,
+  "network_scope": "local Docker Desktop bridge loopback (127.0.0.1:5180 -> Nginx -> FastAPI -> PG16/Redis7); real server/Feishu network pending owner acceptance",
+  "allure_cli_version": "2.32.2",
+  "nginx_version": "nginx version: nginx/1.31.9",
+  "samples_per_variant": 20,
+  "concurrent_levels": [
+    10,
+    20
+  ]
+}

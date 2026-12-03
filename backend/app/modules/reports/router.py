@@ -1,13 +1,14 @@
 """统一测试报告中心、真实 Allure 报告与安全 JUnit XML 导入 REST API 路由。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context
 from app.core.pagination import PaginatedResponse
+from app.modules.reports.allure_delivery import build_allure_asset_response
 from app.modules.reports.allure_service import AllureReportService
 from app.modules.reports.junit_import_service import JUnitImportService
 from app.modules.reports.report_service import ReportService
@@ -179,41 +180,39 @@ async def upload_allure_archive(
     )
 
 
-_ALLURE_SECURITY_HEADERS = {
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": (
-        "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; "
-        "object-src 'none'; frame-ancestors 'self';"
-    ),
-}
-
-
 @router.get("/projects/{project_id}/allure-reports/{version_id}/view/{asset_path:path}")
+@router.head("/projects/{project_id}/allure-reports/{version_id}/view/{asset_path:path}", include_in_schema=False)
 def view_allure_static_asset(
     project_id: int,
     version_id: int,
+    request: Request,
     asset_path: str = "",
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
-) -> FileResponse:
-    path, mime = AllureReportService.resolve_static_asset(
+) -> Response:
+    asset = AllureReportService.resolve_static_asset_descriptor(
         db, auth, project_id=project_id, version_id=version_id, asset_path=asset_path
     )
-    return FileResponse(path=path, media_type=mime, headers=_ALLURE_SECURITY_HEADERS)
+    # 鉴权结束后立即归还连接池，严禁跨静态文件流式传输占用数据库连接
+    db.close()
+    return build_allure_asset_response(asset, request)
 
 
 @router.get("/public/reports/{share_token}/allure/{version_id}/view/{asset_path:path}")
+@router.head("/public/reports/{share_token}/allure/{version_id}/view/{asset_path:path}", include_in_schema=False)
 def view_public_allure_static_asset(
     share_token: str,
     version_id: int,
+    request: Request,
     asset_path: str = "",
     db: Session = Depends(get_db),
-) -> FileResponse:
-    path, mime = AllureReportService.resolve_static_asset(
+) -> Response:
+    asset = AllureReportService.resolve_static_asset_descriptor(
         db, None, version_id=version_id, asset_path=asset_path, public_share_token=share_token
     )
-    return FileResponse(path=path, media_type=mime, headers=_ALLURE_SECURITY_HEADERS)
+    # 鉴权结束后立即归还连接池，避免高并发查看触发 DB 连接池与线程池互锁饥饿
+    db.close()
+    return build_allure_asset_response(asset, request)
 
 
 @router.get("/projects/{project_id}/allure-reports/{version_id}/download")

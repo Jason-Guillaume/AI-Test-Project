@@ -30,6 +30,21 @@ _INLINE_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?i)\b(api[_-]?key|access[_-]?token|secret|password|passwd|token)\s*([:=])\s*([^\s,'\"&;]{4,})"),
 )
 
+_PUBLIC_TOKEN_PATH_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(/api/v1/public/reports/)([^/?#\s\"']+)"),
+    re.compile(r"(/public/reports/)([^/?#\s\"']+)"),
+    re.compile(r"(/api/v1/public/defects/)([^/?#\s\"']+)"),
+    re.compile(r"(/public/defects/)([^/?#\s\"']+)"),
+)
+
+
+def redact_request_path(path: str) -> str:
+    """脱敏 URL 路径中的公开分享令牌，保留路由模板与报告版本号便于排查。"""
+    redacted = path
+    for pat in _PUBLIC_TOKEN_PATH_PATTERNS:
+        redacted = pat.sub(rf"\1{MASK_PLACEHOLDER}", redacted)
+    return redacted
+
 
 def is_sensitive_key(key: str) -> bool:
     """判断字段名是否命中敏感信息脱敏规则。"""

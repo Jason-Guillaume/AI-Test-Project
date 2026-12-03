@@ -1,0 +1,794 @@
+{
+  "label": "compression_only",
+  "captured_at": "2026-12-03T07:26:02.341742+00:00",
+  "sql_per_asset": {
+    "allure_300": {
+      "first_asset": {
+        "asset": "index.html",
+        "sql_count": 3,
+        "mime": "text/html"
+      },
+      "second_asset": {
+        "asset": "app.js",
+        "sql_count": 3,
+        "mime": "text/javascript"
+      },
+      "third_asset": {
+        "asset": "widgets/summary.json",
+        "sql_count": 3,
+        "mime": "application/json"
+      }
+    },
+    "allure_2000": {
+      "first_asset": {
+        "asset": "index.html",
+        "sql_count": 3,
+        "mime": "text/html"
+      },
+      "second_asset": {
+        "asset": "app.js",
+        "sql_count": 3,
+        "mime": "text/javascript"
+      },
+      "third_asset": {
+        "asset": "widgets/summary.json",
+        "sql_count": 3,
+        "mime": "application/json"
+      }
+    }
+  },
+  "curl": {
+    "allure_300": {
+      "index.html": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Origin",
+        "cache_control": "",
+        "size_download_bytes": 546,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 7.25,
+          "p50": 8.3,
+          "p95": 10.91,
+          "max": 11.0,
+          "mean": 8.85
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 7.62,
+          "p50": 8.94,
+          "p95": 11.42,
+          "max": 11.48,
+          "mean": 9.3
+        }
+      },
+      "app.js": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Origin",
+        "cache_control": "",
+        "size_download_bytes": 220112,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 8.78,
+          "p50": 9.4,
+          "p95": 11.6,
+          "max": 14.74,
+          "mean": 10.08
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 20.39,
+          "p50": 22.43,
+          "p95": 26.63,
+          "max": 27.35,
+          "mean": 22.89
+        }
+      },
+      "styles.css": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Origin",
+        "cache_control": "",
+        "size_download_bytes": 787377,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 8.24,
+          "p50": 8.5,
+          "p95": 9.16,
+          "max": 10.93,
+          "mean": 8.72
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 50.44,
+          "p50": 51.59,
+          "p95": 55.0,
+          "max": 56.72,
+          "mean": 52.55
+        }
+      },
+      "widgets/summary.json": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "identity",
+        "vary": "Origin",
+        "cache_control": "",
+        "size_download_bytes": 248,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 7.78,
+          "p50": 9.66,
+          "p95": 12.4,
+          "max": 14.15,
+          "mean": 10.11
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 8.01,
+          "p50": 10.04,
+          "p95": 12.82,
+          "max": 14.4,
+          "mean": 10.45
+        }
+      },
+      "data/suites.json": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Origin",
+        "cache_control": "",
+        "size_download_bytes": 8957,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 9.16,
+          "p50": 11.5,
+          "p95": 20.27,
+          "max": 41.86,
+          "mean": 13.78
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 9.78,
+          "p50": 12.13,
+          "p95": 21.04,
+          "max": 42.96,
+          "mean": 14.88
+        }
+      },
+      "data/attachments/75ca6a1d7fa87387.txt": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Origin",
+        "cache_control": "",
+        "size_download_bytes": 5522,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 8.32,
+          "p50": 9.36,
+          "p95": 12.14,
+          "max": 14.2,
+          "mean": 9.64
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 8.87,
+          "p50": 9.89,
+          "p95": 12.74,
+          "max": 14.95,
+          "mean": 10.23
+        }
+      }
+    },
+    "allure_2000": {
+      "index.html": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Origin",
+        "cache_control": "",
+        "size_download_bytes": 546,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 7.04,
+          "p50": 7.71,
+          "p95": 10.4,
+          "max": 12.46,
+          "mean": 8.17
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 7.33,
+          "p50": 8.08,
+          "p95": 12.86,
+          "max": 22.85,
+          "mean": 9.28
+        }
+      },
+      "app.js": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Origin",
+        "cache_control": "",
+        "size_download_bytes": 220112,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 8.82,
+          "p50": 9.6,
+          "p95": 14.19,
+          "max": 31.51,
+          "mean": 11.26
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 20.2,
+          "p50": 22.09,
+          "p95": 31.3,
+          "max": 53.29,
+          "mean": 24.98
+        }
+      },
+      "styles.css": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Origin",
+        "cache_control": "",
+        "size_download_bytes": 787377,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 8.16,
+          "p50": 8.49,
+          "p95": 13.63,
+          "max": 15.08,
+          "mean": 9.26
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 49.94,
+          "p50": 52.25,
+          "p95": 64.86,
+          "max": 69.48,
+          "mean": 54.1
+        }
+      },
+      "widgets/summary.json": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "identity",
+        "vary": "Origin",
+        "cache_control": "",
+        "size_download_bytes": 255,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 6.97,
+          "p50": 7.38,
+          "p95": 12.38,
+          "max": 18.87,
+          "mean": 8.51
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 7.24,
+          "p50": 7.64,
+          "p95": 12.73,
+          "max": 19.3,
+          "mean": 8.79
+        }
+      },
+      "data/suites.json": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Origin",
+        "cache_control": "",
+        "size_download_bytes": 57649,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 8.79,
+          "p50": 9.21,
+          "p95": 19.41,
+          "max": 19.46,
+          "mean": 11.44
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 12.03,
+          "p50": 12.72,
+          "p95": 25.44,
+          "max": 26.08,
+          "mean": 15.62
+        }
+      },
+      "data/attachments/56c539ac69c3c98b.txt": {
+        "http_status": 200,
+        "http_version": "1.1",
+        "content_encoding": "gzip",
+        "vary": "Origin",
+        "cache_control": "",
+        "size_download_bytes": 5522,
+        "ttfb_ms": {
+          "count": 20,
+          "min": 7.89,
+          "p50": 8.24,
+          "p95": 9.61,
+          "max": 9.7,
+          "mean": 8.48
+        },
+        "total_ms": {
+          "count": 20,
+          "min": 8.39,
+          "p50": 8.75,
+          "p95": 10.14,
+          "max": 10.36,
+          "mean": 9.02
+        }
+      }
+    }
+  },
+  "system_before": {
+    "containers": {
+      "atp-v2-frontend": {
+        "cpu": "0.01%",
+        "mem": "19.72MiB / 7.75GiB",
+        "net_io": "423MB / 368MB",
+        "block_io": "30.9MB / 5.9MB"
+      },
+      "atp-v2-backend": {
+        "cpu": "27.56%",
+        "mem": "452.9MiB / 7.75GiB",
+        "net_io": "8.87MB / 419MB",
+        "block_io": "494MB / 219MB"
+      },
+      "atp-v2-postgres": {
+        "cpu": "0.05%",
+        "mem": "229.9MiB / 7.75GiB",
+        "net_io": "285MB / 288MB",
+        "block_io": "482MB / 6.59GB"
+      },
+      "atp-v2-redis": {
+        "cpu": "3.24%",
+        "mem": "4.754MiB / 7.75GiB",
+        "net_io": "2.28MB / 748kB",
+        "block_io": "27.5MB / 2.46MB"
+      },
+      "atp-v2-rq-worker": {
+        "cpu": "0.00%",
+        "mem": "30.67MiB / 7.75GiB",
+        "net_io": "3.98MB / 1.62MB",
+        "block_io": "64.9MB / 96.9MB"
+      }
+    },
+    "pg_active_conns": 1,
+    "pg_total_conns": 1,
+    "pg_xact_commit": 14340,
+    "pg_tup_fetched": 292677,
+    "rq_default_queue_len": 0
+  },
+  "system_after": {
+    "containers": {
+      "atp-v2-frontend": {
+        "cpu": "0.00%",
+        "mem": "19.51MiB / 7.75GiB",
+        "net_io": "593MB / 439MB",
+        "block_io": "30.9MB / 5.9MB"
+      },
+      "atp-v2-backend": {
+        "cpu": "73.90%",
+        "mem": "458.7MiB / 7.75GiB",
+        "net_io": "13.4MB / 589MB",
+        "block_io": "494MB / 230MB"
+      },
+      "atp-v2-postgres": {
+        "cpu": "11.57%",
+        "mem": "230.5MiB / 7.75GiB",
+        "net_io": "288MB / 291MB",
+        "block_io": "482MB / 6.59GB"
+      },
+      "atp-v2-redis": {
+        "cpu": "0.54%",
+        "mem": "3.398MiB / 7.75GiB",
+        "net_io": "2.28MB / 749kB",
+        "block_io": "27.5MB / 2.46MB"
+      },
+      "atp-v2-rq-worker": {
+        "cpu": "0.00%",
+        "mem": "30.67MiB / 7.75GiB",
+        "net_io": "3.98MB / 1.62MB",
+        "block_io": "64.9MB / 96.9MB"
+      }
+    },
+    "pg_active_conns": 1,
+    "pg_total_conns": 1,
+    "pg_xact_commit": 14348,
+    "pg_tup_fetched": 293019,
+    "rq_default_queue_len": 0
+  },
+  "pg_delta": {
+    "xact_commit_delta": 8,
+    "tup_fetched_delta": 342
+  },
+  "playwright_summary": {
+    "allure_300": {
+      "cold": {
+        "usable_overview_ms": {
+          "count": 20,
+          "min": 378.79,
+          "p50": 399.3,
+          "p95": 449.26,
+          "max": 459.86,
+          "mean": 409.7
+        },
+        "dom_content_loaded_ms": {
+          "count": 20,
+          "min": 272.44,
+          "p50": 288.56,
+          "p95": 338.08,
+          "max": 349.93,
+          "mean": 294.89
+        },
+        "entry_ttfb_ms": {
+          "count": 20,
+          "min": 8,
+          "p50": 8.6,
+          "p95": 13.4,
+          "max": 14,
+          "mean": 9.32
+        },
+        "network_idle_ms": {
+          "count": 20,
+          "min": 849.28,
+          "p50": 873.2,
+          "p95": 921.93,
+          "max": 952.21,
+          "mean": 884.55
+        },
+        "transfer_bytes": {
+          "count": 20,
+          "min": 2412743,
+          "p50": 2412743,
+          "p95": 2412743,
+          "max": 2412743,
+          "mean": 2412743
+        },
+        "decoded_bytes": {
+          "count": 20,
+          "min": 2412743,
+          "p50": 2412743,
+          "p95": 2412743,
+          "max": 2412743,
+          "mean": 2412743
+        },
+        "request_count_p50": 14,
+        "gzip_count_p50": 7,
+        "failed_requests_total": 0,
+        "http_protocol": "http/1.1"
+      },
+      "warm": {
+        "usable_overview_ms": {
+          "count": 20,
+          "min": 105.17,
+          "p50": 114.44,
+          "p95": 313.25,
+          "max": 349.03,
+          "mean": 139.97
+        },
+        "dom_content_loaded_ms": {
+          "count": 20,
+          "min": 13.63,
+          "p50": 14.69,
+          "p95": 195.6,
+          "max": 245.65,
+          "mean": 53.93
+        },
+        "entry_ttfb_ms": {
+          "count": 20,
+          "min": 0.5,
+          "p50": 0.6,
+          "p95": 7.4,
+          "max": 7.5,
+          "mean": 1.28
+        },
+        "transfer_bytes": {
+          "count": 20,
+          "min": 2412743,
+          "p50": 2412743,
+          "p95": 2412743,
+          "max": 2412743,
+          "mean": 2412743
+        },
+        "status_304_count_p50": 0,
+        "request_count_p50": 14,
+        "failed_requests_total": 0
+      },
+      "failed_case": {
+        "failed_case_detail_ms": {
+          "count": 5,
+          "min": 88.45,
+          "p50": 89.93,
+          "p95": 90.91,
+          "max": 90.91,
+          "mean": 89.82
+        },
+        "attachment_open_ms": {
+          "count": 5,
+          "min": 37.19,
+          "p50": 47.05,
+          "p95": 103.87,
+          "max": 103.87,
+          "mean": 55.55
+        },
+        "attachment_loaded_count": 5
+      },
+      "concurrent": [
+        {
+          "concurrency": 10,
+          "wall_ms": 3742.6,
+          "success_count": 10,
+          "error_count": 0,
+          "errors": [],
+          "usable_overview_ms": {
+            "count": 10,
+            "min": 2359.01,
+            "p50": 2581.81,
+            "p95": 3012.19,
+            "max": 3012.19,
+            "mean": 2698.08
+          },
+          "entry_ttfb_ms": {
+            "count": 10,
+            "min": 128.4,
+            "p50": 196.1,
+            "p95": 388,
+            "max": 388,
+            "mean": 232.02
+          },
+          "transfer_bytes_p50": 2412743
+        },
+        {
+          "concurrency": 20,
+          "wall_ms": 30526.96,
+          "success_count": 0,
+          "error_count": 20,
+          "errors": [
+            {
+              "viewer": 1,
+              "ok": false,
+              "error": "TimeoutError: page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:5180/api/v1/public/reports/<REDACTED_SHARE_TOKEN>/allure/7/view/index.html\", waiting until \"domcontentl"
+            },
+            {
+              "viewer": 2,
+              "ok": false,
+              "error": "TimeoutError: page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:5180/api/v1/public/reports/<REDACTED_SHARE_TOKEN>/allure/7/view/index.html\", waiting until \"domcontentl"
+            },
+            {
+              "viewer": 3,
+              "ok": false,
+              "error": "TimeoutError: page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:5180/api/v1/public/reports/<REDACTED_SHARE_TOKEN>/allure/7/view/index.html\", waiting until \"domcontentl"
+            },
+            {
+              "viewer": 4,
+              "ok": false,
+              "error": "TimeoutError: page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:5180/api/v1/public/reports/<REDACTED_SHARE_TOKEN>/allure/7/view/index.html\", waiting until \"domcontentl"
+            },
+            {
+              "viewer": 5,
+              "ok": false,
+              "error": "TimeoutError: page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:5180/api/v1/public/reports/<REDACTED_SHARE_TOKEN>/allure/7/view/index.html\", waiting until \"domcontentl"
+            }
+          ],
+          "usable_overview_ms": {
+            "count": 0,
+            "min": 0,
+            "p50": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "entry_ttfb_ms": {
+            "count": 0,
+            "min": 0,
+            "p50": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "transfer_bytes_p50": 0
+        }
+      ]
+    },
+    "allure_2000": {
+      "cold": {
+        "usable_overview_ms": {
+          "count": 20,
+          "min": 380.99,
+          "p50": 418.68,
+          "p95": 564.15,
+          "max": 1603.37,
+          "mean": 486.36
+        },
+        "dom_content_loaded_ms": {
+          "count": 20,
+          "min": 272.49,
+          "p50": 300.2,
+          "p95": 349.1,
+          "max": 1497.91,
+          "mean": 365.33
+        },
+        "entry_ttfb_ms": {
+          "count": 20,
+          "min": 8.2,
+          "p50": 9.2,
+          "p95": 15.2,
+          "max": 1210.4,
+          "mean": 70.07
+        },
+        "network_idle_ms": {
+          "count": 20,
+          "min": 846.75,
+          "p50": 898.6,
+          "p95": 1010.41,
+          "max": 2082.77,
+          "mean": 962.93
+        },
+        "transfer_bytes": {
+          "count": 20,
+          "min": 2412764,
+          "p50": 2412764,
+          "p95": 2412764,
+          "max": 2412764,
+          "mean": 2412764
+        },
+        "decoded_bytes": {
+          "count": 20,
+          "min": 2412764,
+          "p50": 2412764,
+          "p95": 2412764,
+          "max": 2412764,
+          "mean": 2412764
+        },
+        "request_count_p50": 14,
+        "gzip_count_p50": 7,
+        "failed_requests_total": 0,
+        "http_protocol": "http/1.1"
+      },
+      "warm": {
+        "usable_overview_ms": {
+          "count": 20,
+          "min": 104.15,
+          "p50": 114.5,
+          "p95": 162.08,
+          "max": 232.11,
+          "mean": 123.49
+        },
+        "dom_content_loaded_ms": {
+          "count": 20,
+          "min": 13.54,
+          "p50": 14.69,
+          "p95": 102.82,
+          "max": 200.3,
+          "mean": 32.37
+        },
+        "entry_ttfb_ms": {
+          "count": 20,
+          "min": 0.5,
+          "p50": 0.6,
+          "p95": 0.8,
+          "max": 7.4,
+          "mean": 0.93
+        },
+        "transfer_bytes": {
+          "count": 20,
+          "min": 2412764,
+          "p50": 2412764,
+          "p95": 2412764,
+          "max": 2412764,
+          "mean": 2412764
+        },
+        "status_304_count_p50": 0,
+        "request_count_p50": 14,
+        "failed_requests_total": 0
+      },
+      "failed_case": {
+        "failed_case_detail_ms": {
+          "count": 5,
+          "min": 98.05,
+          "p50": 100.71,
+          "p95": 108.58,
+          "max": 108.58,
+          "mean": 102.46
+        },
+        "attachment_open_ms": {
+          "count": 5,
+          "min": 39.1,
+          "p50": 46.52,
+          "p95": 112.33,
+          "max": 112.33,
+          "mean": 65.79
+        },
+        "attachment_loaded_count": 5
+      },
+      "concurrent": [
+        {
+          "concurrency": 10,
+          "wall_ms": 3397.47,
+          "success_count": 10,
+          "error_count": 0,
+          "errors": [],
+          "usable_overview_ms": {
+            "count": 10,
+            "min": 1925.36,
+            "p50": 2576.76,
+            "p95": 3009.3,
+            "max": 3009.3,
+            "mean": 2471.39
+          },
+          "entry_ttfb_ms": {
+            "count": 10,
+            "min": 136.8,
+            "p50": 194.4,
+            "p95": 328.7,
+            "max": 328.7,
+            "mean": 211.33
+          },
+          "transfer_bytes_p50": 2412764
+        },
+        {
+          "concurrency": 20,
+          "wall_ms": 30608.04,
+          "success_count": 0,
+          "error_count": 20,
+          "errors": [
+            {
+              "viewer": 1,
+              "ok": false,
+              "error": "TimeoutError: page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:5180/api/v1/public/reports/<REDACTED_SHARE_TOKEN>/allure/8/view/index.html\", waiting until \"domcontentl"
+            },
+            {
+              "viewer": 2,
+              "ok": false,
+              "error": "TimeoutError: page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:5180/api/v1/public/reports/<REDACTED_SHARE_TOKEN>/allure/8/view/index.html\", waiting until \"domcontentl"
+            },
+            {
+              "viewer": 3,
+              "ok": false,
+              "error": "TimeoutError: page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:5180/api/v1/public/reports/<REDACTED_SHARE_TOKEN>/allure/8/view/index.html\", waiting until \"domcontentl"
+            },
+            {
+              "viewer": 4,
+              "ok": false,
+              "error": "TimeoutError: page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:5180/api/v1/public/reports/<REDACTED_SHARE_TOKEN>/allure/8/view/index.html\", waiting until \"domcontentl"
+            },
+            {
+              "viewer": 5,
+              "ok": false,
+              "error": "TimeoutError: page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:5180/api/v1/public/reports/<REDACTED_SHARE_TOKEN>/allure/8/view/index.html\", waiting until \"domcontentl"
+            }
+          ],
+          "usable_overview_ms": {
+            "count": 0,
+            "min": 0,
+            "p50": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "entry_ttfb_ms": {
+            "count": 0,
+            "min": 0,
+            "p50": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "transfer_bytes_p50": 0
+        }
+      ]
+    }
+  }
+}

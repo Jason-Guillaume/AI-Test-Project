@@ -11,7 +11,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_STORAGE_DIR = Path(os.getenv("ARTIFACT_STORAGE_DIR", "./data/artifacts")).resolve()
+DEFAULT_STORAGE_DIR = Path(os.getenv("ARTIFACT_STORAGE_DIR") or os.getenv("STORAGE_ROOT") or "./data/artifacts").resolve()
+ALLURE_DEDICATED_PREFIX = "allure_reports/"
 
 
 @dataclass(frozen=True)
@@ -25,10 +26,34 @@ class ArtifactAccessDescriptor:
 
 
 def get_storage_root() -> Path:
-    """获取并确保受控产物存储根目录存在。"""
-    root = Path(os.getenv("ARTIFACT_STORAGE_DIR", str(DEFAULT_STORAGE_DIR))).resolve()
+    """获取并确保受控产物存储根目录存在（兼容 ARTIFACT_STORAGE_DIR 与 STORAGE_ROOT）。"""
+    configured = os.getenv("ARTIFACT_STORAGE_DIR") or os.getenv("STORAGE_ROOT") or str(DEFAULT_STORAGE_DIR)
+    root = Path(configured).resolve()
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+def get_allure_reports_root() -> Path:
+    """获取独立只读卸载专用的 Allure 静态报告根目录（严禁与其他产物混放）。"""
+    configured = (os.getenv("ALLURE_REPORT_ROOT") or "").strip()
+    root = Path(configured).resolve() if configured else (get_storage_root() / "allure_reports").resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def resolve_allure_bundle_dir(extracted_rel_dir: str) -> tuple[Path, bool]:
+    """解析 Allure 静态报告解压目录，返回 (规范绝对路径, 是否位于独立报告根目录可安全卸载)。"""
+    normalized = (extracted_rel_dir or "").strip().replace("\\", "/")
+    if not normalized or "\x00" in normalized or Path(normalized).is_absolute() or ".." in Path(normalized).parts:
+        raise ValueError("非法 Allure 报告目录路径")
+    if normalized.startswith(ALLURE_DEDICATED_PREFIX):
+        sub_rel = normalized[len(ALLURE_DEDICATED_PREFIX) :].lstrip("/")
+        if not sub_rel or ".." in Path(sub_rel).parts:
+            raise ValueError("非法 Allure 报告子路径")
+        report_root = get_allure_reports_root()
+        return _ensure_within_root(report_root, report_root / sub_rel), True
+    storage_root = get_storage_root()
+    return _ensure_within_root(storage_root, storage_root / normalized), False
 
 
 def _ensure_within_root(root: Path, candidate: Path) -> Path:

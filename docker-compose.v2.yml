@@ -46,10 +46,16 @@ services:
       SECRET_KEY: ${V2_SECRET_KEY:-v2-compose-dev-secret-key-at-least-32-chars}
       CORS_ORIGINS: ${V2_CORS_ORIGINS:-http://localhost:5180,http://127.0.0.1:5180,http://localhost:5173}
       STORAGE_ROOT: /data/storage
+      ARTIFACT_STORAGE_DIR: /data/storage
+      ALLURE_REPORT_ROOT: /data/allure-reports
+      ALLURE_STATIC_OFFLOAD_ENABLED: ${V2_ALLURE_STATIC_OFFLOAD_ENABLED:-true}
+      ALLURE_AUTH_CACHE_ENABLED: ${V2_ALLURE_AUTH_CACHE_ENABLED:-true}
+      ALLURE_AUTH_CACHE_TTL_SECONDS: ${V2_ALLURE_AUTH_CACHE_TTL_SECONDS:-45}
       WORKSPACE_ROOT: /data/workspaces
       RUN_MIGRATIONS: "true"
     volumes:
       - atp_v2_storage:/data/storage
+      - atp_v2_allure_reports:/data/allure-reports
       - atp_v2_workspaces:/data/workspaces
     ports:
       - "${V2_BACKEND_PORT:-8010}:8001"
@@ -75,10 +81,13 @@ services:
       REDIS_URL: redis://redis:6379/0
       SECRET_KEY: ${V2_SECRET_KEY:-v2-compose-dev-secret-key-at-least-32-chars}
       STORAGE_ROOT: /data/storage
+      ARTIFACT_STORAGE_DIR: /data/storage
+      ALLURE_REPORT_ROOT: /data/allure-reports
       WORKSPACE_ROOT: /data/workspaces
       RUN_MIGRATIONS: "false"
     volumes:
       - atp_v2_storage:/data/storage
+      - atp_v2_allure_reports:/data/allure-reports
       - atp_v2_workspaces:/data/workspaces
     command: ["python", "-m", "app.workers.rq_worker"]
 
@@ -98,10 +107,13 @@ services:
       REDIS_URL: redis://redis:6379/0
       SECRET_KEY: ${V2_SECRET_KEY:-v2-compose-dev-secret-key-at-least-32-chars}
       STORAGE_ROOT: /data/storage
+      ARTIFACT_STORAGE_DIR: /data/storage
+      ALLURE_REPORT_ROOT: /data/allure-reports
       WORKSPACE_ROOT: /data/workspaces
       RUN_MIGRATIONS: "false"
     volumes:
       - atp_v2_storage:/data/storage
+      - atp_v2_allure_reports:/data/allure-reports
       - atp_v2_workspaces:/data/workspaces
     command: ["python", "-m", "app.workers.scheduler_entry"]
 
@@ -113,6 +125,8 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    volumes:
+      - atp_v2_allure_reports:/srv/allure-readonly:ro
     ports:
       - "${V2_FRONTEND_PORT:-5180}:80"
 
@@ -135,4 +149,5 @@ volumes:
   atp_v2_pgdata:
   atp_v2_redisdata:
   atp_v2_storage:
+  atp_v2_allure_reports:
   atp_v2_workspaces:

@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
-from app.core.storage import resolve_artifact_path
+from app.core.storage import resolve_allure_bundle_dir, resolve_artifact_path
 from app.modules.automation.allure_publisher import (
     PublishedAllurePackage,
     build_canonical_summary,
@@ -144,7 +144,8 @@ def _generate_allure_package(
     prior_history_dir: Path | None = None
     if prior_rel:
         try:
-            candidate = resolve_artifact_path(prior_rel) / "history"
+            prior_base, _ = resolve_allure_bundle_dir(prior_rel)
+            candidate = prior_base / "history"
             if candidate.is_dir():
                 prior_history_dir = candidate
         except ValueError:

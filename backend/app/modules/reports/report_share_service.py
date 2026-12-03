@@ -16,6 +16,7 @@ from app.modules.recycle_bin.registry import (
     RestoreOutcome,
     soft_delete_registry,
 )
+from app.modules.reports.allure_delivery import invalidate_allure_auth_cache
 from app.modules.reports.models import AllureReportVersion, PublicReport, Report
 from app.modules.reports.schemas import PublicReportCreate, PublicReportListItemOut, PublicReportOut
 from app.modules.system.service import record_audit
@@ -116,6 +117,7 @@ class ReportShareMixin:
             project_id=project_id,
         )
         db.commit()
+        invalidate_allure_auth_cache(share_id=pub.id, report_id=pub.report_id)
 
     @staticmethod
     def get_public_report(db: Session, share_token: str) -> dict:
@@ -189,6 +191,7 @@ class ReportSoftDeleteHandler:
         rep.deleted_by = None
         rep.delete_source = ""
         db.flush()
+        invalidate_allure_auth_cache(report_id=resource_id)
         return RestoreOutcome(restored=True)
 
     def check_purge(self, db: Session, *, project_id: int, resource_id: int) -> PurgeCheckResult:
@@ -212,6 +215,7 @@ class ReportSoftDeleteHandler:
             return False
         db.delete(rep)
         db.flush()
+        invalidate_allure_auth_cache(report_id=resource_id)
         return True
 
 

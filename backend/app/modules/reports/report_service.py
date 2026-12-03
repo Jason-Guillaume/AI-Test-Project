@@ -12,6 +12,7 @@ from app.core.pagination import PaginatedResponse
 from app.modules.execution.models import Artifact, TestResult, TestRun
 from app.modules.execution.service import ExecutionService
 from app.modules.recycle_bin.recycle_service import RecycleBinService
+from app.modules.reports.allure_delivery import invalidate_allure_auth_cache
 from app.modules.reports.models import AllureReportVersion, Report
 from app.modules.reports.report_share_service import ReportShareMixin, ReportSoftDeleteHandler
 from app.modules.reports.schemas import (
@@ -210,6 +211,7 @@ class ReportService(ReportShareMixin):
             project_id=project_id,
         )
         db.commit()
+        invalidate_allure_auth_cache(report_id=rep.id)
         db.refresh(rep)
         return ReportOut.model_validate(rep)
 
@@ -300,6 +302,7 @@ class ReportService(ReportShareMixin):
             project_id=project_id,
         )
         db.commit()
+        invalidate_allure_auth_cache(report_id=rep.id)
 
     @staticmethod
     def get_trend(db: Session, auth: AuthContext, project_id: int, limit: int = 20) -> list[ReportTrendPoint]:

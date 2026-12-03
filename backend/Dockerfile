@@ -33,7 +33,7 @@ RUN pip install --no-cache-dir --default-timeout=120 --retries=5 -i "${PIP_INDEX
 COPY . .
 COPY docker-entrypoint.sh /usr/local/bin/testplatform-entrypoint
 RUN chmod +x /usr/local/bin/testplatform-entrypoint \
-    && mkdir -p /data/storage /data/workspaces \
+    && mkdir -p /data/storage /data/allure-reports /data/workspaces \
     && chown -R atp:atp /app /data
 
 USER atp

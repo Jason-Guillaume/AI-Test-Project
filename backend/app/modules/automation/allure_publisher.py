@@ -21,8 +21,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from app.core.storage import get_storage_root
+from app.core.storage import ALLURE_DEDICATED_PREFIX, get_allure_reports_root
 from app.modules.automation.reporters import ParsedTestCaseResult, find_allure_cli
+from app.modules.reports.allure_delivery import generate_gzip_sidecars
 
 
 @dataclass(slots=True)
@@ -181,9 +182,9 @@ def generate_and_package_allure(
     ver_proc = subprocess.run([allure_bin, "--version"], capture_output=True, text=True, timeout=15, check=False)
     allure_version = (ver_proc.stdout or ver_proc.stderr or "unknown").strip().splitlines()[0]
 
-    storage_root = get_storage_root().resolve()
-    parent_dir = (storage_root / f"project_{project_id}" / "allure").resolve()
-    if not parent_dir.is_relative_to(storage_root):
+    report_root = get_allure_reports_root().resolve()
+    parent_dir = (report_root / f"project_{project_id}" / "runs").resolve()
+    if not parent_dir.is_relative_to(report_root):
         raise ValueError("非法 Allure 报告输出目录")
     parent_dir.mkdir(parents=True, exist_ok=True)
 
@@ -196,9 +197,9 @@ def generate_and_package_allure(
 
         results_zip_bytes = _zip_directory_bytes(merged_dir)
         staging_out = parent_dir / f".staging_run_{run_id}_{uuid.uuid4().hex[:8]}"
-        final_rel = Path(f"project_{project_id}") / "allure" / f"run_{run_id}_{uuid.uuid4().hex[:8]}"
-        final_abs = (storage_root / final_rel).resolve()
-        if not final_abs.is_relative_to(storage_root):
+        sub_rel = Path(f"project_{project_id}") / "runs" / f"run_{run_id}_{uuid.uuid4().hex[:8]}"
+        final_abs = (report_root / sub_rel).resolve()
+        if not final_abs.is_relative_to(report_root):
             raise ValueError("非法不可变 Allure 报告路径")
 
         try:
@@ -215,15 +216,18 @@ def generate_and_package_allure(
 
             widgets_summary, file_count, total_size = _validate_generated_bundle(staging_out)
             bundle_zip_bytes = _zip_directory_bytes(staging_out)
-            # 原子重命名：校验完全通过后才对外可见
+            # 在原子发布前为可压缩文本资产生成匹配的 .gz 伴生文件（不影响原始可下载 ZIP）
+            generate_gzip_sidecars(staging_out)
+            # 原子重命名：校验与预压缩完全通过后才对外可见
             staging_out.rename(final_abs)
         except Exception:
             shutil.rmtree(staging_out, ignore_errors=True)
             raise
 
+    final_rel_str = f"{ALLURE_DEDICATED_PREFIX}{sub_rel.as_posix()}"
     return PublishedAllurePackage(
-        report_dir_rel_path=final_rel.as_posix(),
-        index_rel_path=(final_rel / "index.html").as_posix(),
+        report_dir_rel_path=final_rel_str,
+        index_rel_path=f"{final_rel_str}/index.html",
         bundle_zip_bytes=bundle_zip_bytes,
         results_zip_bytes=results_zip_bytes,
         file_count=file_count,

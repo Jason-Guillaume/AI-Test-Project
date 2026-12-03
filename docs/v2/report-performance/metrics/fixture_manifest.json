@@ -1,0 +1,207 @@
+{
+  "generated_by": "pytest + allure-pytest + allure 2.32.2",
+  "fixtures": [
+    {
+      "name": "allure_300",
+      "allure_cli_version": "2.32.2",
+      "bundle_dir": "/Users/a1/.gemini/antigravity/brain/1269b389-8a4e-4721-8a48-8e61142e6b1a/scratch/allure_fixtures/allure_300/bundle",
+      "zip_path": "/Users/a1/.gemini/antigravity/brain/1269b389-8a4e-4721-8a48-8e61142e6b1a/scratch/allure_fixtures/allure_300/allure_300.zip",
+      "zip_size_bytes": 1413541,
+      "zip_sha256": "9c45c7b3521c6a3593372b24af693d0dfd05a44a84248de6eb1897a3f7d13e14",
+      "bundle_content_sha256": "3cb6dff58a7a6216989f835cea7e4f1a0c184510ea72e9be8b4158c9bf973e94",
+      "asset_count": 420,
+      "uncompressed_bytes": 4236744,
+      "widgets_summary": {
+        "reportName": "Allure Report",
+        "testRuns": [],
+        "statistic": {
+          "failed": 24,
+          "broken": 12,
+          "skipped": 24,
+          "passed": 240,
+          "unknown": 0,
+          "total": 300
+        },
+        "time": {
+          "start": 1796282064063,
+          "stop": 1796282065016,
+          "duration": 953,
+          "minDuration": 0,
+          "maxDuration": 2,
+          "sumDuration": 76
+        }
+      },
+      "history_files": [
+        "categories-trend.json",
+        "duration-trend.json",
+        "history-trend.json",
+        "history.json",
+        "retry-trend.json"
+      ],
+      "sample_failed_case_uid": "6bf163ff10642b68",
+      "largest_files": [
+        {
+          "path": "styles.css",
+          "bytes": 1601815
+        },
+        {
+          "path": "app.js",
+          "bytes": 791996
+        },
+        {
+          "path": "data/attachments/75ca6a1d7fa87387.txt",
+          "bytes": 136019
+        },
+        {
+          "path": "history/history.json",
+          "bytes": 115837
+        },
+        {
+          "path": "data/timeline.json",
+          "bytes": 109133
+        },
+        {
+          "path": "data/behaviors.json",
+          "bytes": 107757
+        },
+        {
+          "path": "data/packages.json",
+          "bytes": 103800
+        },
+        {
+          "path": "data/suites.json",
+          "bytes": 103798
+        },
+        {
+          "path": "widgets/status-chart.json",
+          "bytes": 52517
+        },
+        {
+          "path": "widgets/severity.json",
+          "bytes": 52517
+        },
+        {
+          "path": "widgets/duration.json",
+          "bytes": 52517
+        },
+        {
+          "path": "data/suites.csv",
+          "bytes": 45415
+        },
+        {
+          "path": "data/categories.json",
+          "bytes": 18186
+        },
+        {
+          "path": "favicon.ico",
+          "bytes": 15406
+        },
+        {
+          "path": "data/attachments/faa7fa7b80e366a2.txt",
+          "bytes": 10089
+        }
+      ]
+    },
+    {
+      "name": "allure_2000",
+      "allure_cli_version": "2.32.2",
+      "bundle_dir": "/Users/a1/.gemini/antigravity/brain/1269b389-8a4e-4721-8a48-8e61142e6b1a/scratch/allure_fixtures/allure_2000/bundle",
+      "zip_path": "/Users/a1/.gemini/antigravity/brain/1269b389-8a4e-4721-8a48-8e61142e6b1a/scratch/allure_fixtures/allure_2000/allure_2000.zip",
+      "zip_size_bytes": 3591683,
+      "zip_sha256": "ba73243b05316e96b42d4a7f8abb9bdfcbfda1812666db5f97a99dfae5261040",
+      "bundle_content_sha256": "22a266c12d0573f87875b04684b79b3a2f1239d50435a6c189a0e54042e34227",
+      "asset_count": 2378,
+      "uncompressed_bytes": 13075120,
+      "widgets_summary": {
+        "reportName": "Allure Report",
+        "testRuns": [],
+        "statistic": {
+          "failed": 120,
+          "broken": 60,
+          "skipped": 140,
+          "passed": 1680,
+          "unknown": 0,
+          "total": 2000
+        },
+        "time": {
+          "start": 1796282085048,
+          "stop": 1796282092134,
+          "duration": 7086,
+          "minDuration": 0,
+          "maxDuration": 11,
+          "sumDuration": 766
+        }
+      },
+      "history_files": [
+        "categories-trend.json",
+        "duration-trend.json",
+        "history-trend.json",
+        "history.json",
+        "retry-trend.json"
+      ],
+      "sample_failed_case_uid": "fed99e1fffcf6f4c",
+      "largest_files": [
+        {
+          "path": "styles.css",
+          "bytes": 1601815
+        },
+        {
+          "path": "app.js",
+          "bytes": 791996
+        },
+        {
+          "path": "history/history.json",
+          "bytes": 757373
+        },
+        {
+          "path": "data/timeline.json",
+          "bytes": 706761
+        },
+        {
+          "path": "data/behaviors.json",
+          "bytes": 696724
+        },
+        {
+          "path": "data/packages.json",
+          "bytes": 692767
+        },
+        {
+          "path": "data/suites.json",
+          "bytes": 692765
+        },
+        {
+          "path": "widgets/status-chart.json",
+          "bytes": 350001
+        },
+        {
+          "path": "widgets/severity.json",
+          "bytes": 350001
+        },
+        {
+          "path": "widgets/duration.json",
+          "bytes": 350001
+        },
+        {
+          "path": "data/suites.csv",
+          "bytes": 302025
+        },
+        {
+          "path": "data/attachments/56c539ac69c3c98b.txt",
+          "bytes": 136019
+        },
+        {
+          "path": "data/categories.json",
+          "bytes": 90132
+        },
+        {
+          "path": "favicon.ico",
+          "bytes": 15406
+        },
+        {
+          "path": "data/attachments/f3be52649f43908b.txt",
+          "bytes": 10089
+        }
+      ]
+    }
+  ]
+}

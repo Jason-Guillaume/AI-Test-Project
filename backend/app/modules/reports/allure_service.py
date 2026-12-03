@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import io
 import json
-import mimetypes
 import shutil
 import uuid
 import zipfile
@@ -21,9 +20,22 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
-from app.core.storage import get_storage_root, resolve_artifact_path
+from app.core.storage import (
+    ALLURE_DEDICATED_PREFIX,
+    get_allure_reports_root,
+    resolve_allure_bundle_dir,
+    resolve_artifact_path,
+)
 from app.modules.execution.models import Artifact
 from app.modules.execution.service import ExecutionService
+from app.modules.reports.allure_delivery import (
+    ResolvedAllureAsset,
+    authorize_project_allure_access,
+    authorize_public_allure_access,
+    generate_gzip_sidecars,
+    invalidate_allure_auth_cache,
+    resolve_allure_asset_file,
+)
 from app.modules.reports.models import AllureReportVersion, PublicReport, Report
 from app.modules.reports.schemas import AllureCleanupRequest, AllureCleanupResult, AllureVersionOut
 from app.modules.system.service import record_audit
@@ -111,32 +123,40 @@ class AllureReportService:
             )
 
         entry_file = min(index_candidates, key=len)
-        rel_dir = (Path(f"project_{project_id}") / "allure_extracted" / uuid.uuid4().hex[:16]).as_posix()
-        root = get_storage_root()
-        target_dir = (root / rel_dir).resolve()
-        if not str(target_dir).startswith(str(root)):
+        sub_rel = (Path(f"project_{project_id}") / "upload" / uuid.uuid4().hex[:16]).as_posix()
+        rel_dir = f"{ALLURE_DEDICATED_PREFIX}{sub_rel}"
+        root = get_allure_reports_root()
+        staging_dir = (root / f".staging_{uuid.uuid4().hex[:12]}").resolve()
+        target_dir = (root / sub_rel).resolve()
+        if not target_dir.is_relative_to(root) or not staging_dir.is_relative_to(root):
             raise AppError(400, "UNSAFE_STORAGE_PATH", "非法解压目标路径")
-        target_dir.mkdir(parents=True, exist_ok=True)
+        staging_dir.mkdir(parents=True, exist_ok=True)
 
         summary_json: dict = {"file_count": len(file_paths)}
-        for info in infos:
-            if info.is_dir():
-                continue
-            clean_rel = info.filename.lstrip("./")
-            dest = (target_dir / clean_rel).resolve()
-            if not str(dest).startswith(str(target_dir)):
-                shutil.rmtree(target_dir, ignore_errors=True)
-                raise AppError(400, "UNSAFE_ARCHIVE_PATH", f"解压路径越界拦截：{info.filename}")
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            data = zf.read(info)
-            dest.write_bytes(data)
-            if clean_rel.endswith("widgets/summary.json"):
-                try:
-                    parsed = json.loads(data.decode("utf-8"))
-                    if isinstance(parsed, dict):
-                        summary_json.update(parsed)
-                except Exception:  # noqa: BLE001
-                    pass
+        try:
+            for info in infos:
+                if info.is_dir():
+                    continue
+                clean_rel = info.filename.lstrip("./")
+                dest = (staging_dir / clean_rel).resolve()
+                if not dest.is_relative_to(staging_dir):
+                    raise AppError(400, "UNSAFE_ARCHIVE_PATH", f"解压路径越界拦截：{info.filename}")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                data = zf.read(info)
+                dest.write_bytes(data)
+                if clean_rel.endswith("widgets/summary.json"):
+                    try:
+                        parsed = json.loads(data.decode("utf-8"))
+                        if isinstance(parsed, dict):
+                            summary_json.update(parsed)
+                    except Exception:  # noqa: BLE001
+                        pass
+            generate_gzip_sidecars(staging_dir)
+            target_dir.parent.mkdir(parents=True, exist_ok=True)
+            staging_dir.rename(target_dir)
+        except Exception:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            raise
 
         return rel_dir, entry_file, summary_json
 
@@ -241,6 +261,25 @@ class AllureReportService:
         return [AllureVersionOut.model_validate(v) for v in rows]
 
     @staticmethod
+    def resolve_static_asset_descriptor(
+        db: Session,
+        auth: AuthContext | None,
+        *,
+        project_id: int | None = None,
+        version_id: int,
+        asset_path: str = "",
+        public_share_token: str | None = None,
+    ) -> ResolvedAllureAsset:
+        """受控解析 Allure 静态报告文件描述符（单次关联鉴权 + 安全路径校验 + 卸载元数据）。"""
+        if public_share_token:
+            grant = authorize_public_allure_access(db, version_id=version_id, share_token=public_share_token)
+        else:
+            if auth is None or project_id is None:
+                raise AppError(404, "ALLURE_VERSION_NOT_FOUND", "Allure 报告版本不存在")
+            grant = authorize_project_allure_access(db, auth, project_id=project_id, version_id=version_id)
+        return resolve_allure_asset_file(grant, asset_path=asset_path)
+
+    @staticmethod
     def resolve_static_asset(
         db: Session,
         auth: AuthContext | None,
@@ -250,44 +289,16 @@ class AllureReportService:
         asset_path: str = "",
         public_share_token: str | None = None,
     ) -> tuple[Path, str]:
-        """受控解析 Allure 静态报告文件（支持登录项目权限或有效公开报告分享令牌）。"""
-        version = db.get(AllureReportVersion, version_id)
-        if version is None or version.is_cleaned:
-            raise AppError(404, "ALLURE_VERSION_NOT_FOUND", "Allure 报告版本不存在或已被清理")
-
-        if public_share_token:
-            pub = db.scalar(select(PublicReport).where(PublicReport.share_token == public_share_token))
-            if pub is None or pub.revoked_at is not None or pub.expires_at <= datetime.now(UTC):
-                raise AppError(404, "PUBLIC_REPORT_INVALID", "公开报告分享链接无效或已过期")
-            rep = db.scalar(select(Report).where(Report.id == pub.report_id, Report.deleted_at.is_(None)))
-            if rep is None:
-                raise AppError(404, "PUBLIC_REPORT_NOT_FOUND", "关联报告不存在或已删除")
-            if version.report_id != pub.report_id:
-                raise AppError(404, "ALLURE_VERSION_NOT_FOUND", "该 Allure 版本不属于当前分享报告")
-        else:
-            if auth is None or project_id is None or version.project_id != project_id:
-                raise AppError(404, "ALLURE_VERSION_NOT_FOUND", "Allure 报告版本不存在")
-            require_project_role(db, auth, project_id, min_role="viewer")
-
-        if version.source_type != "allure_static_bundle" or not version.extracted_rel_dir:
-            raise AppError(400, "ALLURE_NOT_STATIC_BUNDLE", "该版本为原始 Allure Results，无可在线预览的静态 HTML 包")
-
-        base_dir = resolve_artifact_path(version.extracted_rel_dir).resolve()
-        rel_asset = asset_path.strip("/") or version.entry_file
-        if "\x00" in rel_asset or Path(rel_asset).is_absolute() or ".." in Path(rel_asset).parts:
-            raise AppError(400, "UNSAFE_ASSET_PATH", "非法静态资源路径")
-        candidate = base_dir / rel_asset
-        # 逐级检查符号链接，防止目录或文件符号链接逃逸
-        cur = base_dir
-        for part in Path(rel_asset).parts:
-            cur = cur / part
-            if cur.is_symlink() and not cur.resolve().is_relative_to(base_dir):
-                raise AppError(403, "SYMLINK_ESCAPE_BLOCKED", "检测到非法符号链接逃逸")
-        target = candidate.resolve()
-        if not target.is_relative_to(base_dir) or not target.exists() or not target.is_file():
-            raise AppError(404, "ALLURE_ASSET_NOT_FOUND", "Allure 静态报告资源不存在")
-        mime, _ = mimetypes.guess_type(str(target))
-        return target, mime or "application/octet-stream"
+        """兼容入口：受控解析 Allure 静态报告文件绝对路径与 MIME 类型。"""
+        asset = AllureReportService.resolve_static_asset_descriptor(
+            db,
+            auth,
+            project_id=project_id,
+            version_id=version_id,
+            asset_path=asset_path,
+            public_share_token=public_share_token,
+        )
+        return asset.abs_path, asset.media_type
 
     @staticmethod
     def download_archive(
@@ -347,7 +358,7 @@ class AllureReportService:
                     continue
             if v.extracted_rel_dir:
                 try:
-                    extracted_dir = resolve_artifact_path(v.extracted_rel_dir)
+                    extracted_dir, _ = resolve_allure_bundle_dir(v.extracted_rel_dir)
                     if extracted_dir.exists():
                         shutil.rmtree(extracted_dir, ignore_errors=True)
                 except ValueError:
@@ -367,6 +378,7 @@ class AllureReportService:
             v.cleaned_at = now
             cleaned_count += 1
             freed_bytes += v.size_bytes
+            invalidate_allure_auth_cache(version_id=v.id, report_id=v.report_id)
 
         if cleaned_count > 0:
             record_audit(
