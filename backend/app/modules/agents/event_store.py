@@ -76,6 +76,10 @@ def serialize_event_envelope(ev: SuperAgentEvent) -> dict[str, Any]:
         "session_id": ev.session_id,
         "worker_run_id": ev.worker_run_id,
         "job_id": ev.job_id,
+        "job_event_id": ev.job_event_id,
+        "correlation_id": ev.correlation_id or "",
+        "attempt_no": ev.attempt_no,
+        "plan_version": ev.plan_version,
         "trace_id": ev.trace_id,
         "timestamp": ev.created_at.isoformat() if ev.created_at else None,
         "payload": ev.payload_json or {},
@@ -99,25 +103,53 @@ def emit_event(
     worker_run_id: int | None = None,
     job_id: int | None = None,
     trace_id: str = "",
+    correlation_id: str = "",
+    attempt_no: int | None = None,
+    plan_version: int | None = None,
 ) -> SuperAgentEvent:
-    """脱敏落库单条 SuperAgentEvent；若携带 job_id 则同步镜像写入统一 JobEvent。"""
+    """脱敏落库单条 SuperAgentEvent，并事务性镜像至统一执行层 JobEvent 作为有序投影。"""
+    from app.modules.agents.workspace_models import SuperAgentWorkerRun
+
     safe_payload = redact_sensitive_data(payload or {})
     if not isinstance(safe_payload, dict):
         safe_payload = {"value": safe_payload}
+
+    effective_job_id = job_id
+    effective_corr = correlation_id
+    effective_plan_ver = plan_version
+    effective_attempt = attempt_no if attempt_no is not None else safe_payload.get("attempt_no")
+
+    if worker_run_id is not None and (effective_job_id is None or not effective_corr):
+        w = db.get(SuperAgentWorkerRun, worker_run_id)
+        if w is not None:
+            effective_job_id = effective_job_id or w.job_id
+            effective_corr = effective_corr or w.correlation_id
+            effective_plan_ver = effective_plan_ver if effective_plan_ver is not None else w.plan_version
+            effective_attempt = effective_attempt if effective_attempt is not None else w.attempt_no
+    if task_id is not None and (effective_job_id is None or not effective_corr):
+        t = db.get(SuperAgentTask, task_id)
+        if t is not None:
+            effective_job_id = effective_job_id or t.parent_job_id
+            effective_corr = effective_corr or t.correlation_id
+            effective_plan_ver = effective_plan_ver if effective_plan_ver is not None else t.current_plan_version
+
     ev = SuperAgentEvent(
         project_id=project_id,
         task_id=task_id,
         session_id=session_id,
         worker_run_id=worker_run_id,
-        job_id=job_id,
+        job_id=effective_job_id,
         event_family=event_family,
         payload_json=safe_payload,
         trace_id=trace_id or "",
+        correlation_id=effective_corr or "",
+        attempt_no=int(effective_attempt) if isinstance(effective_attempt, int) else None,
+        plan_version=int(effective_plan_ver) if isinstance(effective_plan_ver, int) else None,
     )
     db.add(ev)
     db.flush()
 
-    if job_id is not None:
+    if effective_job_id is not None:
         summary_msg = str(
             safe_payload.get("message")
             or safe_payload.get("status_reason")
@@ -126,15 +158,16 @@ def emit_event(
         )[:500]
         raw_progress = safe_payload.get("progress")
         progress = int(raw_progress) if isinstance(raw_progress, int) else None
-        execution_engine.record_event(
+        je = execution_engine.record_event(
             db,
-            job_id=job_id,
+            job_id=effective_job_id,
             project_id=project_id,
             event_type=event_family[:48],
             message=summary_msg,
             progress=progress,
-            data={"superagent_event_id": ev.id, **safe_payload},
+            data={"superagent_event_id": ev.id, "correlation_id": ev.correlation_id, **safe_payload},
         )
+        ev.job_event_id = je.id
     return ev
 
 

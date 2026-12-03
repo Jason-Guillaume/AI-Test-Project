@@ -5,12 +5,17 @@ import hashlib
 import json
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext
 from app.core.errors import AppError
 from app.modules.agents.artifact_committers import commit_artifact_item
+from app.modules.agents.closure_models import SuperAgentArtifactItemCommit
+from app.modules.agents.file_intent_manager import mark_file_intent_status, stage_script_write_intent
 from app.modules.agents.workspace_models import SuperAgentArtifact
+from app.modules.automation.local_project_service import LocalProjectService
+from app.modules.automation.script_fs import validate_authorized_path, validate_subpath_within_workspace
 
 
 def content_hash(item: dict[str, Any]) -> str:
@@ -37,12 +42,88 @@ def commit_identity_action(
     return {"action": "update", "stable": stable, "prior": prior, "item": _with_target(item, prior), "content_hash": hashed}
 
 
+def _stage_script_intent_if_needed(
+    db: Session,
+    auth: AuthContext,
+    project_id: int,
+    artifact: SuperAgentArtifact,
+    item_id: str,
+    payload: dict[str, Any],
+    extra: dict[str, Any],
+) -> int | None:
+    if artifact.artifact_type != "script":
+        return None
+    rel_path = str(payload.get("rel_path") or payload.get("path") or "tests/test_superagent_generated.py")
+    code = str(payload.get("code") or payload.get("content") or "")
+    lp_id = payload.get("local_project_id") or extra.get("local_project_id")
+    lps = LocalProjectService.list_local_projects(db, auth, project_id)
+    if lp_id is None:
+        if len(lps) != 1:
+            return None
+        lp = lps[0]
+    else:
+        lp = next((row for row in lps if row.id == int(lp_id)), None)
+        if lp is None:
+            return None
+    root = validate_authorized_path(lp.root_path, must_exist=True)
+    target_path = validate_subpath_within_workspace(root, rel_path)
+    return stage_script_write_intent(
+        project_id=project_id,
+        artifact_id=artifact.id,
+        revision_no=artifact.current_revision,
+        item_id=item_id,
+        target_path=target_path,
+        new_content=code,
+    )
+
+
+def _upsert_durable_item_commit(
+    db: Session,
+    *,
+    project_id: int,
+    artifact: SuperAgentArtifact,
+    item_id: str,
+    ref: dict[str, Any],
+    hashed: str,
+    user_id: int,
+) -> None:
+    res_id = int(ref.get("id") or ref.get("local_project_id") or 0)
+    res_ver = int(ref.get("version") or ref.get("revision_no") or 1)
+    row = db.scalar(
+        select(SuperAgentArtifactItemCommit).where(
+            SuperAgentArtifactItemCommit.artifact_id == artifact.id,
+            SuperAgentArtifactItemCommit.item_id == item_id,
+        )
+    )
+    if row is None:
+        db.add(
+            SuperAgentArtifactItemCommit(
+                project_id=project_id,
+                artifact_id=artifact.id,
+                item_id=item_id,
+                resource_type=str(ref.get("resource_type") or artifact.artifact_type),
+                resource_id=res_id,
+                resource_version=res_ver,
+                content_hash=hashed,
+                committed_revision_no=artifact.current_revision,
+                committed_by=user_id,
+            )
+        )
+    else:
+        row.resource_id = res_id
+        row.resource_version = res_ver
+        row.content_hash = hashed
+        row.committed_revision_no = artifact.current_revision
+        row.committed_by = user_id
+
+
 def apply_one_commit(
     db: Session, auth: AuthContext, project_id: int, org_id: int, artifact: SuperAgentArtifact, item_id: str,
     item: dict[str, Any], index: int, committed_map: dict[str, Any], revision_prefix: str,
     target_versions: dict[str, Any], extra: dict[str, Any], explicit_ids: set[str],
+    staged_intent_ids: list[int] | None = None,
 ) -> dict[str, Any]:
-    """按稳定身份复用、拒绝或更新一条草稿。"""
+    """按稳定身份复用、拒绝或更新一条草稿，持久化条目映射并登记脚本两阶段意向。"""
     decision = commit_identity_action(committed_map, artifact.id, item_id, item, explicit_ids)
     if decision["action"] == "reuse":
         committed_map[revision_prefix + item_id] = decision["prior"]
@@ -53,14 +134,21 @@ def apply_one_commit(
     if decision["action"] == "conflict":
         raise AppError(409, "TARGET_RESOURCE_CONFLICT", decision["message"])
     payload = decision["item"]
-    if artifact.artifact_type == "script":
-        stage_file_intent(artifact, item_id, str(payload.get("rel_path") or payload.get("path") or ""), decision["content_hash"])
+    intent_id = _stage_script_intent_if_needed(db, auth, project_id, artifact, item_id, payload, extra)
+    if intent_id is not None and staged_intent_ids is not None:
+        staged_intent_ids.append(intent_id)
     ref = commit_artifact_item(
         db, auth, project_id, org_id, artifact_id=artifact.id, artifact_type=artifact.artifact_type, item=payload,
         idx=index, target_expected_versions=target_versions, extra_options=extra,
     )
+    if intent_id is not None:
+        mark_file_intent_status(intent_id, "written")
+        ref["file_intent_id"] = intent_id
     ref["content_hash"] = decision["content_hash"]
     ref["trace"] = {"task_id": artifact.task_id, "artifact_id": artifact.id, "worker_run_id": artifact.worker_run_id}
+    _upsert_durable_item_commit(
+        db, project_id=project_id, artifact=artifact, item_id=item_id, ref=ref, hashed=decision["content_hash"], user_id=auth.user_id
+    )
     committed_map[decision["stable"]] = ref
     committed_map[revision_prefix + item_id] = ref
     return {"item_id": item_id, "idempotent_reused": False, **ref}
@@ -110,12 +198,18 @@ def _prior_commit(committed_map: dict[str, Any], artifact_id: int, item_id: str)
 def _with_target(item: dict[str, Any], prior: dict[str, Any]) -> dict[str, Any]:
     updated = dict(item)
     resource = prior.get("resource_type")
-    if resource == "test_case" and prior.get("id"):
-        updated.setdefault("target_case_id", prior["id"])
-        updated.setdefault("expected_version", prior.get("version"))
-    if resource in {"api_definition", "api_request"} and prior.get("id"):
-        updated.setdefault("target_api_id", prior["id"])
-        updated.setdefault("expected_version", prior.get("version"))
+    prior_id = prior.get("id")
+    if prior_id:
+        updated.setdefault("target_id", prior_id)
+        if prior.get("version") is not None:
+            updated.setdefault("expected_version", prior.get("version"))
+        if resource in {"test_case", "web_step"}:
+            updated.setdefault("target_case_id", prior_id)
+        elif resource in {"api_definition", "api_request"}:
+            updated.setdefault("target_api_id", prior_id)
+            updated.setdefault("api_definition_id", prior_id)
+    elif resource == "script" and prior.get("sha256"):
+        updated.setdefault("expected_sha256", prior["sha256"])
     return updated
 
 

@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -285,7 +285,19 @@ def _mark_worker_running(db: Session, task: SuperAgentTask, worker: SuperAgentWo
     db.commit()
 
 
-def _execute_worker_in_session(db: Session, worker_run_id: int, auth: AuthContext) -> dict[str, Any]:
+def _assert_claim_still_owned(db: Session, job: Job | None, claim_id: str | None) -> bool:
+    if not claim_id or job is None:
+        return True
+    db.refresh(job)
+    if job.worker_id != claim_id:
+        return False
+    now = datetime.now(UTC)
+    job.heartbeat_at = now
+    job.lease_expires_at = now + timedelta(seconds=max(job.timeout_seconds, 60) + 120)
+    return True
+
+
+def _execute_worker_in_session(db: Session, worker_run_id: int, auth: AuthContext, claim_id: str | None = None) -> dict[str, Any]:
     worker = db.get(SuperAgentWorkerRun, worker_run_id)
     if worker is None:
         return {"worker_run_id": worker_run_id, "status": "failed", "error": "Worker 记录不存在"}
@@ -293,6 +305,8 @@ def _execute_worker_in_session(db: Session, worker_run_id: int, auth: AuthContex
     if task is None:
         return {"worker_run_id": worker_run_id, "status": "failed", "error": "父任务不存在"}
     job = db.get(Job, worker.job_id) if worker.job_id else None
+    if not _assert_claim_still_owned(db, job, claim_id):
+        return {"worker_run_id": worker_run_id, "status": "stale_claim", "phase": worker.phase}
 
     sig = _check_control_signal(db, task, worker, job)
     if sig:
@@ -311,6 +325,8 @@ def _execute_worker_in_session(db: Session, worker_run_id: int, auth: AuthContex
     sig = _check_control_signal(db, task, worker, job)
     if sig:
         return _apply_checkpoint_stop(db, task, worker, job, sig)
+    if not _assert_claim_still_owned(db, job, claim_id):
+        return {"worker_run_id": worker_run_id, "status": "stale_claim", "phase": worker.phase}
 
     tpl = ROLE_TEMPLATES.get(worker.role_template)
     artifact_type = str(inputs.get("produces_artifact_type") or (tpl.default_artifact_type if tpl else "") or "").strip()
@@ -323,6 +339,8 @@ def _execute_worker_in_session(db: Session, worker_run_id: int, auth: AuthContex
     sig = _check_control_signal(db, task, worker, job)
     if sig:
         return _apply_checkpoint_stop(db, task, worker, job, sig)
+    if not _assert_claim_still_owned(db, job, claim_id):
+        return {"worker_run_id": worker_run_id, "status": "stale_claim", "phase": worker.phase}
 
     content = model_res.get("structured_output") or {}
     if content.get("missing_input"):
@@ -345,21 +363,23 @@ class WorkerExecutor:
     """单层动态 Worker 线程安全执行器。"""
 
     @staticmethod
-    def execute_worker(worker_run_id: int, auth: AuthContext) -> dict[str, Any]:
+    def execute_worker(worker_run_id: int, auth: AuthContext, *, claim_id: str | None = None) -> dict[str, Any]:
         """在独立数据库会话中执行单个 Worker，任何真实异常均落库失败态并发出 worker.failed。"""
         with SessionLocal() as db:
             try:
-                return _execute_worker_in_session(db, worker_run_id, auth)
+                return _execute_worker_in_session(db, worker_run_id, auth, claim_id=claim_id)
             except Exception as exc:  # noqa: BLE001
                 db.rollback()
                 worker = db.get(SuperAgentWorkerRun, worker_run_id)
                 if worker is not None:
+                    job = db.get(Job, worker.job_id) if worker.job_id else None
+                    if claim_id and job is not None and job.worker_id != claim_id:
+                        return {"worker_run_id": worker_run_id, "status": "stale_claim", "phase": worker.phase}
                     now = datetime.now(UTC)
                     worker.status = "failed"
                     worker.phase = "failed"
                     worker.status_reason = redact_sensitive_text(str(exc))[:1000]
                     worker.finished_at = now
-                    job = db.get(Job, worker.job_id) if worker.job_id else None
                     if job is not None:
                         job.status = "failed"
                         job.phase = "failed"

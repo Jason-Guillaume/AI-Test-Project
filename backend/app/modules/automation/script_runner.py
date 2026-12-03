@@ -20,7 +20,7 @@ from app.modules.automation.runner_utils import (
     mask_sensitive_text,
     terminate_process_tree,
 )
-from app.modules.automation.script_isolation import isolation_capability, script_workspace
+from app.modules.automation.script_isolation import execute_in_oci_container, isolation_capability, script_workspace
 from app.modules.automation.script_schemas import ScriptRunOut
 from app.modules.automation.workspace import validate_authorized_path, validate_subpath_within_workspace
 from app.modules.execution.models import Job, TestRun
@@ -234,23 +234,14 @@ def _persist_script_run_records(
 
 
 def run_script_file(
-    db: Session,
-    auth: AuthContext,
-    project_id: int,
-    local_project_id: int,
-    *,
-    rel_path: str,
-    environment_id: int | None = None,
-    timeout_seconds: int = 60,
+    db: Session, auth: AuthContext, project_id: int, local_project_id: int, *,
+    rel_path: str, environment_id: int | None = None, timeout_seconds: int = 60,
 ) -> ScriptRunOut:
     """受控白名单运行单个测试脚本，并将真实运行结果、日志产物与报告持久化落库。"""
     org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
-    lp = db.scalar(
-        select(LocalProject).where(LocalProject.id == local_project_id, LocalProject.project_id == project_id)
-    )
+    lp = db.scalar(select(LocalProject).where(LocalProject.id == local_project_id, LocalProject.project_id == project_id))
     if lp is None:
         raise AppError(404, "LOCAL_PROJECT_NOT_FOUND", "本地项目不存在")
-
     gate = isolation_capability()
     if not gate["enabled"]:
         raise AppError(503, "SCRIPT_SANDBOX_UNAVAILABLE", str(gate["reason"]))
@@ -269,42 +260,28 @@ def run_script_file(
     safe_env, secret_values = build_sanitized_env(base_env, extra_env, _decrypt_project_secrets(lp))
 
     job = ExecutionService.create_job(
-        db,
-        org_id=org_id,
-        project_id=project_id,
-        job_type="local_pipeline",
-        user_id=auth.user_id,
+        db, org_id=org_id, project_id=project_id, job_type="local_pipeline", user_id=auth.user_id,
         payload={"local_project_id": lp.id, "rel_path": norm_rel, "environment_id": environment_id},
         timeout_seconds=safe_timeout,
     )
     run = ExecutionService.create_run(
-        db,
-        org_id=org_id,
-        project_id=project_id,
-        run_type="local_pipeline",
-        name=f"脚本运行：{norm_rel}",
-        user_id=auth.user_id,
-        job_id=job.id,
-        environment_id=environment_id,
+        db, org_id=org_id, project_id=project_id, run_type="local_pipeline", name=f"脚本运行：{norm_rel}",
+        user_id=auth.user_id, job_id=job.id, environment_id=environment_id,
     )
     with script_workspace(gate, root, target, norm_rel) as (run_root, run_target):
-        exit_code, stdout_raw, stderr_raw, timed_out, duration_ms = _execute_whitelist_process(
-            cmd=[sys.executable, "-m", "pytest", str(run_target), "-q", "--tb=short"],
-            cwd=run_root, env=safe_env, timeout_seconds=safe_timeout,
-        )
+        if gate.get("backend") == "oci":
+            exit_code, stdout_raw, stderr_raw, timed_out, duration_ms = execute_in_oci_container(
+                capability=gate, workspace=run_root, rel_path=norm_rel, env_vars=safe_env,
+                timeout_seconds=safe_timeout, job_id=job.id,
+            )
+        else:
+            exit_code, stdout_raw, stderr_raw, timed_out, duration_ms = _execute_whitelist_process(
+                cmd=[sys.executable, "-m", "pytest", str(run_target), "-q", "--tb=short"],
+                cwd=run_root, env=safe_env, timeout_seconds=safe_timeout,
+            )
     return _persist_script_run_records(
-        db,
-        auth=auth,
-        org_id=org_id,
-        project_id=project_id,
-        local_project_id=lp.id,
-        norm_rel=norm_rel,
-        job=job,
-        run=run,
-        exit_code=exit_code,
-        timed_out=timed_out,
-        timeout_seconds=safe_timeout,
-        duration_ms=duration_ms,
-        stdout_text=_truncate_and_mask(stdout_raw, secret_values),
+        db, auth=auth, org_id=org_id, project_id=project_id, local_project_id=lp.id, norm_rel=norm_rel,
+        job=job, run=run, exit_code=exit_code, timed_out=timed_out, timeout_seconds=safe_timeout,
+        duration_ms=duration_ms, stdout_text=_truncate_and_mask(stdout_raw, secret_values),
         stderr_text=_truncate_and_mask(stderr_raw, secret_values),
     )

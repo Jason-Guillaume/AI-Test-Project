@@ -12,16 +12,13 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role, resolve_project_context
 from app.core.errors import AppError
-from app.core.redaction import redact_sensitive_text
 from app.modules.agents.chat_actions import confirm_chat_proposal
 from app.modules.agents.context_resolver import resolve_page_context
 from app.modules.agents.dag_scheduler import launch_dag_scheduler, wait_all_tasks_idle
 from app.modules.agents.event_store import emit_event
-from app.modules.agents.intent_router import dispatch_auto_task, find_idempotent_task
-from app.modules.agents.models import AgentSession
-from app.modules.agents.plan_validator import StructuredTaskPlan, validate_plan_revision
-from app.modules.agents.role_runtime import RoleStream, validate_role_model_overrides
-from app.modules.agents.service import AgentPlatformService
+from app.modules.agents.intent_router import dispatch_auto_task, find_idempotent_task, resume_clarified_task
+from app.modules.agents.plan_validator import validate_plan_revision
+from app.modules.agents.role_runtime import RoleStream
 from app.modules.agents.supervisor_service import run_supervisor_turn
 from app.modules.agents.task_control_service import (
     _load_task_checked,
@@ -34,9 +31,9 @@ from app.modules.agents.task_control_service import (
     submit_human_request_state,
 )
 from app.modules.agents.task_planner import generate_structured_plan
-from app.modules.agents.team_service import TeamGovernanceService, snapshot_team_config
+from app.modules.agents.task_setup import create_plan_revision as _create_plan_revision
+from app.modules.agents.task_setup import setup_task_and_session as _setup_task_and_session
 from app.modules.agents.workspace_models import (
-    AgentTeam,
     SuperAgentArtifact,
     SuperAgentHumanRequest,
     SuperAgentPlanRevision,
@@ -46,93 +43,6 @@ from app.modules.agents.workspace_models import (
 from app.modules.execution.models import Job
 
 
-def _create_plan_revision(
-    db: Session, *, task: SuperAgentTask, plan: StructuredTaskPlan, status: str, created_by_role: str, confirmed_by: int | None = None
-) -> SuperAgentPlanRevision:
-    next_ver = task.current_plan_version + 1
-    rev = SuperAgentPlanRevision(
-        task_id=task.id, project_id=task.project_id, version_no=next_ver, goal=plan.goal, status=status,
-        nodes_json=[n.model_dump(mode="json") for n in plan.nodes],
-        edges_json=[e.model_dump(mode="json") for e in plan.edges],
-        created_by_role=created_by_role, confirmed_by=confirmed_by,
-        confirmed_at=datetime.now(UTC) if confirmed_by else None,
-    )
-    db.add(rev)
-    db.flush()
-    task.current_plan_version = next_ver
-    return rev
-
-
-def _setup_task_and_session(
-    db: Session, auth: AuthContext, project_id: int, body: dict[str, Any]
-) -> tuple[SuperAgentTask, Job, dict[str, Any], str]:
-    mode = str(body.get("mode") or "execute")
-    ctx = resolve_project_context(db, auth, project_id, min_role="viewer" if mode in {"direct", "auto"} else "tester")
-    team_id = body.get("team_id")
-    team: AgentTeam = (
-        TeamGovernanceService.get_team(db, auth, project_id, int(team_id))
-        if team_id
-        else TeamGovernanceService.ensure_default_team(db, auth, project_id)
-    )
-    if not team.enabled:
-        raise AppError(409, "TEAM_DISABLED", "所选协作团队已停用")
-    team_snap = snapshot_team_config(db, project_id, team)
-    team_snap["requested_role_model_ids"] = validate_role_model_overrides(db, auth, project_id, body.get("role_model_ids") or {})
-    page_ctx = resolve_page_context(db, auth, project_id, body.get("page_context"))
-    if page_ctx["stale_warning"] and mode not in {"direct", "auto"}:
-        raise AppError(409, "TASK_CONTEXT_STALE", "所选资产版本已变化，请刷新后重新选择")
-    goal = redact_sensitive_text(str(body.get("goal") or body.get("title") or "").strip())
-    if not goal:
-        raise AppError(422, "TASK_GOAL_REQUIRED", "任务目标不能为空")
-
-    session_id = body.get("session_id")
-    if session_id:
-        sess = db.scalar(select(AgentSession).where(AgentSession.id == int(session_id), AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id))
-        if sess is None:
-            raise AppError(404, "SESSION_NOT_FOUND", "关联会话不存在")
-    else:
-        agents = AgentPlatformService.list_agents(db, auth, project_id)
-        sess = AgentSession(
-            project_id=project_id, user_id=auth.user_id,
-            agent_id=team.supervisor_agent_id or (agents[0].id if agents else None),
-            title=redact_sensitive_text(str(body.get("title") or goal))[:200], page_context_json=page_ctx,
-        )
-        db.add(sess)
-        db.flush()
-
-    parent_job = Job(
-        organization_id=ctx.organization_id, project_id=project_id, job_type="superagent_parent",
-        status="running", phase="planning", role_name="supervisor",
-        effective_config_json={"team_id": team.id, "team_version": team.version, "mode": mode},
-        payload={"goal": goal[:400], "mode": mode}, triggered_by=auth.user_id, started_at=datetime.now(UTC),
-        idempotency_key=f"sa:{project_id}:{body['idempotency_key']}"[:120] if body.get("idempotency_key") else None,
-    )
-    db.add(parent_job)
-    db.flush()
-
-    task = SuperAgentTask(
-        organization_id=ctx.organization_id, project_id=project_id, session_id=sess.id,
-        parent_job_id=parent_job.id, team_id=team.id, created_by=auth.user_id,
-        title=redact_sensitive_text(str(body.get("title") or goal))[:240], goal=goal, mode=mode,
-        status="running", phase="planning",
-        max_concurrency=min(int(body["max_concurrency"]), team.max_concurrency) if body.get("max_concurrency") is not None else team.max_concurrency,
-        token_budget=min(int(body["token_budget"]), team.token_budget) if body.get("token_budget") is not None else team.token_budget,
-        cost_budget_usd=min(float(body["cost_budget_usd"]), team.cost_budget_usd) if body.get("cost_budget_usd") is not None else team.cost_budget_usd,
-        timeout_seconds=min(int(body["timeout_seconds"]), team.timeout_seconds) if body.get("timeout_seconds") is not None else team.timeout_seconds,
-        max_rework_rounds=int(team.max_rework_rounds),
-        page_context_json=page_ctx, context_refs_json=page_ctx.get("resolved_resources", []),
-        effective_team_snapshot_json=team_snap,
-    )
-    db.add(task)
-    db.flush()
-    sess.active_task_id = task.id
-    emit_event(
-        db, project_id=project_id, task_id=task.id, session_id=sess.id, job_id=parent_job.id,
-        event_family="task.created", payload={"task_id": task.id, "title": task.title, "mode": mode, "phase": task.phase},
-    )
-    return task, parent_job, page_ctx, ctx.effective_role
-
-
 class TaskOrchestrator:
     """SuperAgent 协作任务创建、规划确认、动态修订、并发调度与人工协同总控服务。"""
 
@@ -140,7 +50,19 @@ class TaskOrchestrator:
 
     @staticmethod
     def create_task(db: Session, auth: AuthContext, project_id: int, body: dict[str, Any]) -> dict[str, Any]:
-        reused = find_idempotent_task(db, project_id, body.get("idempotency_key"))
+        mode = str(body.get("mode") or "execute")
+        # F0: 严格先完成组织/项目/角色鉴权与上下文校验，再查询或重放幂等记录
+        resolve_project_context(db, auth, project_id, min_role="viewer" if mode in {"direct", "auto"} else "tester")
+        if body.get("page_context"):
+            resolve_page_context(db, auth, project_id, body.get("page_context"))
+        reused = find_idempotent_task(
+            db,
+            project_id,
+            body.get("idempotency_key"),
+            actor_user_id=auth.user_id,
+            operation="superagent.task.create",
+            payload=body,
+        )
         if reused:
             return reused
         task, parent_job, page_ctx, eff_role = _setup_task_and_session(db, auth, project_id, body)
@@ -195,13 +117,17 @@ class TaskOrchestrator:
         return {"task": task, "plan": plan_rev}
 
     @staticmethod
-    def list_tasks(db: Session, auth: AuthContext, project_id: int, *, phase: str | None = None, limit: int = 50) -> list[SuperAgentTask]:
+    def list_tasks(
+        db: Session, auth: AuthContext, project_id: int, *, phase: str | None = None, limit: int = 50, execution_only: bool = False
+    ) -> list[SuperAgentTask]:
         _, role = require_project_role(db, auth, project_id, min_role="viewer")
         stmt = select(SuperAgentTask).where(SuperAgentTask.project_id == project_id)
         if role != "owner" and not auth.is_admin:
             stmt = stmt.where(SuperAgentTask.created_by == auth.user_id)
         if phase:
             stmt = stmt.where(SuperAgentTask.phase == phase)
+        if execution_only:
+            stmt = stmt.where(SuperAgentTask.mode != "direct", SuperAgentTask.current_plan_version > 0)
         return list(db.scalars(stmt.order_by(SuperAgentTask.id.desc()).limit(min(max(limit, 1), 200))).all())
 
     @staticmethod
@@ -220,12 +146,16 @@ class TaskOrchestrator:
         """后台 Worker 运行期间始终保持非阻塞可对话：汇报真实进度或补充上下文。"""
         task = _load_task_checked(db, auth, project_id, task_id, min_role="viewer")
         selected = resolve_page_context(db, auth, project_id, page_context) if page_context else task.page_context_json or {}
+        if task.phase == "waiting_input" and (task.clarification_state_json or {}).get("pending"):
+            resumed = resume_clarified_task(db, auth, task, message, page_context=selected)
+            reply = resumed["supervisor_reply"]
+            return {"task_id": task.id, "session_id": task.session_id, "task_phase": task.phase, **reply}
         workers = db.scalars(select(SuperAgentWorkerRun).where(
             SuperAgentWorkerRun.task_id == task.id, SuperAgentWorkerRun.plan_version == task.current_plan_version,
         )).all()
         snapshot = {
             "task_id": task.id, "title": task.title, "plan_version": task.current_plan_version,
-            "phase": task.phase, "status": task.status,
+            "task_version": task.version, "phase": task.phase, "status": task.status,
             "workers": [{"id": row.id, "node_key": row.node_key, "title": row.title, "phase": row.phase} for row in workers],
         }
         reply = run_supervisor_turn(db, auth, task, selected, message, snapshot=snapshot, stream=stream)
@@ -308,6 +238,9 @@ class TaskOrchestrator:
         materialize_plan_workers(db, task=task, plan_rev=new_rev, plan=new_plan, user_id=auth.user_id, previous_version=old_rev.version_no if old_rev else None)
         if task.phase in {"completed", "partially_failed", "waiting_input"}:
             task.phase, task.status = "running", "running"
+            if task.parent_job_id and (parent_job := db.get(Job, task.parent_job_id)):
+                parent_job.phase, parent_job.status = "running", "running"
+        task.version += 1
         emit_event(db, project_id=project_id, task_id=task.id, session_id=task.session_id, job_id=task.parent_job_id, event_family="task.plan.updated", payload={"task_id": task.id, "plan_version": new_rev.version_no, **rev_check})
         db.commit()
         if task.phase == "running":

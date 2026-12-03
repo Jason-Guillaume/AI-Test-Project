@@ -21,6 +21,19 @@ from app.modules.agents.task_context import task_knowledge
 from app.modules.agents.workspace_models import SuperAgentTask
 
 
+class CompositePlanOp(BaseModel):
+    """类型化复合计划变更原子操作。"""
+
+    op: Literal["add_node", "update_node", "remove_node", "add_edge", "remove_edge"]
+    node_key: str = ""
+    title: str = ""
+    role_template: str = ""
+    depends_on: list[str] | None = None
+    inputs: dict[str, Any] | None = None
+    from_node_key: str = ""
+    to_node_key: str = ""
+
+
 class SupervisorOutput(BaseModel):
     """模型提供回答及受限操作建议，服务器负责校验。"""
 
@@ -37,6 +50,7 @@ class SupervisorOutput(BaseModel):
     change_kind: Literal["none", "revise_goal", "add_node", "update_pending_node", "composite"] = "none"
     change_summary: str = ""
     target_node_key: str = ""
+    composite_ops: list[CompositePlanOp] = Field(default_factory=list)
 
 
 _ACTION_PHASES = {
@@ -96,8 +110,14 @@ def run_supervisor_turn(
     )
     if stream and stream.cancelled():
         raise AppError(409, "SESSION_CANCELLED", "已取消本次 Supervisor 对话")
-    routing = authorize_route(output, user_role=context.effective_role, stale=bool(page_context.get("stale_warning")))
-    proposal = build_change_proposal(output, snapshot)
+    routing = authorize_route(
+        output,
+        user_role=context.effective_role,
+        stale=bool(page_context.get("stale_warning")),
+        page_context=page_context,
+        team_snapshot=task.effective_team_snapshot_json or {},
+    )
+    proposal = build_change_proposal(output, snapshot) if context.effective_role != "viewer" else None
     if proposal is None and snapshot and output.intent == "task_control" and output.action and context.effective_role != "viewer":
         proposal = validate_proposal(output.action, output.worker_id, snapshot)
     reply = redact_sensitive_text(output.reply)
@@ -112,6 +132,8 @@ def run_supervisor_turn(
         token_count=result.input_tokens + result.output_tokens, usage_source=result.usage_source,
     )
     session.last_trace_id = trace_id
+    session.last_message_preview = reply[:240]
+    session.last_activity_at = assistant.created_at
     session.total_input_tokens += result.input_tokens
     session.total_output_tokens += result.output_tokens
     session.total_tokens += assistant.token_count

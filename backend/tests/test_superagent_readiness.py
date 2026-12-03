@@ -29,7 +29,12 @@ from tests.test_superagent_model_runtime import _prompt, _structured
 def test_hidden_true_assertion_is_not_behavior() -> None:
     with pytest.raises(ValueError, match="实际运行结果"):
         validate_script_body("def test_hidden():\n    ok = True\n    assert ok\n", "tests/test_hidden.py")
-    validate_script_body("def test_status():\n    status = 204\n    assert status == 204\n", "tests/test_status.py")
+    with pytest.raises(ValueError, match="实际运行结果"):
+        validate_script_body("def test_const_cmp():\n    status = 204\n    assert status == 204\n", "tests/test_const.py")
+    validate_script_body(
+        "def test_status(client):\n    resp = client.get('/api/v1/health')\n    assert resp.status_code == 204\n",
+        "tests/test_status.py",
+    )
 
 
 def test_explicit_empty_tool_scope_allows_nothing() -> None:

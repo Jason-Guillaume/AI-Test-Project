@@ -172,9 +172,12 @@ class McpManagerService:
         timeout = float(min(max(srv.timeout_seconds, 3), 60))
         if srv.transport == "stdio":
             _validate_stdio_policy(srv.command, srv.allow_command_execution)
-            # 仅传递显式声明的环境变量键，防止泄露宿主机敏感密钥
-            safe_env = {k: os.environ[k] for k in (srv.env_keys_json or []) if k in os.environ}
-            params = StdioServerParameters(command=srv.command, args=list(srv.args_json or []), env=safe_env or None)
+            # 严格最小环境变量隔离，绝不传 env=None 导致继承宿主机 SECRET_KEY/DATABASE_URL
+            safe_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+            for k in srv.env_keys_json or []:
+                if k in os.environ and not any(s in k.upper() for s in ("SECRET", "DATABASE_URL", "ENCRYPTION", "PASSWORD")):
+                    safe_env[k] = os.environ[k]
+            params = StdioServerParameters(command=srv.command, args=list(srv.args_json or []), env=safe_env)
             async with asyncio.timeout(timeout):
                 async with stdio_client(params) as (read_stream, write_stream):
                     async with ClientSession(read_stream, write_stream) as session:
@@ -185,6 +188,7 @@ class McpManagerService:
                                 "name": t.name,
                                 "description": t.description or "",
                                 "inputSchema": t.inputSchema or {"type": "object", "properties": {}},
+                                "annotations": t.annotations.model_dump(mode="json", exclude_none=True) if getattr(t, "annotations", None) else {},
                             }
                             for t in res.tools
                         ]
@@ -209,6 +213,7 @@ class McpManagerService:
                                     "name": t.name,
                                     "description": t.description or "",
                                     "inputSchema": t.inputSchema or {"type": "object", "properties": {}},
+                                    "annotations": t.annotations.model_dump(mode="json", exclude_none=True) if getattr(t, "annotations", None) else {},
                                 }
                                 for t in res.tools
                             ]
@@ -228,6 +233,7 @@ class McpManagerService:
                 "name": str(t["name"]),
                 "description": str(t.get("description") or ""),
                 "inputSchema": t.get("inputSchema") or {"type": "object", "properties": {}},
+                "annotations": t.get("annotations") if isinstance(t.get("annotations"), dict) else {},
             }
             for t in raw_tools
             if isinstance(t, dict) and t.get("name")
@@ -255,9 +261,12 @@ class McpManagerService:
         except AppError:
             raise
         except Exception as exc:  # noqa: BLE001
-            srv.last_error = str(exc)[:1000]
+            from app.core.redaction import redact_sensitive_text
+
+            safe_err = redact_sensitive_text(str(exc))[:1000]
+            srv.last_error = safe_err
             db.commit()
-            return {"ok": False, "transport": srv.transport, "detail": f"MCP 连接失败：{exc}", "tools": []}
+            return {"ok": False, "transport": srv.transport, "detail": f"MCP 连接失败：{safe_err}", "tools": []}
 
     @staticmethod
     def _validate_mcp_tool_call(
@@ -310,12 +319,15 @@ class McpManagerService:
             trace_id=trace_id,
         )
         try:
+            from app.core.redaction import redact_sensitive_data
+
             result_payload = await McpManagerService._invoke_via_sdk(db, srv, tool_name, arguments, timeout)
+            safe_payload = redact_sensitive_data(result_payload, max_depth=20)
             record_tool_execution_log(
                 db, status="succeeded", duration_ms=int((time.perf_counter() - start) * 1000), **log_common
             )
             db.commit()
-            return {"server_id": srv.id, "tool_name": tool_name, "trust_level": "UNTRUSTED_MCP_DATA", "result": result_payload}
+            return {"server_id": srv.id, "tool_name": tool_name, "trust_level": "UNTRUSTED_MCP_DATA", "result": safe_payload}
         except TimeoutError as exc:
             record_tool_execution_log(
                 db, status="timeout", duration_ms=int((time.perf_counter() - start) * 1000), error_message="MCP 调用超时", **log_common
@@ -323,12 +335,15 @@ class McpManagerService:
             db.commit()
             raise AppError(504, "MCP_TIMEOUT", f"MCP 工具 {tool_name} 调用超时（>{int(timeout)}s）") from exc
         except Exception as exc:  # noqa: BLE001
-            srv.last_error = str(exc)[:1000]
+            from app.core.redaction import redact_sensitive_text
+
+            safe_err = redact_sensitive_text(str(exc))[:1000]
+            srv.last_error = safe_err
             record_tool_execution_log(
-                db, status="failed", duration_ms=int((time.perf_counter() - start) * 1000), error_message=str(exc), **log_common
+                db, status="failed", duration_ms=int((time.perf_counter() - start) * 1000), error_message=safe_err, **log_common
             )
             db.commit()
-            raise AppError(502, "MCP_CALL_FAILED", f"MCP 工具调用失败：{exc}") from exc
+            raise AppError(502, "MCP_CALL_FAILED", f"MCP 工具调用失败：{safe_err}") from exc
 
     @staticmethod
     async def _invoke_via_sdk(
@@ -336,8 +351,11 @@ class McpManagerService:
     ) -> Any:
         if srv.transport == "stdio":
             _validate_stdio_policy(srv.command, srv.allow_command_execution)
-            safe_env = {k: os.environ[k] for k in (srv.env_keys_json or []) if k in os.environ}
-            params = StdioServerParameters(command=srv.command, args=list(srv.args_json or []), env=safe_env or None)
+            safe_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+            for k in srv.env_keys_json or []:
+                if k in os.environ and not any(s in k.upper() for s in ("SECRET", "DATABASE_URL", "ENCRYPTION", "PASSWORD")):
+                    safe_env[k] = os.environ[k]
+            params = StdioServerParameters(command=srv.command, args=list(srv.args_json or []), env=safe_env)
             async with asyncio.timeout(timeout):
                 async with stdio_client(params) as (read_stream, write_stream):
                     async with ClientSession(read_stream, write_stream) as session:

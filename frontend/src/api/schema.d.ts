@@ -4918,6 +4918,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/superagent/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Project Conversations */
+        get: operations["list_project_conversations_api_v1_projects__project_id__superagent_conversations_get"];
+        put?: never;
+        /** Create Project Conversation */
+        post: operations["create_project_conversation_api_v1_projects__project_id__superagent_conversations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/superagent/conversations/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project Conversation */
+        get: operations["get_project_conversation_api_v1_projects__project_id__superagent_conversations__session_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Project Conversation */
+        patch: operations["patch_project_conversation_api_v1_projects__project_id__superagent_conversations__session_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/superagent/conversations/{session_id}/messages/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stream Conversation Message */
+        post: operations["stream_conversation_message_api_v1_projects__project_id__superagent_conversations__session_id__messages_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/superagent/tasks": {
         parameters: {
             query?: never;
@@ -7537,6 +7590,61 @@ export interface components {
             stateful_links_detected: number;
             /** Cases */
             cases?: components["schemas"]["ContractCaseResult"][];
+        };
+        /** ConversationCreateRequest */
+        ConversationCreateRequest: {
+            /** Title */
+            title?: string | null;
+            /** Page Context */
+            page_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Pinned Context */
+            pinned_context?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** ConversationMessageRequest */
+        ConversationMessageRequest: {
+            /** Message */
+            message: string;
+            /**
+             * Mode
+             * @default auto
+             * @enum {string}
+             */
+            mode: "auto" | "direct" | "execute" | "plan_first";
+            /** Page Context */
+            page_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Team Id */
+            team_id?: number | null;
+            /** Role Model Ids */
+            role_model_ids?: {
+                [key: string]: number;
+            };
+            /** Max Concurrency */
+            max_concurrency?: number | null;
+            /** Token Budget */
+            token_budget?: number | null;
+            /** Cost Budget Usd */
+            cost_budget_usd?: number | null;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
+        };
+        /** ConversationUpdateRequest */
+        ConversationUpdateRequest: {
+            /** Title */
+            title?: string | null;
+            /** Status */
+            status?: ("active" | "archived") | null;
+            /** Pinned Context */
+            pinned_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Expected Revision */
+            expected_revision?: number | null;
         };
         /** CopyResourceRequest */
         CopyResourceRequest: {
@@ -26680,10 +26788,191 @@ export interface operations {
             };
         };
     };
+    list_project_conversations_api_v1_projects__project_id__superagent_conversations_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                include_archived?: boolean;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_project_conversation_api_v1_projects__project_id__superagent_conversations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_conversation_api_v1_projects__project_id__superagent_conversations__session_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                session_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_project_conversation_api_v1_projects__project_id__superagent_conversations__session_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                session_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_conversation_message_api_v1_projects__project_id__superagent_conversations__session_id__messages_stream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                session_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_tasks_api_v1_projects__project_id__superagent_tasks_get: {
         parameters: {
             query?: {
                 phase?: string | null;
+                execution_only?: boolean;
                 limit?: number;
             };
             header?: never;

@@ -5,7 +5,7 @@ import asyncio
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from pydantic import BaseModel
@@ -40,6 +40,7 @@ class RoleResult:
     estimated_cost: float
     fallback_used: bool
     first_token_ms: int | None = None
+    all_messages: list[Any] = field(default_factory=list)
 
     def metadata(self) -> dict[str, Any]:
         return {
@@ -146,13 +147,20 @@ class RoleStream:
 
 
 async def _read_role_model(
-    agent: Agent, prompt: str, options: dict[str, Any], stream: RoleStream | None, started: float,
-) -> tuple[Any, Any]:
-    if stream is None:
+    agent: Agent, prompt: str | None, options: dict[str, Any], stream: RoleStream | None, started: float,
+) -> tuple[Any, Any, list[Any]]:
+    model_obj = options.get("model")
+    if stream is None or getattr(model_obj, "stream_function", True) is None:
         result = await agent.run(prompt, **options)
-        return result.output, result.usage
+        if stream is not None:
+            reply = redact_sensitive_text(getattr(result.output, "reply", ""))
+            if reply:
+                if stream.first_token_ms is None:
+                    stream.first_token_ms = round((time.monotonic() - started) * 1000)
+                stream.on_reply(reply)
+        return result.output, result.usage, list(result.all_messages())
 
-    async def consume() -> tuple[Any, Any]:
+    async def consume() -> tuple[Any, Any, list[Any]]:
         last = ""
         async with agent.run_stream(prompt, **options) as response:
             async for draft in response.stream_output(debounce_by=None):
@@ -162,7 +170,7 @@ async def _read_role_model(
                         stream.first_token_ms = round((time.monotonic() - started) * 1000)
                     stream.on_reply(reply)
                     last = reply
-            return await response.get_output(), response.usage
+            return await response.get_output(), response.usage, list(response.all_messages())
 
     running = asyncio.create_task(consume())
     try:
@@ -177,10 +185,13 @@ async def _read_role_model(
             await asyncio.gather(running, return_exceptions=True)
 
 
-async def _invoke_bounded(agent: Agent, prompt: str, options: dict[str, Any], stream: RoleStream | None, started: float, timeout_seconds: float, model: Any) -> tuple[Any, Any]:
+async def _invoke_bounded(
+    agent: Agent, prompt: str | None, options: dict[str, Any], stream: RoleStream | None, started: float, timeout_seconds: float, model: Any
+) -> tuple[Any, Any, list[Any]]:
     try:
+        safe_prompt = redact_sensitive_text(prompt) if prompt is not None else None
         return await asyncio.wait_for(
-            _read_role_model(agent, redact_sensitive_text(prompt), options, stream, started), timeout=timeout_seconds,
+            _read_role_model(agent, safe_prompt, options, stream, started), timeout=timeout_seconds,
         )
     finally:
         client = getattr(model, "client", None)
@@ -188,20 +199,27 @@ async def _invoke_bounded(agent: Agent, prompt: str, options: dict[str, Any], st
             await client.close()
 
 
-def _role_success(db: Session, task: SuperAgentTask, cfg: ModelConfig | None, usage: Any, prompt: str, output: Any, started: float, index: int, stream: RoleStream | None, hold: dict[str, Any]) -> RoleResult:
+def _role_success(
+    db: Session, task: SuperAgentTask, cfg: ModelConfig | None, usage: Any, prompt: str, output: Any,
+    started: float, index: int, stream: RoleStream | None, hold: dict[str, Any], all_messages: list[Any],
+) -> RoleResult:
     rendered = output.model_dump_json() if hasattr(output, "model_dump_json") else ""
     input_tokens, output_tokens, source = extract_usage(usage, prompt, rendered)
     if cfg is None or cfg.provider == "test_double":
         source = "estimated"
     cost = ModelCenterService.record_model_usage(cfg, input_tokens=input_tokens, output_tokens=output_tokens, usage_source=source)
     reconcile_task_budget(db, task, hold, input_tokens + output_tokens, cost, charge_actual=source == "provider")
-    return RoleResult(cfg, input_tokens, output_tokens, source, round((time.monotonic() - started) * 1000), cost, index > 0, stream.first_token_ms if stream else None)
+    return RoleResult(
+        cfg, input_tokens, output_tokens, source, round((time.monotonic() - started) * 1000),
+        cost, index > 0, stream.first_token_ms if stream else None, all_messages=all_messages,
+    )
 
 
 def run_role(
-    db: Session, task: SuperAgentTask, role: str, agent_cfg: AgentConfig, agent: Agent, prompt: str, output_type: type[Output], *,
+    db: Session, task: SuperAgentTask, role: str, agent_cfg: AgentConfig, agent: Agent, prompt: str | None, output_type: type[Output], *,
     deps: Any = None, request_limit: int | None = None, explicit_model_id: int | None = None, routing_tag: str | None = None,
     timeout_seconds: int | None = None, token_budget: int | None = None, stream: RoleStream | None = None, allow_deferred: bool = False,
+    message_history: list[Any] | None = None, deferred_tool_results: Any | None = None, worker_run_id: int | None = None,
 ) -> tuple[Any, RoleResult]:
     """对安全的角色调用进行有限重试。每次尝试先占用预算，结束时释放未使用部分。"""
     candidates = role_model_candidates(db, task, role, agent_cfg, explicit_model_id=explicit_model_id, routing_tag=routing_tag)
@@ -212,7 +230,8 @@ def run_role(
     last_category = "unknown_error"
     for index, cfg in enumerate(candidates[:4]):
         outcome = _try_role_candidate(
-            db, task, role, agent, prompt, output_type, cfg, index, deps, limit, timeout, effective_budget, started, stream, allow_deferred,
+            db, task, role, agent, prompt, output_type, cfg, index, deps, limit, timeout, effective_budget,
+            started, stream, allow_deferred, message_history, deferred_tool_results, worker_run_id,
         )
         if outcome is not None:
             return outcome
@@ -221,18 +240,22 @@ def run_role(
 
 
 def _try_role_candidate(
-    db: Session, task: SuperAgentTask, role: str, agent: Agent, prompt: str, output_type: type[Output], cfg: ModelConfig | None,
-    index: int, deps: Any, limit: int, timeout: float, effective_budget: int, started: float, stream: RoleStream | None, allow_deferred: bool,
+    db: Session, task: SuperAgentTask, role: str, agent: Agent, prompt: str | None, output_type: type[Output], cfg: ModelConfig | None,
+    index: int, deps: Any, limit: int, timeout: float, effective_budget: int, started: float, stream: RoleStream | None,
+    allow_deferred: bool, message_history: list[Any] | None, deferred_tool_results: Any | None, worker_run_id: int | None,
 ) -> tuple[Any, RoleResult] | None:
-    tries = min((cfg.max_retries if cfg else 0) + 1, 3) if deps is None else 1
+    tries = min((cfg.max_retries if cfg else 0) + 1, 3) if (deps is None and deferred_tool_results is None) else 1
     for attempt in range(tries):
         remaining = timeout - (time.monotonic() - started)
         if remaining <= 0:
             raise AppError(504, "ROLE_MODEL_TIMEOUT", f"{role} 模型调用超时")
         try:
-            return _read_one_role(db, task, role, agent, prompt, output_type, cfg, index, deps, limit, effective_budget, remaining, started, stream, allow_deferred)
+            return _read_one_role(
+                db, task, role, agent, prompt, output_type, cfg, index, deps, limit, effective_budget,
+                remaining, started, stream, allow_deferred, message_history, deferred_tool_results, worker_run_id,
+            )
         except AppError as exc:
-            if exc.code in {"SESSION_CANCELLED", "BUDGET_EXCEEDED", "TOOL_DEFERRED_UNEXPECTED"}:
+            if exc.code in {"SESSION_CANCELLED", "BUDGET_EXCEEDED", "PRICING_UNKNOWN_BLOCKED", "PROVIDER_CONCURRENCY_EXCEEDED", "TOOL_DEFERRED_UNEXPECTED"}:
                 raise
             return None
         except UnexpectedModelBehavior as exc:
@@ -245,27 +268,52 @@ def _try_role_candidate(
 
 
 def _read_one_role(
-    db: Session, task: SuperAgentTask, role: str, agent: Agent, prompt: str, output_type: type[Output], cfg: ModelConfig | None,
-    index: int, deps: Any, limit: int, effective_budget: int, remaining: float, started: float, stream: RoleStream | None, allow_deferred: bool,
+    db: Session, task: SuperAgentTask, role: str, agent: Agent, prompt: str | None, output_type: type[Output], cfg: ModelConfig | None,
+    index: int, deps: Any, limit: int, effective_budget: int, remaining: float, started: float, stream: RoleStream | None,
+    allow_deferred: bool, message_history: list[Any] | None, deferred_tool_results: Any | None, worker_run_id: int | None,
 ) -> tuple[Any, RoleResult]:
     hold: dict[str, Any] | None = None
     settled = False
     try:
-        hold = reserve_task_budget(db, task, 64, 0)
+        prompt_text = prompt or ""
+        hold = reserve_task_budget(
+            db, task,
+            prompt_text=prompt_text,
+            model_cfg=cfg,
+            role_name=role,
+            worker_run_id=worker_run_id,
+            message_history=message_history,
+            request_limit=limit,
+        )
         if cfg is not None:
             ModelCenterService.validate_model_capabilities(cfg, require_structured_output=True, require_tool_calling=bool(deps))
         model = build_pydantic_ai_model(db, cfg)
-        options = {"deps": deps, "model": model, "model_settings": build_model_settings(cfg), "usage_limits": UsageLimits(request_limit=limit, total_tokens_limit=effective_budget)}
+        granted_tokens = min(effective_budget, int(hold.get("granted_tokens") or effective_budget))
+        model_settings = build_model_settings(cfg)
+        if hold.get("clamped_max_tokens"):
+            model_settings = {**(model_settings or {}), "max_tokens": int(hold["clamped_max_tokens"])}
+        options: dict[str, Any] = {
+            "deps": deps,
+            "model": model,
+            "model_settings": model_settings,
+            "usage_limits": UsageLimits(request_limit=limit, total_tokens_limit=max(128, granted_tokens)),
+        }
+        if message_history is not None:
+            options["message_history"] = message_history
+        if deferred_tool_results is not None:
+            options["deferred_tool_results"] = deferred_tool_results
         active_stream = stream if cfg is None or cfg.supports_streaming else None
-        raw_output, usage = asyncio.run(_invoke_bounded(agent, prompt, options, active_stream, started, remaining, model))
+        raw_output, usage, all_messages = asyncio.run(
+            _invoke_bounded(agent, prompt, options, active_stream, started, remaining, model)
+        )
         if isinstance(raw_output, DeferredToolRequests):
             if not allow_deferred:
                 raise AppError(409, "TOOL_DEFERRED_UNEXPECTED", f"{role} 返回了未允许的待审批工具调用")
-            result = _role_success(db, task, cfg, usage, prompt, raw_output, started, index, stream, hold)
+            result = _role_success(db, task, cfg, usage, prompt_text, raw_output, started, index, stream, hold, all_messages)
             settled = True
             return raw_output, result
         output = output_type.model_validate(raw_output)
-        result = _role_success(db, task, cfg, usage, prompt, output, started, index, stream, hold)
+        result = _role_success(db, task, cfg, usage, prompt_text, output, started, index, stream, hold, all_messages)
         settled = True
         return output, result
     finally:

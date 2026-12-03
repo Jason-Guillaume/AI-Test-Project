@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
-from app.modules.agents.approval_service import ApprovalService
 from app.modules.agents.artifact_service import ArtifactService
 from app.modules.agents.event_store import emit_event
 from app.modules.agents.workspace_dispatch import reconcile_project_workspace_jobs
@@ -24,6 +23,7 @@ from app.modules.execution.models import Job
 
 def _handle_missing_input_response(
     db: Session,
+    auth: AuthContext,
     req: SuperAgentHumanRequest,
     *,
     project_id: int,
@@ -32,18 +32,28 @@ def _handle_missing_input_response(
     comment: str,
 ) -> bool:
     should_schedule = False
+    task = db.get(SuperAgentTask, req.task_id)
     if req.worker_run_id and approved:
         worker = db.get(SuperAgentWorkerRun, req.worker_run_id)
-        task = db.get(SuperAgentTask, req.task_id)
         if worker is not None:
             updated_inputs = dict(worker.input_json or {})
             updated_inputs["human_input_response"] = response_json or {"comment": comment}
             updated_inputs["human_input_resolved"] = True
             worker.input_json = updated_inputs
             worker.status, worker.phase, worker.status_reason = "queued", "queued", "已收到人工补充规则，重新入队"
+            if worker.job_id and (child_job := db.get(Job, worker.job_id)):
+                child_job.status, child_job.phase, child_job.worker_id = "queued", "queued", ""
             if task is not None:
                 task.phase, task.status = "running", "running"
+                if task.parent_job_id and (parent := db.get(Job, task.parent_job_id)):
+                    parent.phase, parent.status = "running", "running"
             should_schedule = True
+    elif req.worker_run_id is None and approved and task is not None and (task.clarification_state_json or {}).get("pending"):
+        from app.modules.agents.intent_router import resume_clarified_task
+
+        answer_text = str((response_json or {}).get("answer") or comment or (response_json or {}).get("comment") or "").strip()
+        if answer_text:
+            resume_clarified_task(db, auth, task, answer_text)
     emit_event(
         db, project_id=project_id, task_id=req.task_id, worker_run_id=req.worker_run_id,
         event_family="human.input.submitted",
@@ -84,7 +94,7 @@ def submit_human_request_state(
     trigger_confirm_plan = False
     if req.request_type == "missing_input":
         should_schedule = _handle_missing_input_response(
-            db, req, project_id=project_id, approved=approved, response_json=response_json, comment=comment
+            db, auth, req, project_id=project_id, approved=approved, response_json=response_json, comment=comment
         )
     elif req.request_type == "plan_confirm":
         trigger_confirm_plan = approved
@@ -92,15 +102,15 @@ def submit_human_request_state(
             task = db.get(SuperAgentTask, req.task_id)
             if task is not None:
                 task.phase, task.status, task.status_reason = "cancelled", "cancelled", comment or "人工拒绝执行计划"
+                if task.parent_job_id and (parent := db.get(Job, task.parent_job_id)):
+                    parent.phase, parent.status, parent.finished_at = "cancelled", "cancelled", datetime.now(UTC)
     elif req.request_type == "risk_approval" and req.approval_id:
-        ApprovalService.decide_and_execute_approval(
+        from app.modules.agents.worker_continuation import decide_worker_approval
+
+        res = decide_worker_approval(
             db, auth, project_id, req.approval_id, approve=approved, decision_note=comment
         )
-        if approved and req.worker_run_id:
-            worker = db.get(SuperAgentWorkerRun, req.worker_run_id)
-            if worker is not None:
-                worker.status, worker.phase = "queued", "queued"
-                should_schedule = True
+        should_schedule = bool(res.get("should_schedule"))
     elif req.request_type == "artifact_review" and req.artifact_id and not approved:
         ArtifactService.request_rework(db, auth, project_id, req.artifact_id, feedback=comment or "人工审核退回返修")
 

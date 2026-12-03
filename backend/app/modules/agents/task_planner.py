@@ -73,8 +73,12 @@ def generate_structured_plan(
 ) -> tuple[StructuredTaskPlan, dict[str, Any]]:
     """模型输出由 SDK 校验与有限修复，客户端计划走相同的确定性校验。"""
     if custom_nodes is not None:
+        normalized_nodes = [
+            ({**item, "tool_scope_explicit": True} if isinstance(item, dict) and "tool_scope" in item and "tool_scope_explicit" not in item else item)
+            for item in custom_nodes
+        ]
         try:
-            plan = StructuredTaskPlan(goal=goal, nodes=custom_nodes, edges=custom_edges or [], budget=_task_budget(task))
+            plan = StructuredTaskPlan(goal=goal, nodes=normalized_nodes, edges=custom_edges or [], budget=_task_budget(task))
         except ValidationError as exc:
             raise AppError(422, "PLAN_VALIDATION_FAILED", "手工计划字段不符合结构化契约") from exc
         errors = _validate_plan(plan, task, user_role, from_model=False)

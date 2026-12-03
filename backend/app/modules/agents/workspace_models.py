@@ -107,6 +107,10 @@ class SuperAgentTask(Base):
     effective_team_snapshot_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     usage_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False, default="", index=True)
+    planning_job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True)
+    planning_attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    clarification_state_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
@@ -132,6 +136,12 @@ class SuperAgentPlanRevision(Base):
     created_by_role: Mapped[str] = mapped_column(String(32), nullable=False, default="planner")
     confirmed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    planning_job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True)
+    attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    input_snapshot_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    lease_owner: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
@@ -141,6 +151,7 @@ class SuperAgentWorkerRun(Base):
     __tablename__ = "superagent_worker_runs"
     __table_args__ = (
         Index("ix_sa_workers_task_node", "task_id", "node_key"),
+        UniqueConstraint("task_id", "plan_version", "node_key", name="uq_sa_workers_task_plan_node"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -168,6 +179,10 @@ class SuperAgentWorkerRun(Base):
     timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=300)
     usage_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     tool_calls_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    review_claim_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    review_lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
@@ -272,4 +287,8 @@ class SuperAgentEvent(Base):
     event_family: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     payload_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     trace_id: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    attempt_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    plan_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    job_event_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

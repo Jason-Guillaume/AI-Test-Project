@@ -86,6 +86,7 @@ class ModelConfig(Base):
     routing_tags: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     input_price_per_1k: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     output_price_per_1k: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    pricing_status: Mapped[str] = mapped_column(String(24), nullable=False, default="unknown")  # known / free / unknown
     total_input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_tokens_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -195,6 +196,7 @@ class McpServer(Base):
     allowed_tools: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     disabled_tools: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     discovered_tools: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    tool_policies_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     required_role: Mapped[str] = mapped_column(String(20), nullable=False, default="tester")
     allow_command_execution: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
@@ -230,8 +232,11 @@ class AgentSession(Base):
     context_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
     task_state_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     page_context_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    pinned_context_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     active_task_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    last_message_preview: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    last_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     pydantic_messages_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     total_input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -304,6 +309,12 @@ class AgentApproval(Base):
     decision_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     execution_result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    continuation_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    tool_source: Mapped[str] = mapped_column(String(32), nullable=False, default="platform")
+    mcp_server_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tool_version: Mapped[str] = mapped_column(String(32), nullable=False, default="1.0")
+    idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    human_request_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
@@ -343,7 +354,14 @@ class ToolExecutionLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-# 导入工作空间扩展模型确保通过 agents.models 自动注册至 Base.metadata
+# 导入工作空间扩展与闭环持久化模型，确保通过 agents.models 自动注册至 Base.metadata
+from app.modules.agents.closure_models import (  # noqa: E402, F401
+    SuperAgentArtifactItemCommit,
+    SuperAgentBudgetReservation,
+    SuperAgentFileWriteIntent,
+    SuperAgentIdempotencyRecord,
+    SuperAgentWorkerContinuation,
+)
 from app.modules.agents.workspace_models import (  # noqa: E402, F401
     AgentConfigRevision,
     AgentTeam,

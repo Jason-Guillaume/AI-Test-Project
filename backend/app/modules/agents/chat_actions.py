@@ -24,9 +24,9 @@ def confirm_chat_proposal(db: Session, auth: AuthContext, project_id: int, task_
     message = _load_proposal_message(db, task, message_id)
     detail = message.structured_output or {}
     proposal = detail.get("proposal") or {}
-    if not proposal or task.created_by != auth.user_id:
+    if not proposal:
         raise AppError(404, "ACTION_PROPOSAL_NOT_FOUND", "当前任务的操作提案不存在")
-    if _proposal_is_stale(detail, proposal, message.created_at, task.current_plan_version):
+    if _proposal_is_stale(detail, proposal, message.created_at, task.current_plan_version, task.version):
         raise AppError(409, "ACTION_PROPOSAL_STALE", "提案已处理或当前计划已变化")
     message.structured_output = {**detail, "action_confirmed": True}
     if proposal.get("kind") == "plan_change":
@@ -44,9 +44,13 @@ def _load_proposal_message(db: Session, task: Any, message_id: int) -> AgentMess
     return message
 
 
-def _proposal_is_stale(detail: dict[str, Any], proposal: dict[str, Any], created_at: datetime, plan_version: int) -> bool:
+def _proposal_is_stale(
+    detail: dict[str, Any], proposal: dict[str, Any], created_at: datetime, plan_version: int, task_version: int | None = None
+) -> bool:
     expired = created_at + timedelta(minutes=15) <= datetime.now(UTC)
-    return bool(detail.get("action_confirmed") or proposal.get("plan_version") != plan_version or expired)
+    expected_task_ver = proposal.get("task_version")
+    task_ver_stale = expected_task_ver is not None and task_version is not None and expected_task_ver != task_version
+    return bool(detail.get("action_confirmed") or proposal.get("plan_version") != plan_version or task_ver_stale or expired)
 
 
 def _apply_control(db: Session, auth: AuthContext, project_id: int, task_id: int, task: Any, proposal: dict[str, Any], orchestrator: Any) -> dict[str, Any]:

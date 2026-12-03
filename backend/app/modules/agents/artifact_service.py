@@ -24,6 +24,7 @@ from app.modules.agents.artifact_diff import (
 )
 from app.modules.agents.artifact_identity import apply_one_commit
 from app.modules.agents.event_store import emit_event
+from app.modules.agents.file_intent_manager import compensate_file_intents, mark_file_intent_status
 from app.modules.agents.workspace_models import (
     SuperAgentArtifact,
     SuperAgentArtifactRevision,
@@ -163,7 +164,7 @@ class ArtifactService:
         art = db.scalar(
             select(SuperAgentArtifact)
             .where(SuperAgentArtifact.id == artifact_id, SuperAgentArtifact.project_id == project_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
         if art is None:
             raise AppError(404, "ARTIFACT_NOT_FOUND", "草稿产物不存在")
@@ -207,7 +208,7 @@ class ArtifactService:
         art = db.scalar(
             select(SuperAgentArtifact)
             .where(SuperAgentArtifact.id == artifact_id, SuperAgentArtifact.project_id == project_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
         if art is None:
             raise AppError(404, "ARTIFACT_NOT_FOUND", "草稿产物不存在")
@@ -290,6 +291,36 @@ class ArtifactService:
         return art
 
     @staticmethod
+    def _finalize_commit_records(
+        db: Session, auth: AuthContext, org_id: int, project_id: int, art: SuperAgentArtifact,
+        approved_revision: int, indexed: dict[str, Any], selected: set[str],
+        committed_map: dict[str, Any], revision_prefix: str, results: list[dict[str, Any]],
+    ) -> None:
+        art.committed_refs_json = committed_map
+        art.status = (
+            "committed"
+            if all(f"artifact:{art.id}:item:{iid}" in committed_map or revision_prefix + iid in committed_map for iid in indexed)
+            else "partially_committed"
+        )
+        for req in db.scalars(
+            select(SuperAgentHumanRequest).where(
+                SuperAgentHumanRequest.artifact_id == art.id, SuperAgentHumanRequest.request_type == "artifact_review",
+                SuperAgentHumanRequest.status == "pending", SuperAgentHumanRequest.bound_revision == approved_revision,
+            )
+        ).all():
+            req.status, req.decided_by, req.decided_at = "approved", auth.user_id, datetime.now(UTC)
+            req.response_json = {"approved_revision": approved_revision, "selected_item_ids": sorted(selected), "committed_count": len(results)}
+        record_audit(
+            db, action="superagent.artifact.commit", resource_type="superagent_artifact", resource_id=art.id,
+            summary=f"审核入库产物 #{art.id} ({art.artifact_type}, r{approved_revision}, 共 {len(results)} 项)",
+            actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id,
+        )
+        emit_event(
+            db, project_id=project_id, task_id=art.task_id, worker_run_id=art.worker_run_id, event_family="artifact.committed",
+            payload={"artifact_id": art.id, "artifact_type": art.artifact_type, "revision_no": approved_revision, "committed_refs": results},
+        )
+
+    @staticmethod
     def commit_artifact(
         db: Session, auth: AuthContext, project_id: int, artifact_id: int, *,
         approved_revision: int, selected_item_ids: list[str] | None = None,
@@ -298,9 +329,7 @@ class ArtifactService:
         """版本绑定 + 逐项幂等键去重 + 委托真实业务 Service 正式入库。"""
         org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
         art = db.scalar(
-            select(SuperAgentArtifact)
-            .where(SuperAgentArtifact.id == artifact_id, SuperAgentArtifact.project_id == project_id)
-            .with_for_update()
+            select(SuperAgentArtifact).where(SuperAgentArtifact.id == artifact_id, SuperAgentArtifact.project_id == project_id).with_for_update(key_share=True)
         )
         if art is None:
             raise AppError(404, "ARTIFACT_NOT_FOUND", "草稿产物不存在")
@@ -315,46 +344,44 @@ class ArtifactService:
         selected = set(selected_item_ids) if selected_item_ids is not None else set(indexed)
         if not selected or not selected <= indexed.keys():
             raise AppError(422, "ARTIFACT_SELECTION_INVALID", "请选择当前修订中至少一个有效条目")
-        if art.artifact_type == "script" and len(selected) != 1:
-            raise AppError(422, "SCRIPT_SELECTION_INVALID", "每次只能保存一个脚本文件")
         skipped_unselected = len(indexed) - len(selected)
         committed_map = dict(art.committed_refs_json or {})
         revision_prefix = f"artifact:{art.id}:rev:{approved_revision}:item:"
         explicit_ids = {str(item) for item in (extra_options or {}).get("explicit_item_ids") or []}
+        allow_partial = bool((extra_options or {}).get("allow_partial_commit"))
         results: list[dict[str, Any]] = []
-        # 业务服务中的 commit 只释放保存点，业务写入和审批幂等记录由同一外层事务提交。
-        with Session(bind=db.connection(), join_transaction_mode="create_savepoint") as business_db:
+        conflicts: list[dict[str, Any]] = []
+        staged_intent_ids: list[int] = []
+        try:
             for idx, (item_id, item) in enumerate(indexed.items(), start=1):
                 if item_id not in selected:
                     continue
-                results.append(apply_one_commit(
-                    business_db, auth, project_id, org_id, art, item_id, item, idx, committed_map, revision_prefix,
-                    target_expected_versions or {}, extra_options or {}, explicit_ids,
-                ))
-            business_db.commit()
-
-        art.committed_refs_json = committed_map
-        art.status = "committed" if all(revision_prefix + item_id in committed_map for item_id in indexed) else "partially_committed"
-        for req in db.scalars(
-            select(SuperAgentHumanRequest).where(
-                SuperAgentHumanRequest.artifact_id == art.id,
-                SuperAgentHumanRequest.request_type == "artifact_review",
-                SuperAgentHumanRequest.status == "pending",
-                SuperAgentHumanRequest.bound_revision == approved_revision,
+                with Session(bind=db.connection(), join_transaction_mode="create_savepoint") as item_db:
+                    try:
+                        res_item = apply_one_commit(
+                            item_db, auth, project_id, org_id, art, item_id, item, idx, committed_map, revision_prefix,
+                            target_expected_versions or {}, extra_options or {}, explicit_ids, staged_intent_ids,
+                        )
+                        item_db.commit()
+                        results.append(res_item)
+                    except AppError as exc:
+                        item_db.rollback()
+                        if allow_partial and exc.status_code == 409:
+                            conflicts.append({"item_id": item_id, "code": exc.code, "message": exc.message})
+                            continue
+                        raise
+            ArtifactService._finalize_commit_records(
+                db, auth, org_id, project_id, art, approved_revision, indexed, selected, committed_map, revision_prefix, results,
             )
-        ).all():
-            req.status, req.decided_by, req.decided_at = "approved", auth.user_id, datetime.now(UTC)
-            req.response_json = {"approved_revision": approved_revision, "selected_item_ids": sorted(selected), "committed_count": len(results)}
-
-        record_audit(
-            db, action="superagent.artifact.commit", resource_type="superagent_artifact", resource_id=art.id,
-            summary=f"审核入库产物 #{art.id} ({art.artifact_type}, r{approved_revision}, 共 {len(results)} 项)",
-            actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id,
-        )
-        emit_event(
-            db, project_id=project_id, task_id=art.task_id, worker_run_id=art.worker_run_id,
-            event_family="artifact.committed",
-            payload={"artifact_id": art.id, "artifact_type": art.artifact_type, "revision_no": approved_revision, "committed_refs": results},
-        )
-        db.commit()
-        return {"artifact_id": art.id, "approved_revision": approved_revision, "status": art.status, "committed": results, "skipped_unselected": skipped_unselected}
+            db.commit()
+            for iid in staged_intent_ids:
+                mark_file_intent_status(iid, "committed")
+        except Exception as exc:
+            db.rollback()
+            if staged_intent_ids:
+                compensate_file_intents(staged_intent_ids, reason=str(exc))
+            raise
+        return {
+            "artifact_id": art.id, "approved_revision": approved_revision, "status": art.status,
+            "committed": results, "conflicts": conflicts, "skipped_unselected": skipped_unselected,
+        }

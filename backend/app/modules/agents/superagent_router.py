@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context
 from app.modules.agents.artifact_router import artifact_router
+from app.modules.agents.conversation_router import conversation_router
 from app.modules.agents.event_store import (
     list_task_events,
     serialize_event_envelope,
@@ -35,17 +36,19 @@ from app.modules.agents.workspace_schemas import (
 superagent_router = APIRouter()
 superagent_router.include_router(team_router)
 superagent_router.include_router(artifact_router)
+superagent_router.include_router(conversation_router)
 
 
 @superagent_router.get("/projects/{project_id}/superagent/tasks", response_model=list[SuperAgentTaskOut])
 def list_tasks(
     project_id: int,
     phase: str | None = Query(default=None),
+    execution_only: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> list[SuperAgentTaskOut]:
-    rows = TaskOrchestrator.list_tasks(db, auth, project_id, phase=phase, limit=limit)
+    rows = TaskOrchestrator.list_tasks(db, auth, project_id, phase=phase, limit=limit, execution_only=execution_only)
     return [SuperAgentTaskOut.model_validate(t) for t in rows]
 
 

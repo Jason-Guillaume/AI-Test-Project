@@ -49,35 +49,80 @@ def _load_task_checked(db: Session, auth: AuthContext, project_id: int, task_id:
 def _spawn_worker_for_node(
     db: Session, *, task: SuperAgentTask, plan_rev: SuperAgentPlanRevision, node: PlanNodeSpec, user_id: int
 ) -> SuperAgentWorkerRun:
-    child_job = Job(
-        organization_id=task.organization_id, project_id=task.project_id,
-        parent_job_id=task.parent_job_id, root_job_id=task.parent_job_id,
-        job_type="superagent_worker", status="queued", phase="queued", role_name=node.role_template,
-        is_idempotent=node.is_idempotent, max_retries=node.max_retries if node.is_idempotent else 0,
-        timeout_seconds=node.timeout_seconds,
-        payload={"task_id": task.id, "node_key": node.node_key, "plan_version": plan_rev.version_no},
-        triggered_by=user_id,
+    existing = db.scalar(
+        select(SuperAgentWorkerRun).where(
+            SuperAgentWorkerRun.task_id == task.id,
+            SuperAgentWorkerRun.plan_version == plan_rev.version_no,
+            SuperAgentWorkerRun.node_key == node.node_key,
+        )
     )
-    db.add(child_job)
-    db.flush()
+    if existing is not None:
+        return existing
+
+    idem_key = f"sa-worker:{task.id}:v{plan_rev.version_no}:{node.node_key}"[:120]
+    child_job = db.scalar(select(Job).where(Job.idempotency_key == idem_key, Job.project_id == task.project_id))
+    if child_job is None:
+        child_job = Job(
+            organization_id=task.organization_id,
+            project_id=task.project_id,
+            parent_job_id=task.parent_job_id,
+            root_job_id=task.parent_job_id,
+            job_type="superagent_worker",
+            status="queued",
+            phase="queued",
+            role_name=node.role_template,
+            is_idempotent=node.is_idempotent,
+            max_retries=node.max_retries if node.is_idempotent else 0,
+            timeout_seconds=node.timeout_seconds,
+            idempotency_key=idem_key,
+            payload={
+                "task_id": task.id,
+                "node_key": node.node_key,
+                "plan_version": plan_rev.version_no,
+                "correlation_id": task.correlation_id or "",
+            },
+            triggered_by=user_id,
+        )
+        db.add(child_job)
+        db.flush()
 
     node_inputs = dict(node.inputs)
     if node.produces_artifact_type:
         node_inputs.setdefault("produces_artifact_type", node.produces_artifact_type)
     worker = SuperAgentWorkerRun(
-        task_id=task.id, project_id=task.project_id, plan_version=plan_rev.version_no,
-        node_key=node.node_key, role_template=node.role_template, title=node.title,
-        job_id=child_job.id, status="queued", phase="queued",
-        depends_on_keys=list(node.depends_on), input_json=node_inputs, output_schema_name=node.output_schema,
+        task_id=task.id,
+        project_id=task.project_id,
+        plan_version=plan_rev.version_no,
+        node_key=node.node_key,
+        role_template=node.role_template,
+        title=node.title,
+        job_id=child_job.id,
+        status="queued",
+        phase="queued",
+        depends_on_keys=list(node.depends_on),
+        input_json=node_inputs,
+        output_schema_name=node.output_schema,
         max_retries=node.max_retries if node.is_idempotent else 0,
-        token_budget=node.token_budget, timeout_seconds=node.timeout_seconds,
+        token_budget=node.token_budget,
+        timeout_seconds=node.timeout_seconds,
+        correlation_id=task.correlation_id or "",
     )
     db.add(worker)
     db.flush()
     emit_event(
-        db, project_id=task.project_id, task_id=task.id, session_id=task.session_id,
-        worker_run_id=worker.id, job_id=child_job.id, event_family="worker.queued",
-        payload={"worker_run_id": worker.id, "node_key": worker.node_key, "role_template": worker.role_template, "plan_version": plan_rev.version_no},
+        db,
+        project_id=task.project_id,
+        task_id=task.id,
+        session_id=task.session_id,
+        worker_run_id=worker.id,
+        job_id=child_job.id,
+        event_family="worker.queued",
+        payload={
+            "worker_run_id": worker.id,
+            "node_key": worker.node_key,
+            "role_template": worker.role_template,
+            "plan_version": plan_rev.version_no,
+        },
     )
     return worker
 

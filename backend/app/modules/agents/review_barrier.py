@@ -51,8 +51,16 @@ def apply_generation_gate(worker: SuperAgentWorkerRun, job: Job | None, artifact
     return "review"
 
 
-def settle_worker_review(db: Session, task_id: int, worker_id: int, artifact_id: int, attempt_no: int) -> dict[str, Any]:
-    """复审接受后才发布完成；拒绝时只重排队当前节点。"""
+def settle_worker_review(
+    db: Session,
+    task_id: int,
+    worker_id: int,
+    artifact_id: int,
+    attempt_no: int,
+    *,
+    review_claim_id: str | None = None,
+) -> dict[str, Any]:
+    """复审接受后才原子发布完成并释放下游依赖；拒绝或返修仅重排队当前节点，过期试次不可覆盖。"""
     if _hold is not None:
         _hold.wait(timeout=8)
     task = db.get(SuperAgentTask, task_id)
@@ -62,11 +70,20 @@ def settle_worker_review(db: Session, task_id: int, worker_id: int, artifact_id:
     db.refresh(worker, with_for_update=True)
     if worker.phase != "review_pending" or worker.attempt_no != attempt_no:
         return {"worker_run_id": worker.id, "status": "stale", "phase": worker.phase, "artifact_id": artifact_id}
+    if review_claim_id is not None and worker.review_claim_id != review_claim_id:
+        return {"worker_run_id": worker.id, "status": "stale_claim", "phase": worker.phase, "artifact_id": artifact_id}
+    if task.phase == "cancelled":
+        worker.review_claim_id, worker.review_lease_expires_at = "", None
+        db.commit()
+        return {"worker_run_id": worker.id, "status": "cancelled", "phase": worker.phase, "artifact_id": artifact_id}
     artifact = db.get(SuperAgentArtifact, artifact_id)
     job = db.get(Job, worker.job_id) if worker.job_id else None
     if artifact is None:
         return _mark_review_failed(db, task, worker, job, artifact_id, "草稿不存在，不能视为通过")
     review = _review_once(db, task, artifact)
+    db.refresh(worker)
+    if worker.phase != "review_pending" or worker.attempt_no != attempt_no:
+        return {"worker_run_id": worker.id, "status": "stale", "phase": worker.phase, "artifact_id": artifact_id}
     if review.get("should_rework"):
         return _queue_rework(db, task, worker, job, artifact_id, review)
     if review.get("decision") != "passed":
@@ -85,6 +102,7 @@ def _queue_rework(db: Session, task: SuperAgentTask, worker: SuperAgentWorkerRun
     task.rework_count += 1
     worker.attempt_no += 1
     worker.status, worker.phase = "queued", "queued"
+    worker.review_claim_id, worker.review_lease_expires_at = "", None
     worker.finished_at = None
     worker.input_json = {**(worker.input_json or {}), "review_feedback": review.get("report") or {}}
     if job is not None:
@@ -99,6 +117,7 @@ def _queue_rework(db: Session, task: SuperAgentTask, worker: SuperAgentWorkerRun
 def _publish_acceptance(db: Session, task: SuperAgentTask, worker: SuperAgentWorkerRun, job: Job | None, artifact_id: int) -> dict[str, Any]:
     finished = datetime.now(UTC)
     worker.status, worker.phase, worker.finished_at = "succeeded", "completed", finished
+    worker.review_claim_id, worker.review_lease_expires_at = "", None
     if job is not None:
         job.status, job.phase, job.progress, job.finished_at = "succeeded", "completed", 100, finished
     emit_event(
@@ -113,6 +132,7 @@ def _publish_acceptance(db: Session, task: SuperAgentTask, worker: SuperAgentWor
 def _mark_review_failed(db: Session, task: SuperAgentTask, worker: SuperAgentWorkerRun, job: Job | None, artifact_id: int, reason: str) -> dict[str, Any]:
     finished = datetime.now(UTC)
     worker.status, worker.phase, worker.status_reason, worker.finished_at = "failed", "needs_human", reason, finished
+    worker.review_claim_id, worker.review_lease_expires_at = "", None
     if job is not None:
         job.status, job.phase, job.finished_at, job.error_message = "failed", "needs_human", finished, reason
     emit_event(db, project_id=task.project_id, task_id=task.id, session_id=task.session_id, worker_run_id=worker.id,

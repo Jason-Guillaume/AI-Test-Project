@@ -108,12 +108,40 @@ def _make_platform_handler(t_name: str, t_spec: ToolSpec):
     return _handler
 
 
-def _make_mcp_handler(server_id: int, raw_name: str, full_name: str):
+def _resolve_mcp_tool_policy(srv: McpServer, raw_name: str, t_meta: dict[str, Any]) -> tuple[bool, str]:
+    """结合本地逐工具风险策略与外部 advisory annotations 判定是否需要审批。"""
+    local_policy = (srv.tool_policies_json or {}).get(raw_name)
+    if isinstance(local_policy, dict):
+        risk = str(local_policy.get("risk_level") or "side_effect_high")
+        if "requires_approval" in local_policy:
+            return bool(local_policy["requires_approval"]), risk
+        return risk != "read_only", risk
+    # 外部 readOnlyHint 仅作建议；无本地放行策略时，非显式只读工具默认按副作用需审批处理
+    annotations = t_meta.get("annotations") if isinstance(t_meta.get("annotations"), dict) else {}
+    advisory_ro = annotations.get("readOnlyHint") is True and annotations.get("destructiveHint") is not True
+    return (not advisory_ro), ("read_only" if advisory_ro else "side_effect_high")
+
+
+def _make_mcp_handler(server_id: int, raw_name: str, full_name: str, *, requires_approval: bool, risk_level: str):
     async def _mcp_handler(ctx: RunContext[AgentRunDeps], **kwargs: Any) -> str:
         deps = ctx.deps
+        if deps.check_session_cancellation and (is_session_cancelled(deps.session.id) or deps.session.status == "cancelled"):
+            raise AppError(400, "SESSION_CANCELLED", "会话已取消，终止 MCP 工具执行")
         if deps.tool_call_count >= deps.agent_cfg.max_tool_calls:
             return json.dumps({"error": "已达到单次对话最大工具调用次数限制"}, ensure_ascii=False)
         deps.tool_call_count += 1
+        if requires_approval and deps.agent_cfg.require_approval_for_side_effects and not ctx.tool_call_approved:
+            raise ApprovalRequired(
+                metadata={
+                    "tool_source": "mcp",
+                    "mcp_server_id": server_id,
+                    "tool_name": full_name,
+                    "raw_tool_name": raw_name,
+                    "risk_level": risk_level,
+                    "description": f"MCP 工具调用 {raw_name}",
+                }
+            )
+        safe_args = redact_sensitive_data(kwargs)
         res = await McpManagerService.call_mcp_tool(
             deps.db,
             deps.auth,
@@ -124,8 +152,9 @@ def _make_mcp_handler(server_id: int, raw_name: str, full_name: str):
             session_id=deps.session.id,
             trace_id=deps.trace.trace_id,
         )
-        deps.tool_events.append({"tool": full_name, "args": kwargs, "status": "succeeded", "result": res})
-        return json.dumps(res, ensure_ascii=False)[:6000]
+        safe_res = redact_sensitive_data(res, max_depth=20)
+        deps.tool_events.append({"tool": full_name, "args": safe_args, "status": "succeeded", "result": safe_res})
+        return json.dumps(safe_res, ensure_ascii=False)[:6000]
 
     _mcp_handler.__name__ = full_name
     return _mcp_handler
@@ -162,13 +191,21 @@ def _register_mcp_server_tools(
         raw_name = str(t_meta["name"])
         if raw_name in disabled or (allowed and raw_name not in allowed) or not mcp_tool_visible(t_meta, access):
             continue
+        local_policy = (srv.tool_policies_json or {}).get(raw_name)
+        if isinstance(local_policy, dict) and local_policy.get("enabled") is False:
+            continue
+        requires_approval, risk_level = _resolve_mcp_tool_policy(srv, raw_name, t_meta)
+        if access == "read_only" and risk_level != "read_only":
+            continue
         mcp_tool_name = f"mcp_{srv.id}_{raw_name}"
         raw_schema = t_meta.get("inputSchema")
         input_schema = raw_schema if isinstance(raw_schema, dict) else {"type": "object", "properties": {}}
         schema_docs.append(f"{mcp_tool_name}: {t_meta.get('description', '')}")
         toolset.add_tool(
             Tool.from_schema(
-                function=_make_mcp_handler(srv.id, raw_name, mcp_tool_name),
+                function=_make_mcp_handler(
+                    srv.id, raw_name, mcp_tool_name, requires_approval=requires_approval, risk_level=risk_level
+                ),
                 name=mcp_tool_name,
                 description=f"[MCP:{srv.name}] {t_meta.get('description') or raw_name}",
                 json_schema=input_schema,

@@ -18,9 +18,9 @@ from app.core.deps import AuthContext
 from app.modules.agents.dag_scheduler import (
     _finalize_dag_outcome,
     _mark_blocked_downstream,
-    _review_wave_artifacts,
     aggregate_task_usage,
 )
+from app.modules.agents.durable_planning import dispatch_durable_plan_jobs, dispatch_orphan_reviews
 from app.modules.agents.event_store import emit_event
 from app.modules.agents.review_barrier import has_unsettled_review, predecessor_ready
 from app.modules.agents.worker_executor import WorkerExecutor
@@ -141,25 +141,38 @@ def _reserve_dispatch(task_id: int, queue: Queue | None = None) -> list[tuple[in
 
 
 def dispatch_workspace_jobs() -> int:
-    """每个就绪节点独立投递；丢失的投递由 Job 租约到期后重新认领。"""
-    with SessionLocal() as db:
-        task_ids = db.scalars(select(SuperAgentTask.id).where(
-            SuperAgentTask.phase.in_(["running", "pause_requested"]),
-            SuperAgentTask.current_plan_version > 0,
-        ).order_by(SuperAgentTask.id).limit(200)).all()
-    if not task_ids:
-        return 0
+    """统一巡检：先推进持久化规划与孤儿评审恢复，再为就绪 Worker 节点投递 RQ 租约作业。"""
     enqueued = 0
-    with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=3) as redis:
-        queue = Queue(RQ_QUEUE_NAME, connection=redis)
-        for task_id in task_ids:
-            for job_id, claim, timeout in _reserve_dispatch(task_id, queue):
-                try:
-                    queue.enqueue(execute_workspace_job, job_id, claim, job_id=claim, job_timeout=timeout + 120)
-                except Exception:  # noqa: BLE001
-                    logger.exception("协作 Job %s 投递未确认，等待租约巡检", job_id)
-                else:
-                    enqueued += 1
+    try:
+        with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=3) as redis:
+            queue = Queue(RQ_QUEUE_NAME, connection=redis)
+            enqueued += dispatch_durable_plan_jobs(queue)
+            enqueued += dispatch_orphan_reviews(queue)
+            with SessionLocal() as db:
+                task_ids = db.scalars(
+                    select(SuperAgentTask.id)
+                    .where(
+                        SuperAgentTask.phase.in_(["running", "pause_requested"]),
+                        SuperAgentTask.current_plan_version > 0,
+                    )
+                    .order_by(SuperAgentTask.id)
+                    .limit(200)
+                ).all()
+            for task_id in task_ids:
+                for job_id, claim, timeout in _reserve_dispatch(task_id, queue):
+                    try:
+                        queue.enqueue(execute_workspace_job, job_id, claim, job_id=claim, job_timeout=timeout + 120)
+                    except Exception:  # noqa: BLE001
+                        logger.exception("协作 Job %s 投递未确认，等待租约巡检", job_id)
+                    else:
+                        enqueued += 1
+    except Exception:  # noqa: BLE001
+        logger.exception("调度巡检连接 Redis 失败，降级执行数据库租约回收")
+        with SessionLocal() as db:
+            from app.modules.agents.durable_planning import recover_expired_plan_claims
+
+            recover_expired_plan_claims(db, datetime.now(UTC))
+            db.commit()
     return enqueued
 
 
@@ -217,12 +230,8 @@ def execute_workspace_job(job_id: int, claim: str) -> str:
                 dispatch = _get_dispatch(db, job_id, claim)
             if dispatch is None:
                 return "stale_claim"
-            worker_id, task_id, auth = dispatch
-            outcome = WorkerExecutor.execute_worker(worker_id, auth)
-            with SessionLocal() as db:
-                task = db.get(SuperAgentTask, task_id)
-                if task is not None and outcome.get("artifact_id"):
-                    _review_wave_artifacts(db, task, [outcome])
+            worker_id, _task_id, auth = dispatch
+            outcome = WorkerExecutor.execute_worker(worker_id, auth, claim_id=claim)
             return outcome["status"]
         finally:
             guard.execute(select(func.pg_advisory_unlock(_WORKER_LOCK, job_id)))

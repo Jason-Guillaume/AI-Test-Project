@@ -264,6 +264,69 @@ def _commit_report(db: Session, auth: AuthContext, project_id: int, org_id: int,
     return {"resource_type": "report", "id": rep.id, "run_id": rep.run_id, "action": "created"}
 
 
+def _commit_extended_domain(
+    db: Session, auth: AuthContext, project_id: int, org_id: int, artifact_type: str, item: dict[str, Any], idx: int
+) -> dict[str, Any]:
+    target_id = item.get("target_id")
+    if artifact_type == "mock_rule":
+        payload = {
+            "name": str(item.get("name") or f"AI Mock 规则 {idx}")[:160],
+            "method": str(item.get("method") or "GET").upper(),
+            "path_pattern": str(item.get("path_pattern") or "/mock/generated"),
+            "response_status": int(item.get("response_status") or 200),
+            "response_body": item.get("response_body") if "response_body" in item else {"ok": True},
+        }
+        rule = MockingService.update_rule(db, auth, project_id, target_id, payload) if isinstance(target_id, int) else MockingService.create_rule(db, auth, project_id, payload)
+        return {"resource_type": "mock_rule", "id": rule.id, "action": "updated" if isinstance(target_id, int) else "created"}
+    if artifact_type == "data_template":
+        kwargs = dict(
+            name=str(item.get("name") or f"AI 数据模板 {idx}")[:160],
+            description=str(item.get("description") or ""),
+            schema_spec=dict(item.get("schema_spec") or {}),
+            cleanup_config=dict(item.get("cleanup_config") or {}),
+        )
+        tpl = DataFactoryService.update_template(db, auth, project_id, target_id, **kwargs) if isinstance(target_id, int) else DataFactoryService.create_template(db, auth, project_id, **kwargs)
+        return {"resource_type": "data_template", "id": tpl.id, "action": "updated" if isinstance(target_id, int) else "created"}
+    if artifact_type == "defect":
+        from app.modules.defects.schemas import DefectUpdate
+
+        if isinstance(target_id, int):
+            bug = DefectService.update_defect(
+                db, auth, project_id, target_id,
+                DefectUpdate(**_pick_defined(item, "title", "severity", "priority", "reproduction_steps", "actual_result", "expected_result")),
+            )
+            return {"resource_type": "defect", "id": bug.id, "defect_key": bug.defect_key, "action": "updated"}
+        bug = DefectService.create_defect(db, auth, project_id, DefectCreate(
+            title=str(item.get("title") or "AI 发现缺陷")[:255],
+            severity=item.get("severity") or "medium", priority=item.get("priority") or "P2",
+            reproduction_steps=str(item.get("reproduction_steps") or ""),
+            actual_result=str(item.get("actual_result") or ""), expected_result=str(item.get("expected_result") or ""),
+            linked_run_id=item.get("linked_run_id"),
+        ))
+        return {"resource_type": "defect", "id": bug.id, "defect_key": bug.defect_key, "action": "created"}
+    if artifact_type == "report":
+        return _commit_report(db, auth, project_id, org_id, item)
+    if artifact_type == "pipeline":
+        from app.modules.automation.schemas import PipelineUpdate
+
+        if isinstance(target_id, int):
+            pipe = PipelineDefinitionService.update_pipeline(
+                db, auth, project_id, target_id,
+                PipelineUpdate(**_pick_defined(item, "name", "definition_format", "definition_yaml", "definition_json", "description")),
+            )
+            return {"resource_type": "pipeline", "id": pipe.id, "action": "updated"}
+        pipe = PipelineDefinitionService.create_pipeline(db, auth, project_id, PipelineCreate(
+            name=str(item.get("name") or f"AI 流水线 {idx}")[:200],
+            definition_format=item.get("definition_format") or "json",
+            definition_yaml=str(item.get("definition_yaml") or ""),
+            definition_json=dict(item.get("definition_json") or {}),
+            description=str(item.get("description") or ""),
+            require_approval=True,
+        ))
+        return {"resource_type": "pipeline", "id": pipe.id, "action": "created"}
+    raise AppError(422, "ARTIFACT_ANALYSIS_ONLY", "此产物仅供分析，无法提交为正式业务资源")
+
+
 def commit_artifact_item(
     db: Session,
     auth: AuthContext,
@@ -291,41 +354,4 @@ def commit_artifact_item(
         return _commit_scenario(db, auth, project_id, item, target_expected_versions=target_expected_versions)
     if artifact_type == "script":
         return _commit_script(db, auth, project_id, item, target_expected_versions=target_expected_versions, extra_options=extra_options)
-    if artifact_type == "mock_rule":
-        rule = MockingService.create_rule(db, auth, project_id, {
-            "name": str(item.get("name") or f"AI Mock 规则 {idx}")[:160],
-            "method": str(item.get("method") or "GET").upper(),
-            "path_pattern": str(item.get("path_pattern") or "/mock/generated"),
-            "response_status": int(item.get("response_status") or 200),
-            "response_body": item.get("response_body") if "response_body" in item else {"ok": True},
-        })
-        return {"resource_type": "mock_rule", "id": rule.id, "action": "created"}
-    if artifact_type == "data_template":
-        tpl = DataFactoryService.create_template(
-            db, auth, project_id, name=str(item.get("name") or f"AI 数据模板 {idx}")[:160],
-            description=str(item.get("description") or ""), schema_spec=dict(item.get("schema_spec") or {}),
-            cleanup_config=dict(item.get("cleanup_config") or {}),
-        )
-        return {"resource_type": "data_template", "id": tpl.id, "action": "created"}
-    if artifact_type == "defect":
-        bug = DefectService.create_defect(db, auth, project_id, DefectCreate(
-            title=str(item.get("title") or "AI 发现缺陷")[:255],
-            severity=item.get("severity") or "medium", priority=item.get("priority") or "P2",
-            reproduction_steps=str(item.get("reproduction_steps") or ""),
-            actual_result=str(item.get("actual_result") or ""), expected_result=str(item.get("expected_result") or ""),
-            linked_run_id=item.get("linked_run_id"),
-        ))
-        return {"resource_type": "defect", "id": bug.id, "defect_key": bug.defect_key, "action": "created"}
-    if artifact_type == "report":
-        return _commit_report(db, auth, project_id, org_id, item)
-    if artifact_type == "pipeline":
-        pipe = PipelineDefinitionService.create_pipeline(db, auth, project_id, PipelineCreate(
-            name=str(item.get("name") or f"AI 流水线 {idx}")[:200],
-            definition_format=item.get("definition_format") or "json",
-            definition_yaml=str(item.get("definition_yaml") or ""),
-            definition_json=dict(item.get("definition_json") or {}),
-            description=str(item.get("description") or ""),
-            require_approval=True,
-        ))
-        return {"resource_type": "pipeline", "id": pipe.id, "action": "created"}
-    raise AppError(422, "ARTIFACT_ANALYSIS_ONLY", "此产物仅供分析，无法提交为正式业务资源")
+    return _commit_extended_domain(db, auth, project_id, org_id, artifact_type, item, idx)
