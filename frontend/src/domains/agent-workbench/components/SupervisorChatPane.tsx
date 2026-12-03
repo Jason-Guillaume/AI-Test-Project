@@ -3,8 +3,6 @@
  */
 import {
   CheckCircleOutlined,
-  CloseCircleOutlined,
-  FileSearchOutlined,
   ReloadOutlined,
   SendOutlined,
   ShareAltOutlined,
@@ -14,10 +12,10 @@ import { useRef, useState } from 'react';
 import type { HumanDecision, HumanRequest, PlanRevision, SuperAgentTask } from '../api/superagentApi';
 import type { StreamConnectionState } from '../hooks/useTaskEventStream';
 import { AgentConversation } from './AgentConversation';
+import { ConversationInlineRequests } from './ConversationInlineRequests';
 import type { MessageOut } from '@/shared/api/types';
 import { ErrorState, LoadingState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
-import { safeJsonStringify } from '@/shared/lib/formatters';
 
 interface SupervisorChatPaneProps {
   task: SuperAgentTask;
@@ -57,10 +55,8 @@ export function SupervisorChatPane({
   respondingReqId, onSendChat, onConfirmPlan, onRespondHuman, onJumpTab,
 }: SupervisorChatPaneProps) {
   const [chatInput, setChatInput] = useState('');
-  const [missingAnswers, setMissingAnswers] = useState<Record<number, string>>({});
   const composingRef = useRef(false);
 
-  const pendingReqs = humanRequests.filter((r) => r.status === 'pending');
   const streamMeta = STREAM_LABEL[streamState];
   const planning = task.effective_team_snapshot_json.planning as { source?: string; model_id?: string; fallback_used?: boolean } | undefined;
 
@@ -122,68 +118,12 @@ export function SupervisorChatPane({
           </Card>
         ) : null}
 
-        {pendingReqs.map((req) => (
-          <Card
-            key={req.id}
-            size="small"
-            style={{ borderColor: 'var(--atp-warning)' }}
-            title={(
-              <Space wrap size={6}>
-                <Tag color="gold">{req.request_type}</Tag>
-                <Typography.Text strong style={{ fontSize: 12.5 }}>{req.title}</Typography.Text>
-              </Space>
-            )}
-            extra={<StatusTag value={req.risk_level} />}
-          >
-            <Space direction="vertical" size={6} className="atp-full-width">
-              <Typography.Text style={{ fontSize: 12 }}>{req.prompt}</Typography.Text>
-              {req.impact_summary ? (
-                <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>影响范围：{req.impact_summary}</Typography.Text>
-              ) : null}
-              {req.request_type === 'missing_input' ? (
-                <Space.Compact className="atp-full-width">
-                  <Input
-                    size="small"
-                    placeholder="请补充缺失的业务规则或参数…"
-                    value={missingAnswers[req.id] ?? ''}
-                    onChange={(e) => setMissingAnswers((p) => ({ ...p, [req.id]: e.target.value }))}
-                  />
-                  <Button
-                    size="small" type="primary" loading={respondingReqId === req.id}
-                    disabled={!(missingAnswers[req.id] ?? '').trim()}
-                    onClick={() => {
-                      const val = (missingAnswers[req.id] ?? '').trim();
-                      void onRespondHuman(req.id, 'submit', { rule: val, answer: val }, val);
-                    }}
-                  >
-                    提交并继续
-                  </Button>
-                </Space.Compact>
-              ) : req.request_type === 'artifact_review' ? (
-                <Button size="small" type="primary" icon={<FileSearchOutlined />}
-                  onClick={() => onJumpTab('artifacts', req.artifact_id ?? undefined)}>
-                  打开产物审核与 Diff
-                </Button>
-              ) : (
-                <>
-                  <pre style={{ margin: 0, maxHeight: 80, overflow: 'auto', fontSize: 11, background: 'var(--atp-subtle)', padding: 6 }}>
-                    {safeJsonStringify(req.payload_json)}
-                  </pre>
-                  <Space size={8}>
-                    <Button size="small" type="primary" icon={<CheckCircleOutlined />} loading={respondingReqId === req.id}
-                      onClick={() => void onRespondHuman(req.id, 'approve', undefined, '工作台批准')}>
-                      批准
-                    </Button>
-                    <Button size="small" danger icon={<CloseCircleOutlined />} loading={respondingReqId === req.id}
-                      onClick={() => void onRespondHuman(req.id, 'reject', undefined, '工作台拒绝')}>
-                      拒绝
-                    </Button>
-                  </Space>
-                </>
-              )}
-            </Space>
-          </Card>
-        ))}
+        <ConversationInlineRequests
+          requests={humanRequests}
+          respondingReqId={respondingReqId}
+          onRespondHuman={onRespondHuman}
+          onOpenWorkspaceTab={onJumpTab}
+        />
 
         {messagesError ? (
           <ErrorState error={messagesError} onRetry={onRetryMessages} />

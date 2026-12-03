@@ -88,6 +88,7 @@ export function PlatformLayout({
   navigation: NavigationGroup[];
 }) {
   const { user, logout } = useAuth();
+  const { mode } = usePlatformTheme();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const screens = Grid.useBreakpoint();
@@ -202,6 +203,7 @@ export function PlatformLayout({
           <nav aria-label={spaceName}>
             <Menu
               mode="inline"
+              theme={mode}
               inlineCollapsed={compact}
               selectedKeys={active ? [active.path] : []}
               defaultOpenKeys={navigation.map((group) => group.label)}

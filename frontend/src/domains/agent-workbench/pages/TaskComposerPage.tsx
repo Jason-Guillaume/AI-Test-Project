@@ -142,7 +142,7 @@ function ConversationHomeBody({ projectId, projectName, organizationId }: { proj
             projectId={projectId} projectName={projectName} organizationId={organizationId}
             value={inputText} onChange={setInputText} settings={settings} onSettingsChange={setSettings}
             extraRefs={context.extra_refs} onAttachRef={addExtraRef} onRemoveRef={removeExtraRef}
-            streaming={conv.streaming} hasActiveChatModel={conv.hasActiveChatModel} lastError={conv.lastError}
+            streaming={conv.streaming} turnPhase={conv.turnPhase} hasActiveChatModel={conv.hasActiveChatModel} lastError={conv.lastError}
             onSend={handleSend} onCancelReply={conv.cancelReply} onRetry={conv.retryLastMessage}
             onApplyStarter={applyStarterPrompt}
           />
@@ -187,7 +187,7 @@ function ConversationHomeBody({ projectId, projectName, organizationId }: { proj
                 projectId={projectId} organizationId={organizationId} value={inputText} onChange={setInputText}
                 settings={settings} onSettingsChange={setSettings} extraRefs={context.extra_refs}
                 onAttachRef={addExtraRef} onRemoveRef={removeExtraRef} streaming={conv.streaming}
-                hasActiveChatModel={conv.hasActiveChatModel} lastError={conv.lastError}
+                turnPhase={conv.turnPhase} hasActiveChatModel={conv.hasActiveChatModel} lastError={conv.lastError}
                 onSend={handleSend} onCancelReply={conv.cancelReply} onRetry={conv.retryLastMessage}
                 placeholder="继续追问、补充规则或调整任务…"
               />

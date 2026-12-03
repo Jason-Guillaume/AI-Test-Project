@@ -172,6 +172,7 @@ export function WorkbenchRightPane({
               ),
               children: (
                 <WorkerExecutionPanel
+                  task={task}
                   workers={workers}
                   events={liveEvents}
                   busyWorkerId={busyWorkerId}
@@ -220,7 +221,7 @@ export function WorkbenchRightPane({
             {
               key: 'trace',
               label: '诊断',
-              children: <TaskTraceView projectId={projectId} taskId={task.id} liveEvents={liveEvents} />,
+              children: <TaskTraceView projectId={projectId} task={task} taskId={task.id} liveEvents={liveEvents} />,
             },
           ]}
         />

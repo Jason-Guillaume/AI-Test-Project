@@ -9,6 +9,7 @@ import {
   type SuperAgentEventEnvelope,
   type SuperAgentTask,
 } from '../api/superagentApi';
+import { TaskUsageSummaryCard } from './TaskUsageSummaryCard';
 import { EmptyState, ErrorState, LoadingState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
 import { formatDateTime, safeJsonStringify } from '@/shared/lib/formatters';
@@ -85,10 +86,12 @@ export function TaskPageContextView({ task }: { task: SuperAgentTask }) {
 
 export function TaskTraceView({
   projectId,
+  task,
   taskId,
   liveEvents,
 }: {
   projectId: number;
+  task?: SuperAgentTask | null;
   taskId: number;
   liveEvents: SuperAgentEventEnvelope[];
 }) {
@@ -111,6 +114,7 @@ export function TaskTraceView({
         </Typography.Text>
         <Button size="small" icon={<ReloadOutlined />} onClick={() => void tracesQuery.refetch()}>刷新 Trace</Button>
       </div>
+      {task ? <TaskUsageSummaryCard task={task} compact /> : null}
 
       <Card size="small" title="实时持久化事件流（按游标去重）">
         {sortedLive.length === 0 ? (

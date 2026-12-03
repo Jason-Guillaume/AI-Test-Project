@@ -3,15 +3,8 @@
  * 覆盖 4 类事项（plan_confirm / missing_input / risk_approval / artifact_review），
  * 展示请求 Worker、受影响节点与继续运行分支、风险等级与脱敏参数，支持真实响应与一键回跳。
  */
-import {
-  CheckOutlined,
-  CloseOutlined,
-  FileSearchOutlined,
-  LinkOutlined,
-  SendOutlined,
-  ShareAltOutlined,
-} from '@ant-design/icons';
-import { Button, Card, Input, Space, Tag, Typography } from 'antd';
+import { CheckOutlined, CloseOutlined, ExclamationCircleOutlined, FileSearchOutlined, LinkOutlined, SendOutlined, ShareAltOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Input, Space, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import type { HumanDecision, HumanRequest } from '../api/superagentApi';
 import { StatusTag } from '@/shared/components/StatusTag';
@@ -20,12 +13,7 @@ import { formatDateTime, safeJsonStringify } from '@/shared/lib/formatters';
 interface HumanRequestCardProps {
   item: HumanRequest;
   loading: boolean;
-  onRespond: (
-    reqId: number,
-    decision: HumanDecision,
-    responseJson?: Record<string, unknown>,
-    comment?: string,
-  ) => Promise<void>;
+  onRespond: (reqId: number, decision: HumanDecision, responseJson?: Record<string, unknown>, comment?: string) => Promise<void>;
   onOpenTask: (taskId: number, tab?: string, artifactId?: number | null) => void;
 }
 
@@ -63,7 +51,12 @@ export function HumanRequestCard({ item, loading, onRespond, onOpenTask }: Human
   const [comment, setComment] = useState('');
 
   const typeMeta = TYPE_META[item.request_type] ?? { label: item.request_type, color: 'default' };
-  const branchInfo = extractBranchInfo(item.payload_json ?? {});
+  const payload = (item.payload_json ?? {}) as Record<string, unknown>;
+  const branchInfo = extractBranchInfo(payload);
+  const approvalStatus = typeof payload.approval_status === 'string' ? payload.approval_status : '';
+  const isUncertain = Boolean(payload.outcome_uncertain || approvalStatus === 'uncertain');
+  const toolName = typeof payload.tool_name === 'string' ? payload.tool_name : '';
+  const toolTarget = typeof payload.tool_source === 'string' ? payload.tool_source : '';
   const isPending = item.status === 'pending';
 
   return (
@@ -74,6 +67,8 @@ export function HumanRequestCard({ item, loading, onRespond, onOpenTask }: Human
         <Space wrap size={6}>
           <Tag color={typeMeta.color}>{typeMeta.label}</Tag>
           <Typography.Text strong>{item.title}</Typography.Text>
+          {isUncertain ? <Tag color="warning" icon={<ExclamationCircleOutlined />}>结果不确定</Tag> : null}
+          {toolName ? <Tag color="blue">{toolName}{toolTarget ? ` (${toolTarget})` : ''}</Tag> : null}
           <Tag>任务 #{item.task_id}</Tag>
           {item.bound_revision > 0 ? <Tag>绑定版本 v{item.bound_revision}</Tag> : null}
         </Space>
@@ -81,7 +76,7 @@ export function HumanRequestCard({ item, loading, onRespond, onOpenTask }: Human
       extra={(
         <Space size={6}>
           <StatusTag value={item.risk_level} />
-          <StatusTag value={item.status} />
+          <StatusTag value={approvalStatus || item.status} />
         </Space>
       )}
     >
@@ -138,66 +133,60 @@ export function HumanRequestCard({ item, loading, onRespond, onOpenTask }: Human
             )}
 
             <Space wrap size={8}>
-              {item.request_type === 'missing_input' ? (
+              {isUncertain ? (
                 <>
-                  <Button
-                    size="small" type="primary" icon={<SendOutlined />} loading={loading}
-                    disabled={!inputText.trim()}
-                    onClick={() => void onRespond(
-                      item.id, 'submit', { rule: inputText.trim(), answer: inputText.trim() }, inputText.trim(),
-                    )}
-                  >
+                  <Alert
+                    type="warning"
+                    showIcon
+                    className="atp-full-width"
+                    message="外部执行结果不确定，请先核对目标系统后再决定，禁止直接重复执行"
+                  />
+                  <Button size="small" type="primary" icon={<CheckOutlined />} loading={loading}
+                    onClick={() => void onRespond(item.id, 'approve', { reconciliation: 'confirmed_succeeded' }, comment.trim() || '人工核对确认已完成')}>
+                    核对确认已完成
+                  </Button>
+                  <Button size="small" danger icon={<CloseOutlined />} loading={loading}
+                    onClick={() => void onRespond(item.id, 'reject', { reconciliation: 'escalated' }, comment.trim() || '升级人工处理并中止')}>
+                    升级人工处理
+                  </Button>
+                </>
+              ) : item.request_type === 'missing_input' ? (
+                <>
+                  <Button size="small" type="primary" icon={<SendOutlined />} loading={loading} disabled={!inputText.trim()}
+                    onClick={() => void onRespond(item.id, 'submit', { rule: inputText.trim(), answer: inputText.trim() }, inputText.trim())}>
                     提交缺失规则并继续执行
                   </Button>
-                  <Button
-                    size="small" danger icon={<CloseOutlined />} loading={loading}
-                    onClick={() => void onRespond(item.id, 'reject', undefined, inputText.trim() || '人工跳过该补充项')}
-                  >
+                  <Button size="small" danger icon={<CloseOutlined />} loading={loading}
+                    onClick={() => void onRespond(item.id, 'reject', undefined, inputText.trim() || '人工跳过该补充项')}>
                     拒绝/跳过
                   </Button>
                 </>
               ) : item.request_type === 'artifact_review' ? (
                 <>
-                  <Button
-                    size="small" type="primary" icon={<FileSearchOutlined />}
-                    onClick={() => onOpenTask(item.task_id, 'artifacts', item.artifact_id)}
-                  >
+                  <Button size="small" type="primary" icon={<FileSearchOutlined />} onClick={() => onOpenTask(item.task_id, 'artifacts', item.artifact_id)}>
                     跳转产物编辑器审核入库
                   </Button>
-                  <Button
-                    size="small" danger icon={<CloseOutlined />} loading={loading}
-                    onClick={() => void onRespond(item.id, 'reject', undefined, comment.trim() || '退回返修')}
-                  >
+                  <Button size="small" danger icon={<CloseOutlined />} loading={loading}
+                    onClick={() => void onRespond(item.id, 'reject', undefined, comment.trim() || '退回返修')}>
                     退回返修
                   </Button>
                 </>
               ) : (
                 <>
-                  <Button
-                    size="small" type="primary" icon={<CheckOutlined />} loading={loading}
-                    onClick={() => void onRespond(item.id, 'approve', undefined, comment.trim())}
-                  >
+                  <Button size="small" type="primary" icon={<CheckOutlined />} loading={loading}
+                    onClick={() => void onRespond(item.id, 'approve', undefined, comment.trim())}>
                     {item.request_type === 'plan_confirm' ? '确认计划并启动' : '批准风险操作'}
                   </Button>
-                  <Button
-                    size="small" danger icon={<CloseOutlined />} loading={loading}
-                    onClick={() => void onRespond(item.id, 'reject', undefined, comment.trim() || '人工拒绝')}
-                  >
+                  <Button size="small" danger icon={<CloseOutlined />} loading={loading}
+                    onClick={() => void onRespond(item.id, 'reject', undefined, comment.trim() || '人工拒绝')}>
                     拒绝
                   </Button>
                   {item.request_type === 'plan_confirm' ? (
-                    <Button
-                      size="small" icon={<ShareAltOutlined />}
-                      onClick={() => onOpenTask(item.task_id, 'dag')}
-                    >
-                      查看 DAG 计划图
-                    </Button>
+                    <Button size="small" icon={<ShareAltOutlined />} onClick={() => onOpenTask(item.task_id, 'dag')}>查看 DAG 计划图</Button>
                   ) : null}
                 </>
               )}
-              <Button size="small" type="link" icon={<LinkOutlined />} onClick={() => onOpenTask(item.task_id)}>
-                跳转原任务
-              </Button>
+              <Button size="small" type="link" icon={<LinkOutlined />} onClick={() => onOpenTask(item.task_id)}>跳转原任务</Button>
             </Space>
           </Space>
         ) : (

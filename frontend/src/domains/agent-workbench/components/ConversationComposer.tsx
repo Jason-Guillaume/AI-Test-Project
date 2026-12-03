@@ -9,6 +9,7 @@ import { Alert, Button, Input, Space, Tag, Tooltip } from 'antd';
 import { useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { TaskMode } from '../api/superagentTypes';
+import type { ConversationTurnPhase } from '../hooks/useConversationSession';
 import { ContextPickerPopover } from './ContextPickerPopover';
 import { ConversationSettingsPopover, type ComposerAdvancedSettings } from './ConversationSettingsPopover';
 import { useAuth } from '@/shared/auth/AuthContext';
@@ -21,6 +22,27 @@ const MODE_LABELS: Record<TaskMode, string> = {
   execute: '直接执行',
 };
 
+const PHASE_META: Partial<Record<ConversationTurnPhase, { color: string; label: string }>> = {
+  accepted: { color: 'processing', label: '已受理，等待响应…' },
+  running: { color: 'processing', label: '正在回复…' },
+  reconnecting: { color: 'warning', label: '连接中断，正在核对本轮状态…' },
+};
+
+function formatFriendlyError(error: { code: string; message: string }): string {
+  switch (error.code) {
+    case 'BUDGET_EXCEEDED':
+      return '当前会话或任务已触达 Token / 成本预算上限，请调高预算或新建对话后重试。';
+    case 'PRICING_UNKNOWN_BLOCKED':
+      return '当前模型未配置单价，严格成本限额策略已拦截本次执行；请联系管理员在模型中心补充单价或切换已定价/免费模型。';
+    case 'CONVERSATION_TURN_IN_PROGRESS':
+      return '当前对话已有另一轮回复正在执行，请稍候完成后再发送，或刷新同步最新进度。';
+    case 'IDEMPOTENCY_CONFLICT':
+      return '检测到重复提交的内容冲突，已自动拦截，请确认草稿后重新发送。';
+    default:
+      return error.message;
+  }
+}
+
 interface ConversationComposerProps {
   projectId: number;
   organizationId?: number | null;
@@ -32,6 +54,7 @@ interface ConversationComposerProps {
   onAttachRef: (item: ContextReferenceItem) => void;
   onRemoveRef: (key: string) => void;
   streaming: boolean;
+  turnPhase?: ConversationTurnPhase;
   hasActiveChatModel?: boolean;
   lastError?: { code: string; message: string } | null;
   onSend: () => unknown;
@@ -44,7 +67,7 @@ interface ConversationComposerProps {
 
 export function ConversationComposer({
   projectId, organizationId, value, onChange, settings, onSettingsChange,
-  extraRefs, onAttachRef, onRemoveRef, streaming, hasActiveChatModel = true,
+  extraRefs, onAttachRef, onRemoveRef, streaming, turnPhase = 'idle', hasActiveChatModel = true,
   lastError, onSend, onCancelReply, onRetry, placeholder, compact = false, ariaLabel,
 }: ConversationComposerProps) {
   const navigate = useNavigate();
@@ -52,6 +75,7 @@ export function ConversationComposer({
   const composingRef = useRef(false);
 
   const missingModel = !hasActiveChatModel || lastError?.code === 'ROLE_MODEL_REQUIRED';
+  const phaseTag = PHASE_META[turnPhase];
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
     const nativeComposing = (event.nativeEvent as KeyboardEvent).isComposing;
@@ -85,7 +109,7 @@ export function ConversationComposer({
           type="error"
           showIcon
           style={{ marginBottom: 8 }}
-          message={lastError.message}
+          message={formatFriendlyError(lastError)}
           action={onRetry ? (
             <Button size="small" icon={<ReloadOutlined />} onClick={() => void onRetry()}>
               重试
@@ -125,6 +149,11 @@ export function ConversationComposer({
               {MODE_LABELS[settings.mode]}
             </Tag>
           </Tooltip>
+          {phaseTag ? (
+            <Tag color={phaseTag.color} style={{ margin: 0 }}>
+              {phaseTag.label}
+            </Tag>
+          ) : null}
         </Space>
 
         <Space size={6}>

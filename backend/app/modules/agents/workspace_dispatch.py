@@ -221,7 +221,11 @@ def _get_dispatch(db: Session, job_id: int, claim: str) -> tuple[int, int, AuthC
 
 
 def execute_workspace_job(job_id: int, claim: str) -> str:
-    """在独立 RQ 进程内防重执行；会话级锁在进程退出时自动释放。"""
+    """在独立 RQ 进程内防重执行；先快速过滤过期租约，再以会话级咨询锁防止重复执行。"""
+    with SessionLocal() as pre_db:
+        pre_job = pre_db.get(Job, job_id)
+        if pre_job is None or pre_job.worker_id != claim or pre_job.phase != "dispatched" or pre_job.status != "running":
+            return "stale_claim"
     with engine.connect() as guard:
         if not guard.scalar(select(func.pg_try_advisory_lock(_WORKER_LOCK, job_id))):
             return "already_running"

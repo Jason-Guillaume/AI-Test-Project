@@ -7,12 +7,14 @@
 import { EyeOutlined, PauseCircleOutlined, RedoOutlined, StopOutlined } from '@ant-design/icons';
 import { Alert, Button, Card, Descriptions, Drawer, Space, Statistic, Tag, Typography } from 'antd';
 import { useMemo, useState } from 'react';
-import type { SuperAgentEventEnvelope, WorkerControlAction, WorkerRun } from '../api/superagentApi';
+import type { SuperAgentEventEnvelope, SuperAgentTask, WorkerControlAction, WorkerRun } from '../api/superagentApi';
+import { TaskUsageSummaryCard } from './TaskUsageSummaryCard';
 import { EmptyState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
 import { formatDateTime, formatDuration, safeJsonStringify } from '@/shared/lib/formatters';
 
 interface WorkerExecutionPanelProps {
+  task?: SuperAgentTask | null;
   workers: WorkerRun[];
   events: SuperAgentEventEnvelope[];
   busyWorkerId?: number | null;
@@ -35,6 +37,7 @@ function calcWorkerDurationMs(worker: WorkerRun): number | null {
 }
 
 export function WorkerExecutionPanel({
+  task,
   workers,
   events,
   busyWorkerId,
@@ -80,10 +83,9 @@ export function WorkerExecutionPanel({
           <Statistic title="已完成" value={summary.completed} />
           <Statistic title="等待/暂停" value={summary.waiting} />
           <Statistic title="失败" value={summary.failed} />
-          <Statistic title="累计 Token" value={summary.totalTokens} />
-          <Statistic title="估算成本 ($)" value={summary.totalCost.toFixed(4)} />
         </Space>
       </Card>
+      <TaskUsageSummaryCard task={task} workers={workers} />
 
       {workers.map((w) => {
         const tokens = readUsageNumber(w.usage_json, 'total_tokens')
@@ -124,7 +126,7 @@ export function WorkerExecutionPanel({
                 <span>工具调用：{w.tool_calls_count} 次</span>
                 <span>重试：{w.attempt_no}/{w.max_retries}</span>
                 <span>Token：{tokens}</span>
-                <span>成本：${cost.toFixed(4)}</span>
+                <span>价目估算：${cost.toFixed(4)}</span>
               </Space>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 开始：{formatDateTime(w.started_at)} · 结束：{formatDateTime(w.finished_at)}

@@ -3,6 +3,7 @@
  * 极简标题 + 共享主输入框 + 4 个任务起步卡 + 项目上下文提示。
  */
 import { Typography } from 'antd';
+import type { ConversationTurnPhase } from '../hooks/useConversationSession';
 import { ConversationComposer } from './ConversationComposer';
 import type { ComposerAdvancedSettings } from './ConversationSettingsPopover';
 import type { ContextReferenceItem } from '@/shared/context/PageContext';
@@ -26,6 +27,7 @@ interface ConversationWelcomeHeroProps {
   onAttachRef: (item: ContextReferenceItem) => void;
   onRemoveRef: (key: string) => void;
   streaming: boolean;
+  turnPhase?: ConversationTurnPhase;
   hasActiveChatModel: boolean;
   lastError: { code: string; message: string } | null;
   onSend: () => unknown;
@@ -36,7 +38,7 @@ interface ConversationWelcomeHeroProps {
 
 export function ConversationWelcomeHero({
   projectId, projectName, organizationId, value, onChange, settings, onSettingsChange,
-  extraRefs, onAttachRef, onRemoveRef, streaming, hasActiveChatModel, lastError,
+  extraRefs, onAttachRef, onRemoveRef, streaming, turnPhase, hasActiveChatModel, lastError,
   onSend, onCancelReply, onRetry, onApplyStarter,
 }: ConversationWelcomeHeroProps) {
   return (
@@ -60,6 +62,7 @@ export function ConversationWelcomeHero({
           onAttachRef={onAttachRef}
           onRemoveRef={onRemoveRef}
           streaming={streaming}
+          turnPhase={turnPhase}
           hasActiveChatModel={hasActiveChatModel}
           lastError={lastError}
           onSend={onSend}

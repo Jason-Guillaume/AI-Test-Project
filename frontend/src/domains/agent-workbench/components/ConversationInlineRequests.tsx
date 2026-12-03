@@ -29,7 +29,10 @@ export function ConversationInlineRequests({
     <>
       {pendingReqs.map((req) => {
         const payload = (req.payload_json ?? {}) as Record<string, unknown>;
-        const isUncertain = Boolean(payload.outcome_uncertain || payload.approval_status === 'uncertain');
+        const approvalStatus = typeof payload.approval_status === 'string' ? payload.approval_status : '';
+        const isUncertain = Boolean(payload.outcome_uncertain || approvalStatus === 'uncertain');
+        const isExecuting = approvalStatus === 'executing';
+        const isCompleted = approvalStatus === 'executed' || approvalStatus === 'completed';
         const toolName = typeof payload.tool_name === 'string' ? payload.tool_name : '';
         const target = typeof payload.tool_source === 'string' ? payload.tool_source : '';
         const argsRedacted = payload.args_redacted as Record<string, unknown> | undefined;
@@ -41,6 +44,8 @@ export function ConversationInlineRequests({
                 <Space size={6} wrap>
                   <Typography.Text strong>{req.title}</Typography.Text>
                   {isUncertain ? <Tag color="warning" icon={<ExclamationCircleOutlined />}>结果不确定</Tag> : null}
+                  {isExecuting ? <StatusTag value="executing" /> : null}
+                  {isCompleted ? <StatusTag value="executed" /> : null}
                   {toolName ? <Tag color="blue">{toolName}{target ? ` (${target})` : ''}</Tag> : null}
                 </Space>
                 <StatusTag value={req.risk_level} />

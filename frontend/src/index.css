@@ -137,7 +137,8 @@ html, body, #root {
   }
 }
 .atp-sidebar nav { flex: 1; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
-.atp-sidebar .ant-menu { border-inline-end: 0 !important; width: 100%; }
+.atp-sidebar .ant-menu { border-inline-end: 0 !important; width: 100%; background: var(--atp-surface); }
+.atp-sidebar .ant-menu-sub.ant-menu-inline { background: var(--atp-surface); }
 .atp-sidebar .ant-menu-inline-collapsed .ant-menu-submenu-title { padding-inline: var(--atp-space-lg); }
 .atp-sidebar .ant-menu-submenu-title { height: 28px; line-height: 28px; font-size: var(--atp-size-small); }
 .atp-sidebar .ant-menu-submenu-title:not(:hover) { color: var(--atp-muted); }

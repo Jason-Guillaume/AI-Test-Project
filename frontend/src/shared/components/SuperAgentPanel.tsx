@@ -188,7 +188,7 @@ function SuperAgentPanelBody({ projectId, projectName, organizationId }: { proje
         <ConversationComposer
           compact projectId={projectId} organizationId={organizationId} value={inputText} onChange={setInputText}
           settings={settings} onSettingsChange={setSettings} extraRefs={context.extra_refs} onAttachRef={addExtraRef} onRemoveRef={removeExtraRef}
-          streaming={conv.streaming} hasActiveChatModel={conv.hasActiveChatModel} lastError={conv.lastError}
+          streaming={conv.streaming} turnPhase={conv.turnPhase} hasActiveChatModel={conv.hasActiveChatModel} lastError={conv.lastError}
           onSend={handleSend} onCancelReply={conv.cancelReply} onRetry={conv.retryLastMessage}
           placeholder="继续追问或基于当前内容生成草稿…" ariaLabel="向 SuperAgent 上下文助手提问"
         />
