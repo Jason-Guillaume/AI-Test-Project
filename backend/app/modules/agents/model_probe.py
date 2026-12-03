@@ -306,21 +306,25 @@ def record_model_usage(
     output_tokens: int,
     usage_source: str,
 ) -> float:
-    """记录真实或估算 Token 消耗并计算成本；估算值单独统计，绝不冒充供应商真实消耗。"""
+    """使用 Decimal 记录供应商实报或本地估算 Token 与价目估算成本，避免浮点漂移。"""
+    from decimal import ROUND_HALF_UP, Decimal
+
     if cfg is None:
         return 0.0
-    total = max(input_tokens, 0) + max(output_tokens, 0)
-    cost = round(
-        (max(input_tokens, 0) / 1000.0) * cfg.input_price_per_1k
-        + (max(output_tokens, 0) / 1000.0) * cfg.output_price_per_1k,
-        6,
-    )
+    in_tok, out_tok = max(input_tokens, 0), max(output_tokens, 0)
+    total = in_tok + out_tok
+    quant = Decimal("0.000001")
+    cost_dec = (
+        (Decimal(in_tok) / Decimal("1000")) * Decimal(str(cfg.input_price_per_1k or 0))
+        + (Decimal(out_tok) / Decimal("1000")) * Decimal(str(cfg.output_price_per_1k or 0))
+    ).quantize(quant, rounding=ROUND_HALF_UP)
+    cost = float(cost_dec)
     if usage_source == "provider":
-        cfg.total_input_tokens += max(input_tokens, 0)
-        cfg.total_output_tokens += max(output_tokens, 0)
+        cfg.total_input_tokens += in_tok
+        cfg.total_output_tokens += out_tok
         cfg.total_tokens_used += total
-        cfg.total_cost_usd = round(cfg.total_cost_usd + cost, 6)
+        cfg.total_cost_usd = float((Decimal(str(cfg.total_cost_usd or 0)) + cost_dec).quantize(quant, rounding=ROUND_HALF_UP))
     else:
         cfg.estimated_tokens_used += total
-        cfg.estimated_cost_usd = round(cfg.estimated_cost_usd + cost, 6)
+        cfg.estimated_cost_usd = float((Decimal(str(cfg.estimated_cost_usd or 0)) + cost_dec).quantize(quant, rounding=ROUND_HALF_UP))
     return cost

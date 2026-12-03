@@ -160,9 +160,15 @@ def _build_worker_output_payload(
         "fallback_used": model.fallback_used, "retry_history": [],
         "usage": {
             "input_tokens": model.input_tokens, "output_tokens": model.output_tokens,
+            "cached_tokens": model.cached_tokens, "reasoning_tokens": model.reasoning_tokens,
             "total_tokens": model.input_tokens + model.output_tokens, "usage_source": model.usage_source,
-            "actual_cost_usd": model.estimated_cost if model.usage_source == "provider" else 0.0,
-            "estimated_cost_usd": model.estimated_cost if model.usage_source == "estimated" else 0.0,
+            "estimated_cost_usd": model.estimated_cost,
+            "actual_billed_cost_usd": model.actual_billed_cost,
+            "actual_cost_usd": float(model.actual_billed_cost) if model.actual_billed_cost is not None else 0.0,
+            "pricing_status": model.pricing_status,
+            "pricing_version": model.pricing_version,
+            "currency": model.currency,
+            "request_count": model.request_count,
         },
     }, {
         "rag_hits": knowledge,

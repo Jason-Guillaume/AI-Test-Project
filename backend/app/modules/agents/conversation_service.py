@@ -194,6 +194,8 @@ def _execute_auto_conversation_turn(
         db, auth, project_id, sess, message=effective_message, page_ctx=page_ctx, team_snap=team_snap, effective_role=effective_role, stream=stream
     )
     routing = reply_res["routing"]
+    db.refresh(sess, attribute_names=["task_state_json"])
+    state = dict(sess.task_state_json or {})
     if mode == "direct" or routing["execution_path"] == "answer":
         state["clarification"] = {"pending": False}
         sess.task_state_json = state

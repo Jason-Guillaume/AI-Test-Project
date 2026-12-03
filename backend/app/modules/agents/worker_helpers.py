@@ -159,8 +159,9 @@ def invoke_worker_model_with_resilience(
                     "usage": {
                         "input_tokens": in_tok, "output_tokens": out_tok, "total_tokens": in_tok + out_tok,
                         "estimated_tokens": 0 if source == "provider" else (in_tok + out_tok),
-                        "actual_cost_usd": cost if source == "provider" else 0.0,
-                        "estimated_cost_usd": 0.0 if source == "provider" else cost,
+                        "actual_billed_cost_usd": None,
+                        "actual_cost_usd": 0.0,
+                        "estimated_cost_usd": cost,
                         "usage_source": source,
                     },
                 }

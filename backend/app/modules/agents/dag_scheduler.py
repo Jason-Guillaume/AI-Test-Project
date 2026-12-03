@@ -41,14 +41,20 @@ def aggregate_task_usage(workers: list[SuperAgentWorkerRun]) -> dict[str, Any]:
     in_tok = sum(int((w.usage_json or {}).get("input_tokens", 0)) for w in workers)
     out_tok = sum(int((w.usage_json or {}).get("output_tokens", 0)) for w in workers)
     est_tok = sum(int((w.usage_json or {}).get("estimated_tokens", 0)) for w in workers)
-    act_cost = round(sum(float((w.usage_json or {}).get("actual_cost_usd", 0.0)) for w in workers), 6)
+    billed_vals = [
+        float((w.usage_json or {})["actual_billed_cost_usd"])
+        for w in workers
+        if (w.usage_json or {}).get("actual_billed_cost_usd") is not None
+    ]
+    actual_billed = round(sum(billed_vals), 6) if billed_vals else None
     est_cost = round(sum(float((w.usage_json or {}).get("estimated_cost_usd", 0.0)) for w in workers), 6)
     return {
         "input_tokens": in_tok,
         "output_tokens": out_tok,
         "total_tokens": in_tok + out_tok,
         "estimated_tokens": est_tok,
-        "actual_cost_usd": act_cost,
+        "actual_billed_cost_usd": actual_billed,
+        "actual_cost_usd": actual_billed if actual_billed is not None else 0.0,
         "estimated_cost_usd": est_cost,
     }
 

@@ -18,11 +18,11 @@ from app.core.config import settings
 from app.core.deps import AuthContext, resolve_project_context
 from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_data, redact_sensitive_text
-from app.modules.agents.budget_ledger import reconcile_task_budget, reserve_task_budget
+from app.modules.agents.budget_wrapper import BudgetEnforcingModel
 from app.modules.agents.context_manager import estimate_tokens_marked
 from app.modules.agents.model_center import ModelCenterService, classify_model_error
 from app.modules.agents.models import AgentConfig, ModelConfig
-from app.modules.agents.run_persistence import build_model_settings, build_pydantic_ai_model, extract_usage
+from app.modules.agents.run_persistence import build_model_settings, build_pydantic_ai_model
 from app.modules.agents.workspace_models import SuperAgentTask
 
 Output = TypeVar("Output", bound=BaseModel)
@@ -42,6 +42,12 @@ class RoleResult:
     first_token_ms: int | None = None
     all_messages: list[Any] = field(default_factory=list)
     actual_billed_cost: float | None = None
+    cached_tokens: int = 0
+    reasoning_tokens: int = 0
+    request_count: int = 1
+    pricing_status: str = "free"
+    pricing_version: str = ""
+    currency: str = "USD"
 
     def metadata(self) -> dict[str, Any]:
         return {
@@ -50,7 +56,15 @@ class RoleResult:
             "provider": self.model.provider if self.model else "test_double",
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
+            "cached_tokens": self.cached_tokens,
+            "reasoning_tokens": self.reasoning_tokens,
             "usage_source": self.usage_source,
+            "estimated_cost_usd": self.estimated_cost,
+            "actual_billed_cost_usd": self.actual_billed_cost,
+            "pricing_status": self.pricing_status,
+            "pricing_version": self.pricing_version,
+            "currency": self.currency,
+            "request_count": self.request_count,
             "duration_ms": self.duration_ms,
             "fallback_used": self.fallback_used,
             "first_token_ms": self.first_token_ms,
@@ -201,18 +215,31 @@ async def _invoke_bounded(
 
 
 def _role_success(
-    db: Session, task: SuperAgentTask, cfg: ModelConfig | None, usage: Any, prompt: str, output: Any,
-    started: float, index: int, stream: RoleStream | None, hold: dict[str, Any], all_messages: list[Any],
+    cfg: ModelConfig | None,
+    budget_model: BudgetEnforcingModel,
+    started: float,
+    index: int,
+    stream: RoleStream | None,
+    all_messages: list[Any],
 ) -> RoleResult:
-    rendered = output.model_dump_json() if hasattr(output, "model_dump_json") else ""
-    input_tokens, output_tokens, source = extract_usage(usage, prompt, rendered)
-    if cfg is None or cfg.provider == "test_double":
-        source = "estimated"
-    cost = ModelCenterService.record_model_usage(cfg, input_tokens=input_tokens, output_tokens=output_tokens, usage_source=source)
-    reconcile_task_budget(db, task, hold, input_tokens + output_tokens, cost, charge_actual=source == "provider")
+    tr = budget_model.tracker
     return RoleResult(
-        cfg, input_tokens, output_tokens, source, round((time.monotonic() - started) * 1000),
-        cost, index > 0, stream.first_token_ms if stream else None, all_messages=all_messages,
+        cfg,
+        tr.input_tokens,
+        tr.output_tokens,
+        tr.usage_source,
+        round((time.monotonic() - started) * 1000),
+        float(tr.estimated_cost_usd),
+        index > 0,
+        stream.first_token_ms if stream else None,
+        all_messages=all_messages,
+        actual_billed_cost=float(tr.actual_billed_cost_usd) if tr.actual_billed_cost_usd is not None else None,
+        cached_tokens=tr.cached_tokens,
+        reasoning_tokens=tr.reasoning_tokens,
+        request_count=max(1, tr.request_count),
+        pricing_status=tr.pricing_status,
+        pricing_version=tr.pricing_version,
+        currency=tr.currency,
     )
 
 
@@ -277,53 +304,33 @@ def _read_one_role(
     index: int, deps: Any, limit: int, effective_budget: int, remaining: float, started: float, stream: RoleStream | None,
     allow_deferred: bool, message_history: list[Any] | None, deferred_tool_results: Any | None, worker_run_id: int | None,
 ) -> tuple[Any, RoleResult]:
-    hold: dict[str, Any] | None = None
-    settled = False
-    try:
-        prompt_text = prompt or ""
-        hold = reserve_task_budget(
-            db, task,
-            prompt_text=prompt_text,
-            model_cfg=cfg,
-            role_name=role,
-            worker_run_id=worker_run_id,
-            message_history=message_history,
-            request_limit=limit,
-        )
-        if cfg is not None:
-            ModelCenterService.validate_model_capabilities(cfg, require_structured_output=True, require_tool_calling=bool(deps))
-        model = build_pydantic_ai_model(db, cfg)
-        granted_tokens = min(effective_budget, int(hold.get("granted_tokens") or effective_budget))
-        model_settings = build_model_settings(cfg)
-        if hold.get("clamped_max_tokens"):
-            model_settings = {**(model_settings or {}), "max_tokens": int(hold["clamped_max_tokens"])}
-        options: dict[str, Any] = {
-            "deps": deps,
-            "model": model,
-            "model_settings": model_settings,
-            "usage_limits": UsageLimits(request_limit=limit, total_tokens_limit=max(128, granted_tokens)),
-        }
-        if message_history is not None:
-            options["message_history"] = message_history
-        if deferred_tool_results is not None:
-            options["deferred_tool_results"] = deferred_tool_results
-        active_stream = stream if cfg is None or cfg.supports_streaming else None
-        raw_output, usage, all_messages = asyncio.run(
-            _invoke_bounded(agent, prompt, options, active_stream, started, remaining, model)
-        )
-        if isinstance(raw_output, DeferredToolRequests):
-            if not allow_deferred:
-                raise AppError(409, "TOOL_DEFERRED_UNEXPECTED", f"{role} 返回了未允许的待审批工具调用")
-            result = _role_success(db, task, cfg, usage, prompt_text, raw_output, started, index, stream, hold, all_messages)
-            settled = True
-            return raw_output, result
-        output = output_type.model_validate(raw_output)
-        result = _role_success(db, task, cfg, usage, prompt_text, output, started, index, stream, hold, all_messages)
-        settled = True
-        return output, result
-    finally:
-        if hold is not None and not settled:
-            reconcile_task_budget(db, task, hold, 0, 0, uncertain=True)
+    if cfg is not None:
+        ModelCenterService.validate_model_capabilities(cfg, require_structured_output=True, require_tool_calling=bool(deps))
+    raw_model = build_pydantic_ai_model(db, cfg)
+    budget_model = BudgetEnforcingModel(
+        raw_model, db=db, task=task, model_cfg=cfg, role_name=role, worker_run_id=worker_run_id
+    )
+    model_settings = build_model_settings(cfg)
+    options: dict[str, Any] = {
+        "deps": deps,
+        "model": budget_model,
+        "model_settings": model_settings,
+        "usage_limits": UsageLimits(request_limit=limit, total_tokens_limit=max(128, effective_budget)),
+    }
+    if message_history is not None:
+        options["message_history"] = message_history
+    if deferred_tool_results is not None:
+        options["deferred_tool_results"] = deferred_tool_results
+    active_stream = stream if cfg is None or cfg.supports_streaming else None
+    raw_output, _usage, all_messages = asyncio.run(
+        _invoke_bounded(agent, prompt, options, active_stream, started, remaining, budget_model)
+    )
+    if isinstance(raw_output, DeferredToolRequests):
+        if not allow_deferred:
+            raise AppError(409, "TOOL_DEFERRED_UNEXPECTED", f"{role} 返回了未允许的待审批工具调用")
+        return raw_output, _role_success(cfg, budget_model, started, index, stream, all_messages)
+    output = output_type.model_validate(raw_output)
+    return output, _role_success(cfg, budget_model, started, index, stream, all_messages)
 
 
 def _role_exception_continues(exc: Exception, deps: Any, attempt: int, tries: int) -> bool:
