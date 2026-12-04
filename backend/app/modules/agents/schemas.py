@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class ModelProviderCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
-    provider_type: Literal["openai_compatible", "anthropic", "test_double"] = "openai_compatible"
+    provider_type: Literal["openai_compatible", "anthropic", "tei", "test_double"] = "openai_compatible"
     base_url: str = ""
     api_key: str = ""
     extra_headers: dict[str, str] = Field(default_factory=dict)
@@ -45,7 +45,7 @@ class ModelProviderOut(BaseModel):
 class ModelConfigCreate(BaseModel):
     provider_id: int | None = None
     name: str = Field(..., min_length=1, max_length=120)
-    provider: Literal["openai_compatible", "anthropic", "domestic", "test_double"] = "openai_compatible"
+    provider: Literal["openai_compatible", "anthropic", "domestic", "tei", "test_double"] = "openai_compatible"
     model_kind: Literal["chat", "embedding", "rerank"] = "chat"
     base_url: str = ""
     model_id: str = Field(..., min_length=1, max_length=160)

@@ -179,6 +179,7 @@ class ModelCenterService:
         if data.get("model_kind") in {"embedding", "rerank"}:
             data["supports_tool_calling"] = False
             data["supports_streaming"] = False
+            data["supports_structured_output"] = False
 
         if data.get("is_default"):
             existing_defaults = db.scalars(
@@ -263,20 +264,31 @@ class ModelCenterService:
         now = datetime.now(UTC)
         _ensure_real_provider(cfg.provider)
         res = probe_model_capabilities(db, cfg)
-        probe_record = {
+        probe_record: dict[str, Any] = {
             "probed_at": now.isoformat(),
+            "model_kind": cfg.model_kind,
+            "model_id": cfg.model_id,
+            "protocol": res.get("protocol", ""),
+            "latency_ms": res.get("latency_ms"),
+            "request_id": res.get("request_id", ""),
             "connectivity": res.get("connectivity", {}),
             "tool_calling": res.get("tool_calling", {}),
             "structured_output": res.get("structured_output", {}),
         }
+        if "embedding_probe" in res:
+            probe_record["embedding_probe"] = res["embedding_probe"]
+            probe_record["dimension"] = res.get("dimension")
+            probe_record["fingerprint"] = res.get("fingerprint", "")
+        if "rerank_probe" in res:
+            probe_record["rerank_probe"] = res["rerank_probe"]
         cfg.capability_probe_json = probe_record
         cfg.last_tested_at = now
         if cfg.provider == "test_double":
             cfg.last_health_status = "test_double"
         else:
-            cfg.last_health_status = "healthy" if res["ok"] else res.get("error_category", "unhealthy")
+            cfg.last_health_status = "healthy" if res["ok"] else str(res.get("error_category", "unhealthy"))[:32]
         db.commit()
-        return {"provider": cfg.provider, "model_id": cfg.model_id, "capability_probe": probe_record, **res}
+        return {"provider": cfg.provider, "model_kind": cfg.model_kind, "model_id": cfg.model_id, "capability_probe": probe_record, **res}
 
     # ─── 路由、降级链与委托方法 ──────────────────────────────────────────────
 

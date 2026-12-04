@@ -221,8 +221,74 @@ def _test_double_probe_result(cfg: ModelConfig) -> dict[str, Any]:
     }
 
 
+def _probe_rag_model(db: Session, cfg: ModelConfig) -> dict[str, Any]:
+    """对 embedding 或 rerank 模型执行真实 /embeddings(/embed) 或 /rerank 合成探针，不从名称推测能力。"""
+    from app.modules.knowledge.embedding import probe_embedding_model
+    from app.modules.knowledge.model_lookup import ModelConfigRecord
+    from app.modules.knowledge.reranking import probe_rerank_model
+
+    base_url, api_key, extra_headers = resolve_effective_credentials(db, cfg)
+    if not base_url and cfg.provider != "test_double":
+        fail = {"ok": False, "error_category": "config_error", "detail": "缺少 Base URL 配置"}
+        return {"ok": False, "error_category": "config_error", "connectivity": fail, "detail": "缺少 Base URL 配置"}
+
+    # 将解析后的供应商继承配置组装为只读记录，避免明文密钥入日志
+    from app.core.crypto import encrypt_secret
+
+    record = ModelConfigRecord(
+        id=cfg.id,
+        organization_id=cfg.organization_id,
+        provider_id=cfg.provider_id,
+        name=cfg.name,
+        provider=cfg.provider,
+        model_kind=cfg.model_kind,
+        base_url=base_url,
+        model_id=cfg.model_id,
+        encrypted_api_key=encrypt_secret(api_key) if api_key else "",
+        masked_api_key=cfg.masked_api_key,
+        extra_headers=extra_headers,
+        timeout_seconds=cfg.timeout_seconds,
+        max_retries=0,
+        is_default=cfg.is_default,
+        is_active=cfg.is_active,
+    )
+    probe = probe_embedding_model(record) if cfg.model_kind == "embedding" else probe_rerank_model(record)
+    na = {"ok": False, "supported": False, "verified": True, "detail": f"模型类型为 {cfg.model_kind}，不适用对话能力探针"}
+    result: dict[str, Any] = {
+        "ok": bool(probe.get("ok")),
+        "protocol": probe.get("protocol", ""),
+        "latency_ms": probe.get("latency_ms", 0.0),
+        "request_id": probe.get("request_id", ""),
+        "connectivity": {
+            "ok": bool(probe.get("ok")),
+            "protocol": probe.get("protocol", ""),
+            "latency_ms": probe.get("latency_ms", 0.0),
+            "request_id": probe.get("request_id", ""),
+            "detail": probe.get("detail", ""),
+        },
+        "tool_calling": na,
+        "structured_output": na,
+        "detail": probe.get("detail", ""),
+    }
+    if cfg.model_kind == "embedding":
+        result["embedding_probe"] = probe
+        if probe.get("dimension"):
+            result["dimension"] = probe["dimension"]
+        if probe.get("fingerprint"):
+            result["fingerprint"] = probe["fingerprint"]
+    else:
+        result["rerank_probe"] = probe
+    if not probe.get("ok"):
+        result["error_category"] = probe.get("error_category", "unknown_error")
+    if probe.get("is_test_double"):
+        result["is_test_double"] = True
+    return result
+
+
 def probe_model_capabilities(db: Session, cfg: ModelConfig) -> dict[str, Any]:
-    """执行连通性、Tool Calling 与 Structured Output 三项结构化能力探针（禁止假绿）。"""
+    """执行连通性与能力探针：chat 测 /models + Tool/Structured；embedding/rerank 测真实推理负载。"""
+    if cfg.model_kind in {"embedding", "rerank"}:
+        return _probe_rag_model(db, cfg)
     if cfg.provider == "test_double":
         return _test_double_probe_result(cfg)
     base_url, api_key, extra_headers = resolve_effective_credentials(db, cfg)
@@ -244,9 +310,6 @@ def probe_model_capabilities(db: Session, cfg: ModelConfig) -> dict[str, Any]:
             "structured_output": skip,
             "detail": conn.get("detail", "连通性测试失败"),
         }
-    if cfg.model_kind != "chat":
-        na = {"ok": False, "supported": False, "verified": True, "detail": f"模型类型为 {cfg.model_kind}，不适用对话能力探针"}
-        return {"ok": True, "models": conn.get("models", []), "connectivity": conn, "tool_calling": na, "structured_output": na, "detail": conn.get("detail", "连通性校验通过")}
 
     common = dict(
         provider_type=cfg.provider, base_url=base_url, model_id=cfg.model_id,
