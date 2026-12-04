@@ -28,6 +28,10 @@ from app.modules.test_management.services.case_revision_service import (
     CaseRevisionService,
     validate_case_refs,
 )
+from app.modules.test_management.services.case_traceability import (
+    reconcile_requirement_point,
+    sync_legacy_execution_links,
+)
 from app.modules.test_management.services.common import build_case_snapshot
 from app.modules.test_management.services.export_service import resolve_descendant_suite_ids
 
@@ -163,8 +167,10 @@ class CaseService:
         )
         case = TestCase(project_id=project_id, created_by=auth.user_id, **body.model_dump())
         case.title = case.title.strip()
+        reconcile_requirement_point(db, case)
         db.add(case)
         db.flush()
+        sync_legacy_execution_links(db, case, auth.user_id)
         db.add(
             TestCaseRevision(
                 case_id=case.id,
@@ -222,6 +228,8 @@ class CaseService:
         )
         for k, v in data.items():
             setattr(case, k, v.strip() if k == "title" and isinstance(v, str) else v)
+        reconcile_requirement_point(db, case)
+        sync_legacy_execution_links(db, case, auth.user_id)
         case.version += 1
         db.add(
             TestCaseRevision(

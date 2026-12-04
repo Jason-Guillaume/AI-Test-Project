@@ -144,13 +144,6 @@ def handle_execute_suite(db: Session, auth: AuthContext, pid: int, args: dict[st
     return run.model_dump(mode="json")
 
 
-def handle_execute_plan(db: Session, auth: AuthContext, pid: int, args: dict[str, Any]) -> dict[str, Any]:
-    run = TestManagementService.execute_plan(
-        db, auth, pid, int(args["plan_id"]), ExecuteRequest(environment_id=args.get("environment_id"))
-    )
-    return run.model_dump(mode="json")
-
-
 def handle_get_run_results(db: Session, auth: AuthContext, pid: int, args: dict[str, Any]) -> dict[str, Any]:
     rows = ExecutionService.list_results(db, auth, pid, int(args["run_id"]))
     return {"count": len(rows), "results": [r.model_dump(mode="json") for r in rows[:20]]}

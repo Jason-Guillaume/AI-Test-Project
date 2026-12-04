@@ -214,7 +214,7 @@ class SuiteService:
         db: Session, auth: AuthContext, project_id: int, suite_id: int, body: ExecuteRequest
     ) -> TestRunOut:
         """执行测试套件，接入统一任务执行协议。"""
-        from app.modules.test_management.services.plan_service import PlanService
+        from app.modules.test_management.services.collection_executor_service import CollectionExecutorService
 
         org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
         suite = db.scalar(
@@ -240,7 +240,7 @@ class SuiteService:
                 "max_concurrency": body.max_concurrency or suite.max_concurrency,
             }
         )
-        return PlanService.run_collection(
+        return CollectionExecutorService.run_collection(
             db,
             org_id=org_id,
             project_id=project_id,

@@ -240,6 +240,9 @@ class ScenarioService:
         initial_vars: dict[str, Any],
         timeout_seconds: float = 15.0,
         max_retries: int = 0,
+        case_id: int | None = None,
+        case_title: str | None = None,
+        metrics_extra: dict[str, Any] | None = None,
     ) -> tuple[bool, int, str]:
         return ScenarioRunner.run_scenario_into_run(
             db,
@@ -251,6 +254,9 @@ class ScenarioService:
             initial_vars=initial_vars,
             timeout_seconds=timeout_seconds,
             max_retries=max_retries,
+            case_id=case_id,
+            case_title=case_title,
+            metrics_extra=metrics_extra,
         )
 
     @staticmethod

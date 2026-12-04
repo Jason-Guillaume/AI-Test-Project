@@ -13,7 +13,6 @@ RecycleResourceType = Literal[
     "test_point",
     "test_case",
     "test_suite",
-    "test_plan",
     "business_scenario",
 ]
 

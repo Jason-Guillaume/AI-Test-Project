@@ -53,3 +53,20 @@ def wait_pipeline_run(client: TestClient, headers: dict[str, str], pid: int, run
             return last
         time.sleep(0.15)
     return last
+
+
+
+def wait_case_run(client: TestClient, headers: dict[str, str], pid: int, run_id: int, timeout: float = 30.0) -> dict:
+    """等待用例直接运行的自动部分结束（finished_at 非空，或只剩待登记的手工结果）。"""
+    deadline = time.time() + timeout
+    run: dict = {}
+    while time.time() < deadline:
+        run = client.get(f"/api/v1/projects/{pid}/test-runs/{run_id}", headers=headers).json()
+        if run.get("finished_at"):
+            return run
+        if run.get("job_id"):
+            job = client.get(f"/api/v1/projects/{pid}/jobs/{run['job_id']}", headers=headers).json()
+            if job.get("status") in {"succeeded", "failed", "cancelled", "timed_out"}:
+                return client.get(f"/api/v1/projects/{pid}/test-runs/{run_id}", headers=headers).json()
+        time.sleep(0.2)
+    raise AssertionError(f"用例运行 #{run_id} 未在 {timeout}s 内结束：{run}")

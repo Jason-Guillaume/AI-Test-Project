@@ -61,11 +61,6 @@ from app.modules.test_management.schemas.scenarios import (
 )
 from app.modules.test_management.schemas.suites_plans import (
     ExecuteRequest,
-    TestPlanCreate,
-    TestPlanDetailOut,
-    TestPlanItemOut,
-    TestPlanOut,
-    TestPlanUpdate,
     TestSuiteCreate,
     TestSuiteOut,
     TestSuiteReorderCasesRequest,
@@ -107,11 +102,6 @@ __all__ = [
     "TestCaseRevisionOut",
     "TestCaseUpdate",
     "TestCoverageSummary",
-    "TestPlanCreate",
-    "TestPlanDetailOut",
-    "TestPlanItemOut",
-    "TestPlanOut",
-    "TestPlanUpdate",
     "TestPointCreate",
     "TestPointOut",
     "TestPointUpdate",

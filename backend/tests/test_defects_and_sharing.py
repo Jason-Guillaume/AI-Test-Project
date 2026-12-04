@@ -28,17 +28,18 @@ def test_defect_lifecycle_state_machine_batch_io_and_analytics(client: TestClien
     owner_id, h, _, pid = _setup_project(client, "qm_owner", "qm_owner@example.com", "qm-org-1", "QM1")
     _, h_other, _, pid_other = _setup_project(client, "qm_other", "qm_other@example.com", "qm-org-2", "QM2")
 
-    # 准备测试用例与测试计划用于资产关联
+    # 准备测试用例与运行记录用于资产关联
     suite_id = client.post(f"/api/v1/projects/{pid}/test-suites", headers=h, json={"name": "质量回归套件"}).json()["id"]
     case_id = client.post(
         f"/api/v1/projects/{pid}/test-cases",
         headers=h,
         json={"suite_id": suite_id, "title": "提交订单校验", "case_type": "manual", "priority": "P1"},
     ).json()["id"]
-    plan_id = client.post(
-        f"/api/v1/projects/{pid}/test-plans",
+    # 测试计划已下线：缺陷关联到一次真实的手工用例运行
+    run_id = client.post(
+        f"/api/v1/projects/{pid}/case-runs",
         headers=h,
-        json={"name": "迭代质量计划", "suite_ids": [suite_id]},
+        json={"case_ids": [case_id], "name": "迭代质量手工回归"},
     ).json()["id"]
 
     # 跨项目关联用例必须被 404 拒绝
@@ -63,7 +64,7 @@ def test_defect_lifecycle_state_machine_batch_io_and_analytics(client: TestClien
             "actual_result": "生成两条重复订单",
             "expected_result": "幂等拦截仅生成一条订单",
             "linked_case_id": case_id,
-            "linked_plan_id": plan_id,
+            "linked_run_id": run_id,
         },
     )
     assert created.status_code == 201, created.text
@@ -73,7 +74,7 @@ def test_defect_lifecycle_state_machine_batch_io_and_analytics(client: TestClien
     assert bug["status"] == "待确认"
     assert bug["reporter_user_id"] == owner_id
     assert bug["linked_case_id"] == case_id
-    assert bug["linked_plan_id"] == plan_id
+    assert bug["linked_run_id"] == run_id
     assert "已确认" in bug["allowed_next_statuses"]
 
     # 2. 非法状态跳转必须由服务端拒绝（待确认 -> 已关闭 / 已修复 均非法）

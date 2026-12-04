@@ -28,6 +28,12 @@ from app.modules.automation.runner import collect_workspace_artifacts
 from app.modules.execution.models import TestRun
 from app.modules.execution.service import ExecutionService
 from app.modules.reports.models import AllureReportVersion, Report
+from app.modules.test_management.services.automation_ingest_service import record_attempts
+from app.modules.test_management.services.automation_result_parser import (
+    ParsedAttempt,
+    attempt_from_allure,
+    attempt_from_junit,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,13 +64,36 @@ def _save_combined_log(
     return art.id
 
 
+def _to_attempt(tc: ParsedTestCaseResult, index: int) -> ParsedAttempt | None:
+    metrics = tc.metrics_json or {}
+    if isinstance(metrics.get("allure_identity"), dict):
+        return attempt_from_allure(metrics["allure_identity"], f"allure#{index}")
+    ident = metrics.get("junit_identity")
+    if isinstance(ident, dict):
+        return attempt_from_junit(
+            classname=str(ident.get("classname") or ""), name=str(ident.get("name") or tc.case_title), status=tc.status,
+            duration_ms=tc.duration_ms, message=tc.error_message, file=str(ident.get("file") or ""),
+            order=int(ident.get("order") or index), case_keys=[k for k in ident.get("case_keys") or [] if k],
+        )
+    return None
+
+
 def _persist_test_results(
     db: Session,
     *,
     t_run: TestRun,
     pipeline_run_id: int,
     parsed_cases: list[ParsedTestCaseResult],
+    pipeline_id: int | None = None,
+    git_sha: str = "",
+    branch: str = "",
 ) -> None:
+    attempts = [_to_attempt(tc, i) for i, tc in enumerate(parsed_cases)]
+    if parsed_cases and all(a is not None for a in attempts):
+        # 代码优先：按稳定身份归并重试尝试并维护独立自动化资产；重试不重复计入运行总数
+        record_attempts(db, run=t_run, project_id=t_run.project_id, source_key=f"pipeline:{pipeline_id or 0}",
+                        attempts=[a for a in attempts if a is not None], git_sha=git_sha, branch=branch)
+        return
     if parsed_cases:
         for tc in parsed_cases:
             ExecutionService.add_result(
@@ -78,7 +107,6 @@ def _persist_test_results(
                 metrics_json=tc.metrics_json or {},
             )
         return
-
     step_rows = db.scalars(
         select(PipelineStepRun)
         .where(PipelineStepRun.pipeline_run_id == pipeline_run_id)
@@ -335,7 +363,10 @@ def archive_pipeline_execution(
             pipeline_run_id=pipeline_run_id, step_log_paths=step_log_paths,
         )
         p_run.log_artifact_id = combined_log_id
-        _persist_test_results(db, t_run=t_run, pipeline_run_id=pipeline_run_id, parsed_cases=parsed_cases)
+        _persist_test_results(
+            db, t_run=t_run, pipeline_run_id=pipeline_run_id, parsed_cases=parsed_cases, pipeline_id=p_run.pipeline_id,
+            git_sha=p_run.resolved_commit_sha or p_run.requested_commit_sha, branch=p_run.branch,
+        )
         collected_ids = _archive_workspace_artifacts(
             db, project_id=project_id, test_run_id=test_run_id, run_dir=run_dir, artifact_globs=artifact_globs
         )

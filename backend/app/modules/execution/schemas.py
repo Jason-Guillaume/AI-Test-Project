@@ -148,6 +148,10 @@ class TestResultOut(BaseModel):
     error_message: str
     step_logs: list
     metrics_json: dict
+    automation_test_id: int | None = None
+    attempt_no: int = 1
+    is_final: bool = True
+    executed_by: int | None = None
     created_at: datetime
 
 

@@ -39,11 +39,13 @@ _RUN_TYPE_TO_REPORT_TYPE: dict[str, str] = {
     "ci_import": "local_pipeline",
     "security": "security",
     "plan": "plan",
+    "case_run": "case_run",
 }
 
 
 def build_run_summary_snapshot(run: TestRun, results: list[TestResult]) -> dict:
-    """根据真实 TestResult 明细重新核验执行指标，绝不将全量未执行/全量阻塞/空结果判为通过。"""
+    """根据真实 TestResult 明细重新核验执行指标，绝不将全量未执行/全量阻塞/空结果判为通过；重试尝试只计最终结论。"""
+    results = [item for item in results if getattr(item, "is_final", True)]
     total = len(results)
     passed = sum(1 for item in results if item.status == "passed")
     failed = sum(1 for item in results if item.status in {"failed", "error"})

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.modules.automation.service import parse_git_smart_http_refs
 from tests.conftest import create_admin_and_login
+from tests.helpers.execution_helpers import wait_case_run
 
 
 class _ControlledTargetHandler(http.server.BaseHTTPRequestHandler):
@@ -167,15 +168,14 @@ paths:
         xls = client.get(f"/api/v1/projects/{pid}/test-cases/export-excel", headers=h)
         assert xls.status_code == 200 and len(xls.content) > 100
 
-        plan_id = client.post(
-            f"/api/v1/projects/{pid}/test-plans",
+        started = client.post(
+            f"/api/v1/projects/{pid}/case-runs",
             headers=h,
-            json={"name": "V2 发布回归计划", "version_name": "v2.0.0", "environment_id": env_id, "suite_ids": [suite_id]},
-        ).json()["id"]
-        run_plan = client.post(f"/api/v1/projects/{pid}/test-plans/{plan_id}/execute", headers=h, json={"environment_id": env_id})
-        assert run_plan.status_code == 200
-        assert run_plan.json()["passed_count"] == 1 and run_plan.json()["failed_count"] == 0
-
+            json={"case_ids": [case_ok], "environment_id": env_id, "name": "V2 发布回归"},
+        )
+        assert started.status_code == 201, started.text
+        run_plan = wait_case_run(client, h, pid, started.json()["id"])
+        assert run_plan["passed_count"] == 1 and run_plan["failed_count"] == 0
         # 验证自动生成报告与公开报告只读访问
         reports = client.get(f"/api/v1/projects/{pid}/reports", headers=h).json()["items"]
         assert len(reports) >= 1
@@ -242,7 +242,7 @@ paths:
         bug = client.post(
             f"/api/v1/projects/{pid}/defects",
             headers=h,
-            json={"title": "支付回调偶发 500", "severity": "high", "priority": "P1", "linked_run_id": run_plan.json()["id"]},
+            json={"title": "支付回调偶发 500", "severity": "high", "priority": "P1", "linked_run_id": run_plan["id"]},
         ).json()
         share_batch = client.post(
             f"/api/v1/projects/{pid}/defect-shares",

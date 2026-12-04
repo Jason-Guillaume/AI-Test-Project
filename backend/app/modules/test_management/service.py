@@ -7,7 +7,7 @@
 - import_export_service: CSV / Excel / XMind 导入预览与导出、JUnit 导入
 - generation_service: 测试点/用例生成批次、草稿重复识别、审核与入库
 - scenario_service: 可编排业务场景与流程执行
-- suite_service / plan_service: 套件与计划编排、统一执行与失败重跑
+- suite_service / case_run_service: 目录执行、用例直接运行、手工结果登记与失败重跑（测试计划已下线）
 - recycle_bin_service: 软删除回收站与资源恢复
 """
 from __future__ import annotations
@@ -17,7 +17,6 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext
 from app.modules.test_management.services.case_service import CaseService
 from app.modules.test_management.services.import_export_service import ImportExportService
-from app.modules.test_management.services.plan_service import PlanService
 from app.modules.test_management.services.scenario_service import ScenarioService
 from app.modules.test_management.services.suite_service import SuiteService
 
@@ -41,9 +40,6 @@ class TestManagementService:
     batch_update_cases = CaseService.batch_update_cases
     batch_delete_cases = CaseService.batch_delete_cases
 
-    list_plans = PlanService.list_plans
-    create_plan = PlanService.create_plan
-    execute_plan = PlanService.execute_plan
 
     import_junit_xml = ImportExportService.import_junit_xml
 

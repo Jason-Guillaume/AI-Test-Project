@@ -64,7 +64,7 @@ def parse_junit_xml_file(xml_path: Path) -> list[ParsedTestCaseResult]:
     root = tree.getroot()
     cases: list[ParsedTestCaseResult] = []
 
-    for tc in root.iter("testcase"):
+    for order, tc in enumerate(root.iter("testcase")):
         classname = tc.attrib.get("classname", "")
         name = tc.attrib.get("name", "unnamed")
         title = f"{classname}::{name}" if classname else name
@@ -73,6 +73,9 @@ def parse_junit_xml_file(xml_path: Path) -> list[ParsedTestCaseResult]:
         failure = tc.find("failure")
         error = tc.find("error")
         skipped = tc.find("skipped")
+        identity = {"classname": classname, "name": name, "file": tc.attrib.get("file", ""), "order": order,
+                    "case_keys": [p.attrib.get("value", "") for p in tc.iter("property") if p.attrib.get("name") == "case_key"]}
+        before = len(cases)
 
         if failure is not None:
             msg = failure.attrib.get("message", "") or (failure.text or "").strip()
@@ -85,6 +88,8 @@ def parse_junit_xml_file(xml_path: Path) -> list[ParsedTestCaseResult]:
             cases.append(ParsedTestCaseResult(case_title=title, status="skipped", duration_ms=duration_ms, actual_result=msg[:1000]))
         else:
             cases.append(ParsedTestCaseResult(case_title=title, status="passed", duration_ms=duration_ms))
+        if len(cases) > before:
+            cases[-1].metrics_json = {"junit_identity": identity}
     return cases
 
 
@@ -119,7 +124,11 @@ def parse_allure_results_dir(results_dir: Path) -> list[ParsedTestCaseResult]:
                 status=mapped_status,
                 duration_ms=duration_ms,
                 error_message=err_msg,
-                metrics_json={"allure_uuid": data.get("uuid", ""), "allure_status": raw_status},
+                metrics_json={
+                    "allure_uuid": data.get("uuid", ""), "allure_status": raw_status,
+                    # 保留稳定身份字段供代码优先资产归并（fullName/参数/标签/开始时间），不含附件与步骤正文
+                    "allure_identity": {k: data.get(k) for k in ("uuid", "fullName", "name", "labels", "parameters", "start", "stop", "status")},
+                },
             )
         )
     return cases

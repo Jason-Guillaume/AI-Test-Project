@@ -258,8 +258,11 @@ class ScenarioRunner:
         initial_vars: dict[str, Any],
         timeout_seconds: float = 15.0,
         max_retries: int = 0,
+        case_id: int | None = None,
+        case_title: str | None = None,
+        metrics_extra: dict[str, Any] | None = None,
     ) -> tuple[bool, int, str]:
-        """在指定 TestRun 中执行业务场景（供独立场景执行与测试计划复用）。"""
+        """在指定 TestRun 中执行业务场景（供独立场景执行与用例直接运行复用，可把结果归属到业务用例）。"""
         ctx_vars = {**(sc.input_params or {}), **initial_vars}
         step_status_map: dict[str, str] = {}
         all_logs: list[dict[str, Any]] = []
@@ -306,7 +309,8 @@ class ScenarioRunner:
         ExecutionService.add_result(
             db,
             run=run,
-            case_title=sc.name,
+            case_id=case_id,
+            case_title=case_title or sc.name,
             status="passed" if all_ok else "failed",
             duration_ms=total_ms,
             actual_result=f"共记录 {len(all_logs)} 步（含准备/主流程/断言/清理）",
@@ -316,6 +320,7 @@ class ScenarioRunner:
                 "scenario_id": sc.id,
                 "scenario_version": sc.version,
                 "output_vars": {k: str(v) for k, v in ctx_vars.items()},
+                **(metrics_extra or {}),
             },
         )
         return all_ok, total_ms, first_err

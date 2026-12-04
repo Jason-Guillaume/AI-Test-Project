@@ -106,6 +106,7 @@ class Pipeline(Base):
     notify_mention_all: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     report_share_ttl_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=168)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)

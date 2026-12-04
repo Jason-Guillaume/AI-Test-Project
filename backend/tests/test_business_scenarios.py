@@ -9,6 +9,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from tests.conftest import create_admin_and_login
+from tests.helpers.execution_helpers import wait_case_run
 
 
 class _InventoryState:
@@ -309,41 +310,39 @@ def test_inventory_business_scenario_and_plan_rerun_failed(client: TestClient) -
             },
         ).json()["id"]
 
-        plan = client.post(
-            f"/api/v1/projects/{pid}/test-plans",
+        # 测试计划已下线：用执行集引用目录后直接并行运行，再对失败用例发起重跑
+        exec_set = client.post(
+            f"/api/v1/projects/{pid}/execution-sets",
             headers=h,
-            json={
-                "name": "库存发版计划",
-                "version_name": "v2.1.0",
-                "environment_id": env_id,
-                "execution_mode": "parallel",
-                "max_concurrency": 2,
-                "suite_ids": [suite_id],
-            },
+            json={"name": "库存发版回归", "members": [{"suite_id": suite_id}]},
         ).json()
-        plan_id = plan["id"]
-
-        p_run1 = client.post(f"/api/v1/projects/{pid}/test-plans/{plan_id}/execute", headers=h, json={})
-        assert p_run1.status_code == 200
-        assert p_run1.json()["total_count"] == 2 and p_run1.json()["passed_count"] == 1 and p_run1.json()["failed_count"] == 1
-
+        assert exec_set["case_count"] == 2
+        preview = client.post(
+            f"/api/v1/projects/{pid}/case-runs/preview", headers=h,
+            json={"execution_set_id": exec_set["id"], "environment_id": env_id},
+        ).json()
+        assert preview["auto_count"] == 2 and preview["manual_count"] == 0
+        started = client.post(
+            f"/api/v1/projects/{pid}/case-runs",
+            headers=h,
+            json={"execution_set_id": exec_set["id"], "environment_id": env_id, "execution_mode": "parallel", "max_concurrency": 2},
+        )
+        assert started.status_code == 201, started.text
+        p_run1 = wait_case_run(client, h, pid, started.json()["id"])
+        assert p_run1["total_count"] == 2 and p_run1["passed_count"] == 1 and p_run1["failed_count"] == 1
         # 修复失败用例断言后重跑失败用例
         client.patch(
             f"/api/v1/projects/{pid}/test-cases/{c_fail}",
             headers=h,
             json={"assertions": [{"type": "status_code", "expected": 200}], "change_note": "修正状态码断言"},
         )
-        p_rerun = client.post(
-            f"/api/v1/projects/{pid}/test-plans/{plan_id}/runs/{p_run1.json()['id']}/rerun-failed",
-            headers=h,
-            json={},
-        )
-        assert p_rerun.status_code == 200
-        assert p_rerun.json()["total_count"] == 1 and p_rerun.json()["passed_count"] == 1
-        assert p_rerun.json()["summary_json"]["rerun_of_run_id"] == p_run1.json()["id"]
-
-        plan_runs = client.get(f"/api/v1/projects/{pid}/test-plans/{plan_id}/runs", headers=h).json()
-        assert len(plan_runs) == 2
+        p_rerun = client.post(f"/api/v1/projects/{pid}/test-runs/{p_run1['id']}/rerun-failed", headers=h)
+        assert p_rerun.status_code == 201, p_rerun.text
+        rerun = wait_case_run(client, h, pid, p_rerun.json()["id"])
+        assert rerun["total_count"] == 1 and rerun["passed_count"] == 1
+        assert rerun["name"] == f"失败重跑：源运行 #{p_run1['id']}"
+        case_runs = client.get(f"/api/v1/projects/{pid}/test-runs", headers=h, params={"run_type": "case_run"}).json()
+        assert case_runs["total"] == 2
         assert c_pass != c_fail
     finally:
         srv.shutdown()

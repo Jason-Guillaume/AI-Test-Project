@@ -88,7 +88,6 @@ PRESET_BUSINESS_AGENTS: list[dict[str, object]] = [
             "get_api_definition",
             "debug_api",
             "execute_test_suite",
-            "execute_test_plan",
             "get_run_results",
             "query_reports",
             "create_defect_draft",

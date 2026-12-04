@@ -114,7 +114,8 @@ class RunArtifactService:
         override_status: str | None = None,
         override_duration_ms: int | None = None,
     ) -> TestRun:
-        rows = db.scalars(select(TestResult).where(TestResult.run_id == run.id)).all()
+        # 仅统计每个逻辑测试的最终结论，重试尝试单独保留但不重复计数
+        rows = db.scalars(select(TestResult).where(TestResult.run_id == run.id, TestResult.is_final.is_(True))).all()
         run.total_count = len(rows)
         run.passed_count = sum(1 for r in rows if r.status == "passed")
         run.failed_count = sum(1 for r in rows if r.status in {"failed", "error"})

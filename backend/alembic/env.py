@@ -25,6 +25,7 @@ from app.modules.recycle_bin import models as _recycle_bin_models  # noqa: F401
 from app.modules.reports import models as _report_models  # noqa: F401
 from app.modules.security_testing import models as _security_models  # noqa: F401
 from app.modules.system import models as _system_models  # noqa: F401
+from app.modules.test_management import asset_models as _test_asset_models  # noqa: F401
 from app.modules.test_management import models as _test_mgmt_models  # noqa: F401
 from app.modules.web_testing import models as _web_models  # noqa: F401
 

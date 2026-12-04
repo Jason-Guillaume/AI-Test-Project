@@ -12,7 +12,6 @@ from app.modules.system.service import record_audit
 from app.modules.test_management.models import (
     BusinessScenario,
     TestCase,
-    TestPlan,
     TestPoint,
     TestRequirement,
     TestScope,
@@ -33,7 +32,6 @@ _MODEL_MAP: dict[RecycleResourceType, tuple[type[Any], str]] = {
     "test_point": (TestPoint, "title"),
     "test_case": (TestCase, "title"),
     "test_suite": (TestSuite, "name"),
-    "test_plan": (TestPlan, "name"),
     "business_scenario": (BusinessScenario, "name"),
 }
 

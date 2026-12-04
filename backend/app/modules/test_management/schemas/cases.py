@@ -26,7 +26,8 @@ class TestCaseCreate(BaseModel):
     assertions: list[dict[str, Any]] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     knowledge_refs: list[dict[str, Any]] = Field(default_factory=list)
-    is_idempotent: bool = True
+    # 默认不声明幂等：只有用户明确确认的接口用例才允许自动重试
+    is_idempotent: bool = False
     sort_order: int = 0
 
 

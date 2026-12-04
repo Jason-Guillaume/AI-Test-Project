@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 HANDLER_MODULES: tuple[str, ...] = (
     "app.modules.automation.executor",
     "app.modules.knowledge.index_rebuild",
+    "app.modules.test_management.services.case_run_executor",
 )
 
 

@@ -14,6 +14,7 @@ UnifiedReportType = Literal[
     "local_pipeline",
     "security",
     "plan",
+    "case_run",
     "ci",
 ]
 

@@ -168,6 +168,11 @@ class TestResult(Base):
     error_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
     step_logs: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     metrics_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    # 代码优先结果：稳定自动化资产身份、重试尝试序号与是否为该逻辑测试的最终结论（重试不重复计数）
+    automation_test_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    is_final: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    executed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
