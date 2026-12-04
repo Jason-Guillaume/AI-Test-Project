@@ -6,11 +6,12 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import AuthContext, get_auth_context
+from app.core.deps import AuthContext, get_auth_context, require_platform_admin
 from app.core.pagination import PaginatedResponse
 from app.modules.reports.allure_delivery import build_allure_asset_response
 from app.modules.reports.allure_service import AllureReportService
 from app.modules.reports.junit_import_service import JUnitImportService
+from app.modules.reports.platform_dashboard_service import PlatformDashboardService
 from app.modules.reports.report_service import ReportService
 from app.modules.reports.schemas import (
     AllureCleanupRequest,
@@ -27,6 +28,17 @@ from app.modules.reports.schemas import (
 )
 
 router = APIRouter(tags=["reports"])
+
+
+@router.get("/admin/platform-dashboard")
+def platform_dashboard(
+    days: int = Query(14, ge=1, le=90),
+    organization_id: int | None = Query(default=None),
+    _admin: AuthContext = Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    """平台运营看板（仅平台管理员）：按日执行量、状态分布、模型用量与可测量健康状态。"""
+    return PlatformDashboardService.build(db, days=days, organization_id=organization_id)
 
 
 @router.get("/projects/{project_id}/reports", response_model=PaginatedResponse[ReportOut])
