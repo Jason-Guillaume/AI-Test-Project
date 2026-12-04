@@ -141,11 +141,16 @@ export function DefectSharesTable({ projectId, items, loading }: DefectSharesTab
               title: '回写状态',
               dataIndex: 'writeback_status',
               width: 110,
-              render: (v: string) => (
-                <Tag color={v === 'approved' || v === 'auto_applied' ? 'success' : v === 'rejected' ? 'error' : v === 'pending_review' ? 'warning' : 'default'}>
-                  {v}
-                </Tag>
-              ),
+              render: (v: string) => {
+                const map: Record<string, { color: string; label: string }> = {
+                  applied: { color: 'success', label: '已回写' },
+                  approved: { color: 'success', label: '已回写' },
+                  pending_review: { color: 'warning', label: '待审核' },
+                  rejected: { color: 'error', label: '已驳回' },
+                };
+                const item = map[v] ?? { color: 'default', label: '无反馈' };
+                return <Tag color={item.color}>{item.label}</Tag>;
+              },
             },
             {
               title: '操作',

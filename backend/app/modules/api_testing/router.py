@@ -146,6 +146,25 @@ def create_api(
     return ApiTestingService.create_definition(db, auth, project_id, body)
 
 
+@router.get("/projects/{project_id}/apis/export")
+def export_apis(
+    project_id: int,
+    collection_id: int | None = Query(default=None),
+    api_ids: str | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> Response:
+    parsed_ids = [int(x) for x in api_ids.split(",") if x.strip().isdigit()] if api_ids else None
+    data, media_type, filename = ApiTestingService.export_definitions_openapi(
+        db, auth, project_id, collection_id=collection_id, api_ids=parsed_ids
+    )
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
 @router.get("/projects/{project_id}/apis/{api_id}", response_model=ApiDefinitionOut)
 def get_api(
     project_id: int,
@@ -226,25 +245,6 @@ def import_apis(
     db: Session = Depends(get_db),
 ) -> ApiImportResult:
     return ApiTestingService.import_definitions(db, auth, project_id, body)
-
-
-@router.get("/projects/{project_id}/apis/export")
-def export_apis(
-    project_id: int,
-    collection_id: int | None = Query(default=None),
-    api_ids: str | None = Query(default=None),
-    auth: AuthContext = Depends(get_auth_context),
-    db: Session = Depends(get_db),
-) -> Response:
-    parsed_ids = [int(x) for x in api_ids.split(",") if x.strip().isdigit()] if api_ids else None
-    data, media_type, filename = ApiTestingService.export_definitions_openapi(
-        db, auth, project_id, collection_id=collection_id, api_ids=parsed_ids
-    )
-    return Response(
-        content=data,
-        media_type=media_type,
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
-    )
 
 
 @router.get("/projects/{project_id}/apis/{api_id}/export-curl")

@@ -53,6 +53,7 @@ export function QuickCredentialModal({
       destroyOnHidden
     >
       <Form
+        name="quick_credential_form"
         form={form}
         layout="vertical"
         initialValues={{ kind: 'bearer_token' }}

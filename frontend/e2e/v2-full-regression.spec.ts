@@ -41,7 +41,7 @@ test('真实用例、需求、接口调试、场景编排、数据生成与会�
 
   await page.getByRole('link', { name: '接口测试', exact: true }).click();
   await expect(page.getByText('验收健康探针')).toBeVisible();
-  await expect(page.locator('.monaco-editor').first()).toBeVisible();
+  await expect(page.getByText('表格视图').first()).toBeVisible();
   await page.getByLabel('覆盖基础地址').fill('http://127.0.0.1:8001');
   const debug = page.waitForResponse((response) => response.url().endsWith('/debug') && response.request().method() === 'POST');
   await page.getByRole('button', { name: '发送调试' }).click();
@@ -56,9 +56,9 @@ test('真实用例、需求、接口调试、场景编排、数据生成与会�
   await page.getByRole('link', { name: '业务场景', exact: true }).click();
   await page.getByRole('button', { name: '接口节点' }).click();
   await page.getByRole('combobox', { name: '项目接口' }).click();
-  await page.getByText('GET · 验收健康探针', { exact: true }).click();
+  await page.getByText(/GET · 验收健康探针/).first().click();
   await page.getByRole('button', { name: '另存为新场景' }).click();
-  const scenarioDialog = page.getByRole('dialog', { name: '保存业务场景' });
+  const scenarioDialog = page.getByRole('dialog', { name: /业务场景/ });
   await scenarioDialog.getByPlaceholder('场景名称（如：下单支付闭环）').fill('健康探针场景');
   const scenario = page.waitForResponse((result) => result.url().endsWith('/scenarios') && result.request().method() === 'POST');
   await scenarioDialog.getByRole('button', { name: /确\s*[认定]/ }).click();
@@ -76,7 +76,7 @@ test('真实用例、需求、接口调试、场景编排、数据生成与会�
   expect(await generated.json()).toMatchObject({ count: 2, seed: 123 });
   await expect(page.getByRole('button', { name: '导出 JSON' })).toBeEnabled();
 
-  await page.getByRole('link', { name: '新建任务', exact: true }).click();
+  await page.getByRole('link', { name: 'AI 对话', exact: true }).click();
   await page.getByText('快速直接问答 (direct)', { exact: true }).click();
   const question = '健康探针会话持久化检查';
   await page.getByRole('textbox', { name: '任务目标', exact: true }).fill(question);
