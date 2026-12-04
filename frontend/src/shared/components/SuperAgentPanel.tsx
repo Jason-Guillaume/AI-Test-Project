@@ -10,7 +10,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { superagentApi, type TaskDetailResponse } from '@/domains/agent-workbench/api/superagentApi';
 import { ConversationComposer } from '@/domains/agent-workbench/components/ConversationComposer';
 import { ConversationMessageStream } from '@/domains/agent-workbench/components/ConversationMessageStream';
-import type { ComposerAdvancedSettings } from '@/domains/agent-workbench/components/ConversationSettingsPopover';
+import { knowledgeContextFields, type ComposerAdvancedSettings } from '@/domains/agent-workbench/components/ConversationSettingsPopover';
 import { useConversationSession } from '@/domains/agent-workbench/hooks/useConversationSession';
 import { useTaskEventStream } from '@/domains/agent-workbench/hooks/useTaskEventStream';
 import { useWorkbenchActions } from '@/domains/agent-workbench/hooks/useWorkbenchActions';
@@ -101,7 +101,7 @@ function SuperAgentPanelBody({ projectId, projectName, organizationId }: { proje
     const res = await conv.sendMessage({
       message: trimmed, mode: settings.mode, team_id: settings.teamId ?? null, role_model_ids: settings.roleModelIds,
       max_concurrency: settings.maxConcurrency,
-      page_context: effectiveCtx,
+      page_context: { ...effectiveCtx, ...knowledgeContextFields(settings) },
     });
     if (res) setInputText('');
   }

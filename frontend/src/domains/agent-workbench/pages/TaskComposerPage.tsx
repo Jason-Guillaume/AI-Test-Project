@@ -11,7 +11,7 @@ import { useNavigate } from 'react-router-dom';
 import { superagentApi, type TaskDetailResponse } from '../api/superagentApi';
 import { ConversationComposer } from '../components/ConversationComposer';
 import { ConversationMessageStream } from '../components/ConversationMessageStream';
-import type { ComposerAdvancedSettings } from '../components/ConversationSettingsPopover';
+import { knowledgeContextFields, type ComposerAdvancedSettings } from '../components/ConversationSettingsPopover';
 import { ConversationSidebar } from '../components/ConversationSidebar';
 import { ConversationWelcomeHero } from '../components/ConversationWelcomeHero';
 import { WorkbenchRightPane } from '../components/WorkbenchRightPane';
@@ -95,10 +95,12 @@ function ConversationHomeBody({ projectId, projectName, organizationId }: { proj
   async function handleSend() {
     const trimmed = inputText.trim();
     if (!trimmed) return;
+    const knowledgeMode = settings.knowledgeRetrieval ?? 'auto';
     const res = await conv.sendMessage({
       message: trimmed, mode: settings.mode, team_id: settings.teamId ?? null,
       role_model_ids: settings.roleModelIds, max_concurrency: settings.maxConcurrency,
-      page_context: context.extra_refs.length || context.resource_type ? { ...context } : undefined,
+      page_context: context.extra_refs.length || context.resource_type || knowledgeMode !== 'auto'
+        ? { ...context, ...knowledgeContextFields(settings) } : undefined,
     });
     if (res) {
       setInputText('');

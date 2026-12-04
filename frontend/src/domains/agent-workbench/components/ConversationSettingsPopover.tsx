@@ -4,7 +4,7 @@
 import { SettingOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Divider, InputNumber, Popover, Segmented, Select, Space, Typography } from 'antd';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { superagentApi } from '../api/superagentApi';
 import type { TaskMode, TaskModelRole } from '../api/superagentTypes';
 import { TaskRoleModels } from './TaskRoleModels';
@@ -15,6 +15,16 @@ export interface ComposerAdvancedSettings {
   teamId?: number;
   roleModelIds: Partial<Record<TaskModelRole, number>>;
   maxConcurrency: number;
+  /** 知识检索：auto 自动检索授权范围；restricted 仅检索所选知识库；off 本轮不检索 */
+  knowledgeRetrieval?: KnowledgeRetrievalMode;
+  knowledgeScopeIds?: number[];
+}
+export type KnowledgeRetrievalMode = 'auto' | 'restricted' | 'off';
+/** 生成提交给服务端的检索设置字段；自动模式不附加任何字段，保持服务端默认授权范围。 */
+export function knowledgeContextFields(settings: ComposerAdvancedSettings): Record<string, unknown> {
+  const mode = settings.knowledgeRetrieval ?? 'auto';
+  if (mode === 'auto') return {};
+  return { knowledge_retrieval: mode, knowledge_scope_ids: mode === 'restricted' ? settings.knowledgeScopeIds ?? [] : [] };
 }
 
 interface ConversationSettingsPopoverProps {
@@ -42,6 +52,17 @@ export function ConversationSettingsPopover({
     ).then((r) => r.data),
   });
 
+  const retrievalMode = value.knowledgeRetrieval ?? 'auto';
+  const basesQuery = useQuery({
+    queryKey: ['superagent', projectId, 'retrieval-bases'],
+    queryFn: () => httpClient.get<Array<{ id: number; name: string }>>(`/projects/${projectId}/knowledge/bases`).then((r) => r.data),
+    enabled: open && retrievalMode === 'restricted',
+  });
+  // 切换项目时清空上一个项目的知识库范围，避免把其他项目的 ID 带入本轮请求
+  useEffect(() => {
+    if (value.knowledgeScopeIds?.length) onChange({ ...value, knowledgeScopeIds: [] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
   const enabledTeams = (teamsQuery.data ?? []).filter((t) => t.enabled);
   const modelOptions = (modelsQuery.data ?? [])
     .filter((entry) => entry.is_active && entry.supports_structured_output)
@@ -74,6 +95,36 @@ export function ConversationSettingsPopover({
             />
           </div>
 
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>
+              知识检索
+            </Typography.Text>
+            <Segmented<KnowledgeRetrievalMode>
+              size="small"
+              block
+              value={retrievalMode}
+              onChange={(knowledgeRetrieval) => onChange({ ...value, knowledgeRetrieval })}
+              options={[
+                { label: '自动', value: 'auto' },
+                { label: '指定知识库', value: 'restricted' },
+                { label: '关闭', value: 'off' },
+              ]}
+            />
+            {retrievalMode === 'restricted' ? (
+              <Select<number[]>
+                mode="multiple"
+                size="small"
+                style={{ width: '100%', marginTop: 6 }}
+                aria-label="选择检索知识库"
+                placeholder="未选择时本轮不检索"
+                loading={basesQuery.isPending}
+                value={value.knowledgeScopeIds ?? []}
+                onChange={(knowledgeScopeIds) => onChange({ ...value, knowledgeScopeIds })}
+                optionFilterProp="label"
+                options={(basesQuery.data ?? []).map((kb) => ({ value: kb.id, label: kb.name }))}
+              />
+            ) : null}
+          </div>
           {enabledTeams.length > 0 ? (
             <div>
               <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>
