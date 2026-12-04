@@ -174,15 +174,19 @@ export const testManagementApi = {
     httpClient.patch<TestSuiteOut>(`/projects/${projectId}/test-suites/${suiteId}`, body).then((r) => r.data),
   deleteSuite: (projectId: number, suiteId: number) =>
     httpClient.delete(`/projects/${projectId}/test-suites/${suiteId}`).then((r) => r.data),
-  executeSuite: (projectId: number, suiteId: number) =>
-    httpClient.post(`/projects/${projectId}/test-suites/${suiteId}/execute`, {}).then((r) => r.data),
+  executeSuite: (projectId: number, suiteId: number, environment_id?: number | null) =>
+    httpClient
+      .post(`/projects/${projectId}/test-suites/${suiteId}/execute`, environment_id ? { environment_id } : {})
+      .then((r) => r.data),
 
   listPlans: (projectId: number) =>
     httpClient.get<TestPlanOut[]>(`/projects/${projectId}/test-plans`).then((r) => r.data),
   createPlan: (projectId: number, body: Schemas['TestPlanCreate']) =>
     httpClient.post<TestPlanOut>(`/projects/${projectId}/test-plans`, body).then((r) => r.data),
-  executePlan: (projectId: number, planId: number) =>
-    httpClient.post(`/projects/${projectId}/test-plans/${planId}/execute`, {}).then((r) => r.data),
+  executePlan: (projectId: number, planId: number, environment_id?: number | null) =>
+    httpClient
+      .post(`/projects/${projectId}/test-plans/${planId}/execute`, environment_id ? { environment_id } : {})
+      .then((r) => r.data),
 
   listRuns: (projectId: number, params?: { page?: number; page_size?: number }) =>
     httpClient.get<Paginated<TestRunOut>>(`/projects/${projectId}/test-runs`, { params }).then((r) => r.data),

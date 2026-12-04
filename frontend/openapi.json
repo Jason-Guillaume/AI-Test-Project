@@ -4691,6 +4691,18 @@
             ],
             "title": "Description"
           },
+          "expected_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
+          },
           "input_params": {
             "anyOf": [
               {

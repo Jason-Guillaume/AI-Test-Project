@@ -1,10 +1,11 @@
 /**
  * 安全测试管理页面：基于授权目标的被动/受控扫描配置、触发执行与漏洞发现研判流转。
  */
-import { PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
+import { BugOutlined, DeleteOutlined, PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Descriptions, Drawer, Form, Input, Modal, Select, Space, Table, Tabs, Tag } from 'antd';
+import { App, Button, Card, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
+import { defectsApi } from '@/domains/defects/api/defectsApi';
 import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { securityTestingApi } from '@/domains/security-testing/api/securityTestingApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
@@ -72,6 +73,36 @@ export function SecurityTestingPage() {
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
+  const deleteScanMutation = useMutation({
+    mutationFn: (configId: number) => securityTestingApi.deleteScan(projectId!, configId),
+    onSuccess: () => {
+      message.success('扫描配置已删除');
+      void queryClient.invalidateQueries({ queryKey: queryKeys.securityTesting.scans(projectId!) });
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  const convertToDefectMutation = useMutation({
+    mutationFn: async (findingId: number) => {
+      const draft = await securityTestingApi.getDefectDraft(projectId!, findingId);
+      return defectsApi.create(projectId!, {
+        title: draft.title,
+        module_name: '安全测试',
+        category: 'security',
+        severity: (draft.severity as 'critical' | 'high' | 'medium' | 'low') || 'high',
+        priority: (draft.priority as 'P0' | 'P1' | 'P2' | 'P3') || 'P1',
+        reproduction_steps: draft.reproduction_steps,
+        actual_result: draft.actual_result,
+        expected_result: draft.expected_result,
+      });
+    },
+    onSuccess: (created) => {
+      message.success(`已转为缺陷：${created.defect_key}`);
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'defects'] });
+    },
+    onError: (e) => message.error(getErrorMessage(e, '转缺陷失败')),
+  });
+
   if (!projectId) return <ProjectRequiredState />;
 
   return (
@@ -105,18 +136,23 @@ export function SecurityTestingPage() {
                     { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
                     {
                       title: '操作',
-                      width: 120,
+                      width: 185,
                       render: (_, r) => (
-                        <Button
-                          size="small"
-                          type="primary"
-                          ghost
-                          icon={<PlayCircleOutlined />}
-                          loading={executeScanMutation.isPending}
-                          onClick={() => executeScanMutation.mutate(r.id)}
-                        >
-                          执行扫描
-                        </Button>
+                        <Space size={4}>
+                          <Button
+                            size="small"
+                            type="primary"
+                            ghost
+                            icon={<PlayCircleOutlined />}
+                            loading={executeScanMutation.isPending}
+                            onClick={() => executeScanMutation.mutate(r.id)}
+                          >
+                            执行扫描
+                          </Button>
+                          <Popconfirm title="确认删除此扫描配置？" onConfirm={() => deleteScanMutation.mutate(r.id)}>
+                            <Button size="small" type="link" danger icon={<DeleteOutlined />}>删除</Button>
+                          </Popconfirm>
+                        </Space>
                       ),
                     },
                   ]}
@@ -139,11 +175,20 @@ export function SecurityTestingPage() {
                     { title: '研判状态', dataIndex: 'review_status', width: 105, render: (v: string) => <StatusTag value={v} /> },
                     {
                       title: '操作',
-                      width: 100,
+                      width: 175,
                       render: (_, r) => (
-                        <Button size="small" type="link" onClick={() => setActiveFinding(r)}>
-                          查看研判
-                        </Button>
+                        <Space size={4}>
+                          <Button size="small" type="link" onClick={() => setActiveFinding(r)}>查看研判</Button>
+                          <Button
+                            size="small"
+                            type="link"
+                            icon={<BugOutlined />}
+                            loading={convertToDefectMutation.isPending}
+                            onClick={() => convertToDefectMutation.mutate(r.id)}
+                          >
+                            转缺陷
+                          </Button>
+                        </Space>
                       ),
                     },
                   ]}

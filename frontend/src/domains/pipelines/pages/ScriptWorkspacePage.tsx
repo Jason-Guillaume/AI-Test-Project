@@ -4,6 +4,7 @@
  */
 import {
   DeleteOutlined,
+  DownloadOutlined,
   EditOutlined,
   HistoryOutlined,
   PlayCircleOutlined,
@@ -11,8 +12,9 @@ import {
   ReloadOutlined,
   RobotOutlined,
   SaveOutlined,
+  UploadOutlined,
 } from '@ant-design/icons';
-import { Button, Card, Input, Popconfirm, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { App, Button, Card, Input, Popconfirm, Select, Space, Tabs, Tag, Typography, Upload } from 'antd';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { detectScriptLanguage } from '../api/scriptWorkspaceApi';
@@ -25,6 +27,7 @@ import { PageHeader } from '@/shared/components/PageHeader';
 import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { usePageContext, useRegisterPageContext } from '@/shared/context/PageContext';
+import { downloadBlob } from '@/shared/lib/fileDownload';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function ScriptWorkspacePage() {
@@ -34,6 +37,7 @@ export function ScriptWorkspacePage() {
 }
 
 function ScriptWorkspaceBody({ projectId }: { projectId: number }) {
+  const { message } = App.useApp();
   const { setPanelOpen } = usePageContext();
   const [searchText, setSearchText] = useState('');
   const [modalMode, setModalMode] = useState<'create' | 'rename' | null>(null);
@@ -92,6 +96,42 @@ function ScriptWorkspaceBody({ projectId }: { projectId: number }) {
             />
             <Button size="small" icon={<PlusOutlined />} disabled={!localProjectId} onClick={() => setModalMode('create')}>
               新建文件
+            </Button>
+            <Upload
+              showUploadList={false}
+              accept=".py,.ts,.tsx,.js,.json,.yaml,.yml,.sh,.txt,.md,.ini,.cfg,.toml"
+              disabled={!localProjectId}
+              beforeUpload={(file) => {
+                if (file.size > 2 * 1024 * 1024) {
+                  message.warning('单脚本文件大小不能超过 2MB');
+                  return false;
+                }
+                void file.text().then((content) => {
+                  ws.saveMutation.mutate({
+                    rel_path: file.name,
+                    content,
+                    expected_sha256: null,
+                    note: `上传脚本 ${file.name}`,
+                  });
+                });
+                return false;
+              }}
+            >
+              <Button size="small" icon={<UploadOutlined />} disabled={!localProjectId}>
+                上传脚本
+              </Button>
+            </Upload>
+            <Button
+              size="small"
+              icon={<DownloadOutlined />}
+              disabled={!activeTab}
+              onClick={() => {
+                if (!activeTab) return;
+                const name = activeTab.path.split('/').pop() || 'script.txt';
+                downloadBlob(new Blob([activeTab.content], { type: 'text/plain;charset=utf-8' }), name);
+              }}
+            >
+              下载
             </Button>
             <Button
               size="small"

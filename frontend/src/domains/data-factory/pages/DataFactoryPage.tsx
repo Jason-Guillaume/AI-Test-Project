@@ -19,6 +19,7 @@ import { ProjectRequiredState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
 import { useRegisterPageContext } from '@/shared/context/PageContext';
 import { formatDateTime, safeJsonStringify } from '@/shared/lib/formatters';
+import { downloadBlob } from '@/shared/lib/fileDownload';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function DataFactoryPage() {
@@ -98,13 +99,7 @@ export function DataFactoryPage() {
 
   const handleExportPreview = () => {
     if (!previewText) return;
-    const blob = new Blob([previewText], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `data-factory-${toolName}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(new Blob([previewText], { type: 'application/json' }), `data-factory-${toolName}.json`);
   };
 
   if (!projectId) return <ProjectRequiredState />;
@@ -116,12 +111,8 @@ export function DataFactoryPage() {
         subtitle="结构化测试数据生成规则预览、数据模板新建与样例预览、数据池批量造数与生命周期清理"
         extra={
           <Space>
-            <Button icon={<PlusOutlined />} onClick={() => setTemplateModalOpen(true)}>
-              新建模板
-            </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setPoolModalOpen(true)}>
-              生成数据池
-            </Button>
+            <Button icon={<PlusOutlined />} onClick={() => setTemplateModalOpen(true)}>新建模板</Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setPoolModalOpen(true)}>生成数据池</Button>
           </Space>
         }
       />
@@ -205,13 +196,28 @@ export function DataFactoryPage() {
                     { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
                     {
                       title: '操作',
-                      width: 110,
+                      width: 185,
                       render: (_, r) => (
-                        <Popconfirm title="清理此数据池？" onConfirm={() => cleanupMutation.mutate(r.id)}>
-                          <Button size="small" danger icon={<ClearOutlined />} loading={cleanupMutation.isPending}>
-                            清理
+                        <Space size={4}>
+                          <Button
+                            size="small"
+                            type="link"
+                            icon={<DownloadOutlined />}
+                            onClick={() =>
+                              void dataFactoryApi
+                                .exportPool(projectId, r.id, 'json')
+                                .then((blob) => downloadBlob(blob, `data-pool-${r.id}.json`))
+                                .catch((e) => message.error(getErrorMessage(e, '导出失败')))
+                            }
+                          >
+                            导出
                           </Button>
-                        </Popconfirm>
+                          <Popconfirm title="清理此数据池？" onConfirm={() => cleanupMutation.mutate(r.id)}>
+                            <Button size="small" danger icon={<ClearOutlined />} loading={cleanupMutation.isPending}>
+                              清理
+                            </Button>
+                          </Popconfirm>
+                        </Space>
                       ),
                     },
                   ]}
@@ -234,11 +240,16 @@ export function DataFactoryPage() {
                     { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
                     {
                       title: '操作',
-                      width: 100,
+                      width: 155,
                       render: (_, template) => (
-                        <Button size="small" type="link" icon={<EyeOutlined />} onClick={() => setPreviewTemplate(template)}>
-                          预览
-                        </Button>
+                        <Space size={4}>
+                          <Button size="small" type="link" icon={<EyeOutlined />} onClick={() => setPreviewTemplate(template)}>
+                            预览
+                          </Button>
+                          <Popconfirm title="确认删除此数据模板？" onConfirm={() => void dataFactoryApi.deleteTemplate(projectId, template.id).then(() => { message.success('模板已删除'); void queryClient.invalidateQueries({ queryKey: queryKeys.dataFactory.templates(projectId) }); }).catch((e) => message.error(getErrorMessage(e)))}>
+                            <Button size="small" type="link" danger>删除</Button>
+                          </Popconfirm>
+                        </Space>
                       ),
                     },
                   ]}

@@ -106,7 +106,14 @@ class ScenarioService:
         )
         if sc is None:
             raise AppError(404, "SCENARIO_NOT_FOUND", "业务场景不存在")
+        if body.expected_version is not None and sc.version != body.expected_version:
+            raise AppError(
+                409,
+                "SCENARIO_VERSION_CONFLICT",
+                f"业务场景版本冲突：当前最新版本为 v{sc.version}，请刷新核对后再保存",
+            )
         data = body.model_dump(exclude_unset=True)
+        data.pop("expected_version", None)
         change_note = data.pop("change_note", "")
         for k, v in data.items():
             setattr(sc, k, v.strip() if k == "name" and isinstance(v, str) else v)

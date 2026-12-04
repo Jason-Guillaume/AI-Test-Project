@@ -1,9 +1,9 @@
 /**
  * Mock 服务管理页面：支持路由规则配置、Monaco JSON 响应体编辑、启停切换、规则干跑试跑与命中日志追踪。
  */
-import { PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
+import { CopyOutlined, DeleteOutlined, EditOutlined, PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Descriptions, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tabs, Tag } from 'antd';
+import { App, Button, Card, Descriptions, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tabs, Tag } from 'antd';
 import { useMemo, useState } from 'react';
 import { mockingApi } from '@/domains/mocking/api/mockingApi';
 import { MockRuleDryRunDrawer } from '@/domains/mocking/components/MockRuleDryRunDrawer';
@@ -24,6 +24,7 @@ export function MockServicePage() {
   const { projectId } = useWorkspace();
   const [selectedRule, setSelectedRule] = useState<number>();
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingRuleId, setEditingRuleId] = useState<number | null>(null);
   const [dryRunOpen, setDryRunOpen] = useState(false);
   const [responseBody, setResponseBody] = useState('{\n  "code": 0,\n  "data": {"mocked": true}\n}');
   const [form] = Form.useForm();
@@ -40,7 +41,7 @@ export function MockServicePage() {
     enabled: Boolean(projectId),
   });
 
-  const createMutation = useMutation({
+  const saveMutation = useMutation({
     mutationFn: (v: {
       name: string;
       method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -49,22 +50,44 @@ export function MockServicePage() {
       delay_ms: number;
     }) => {
       const parsed = safeJsonParse(responseBody || '{}');
-      return mockingApi.createRule(projectId!, {
+      const payload = {
         name: v.name,
         method: v.method,
         path_pattern: v.path_pattern,
         response_status: v.response_status,
         delay_ms: v.delay_ms ?? 0,
         response_body: parsed.ok ? parsed.data : responseBody,
-        enabled: true,
-      });
+      };
+      return editingRuleId
+        ? mockingApi.updateRule(projectId!, editingRuleId, payload)
+        : mockingApi.createRule(projectId!, { ...payload, enabled: true });
     },
     onSuccess: (rule) => {
       setSelectedRule(rule.id);
-      message.success('Mock 规则已创建');
+      message.success(editingRuleId ? 'Mock 规则已更新' : 'Mock 规则已创建');
       setModalOpen(false);
+      setEditingRuleId(null);
       form.resetFields();
       void queryClient.invalidateQueries({ queryKey: queryKeys.mocking.rules(projectId!) });
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (ruleId: number) => mockingApi.deleteRule(projectId!, ruleId),
+    onSuccess: () => {
+      message.success('Mock 规则已删除');
+      setSelectedRule(undefined);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.mocking.rules(projectId!) });
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  const clearLogsMutation = useMutation({
+    mutationFn: () => mockingApi.clearLogs(projectId!),
+    onSuccess: () => {
+      message.success('命中日志已清空');
+      void queryClient.invalidateQueries({ queryKey: queryKeys.mocking.logs(projectId!) });
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
@@ -109,7 +132,16 @@ export function MockServicePage() {
             <Button icon={<PlayCircleOutlined />} disabled={!activeRule} onClick={() => setDryRunOpen(true)}>
               规则试跑
             </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => {
+                setEditingRuleId(null);
+                form.resetFields();
+                setResponseBody('{\n  "code": 0,\n  "data": {"mocked": true}\n}');
+                setModalOpen(true);
+              }}
+            >
               新建 Mock 规则
             </Button>
           </Space>
@@ -139,9 +171,39 @@ export function MockServicePage() {
                     size="small"
                     title="匹配规则"
                     extra={
-                      <Button size="small" type="link" icon={<PlayCircleOutlined />} onClick={() => setDryRunOpen(true)}>
-                        试跑
-                      </Button>
+                      <Space size={2}>
+                        <Button
+                          size="small"
+                          type="link"
+                          icon={<EditOutlined />}
+                          onClick={() => {
+                            setEditingRuleId(activeRule.id);
+                            form.setFieldsValue(activeRule);
+                            setResponseBody(safeJsonStringify(activeRule.response_body));
+                            setModalOpen(true);
+                          }}
+                        >
+                          编辑
+                        </Button>
+                        <Button
+                          size="small"
+                          type="link"
+                          icon={<CopyOutlined />}
+                          onClick={() => {
+                            setEditingRuleId(null);
+                            form.setFieldsValue({ ...activeRule, name: `${activeRule.name}-副本`, path_pattern: `${activeRule.path_pattern}-copy` });
+                            setResponseBody(safeJsonStringify(activeRule.response_body));
+                            setModalOpen(true);
+                          }}
+                        >
+                          克隆
+                        </Button>
+                        <Popconfirm title="确认删除此 Mock 规则？" onConfirm={() => deleteMutation.mutate(activeRule.id)}>
+                          <Button size="small" type="link" danger icon={<DeleteOutlined />} loading={deleteMutation.isPending}>
+                            删除
+                          </Button>
+                        </Popconfirm>
+                      </Space>
                     }
                   >
                     <Descriptions size="small" column={1}>
@@ -172,18 +234,23 @@ export function MockServicePage() {
               key: 'logs',
               label: `命中日志 (${logsQuery.data?.length ?? 0})`,
               children: logsQuery.isError ? <ErrorState error={logsQuery.error} onRetry={logsQuery.refetch} /> : (
-                <Table
-                  size="small"
-                  rowKey="id"
-                  loading={logsQuery.isFetching}
-                  dataSource={logsQuery.data ?? []}
-                  columns={[
-                    { title: '方法', dataIndex: 'method', width: 80, render: (v: string) => <MethodTag method={v} /> },
-                    { title: '请求路径', dataIndex: 'path' },
-                    { title: '响应状态', dataIndex: 'response_status', width: 90, render: (v: number) => <Tag>{v}</Tag> },
-                    { title: '命中时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
-                  ]}
-                />
+                <Space direction="vertical" style={{ width: '100%' }} size={8}>
+                  <Popconfirm title="确认清空项目全部 Mock 命中日志？" onConfirm={() => clearLogsMutation.mutate()}>
+                    <Button size="small" danger loading={clearLogsMutation.isPending}>清空命中日志</Button>
+                  </Popconfirm>
+                  <Table
+                    size="small"
+                    rowKey="id"
+                    loading={logsQuery.isFetching}
+                    dataSource={logsQuery.data ?? []}
+                    columns={[
+                      { title: '方法', dataIndex: 'method', width: 80, render: (v: string) => <MethodTag method={v} /> },
+                      { title: '请求路径', dataIndex: 'path' },
+                      { title: '响应状态', dataIndex: 'response_status', width: 90, render: (v: number) => <Tag>{v}</Tag> },
+                      { title: '命中时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
+                    ]}
+                  />
+                </Space>
               ),
             },
           ]}
@@ -191,15 +258,15 @@ export function MockServicePage() {
       </Card>
 
       <Modal
-        title="新建 Mock 规则"
+        title={editingRuleId ? '编辑 Mock 规则' : '新建 Mock 规则'}
         open={modalOpen}
         width={640}
-        onCancel={() => setModalOpen(false)}
+        onCancel={() => { setModalOpen(false); setEditingRuleId(null); }}
         onOk={() => form.submit()}
-        confirmLoading={createMutation.isPending}
+        confirmLoading={saveMutation.isPending}
         destroyOnHidden
       >
-        <Form form={form} layout="vertical" onFinish={(v) => createMutation.mutate(v)}>
+        <Form form={form} layout="vertical" onFinish={(v) => saveMutation.mutate(v)}>
           <Form.Item name="name" label="规则名称" rules={[{ required: true, message: '请输入规则名称' }]}>
             <Input placeholder="例如：支付回调成功 Mock" />
           </Form.Item>

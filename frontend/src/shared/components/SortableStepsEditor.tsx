@@ -2,8 +2,22 @@
  * 可拖拽排序测试步骤编辑器（基于 @dnd-kit/core + @dnd-kit/sortable）。
  */
 import { DeleteOutlined, HolderOutlined, PlusOutlined } from '@ant-design/icons';
-import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
-import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Button, Input, Space } from 'antd';
 
@@ -47,7 +61,10 @@ function SortableStepRow({
       <span
         {...attributes}
         {...listeners}
-        title="拖拽调整步骤顺序"
+        role="button"
+        tabIndex={0}
+        aria-label={`拖拽或键盘调整第 ${index + 1} 步顺序`}
+        title="拖拽或按空格+方向键调整步骤顺序"
         style={{ cursor: 'grab', color: 'var(--atp-muted)', display: 'flex', alignItems: 'center', gap: 2 }}
       >
         <HolderOutlined />
@@ -71,7 +88,14 @@ function SortableStepRow({
         value={step.data_ref ?? ''}
         onChange={(e) => onChange(step.uid, { data_ref: e.target.value })}
       />
-      <Button size="small" type="text" danger icon={<DeleteOutlined />} onClick={() => onRemove(step.uid)} />
+      <Button
+        size="small"
+        type="text"
+        danger
+        aria-label={`删除第 ${index + 1} 步`}
+        icon={<DeleteOutlined />}
+        onClick={() => onRemove(step.uid)}
+      />
     </div>
   );
 }
@@ -83,7 +107,10 @@ export function SortableStepsEditor({
   steps: EditableTestStep[];
   onChange: (next: EditableTestStep[]) => void;
 }) {
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;

@@ -5,6 +5,7 @@ import { PlayCircleOutlined, PlusOutlined, UploadOutlined } from '@ant-design/ic
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Drawer, Form, Input, Modal, Select, Space, Table, Tabs, Tag, Upload } from 'antd';
 import { useState } from 'react';
+import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -21,9 +22,16 @@ export function TestPlansPage() {
   const { projectId } = useWorkspace();
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [inspectRun, setInspectRun] = useState<TestRunOut | null>(null);
+  const [selectedEnvId, setSelectedEnvId] = useState<number | undefined>();
   const [runsPage, setRunsPage] = useState(1);
   const [runsPageSize, setRunsPageSize] = useState(20);
   const [form] = Form.useForm();
+
+  const envsQuery = useQuery({
+    queryKey: queryKeys.projects.environments(projectId ?? 0),
+    queryFn: () => projectsApi.listEnvironments(projectId!),
+    enabled: Boolean(projectId),
+  });
 
   const suitesQuery = useQuery({
     queryKey: queryKeys.testManagement.suites(projectId ?? 0),
@@ -66,7 +74,7 @@ export function TestPlansPage() {
   });
 
   const executePlanMutation = useMutation({
-    mutationFn: (planId: number) => testManagementApi.executePlan(projectId!, planId),
+    mutationFn: (planId: number) => testManagementApi.executePlan(projectId!, planId, selectedEnvId ?? null),
     onSuccess: () => {
       message.success('测试计划已触发执行');
       void queryClient.invalidateQueries({ queryKey: queryKeys.testManagement.runs(projectId!) });
@@ -75,7 +83,7 @@ export function TestPlansPage() {
   });
 
   const executeSuiteMutation = useMutation({
-    mutationFn: (suiteId: number) => testManagementApi.executeSuite(projectId!, suiteId),
+    mutationFn: (suiteId: number) => testManagementApi.executeSuite(projectId!, suiteId, selectedEnvId ?? null),
     onSuccess: () => {
       message.success('测试套件已触发执行');
       void queryClient.invalidateQueries({ queryKey: queryKeys.testManagement.runs(projectId!) });
@@ -91,7 +99,15 @@ export function TestPlansPage() {
         title="测试套件与计划"
         subtitle="管理版本测试计划、一键触发测试运行、导入 JUnit 结果并下钻查看每条用例的执行明细"
         extra={
-          <Space>
+          <Space wrap>
+            <Select
+              allowClear
+              placeholder="执行环境（默认）"
+              style={{ width: 170 }}
+              value={selectedEnvId}
+              onChange={setSelectedEnvId}
+              options={(envsQuery.data ?? []).map((e) => ({ value: e.id, label: e.name }))}
+            />
             <Upload
               showUploadList={false}
               accept=".xml"
@@ -136,14 +152,8 @@ export function TestPlansPage() {
                       title: '操作',
                       width: 120,
                       render: (_, r) => (
-                        <Button
-                          size="small"
-                          type="primary"
-                          ghost
-                          icon={<PlayCircleOutlined />}
-                          loading={executePlanMutation.isPending}
-                          onClick={() => executePlanMutation.mutate(r.id)}
-                        >
+                        <Button size="small" type="primary" ghost icon={<PlayCircleOutlined />}
+                          loading={executePlanMutation.isPending} onClick={() => executePlanMutation.mutate(r.id)}>
                           执行
                         </Button>
                       ),
@@ -170,12 +180,8 @@ export function TestPlansPage() {
                       title: '操作',
                       width: 120,
                       render: (_, r) => (
-                        <Button
-                          size="small"
-                          icon={<PlayCircleOutlined />}
-                          loading={executeSuiteMutation.isPending}
-                          onClick={() => executeSuiteMutation.mutate(r.id)}
-                        >
+                        <Button size="small" icon={<PlayCircleOutlined />}
+                          loading={executeSuiteMutation.isPending} onClick={() => executeSuiteMutation.mutate(r.id)}>
                           执行套件
                         </Button>
                       ),

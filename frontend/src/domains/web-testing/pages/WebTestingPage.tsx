@@ -3,7 +3,7 @@
  */
 import { PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Form, Input, Modal, Select, Space, Table, Tabs, Tag } from 'antd';
+import { App, Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
 import { WebStepsEditor } from '../components/WebStepsEditor';
 import { webTestingApi } from '@/domains/web-testing/api/webTestingApi';
@@ -127,6 +127,23 @@ export function WebTestingPage() {
                     { title: 'URL 路径', dataIndex: 'url_path', render: (v: string) => <Tag>{v || '/'}</Tag> },
                     { title: '描述', dataIndex: 'description', ellipsis: true },
                     { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
+                    {
+                      title: '操作',
+                      width: 85,
+                      render: (_, r) => (
+                        <Popconfirm
+                          title="确认删除此页面对象？"
+                          onConfirm={() =>
+                            void webTestingApi.deletePage(projectId, r.id).then(() => {
+                              message.success('页面对象已删除');
+                              void queryClient.invalidateQueries({ queryKey: queryKeys.webTesting.pages(projectId) });
+                            }).catch((e) => message.error(getErrorMessage(e)))
+                          }
+                        >
+                          <Button size="small" type="link" danger>删除</Button>
+                        </Popconfirm>
+                      ),
+                    },
                   ]}
                 />
               ),
@@ -144,6 +161,23 @@ export function WebTestingPage() {
                     { title: '配置名称', dataIndex: 'name' },
                     { title: '脱敏摘要', dataIndex: 'masked_summary' },
                     { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
+                    {
+                      title: '操作',
+                      width: 85,
+                      render: (_, r) => (
+                        <Popconfirm
+                          title="确认删除此加密认证配置？"
+                          onConfirm={() =>
+                            void webTestingApi.deleteAuthProfile(projectId, r.id).then(() => {
+                              message.success('认证配置已删除');
+                              void queryClient.invalidateQueries({ queryKey: queryKeys.webTesting.authProfiles(projectId) });
+                            }).catch((e) => message.error(getErrorMessage(e)))
+                          }
+                        >
+                          <Button size="small" type="link" danger>删除</Button>
+                        </Popconfirm>
+                      ),
+                    },
                   ]}
                 />
               ),

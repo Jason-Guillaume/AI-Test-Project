@@ -21,7 +21,7 @@ export interface OpenScriptTab {
 }
 
 export function useScriptWorkspace(projectId: number) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
 
   const [selectedLocalId, setSelectedLocalId] = useState<number>();
@@ -165,13 +165,28 @@ export function useScriptWorkspace(projectId: number) {
 
   const closeTab = useCallback(
     (targetKey: string) => {
-      setTabs((prev) => {
-        const next = prev.filter((t) => t.path !== targetKey);
-        if (activePath === targetKey) setActivePath(next[next.length - 1]?.path ?? null);
-        return next;
-      });
+      const target = tabs.find((t) => t.path === targetKey);
+      const performClose = () => {
+        setTabs((prev) => {
+          const next = prev.filter((t) => t.path !== targetKey);
+          if (activePath === targetKey) setActivePath(next[next.length - 1]?.path ?? null);
+          return next;
+        });
+      };
+      if (target && target.content !== target.savedContent) {
+        modal.confirm({
+          title: '存在未保存的脚本修改',
+          content: `关闭 ${target.path} 将丢弃尚未保存的内容，是否继续？`,
+          okText: '放弃修改并关闭',
+          okButtonProps: { danger: true },
+          cancelText: '取消',
+          onOk: performClose,
+        });
+        return;
+      }
+      performClose();
     },
-    [activePath],
+    [activePath, modal, tabs],
   );
 
   return {

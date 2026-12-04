@@ -31,6 +31,7 @@ class BusinessScenarioUpdate(BaseModel):
     assertions: list[dict[str, Any]] | None = None
     tags: list[str] | None = None
     stop_on_failure: bool | None = None
+    expected_version: int | None = Field(default=None, ge=1)
     change_note: str = ""
 
 

@@ -7540,6 +7540,8 @@ export interface components {
             change_note: string;
             /** Description */
             description?: string | null;
+            /** Expected Version */
+            expected_version?: number | null;
             /** Input Params */
             input_params?: {
                 [key: string]: unknown;

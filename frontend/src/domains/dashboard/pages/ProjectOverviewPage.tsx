@@ -89,7 +89,7 @@ export function ProjectOverviewPage() {
         }
         extra={
           <Space size={8} wrap>
-            <Button icon={<CheckSquareOutlined />} onClick={() => navigate('/workspace/test-assets')}>
+            <Button icon={<CheckSquareOutlined />} onClick={() => navigate('/workspace/test-cases')}>
               测试资产
             </Button>
             <Button icon={<ApiOutlined />} onClick={() => navigate('/workspace/api-testing')}>
@@ -98,7 +98,7 @@ export function ProjectOverviewPage() {
             <Button icon={<BranchesOutlined />} onClick={() => navigate('/workspace/pipelines')}>
               本地流水线
             </Button>
-            <Button type="primary" icon={<RobotOutlined />} onClick={() => navigate('/workspace/agent-workbench')}>
+            <Button type="primary" icon={<RobotOutlined />} onClick={() => navigate('/workspace/ai/workbench')}>
               Agent 工作台
             </Button>
           </Space>
@@ -148,7 +148,7 @@ export function ProjectOverviewPage() {
           >
             <div className="atp-quick-links">
               {[
-                { title: '测试资产与用例审核', path: '/workspace/test-assets' },
+                { title: '测试资产与用例审核', path: '/workspace/test-cases' },
                 { title: '接口调试与契约管理', path: '/workspace/api-testing' },
                 { title: '业务场景编排', path: '/workspace/scenarios' },
                 { title: '本地流水线与报告', path: '/workspace/pipelines' },
