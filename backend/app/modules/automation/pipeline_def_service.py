@@ -221,6 +221,8 @@ class PipelineDefinitionService:
         pipe = db.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.project_id == project_id))
         if pipe is None:
             raise AppError(404, "PIPELINE_NOT_FOUND", "流水线不存在")
+        if pipe.status == "archived":
+            raise AppError(409, "PIPELINE_ARCHIVED", "流水线已归档，请先恢复再编辑")
 
         updates = body.model_dump(exclude_unset=True)
         change_note = str(updates.pop("change_note", "") or "更新草稿")
@@ -283,6 +285,8 @@ class PipelineDefinitionService:
         pipe = db.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.project_id == project_id))
         if pipe is None:
             raise AppError(404, "PIPELINE_NOT_FOUND", "流水线不存在")
+        if pipe.status == "archived":
+            raise AppError(409, "PIPELINE_ARCHIVED", "流水线已归档，请先恢复再发布")
 
         steps = parse_pipeline_definition(
             definition_format=pipe.definition_format,

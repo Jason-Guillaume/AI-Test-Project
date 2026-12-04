@@ -189,6 +189,7 @@ class PipelineOut(BaseModel):
     schedule_last_triggered_at: datetime | None = None
     schedule_last_skip_reason: str = ""
     schedule_service_user_id: int | None = None
+    archived_at: datetime | None = None
     next_scheduled_run_at: datetime | None = None
     notify_channel_id: int | None = None
     notify_on_events: list[str] = Field(default_factory=list)

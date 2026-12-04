@@ -190,6 +190,8 @@ class PipelineRunService:
         pipe = db.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.project_id == project_id))
         if pipe is None:
             raise AppError(404, "PIPELINE_NOT_FOUND", "流水线不存在")
+        if pipe.status == "archived":
+            raise AppError(409, "PIPELINE_ARCHIVED", "流水线已归档，不再接受新的触发；如需运行请先恢复")
         if pipe.local_project_id is None and pipe.repository_id is None:
             raise AppError(400, "LOCAL_PROJECT_REQUIRED", "请先为流水线绑定授权本地项目工作区或远端 Git 仓库")
 

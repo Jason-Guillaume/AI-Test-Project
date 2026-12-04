@@ -30,7 +30,7 @@ def test_health_ready_and_table_count(client: TestClient) -> None:
                 "WHERE table_schema = 'public' AND table_name != 'alembic_version';"
             )
         ).scalar_one()
-    assert table_count == 91
+    assert table_count == 96  # +5：执行集、执行集成员、用例执行绑定、自动化资产、结果导入台账
 
 
 def test_no_langgraph_dependency_in_v2_requirements() -> None:

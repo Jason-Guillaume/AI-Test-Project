@@ -18,6 +18,7 @@ from app.core.errors import AppError
 from app.core.storage import resolve_artifact_path
 from app.modules.automation.ci_delivery_router import router as ci_delivery_router
 from app.modules.automation.models import PipelineRun, PipelineStepRun
+from app.modules.automation.pipeline_lifecycle_router import router as pipeline_lifecycle_router
 from app.modules.automation.reporters import stream_log_sse
 from app.modules.automation.schemas import (
     GitRepoCreate,
@@ -42,6 +43,7 @@ from app.modules.automation.service import AutomationService
 router = APIRouter(tags=["automation"])
 router.include_router(script_router)
 router.include_router(ci_delivery_router)
+router.include_router(pipeline_lifecycle_router)
 
 
 class BranchCheckoutRequest(BaseModel):
