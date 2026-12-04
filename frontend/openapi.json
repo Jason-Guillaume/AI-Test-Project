@@ -24478,6 +24478,445 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/knowledge/models": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "List Knowledge Models",
+        "operationId": "list_knowledge_models_api_v1_projects__project_id__knowledge_models_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "model_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/KnowledgeModelOptionOut"
+                  },
+                  "title": "Response List Knowledge Models Api V1 Projects  Project Id  Knowledge Models Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/models/{model_id}/test": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Test Knowledge Model",
+        "operationId": "test_knowledge_model_api_v1_projects__project_id__knowledge_models__model_id__test_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "model_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Model Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Test Knowledge Model Api V1 Projects  Project Id  Knowledge Models  Model Id  Test Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/bases/{kb_id}/health": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Get Knowledge Base Health",
+        "operationId": "get_knowledge_base_health_api_v1_projects__project_id__knowledge_bases__kb_id__health_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Kb Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeBaseHealthOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/bases/{kb_id}/chunk-preview": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Preview Chunking",
+        "operationId": "preview_chunking_api_v1_projects__project_id__knowledge_bases__kb_id__chunk_preview_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Kb Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChunkPreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChunkPreviewResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/bases/{kb_id}/rebuild-preview": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Preview Rebuild",
+        "operationId": "preview_rebuild_api_v1_projects__project_id__knowledge_bases__kb_id__rebuild_preview_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Kb Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RebuildPreviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/bases/{kb_id}/rebuild": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Start Rebuild",
+        "operationId": "start_rebuild_api_v1_projects__project_id__knowledge_bases__kb_id__rebuild_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Kb Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebuildRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RebuildStartOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/chunks": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "List Document Chunks",
+        "operationId": "list_document_chunks_api_v1_projects__project_id__knowledge_documents__document_id__chunks_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "include_inactive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Inactive"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/KnowledgeChunkOut"
+                  },
+                  "title": "Response List Document Chunks Api V1 Projects  Project Id  Knowledge Documents  Document Id  Chunks Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/knowledge/documents": {
       "get": {
         "tags": [
@@ -26063,6 +26502,9 @@
             "type": "number",
             "title": "Latency Ms"
           },
+          "diagnostics": {
+            "$ref": "#/components/schemas/RetrievalDiagnosticsOut"
+          },
           "hits": {
             "items": {
               "$ref": "#/components/schemas/KnowledgeHitOut"
@@ -26087,7 +26529,7 @@
           "hits"
         ],
         "title": "AgentKnowledgeSearchResponse",
-        "description": "面向 Agent Runtime 的统一知识搜索响应（防全量注入、强制不可信数据边界）。"
+        "description": "面向 Agent Runtime 与前端诊断台统一的混合检索响应。"
       },
       "AgentSkillCreate": {
         "properties": {
@@ -30729,6 +31171,205 @@
         ],
         "title": "ChatTurnRequest"
       },
+      "ChunkPreviewItemOut": {
+        "properties": {
+          "chunk_index": {
+            "type": "integer",
+            "title": "Chunk Index"
+          },
+          "section_path": {
+            "type": "string",
+            "title": "Section Path",
+            "default": ""
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "chunk_type": {
+            "type": "string",
+            "title": "Chunk Type",
+            "default": "text"
+          },
+          "token_count": {
+            "type": "integer",
+            "title": "Token Count"
+          },
+          "char_count": {
+            "type": "integer",
+            "title": "Char Count"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "doc_item_refs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Doc Item Refs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chunk_index",
+          "token_count",
+          "char_count",
+          "content"
+        ],
+        "title": "ChunkPreviewItemOut"
+      },
+      "ChunkPreviewRequest": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Title",
+            "default": "分块预览示例"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 200000,
+            "minLength": 1,
+            "title": "Content"
+          },
+          "source_type": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Source Type",
+            "default": "markdown"
+          },
+          "chunking_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChunkingConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "title": "ChunkPreviewRequest",
+        "description": "知识库分块策略实时预览请求。"
+      },
+      "ChunkPreviewResponse": {
+        "properties": {
+          "parser_used": {
+            "type": "string",
+            "title": "Parser Used"
+          },
+          "chunker_used": {
+            "type": "string",
+            "title": "Chunker Used"
+          },
+          "fallback_reason": {
+            "type": "string",
+            "title": "Fallback Reason",
+            "default": ""
+          },
+          "estimated_chunks": {
+            "type": "integer",
+            "title": "Estimated Chunks"
+          },
+          "max_token_count": {
+            "type": "integer",
+            "title": "Max Token Count"
+          },
+          "max_embedding_tokens": {
+            "type": "integer",
+            "title": "Max Embedding Tokens"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChunkPreviewItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "parser_used",
+          "chunker_used",
+          "estimated_chunks",
+          "max_token_count",
+          "max_embedding_tokens",
+          "items"
+        ],
+        "title": "ChunkPreviewResponse"
+      },
+      "ChunkingConfig": {
+        "properties": {
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "docling_hybrid",
+              "structure_aware",
+              "semantic_optional"
+            ],
+            "title": "Strategy",
+            "default": "docling_hybrid"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "tokens",
+              "chars"
+            ],
+            "title": "Unit",
+            "default": "chars"
+          },
+          "max_size": {
+            "type": "integer",
+            "maximum": 4000.0,
+            "minimum": 64.0,
+            "title": "Max Size",
+            "default": 600
+          },
+          "overlap": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Overlap",
+            "default": 80
+          },
+          "max_embedding_tokens": {
+            "type": "integer",
+            "maximum": 8192.0,
+            "minimum": 64.0,
+            "title": "Max Embedding Tokens",
+            "default": 512
+          },
+          "tokenizer_name": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Tokenizer Name",
+            "default": "cl100k_base"
+          },
+          "include_metadata_prefix": {
+            "type": "boolean",
+            "title": "Include Metadata Prefix",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "ChunkingConfig",
+        "description": "知识库分块策略配置（区分 Docling Token 感知分块与结构感知回退，语义切分仅可选）。"
+      },
       "ConfigRevisionOut": {
         "properties": {
           "id": {
@@ -33461,6 +34102,94 @@
         ],
         "title": "DraftReviewAction"
       },
+      "EffectiveModelBindingOut": {
+        "properties": {
+          "model_kind": {
+            "type": "string",
+            "enum": [
+              "embedding",
+              "rerank"
+            ],
+            "title": "Model Kind"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "override",
+              "kb",
+              "org_default",
+              "unavailable"
+            ],
+            "title": "Source"
+          },
+          "model_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Config Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "default": ""
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider",
+            "default": ""
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id",
+            "default": ""
+          },
+          "last_health_status": {
+            "type": "string",
+            "title": "Last Health Status",
+            "default": "unknown"
+          },
+          "probed_dimension": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probed Dimension"
+          },
+          "probed_protocol": {
+            "type": "string",
+            "title": "Probed Protocol",
+            "default": ""
+          },
+          "last_tested_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Tested At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model_kind",
+          "source"
+        ],
+        "title": "EffectiveModelBindingOut",
+        "description": "知识库实际生效模型解析结果（明确区分绑定来源、健康状态与维度）。"
+      },
       "EnvironmentCreateRequest": {
         "properties": {
           "name": {
@@ -34925,6 +35654,16 @@
             ],
             "title": "Rerank Model Id"
           },
+          "chunking_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChunkingConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "retrieval_config": {
             "$ref": "#/components/schemas/RetrievalConfig"
           },
@@ -34947,6 +35686,114 @@
         ],
         "title": "KnowledgeBaseCreate",
         "description": "创建项目级知识库请求。"
+      },
+      "KnowledgeBaseHealthOut": {
+        "properties": {
+          "knowledge_base_id": {
+            "type": "integer",
+            "title": "Knowledge Base Id"
+          },
+          "active_index_generation": {
+            "type": "integer",
+            "title": "Active Index Generation"
+          },
+          "active_embedding_fingerprint": {
+            "type": "string",
+            "title": "Active Embedding Fingerprint"
+          },
+          "active_embedding_dim": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Embedding Dim"
+          },
+          "active_embedding_model": {
+            "type": "string",
+            "title": "Active Embedding Model",
+            "default": ""
+          },
+          "rebuild_required": {
+            "type": "boolean",
+            "title": "Rebuild Required"
+          },
+          "rebuild_reason": {
+            "type": "string",
+            "title": "Rebuild Reason",
+            "default": ""
+          },
+          "effective_embedding": {
+            "$ref": "#/components/schemas/EffectiveModelBindingOut"
+          },
+          "effective_rerank": {
+            "$ref": "#/components/schemas/EffectiveModelBindingOut"
+          },
+          "total_documents": {
+            "type": "integer",
+            "title": "Total Documents"
+          },
+          "parsed_documents": {
+            "type": "integer",
+            "title": "Parsed Documents"
+          },
+          "keyword_indexed_documents": {
+            "type": "integer",
+            "title": "Keyword Indexed Documents"
+          },
+          "vector_indexed_documents": {
+            "type": "integer",
+            "title": "Vector Indexed Documents"
+          },
+          "failed_documents": {
+            "type": "integer",
+            "title": "Failed Documents"
+          },
+          "keyword_only_documents": {
+            "type": "integer",
+            "title": "Keyword Only Documents"
+          },
+          "stale_generation_documents": {
+            "type": "integer",
+            "title": "Stale Generation Documents"
+          },
+          "total_active_chunks": {
+            "type": "integer",
+            "title": "Total Active Chunks"
+          },
+          "vector_active_chunks": {
+            "type": "integer",
+            "title": "Vector Active Chunks"
+          },
+          "vector_coverage_ratio": {
+            "type": "number",
+            "title": "Vector Coverage Ratio"
+          }
+        },
+        "type": "object",
+        "required": [
+          "knowledge_base_id",
+          "active_index_generation",
+          "active_embedding_fingerprint",
+          "rebuild_required",
+          "effective_embedding",
+          "effective_rerank",
+          "total_documents",
+          "parsed_documents",
+          "keyword_indexed_documents",
+          "vector_indexed_documents",
+          "failed_documents",
+          "keyword_only_documents",
+          "stale_generation_documents",
+          "total_active_chunks",
+          "vector_active_chunks",
+          "vector_coverage_ratio"
+        ],
+        "title": "KnowledgeBaseHealthOut",
+        "description": "知识库模型生效态、索引代际指纹与解析/关键词/向量覆盖度诊断摘要。"
       },
       "KnowledgeBaseOut": {
         "properties": {
@@ -34991,6 +35838,58 @@
               }
             ],
             "title": "Rerank Model Id"
+          },
+          "active_index_generation": {
+            "type": "integer",
+            "title": "Active Index Generation",
+            "default": 1
+          },
+          "active_embedding_fingerprint": {
+            "type": "string",
+            "title": "Active Embedding Fingerprint",
+            "default": ""
+          },
+          "active_embedding_dim": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Embedding Dim"
+          },
+          "active_embedding_model": {
+            "type": "string",
+            "title": "Active Embedding Model",
+            "default": ""
+          },
+          "active_embedding_model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Embedding Model Id"
+          },
+          "rebuild_required": {
+            "type": "boolean",
+            "title": "Rebuild Required",
+            "default": false
+          },
+          "rebuild_reason": {
+            "type": "string",
+            "title": "Rebuild Reason",
+            "default": ""
+          },
+          "chunking_config_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Chunking Config Json"
           },
           "retrieval_config_json": {
             "additionalProperties": true,
@@ -35047,7 +35946,7 @@
           "updated_at"
         ],
         "title": "KnowledgeBaseOut",
-        "description": "知识库响应模型。"
+        "description": "知识库响应模型（含冻结索引代际指纹、重建标记与分块/检索配置）。"
       },
       "KnowledgeBaseUpdate": {
         "properties": {
@@ -35110,6 +36009,16 @@
             ],
             "title": "Rerank Model Id"
           },
+          "chunking_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChunkingConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "retrieval_config": {
             "anyOf": [
               {
@@ -35149,6 +36058,121 @@
         "type": "object",
         "title": "KnowledgeBaseUpdate",
         "description": "更新知识库配置请求。"
+      },
+      "KnowledgeChunkOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Base Id"
+          },
+          "version_number": {
+            "type": "integer",
+            "title": "Version Number"
+          },
+          "index_generation": {
+            "type": "integer",
+            "title": "Index Generation",
+            "default": 1
+          },
+          "chunk_index": {
+            "type": "integer",
+            "title": "Chunk Index"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "content_hash": {
+            "type": "string",
+            "title": "Content Hash"
+          },
+          "section_path": {
+            "type": "string",
+            "title": "Section Path",
+            "default": ""
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "chunk_type": {
+            "type": "string",
+            "title": "Chunk Type",
+            "default": "text"
+          },
+          "token_count": {
+            "type": "integer",
+            "title": "Token Count",
+            "default": 0
+          },
+          "doc_item_refs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Doc Item Refs"
+          },
+          "embedding_dim": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Dim"
+          },
+          "embedding_model": {
+            "type": "string",
+            "title": "Embedding Model",
+            "default": ""
+          },
+          "embedding_fingerprint": {
+            "type": "string",
+            "title": "Embedding Fingerprint",
+            "default": ""
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "document_id",
+          "version_number",
+          "chunk_index",
+          "content",
+          "content_hash"
+        ],
+        "title": "KnowledgeChunkOut",
+        "description": "单个知识切片与溯源详情响应。"
       },
       "KnowledgeCitation": {
         "properties": {
@@ -35363,6 +36387,46 @@
             "title": "Index Status",
             "default": "pending"
           },
+          "parse_status": {
+            "type": "string",
+            "title": "Parse Status",
+            "default": "pending"
+          },
+          "keyword_status": {
+            "type": "string",
+            "title": "Keyword Status",
+            "default": "pending"
+          },
+          "vector_status": {
+            "type": "string",
+            "title": "Vector Status",
+            "default": "pending"
+          },
+          "parser_used": {
+            "type": "string",
+            "title": "Parser Used",
+            "default": ""
+          },
+          "chunker_used": {
+            "type": "string",
+            "title": "Chunker Used",
+            "default": ""
+          },
+          "index_generation": {
+            "type": "integer",
+            "title": "Index Generation",
+            "default": 1
+          },
+          "embedding_fingerprint": {
+            "type": "string",
+            "title": "Embedding Fingerprint",
+            "default": ""
+          },
+          "vector_chunk_count": {
+            "type": "integer",
+            "title": "Vector Chunk Count",
+            "default": 0
+          },
           "index_error": {
             "type": "string",
             "title": "Index Error",
@@ -35440,7 +36504,7 @@
           "created_at"
         ],
         "title": "KnowledgeDocOut",
-        "description": "知识文档响应模型（向后兼容原字段并扩展版本与索引状态）。"
+        "description": "知识文档响应模型（含独立解析/关键词/向量状态与代际指纹）。"
       },
       "KnowledgeDocUpdate": {
         "properties": {
@@ -35667,6 +36731,11 @@
             "type": "number",
             "title": "Recall Score"
           },
+          "rrf_score": {
+            "type": "number",
+            "title": "Rrf Score",
+            "default": 0.0
+          },
           "vector_score": {
             "type": "number",
             "title": "Vector Score",
@@ -35687,6 +36756,19 @@
               }
             ],
             "title": "Rerank Score"
+          },
+          "score_explanation": {
+            "type": "string",
+            "title": "Score Explanation",
+            "default": ""
+          },
+          "doc_item_refs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Doc Item Refs"
           },
           "permission_scope": {
             "type": "string",
@@ -35717,13 +36799,105 @@
           "citation"
         ],
         "title": "KnowledgeHitOut",
-        "description": "单条混合检索命中结果（含向量/关键词/RRF/重排得分与权限范围）。"
+        "description": "单条混合检索命中结果（向量/关键词/RRF/重排得分分离，不混用不可比尺度）。"
+      },
+      "KnowledgeModelOptionOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "model_kind": {
+            "type": "string",
+            "title": "Model Kind"
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id"
+          },
+          "base_url": {
+            "type": "string",
+            "title": "Base Url"
+          },
+          "masked_api_key": {
+            "type": "string",
+            "title": "Masked Api Key"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "last_health_status": {
+            "type": "string",
+            "title": "Last Health Status"
+          },
+          "last_tested_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Tested At"
+          },
+          "probed_dimension": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probed Dimension"
+          },
+          "probed_protocol": {
+            "type": "string",
+            "title": "Probed Protocol",
+            "default": ""
+          },
+          "capability_probe_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Capability Probe Json"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "provider",
+          "model_kind",
+          "model_id",
+          "base_url",
+          "masked_api_key",
+          "is_default",
+          "is_active",
+          "last_health_status"
+        ],
+        "title": "KnowledgeModelOptionOut",
+        "description": "项目内可选的组织授权 Embedding/Rerank 模型（无明文凭据）。"
       },
       "KnowledgeSearchRequest": {
         "properties": {
           "query": {
             "type": "string",
-            "maxLength": 2000,
+            "maxLength": 4000,
             "minLength": 1,
             "title": "Query"
           },
@@ -35737,6 +36911,20 @@
               }
             ],
             "title": "Knowledge Base Id"
+          },
+          "knowledge_base_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Base Ids"
           },
           "categories": {
             "anyOf": [
@@ -35779,11 +36967,30 @@
             "title": "Metadata Filters"
           },
           "top_k": {
-            "type": "integer",
-            "maximum": 50.0,
-            "minimum": 1.0,
-            "title": "Top K",
-            "default": 5
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top K"
+          },
+          "candidate_k": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate K"
           },
           "score_threshold": {
             "anyOf": [
@@ -35799,14 +37006,81 @@
             "title": "Score Threshold"
           },
           "use_vector": {
-            "type": "boolean",
-            "title": "Use Vector",
-            "default": true
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Vector"
           },
           "use_keyword": {
-            "type": "boolean",
-            "title": "Use Keyword",
-            "default": true
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Keyword"
+          },
+          "retrieval_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "hybrid",
+                  "keyword_only",
+                  "vector_only"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieval Mode"
+          },
+          "vector_weight": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vector Weight"
+          },
+          "keyword_weight": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword Weight"
+          },
+          "rrf_k": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 500.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rrf K"
           },
           "keyword_strategy": {
             "anyOf": [
@@ -35835,6 +37109,34 @@
             ],
             "title": "Rerank"
           },
+          "rerank_top_n": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Top N"
+          },
+          "rerank_failure_policy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "degrade",
+                  "strict"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Failure Policy"
+          },
           "deduplicate_by_document": {
             "anyOf": [
               {
@@ -35845,6 +37147,19 @@
               }
             ],
             "title": "Deduplicate By Document"
+          },
+          "max_chunks_per_document": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Chunks Per Document"
           },
           "embedding_model_id": {
             "anyOf": [
@@ -35874,7 +37189,7 @@
           "query"
         ],
         "title": "KnowledgeSearchRequest",
-        "description": "混合检索请求契约（支持 REST 与 Agent Runtime 共用）。"
+        "description": "混合检索请求契约（支持 REST、策略对比调试与 Agent Runtime 共用）。"
       },
       "LocalProjectCreate": {
         "properties": {
@@ -37428,6 +38743,7 @@
               "openai_compatible",
               "anthropic",
               "domestic",
+              "tei",
               "test_double"
             ],
             "title": "Provider",
@@ -38066,6 +39382,7 @@
             "enum": [
               "openai_compatible",
               "anthropic",
+              "tei",
               "test_double"
             ],
             "title": "Provider Type",
@@ -41677,6 +42994,150 @@
         "type": "object",
         "title": "PublishRevisionRequest"
       },
+      "RebuildPreviewOut": {
+        "properties": {
+          "knowledge_base_id": {
+            "type": "integer",
+            "title": "Knowledge Base Id"
+          },
+          "current_generation": {
+            "type": "integer",
+            "title": "Current Generation"
+          },
+          "next_generation": {
+            "type": "integer",
+            "title": "Next Generation"
+          },
+          "current_fingerprint": {
+            "type": "string",
+            "title": "Current Fingerprint"
+          },
+          "target_model_name": {
+            "type": "string",
+            "title": "Target Model Name"
+          },
+          "target_model_id": {
+            "type": "string",
+            "title": "Target Model Id"
+          },
+          "target_model_source": {
+            "type": "string",
+            "title": "Target Model Source"
+          },
+          "affected_documents": {
+            "type": "integer",
+            "title": "Affected Documents"
+          },
+          "keyword_only_documents": {
+            "type": "integer",
+            "title": "Keyword Only Documents"
+          },
+          "stale_documents": {
+            "type": "integer",
+            "title": "Stale Documents"
+          },
+          "requires_confirmation": {
+            "type": "boolean",
+            "title": "Requires Confirmation",
+            "default": true
+          },
+          "warning": {
+            "type": "string",
+            "title": "Warning",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "knowledge_base_id",
+          "current_generation",
+          "next_generation",
+          "current_fingerprint",
+          "target_model_name",
+          "target_model_id",
+          "target_model_source",
+          "affected_documents",
+          "keyword_only_documents",
+          "stale_documents"
+        ],
+        "title": "RebuildPreviewOut",
+        "description": "知识库安全代际重建前的影响范围预览。"
+      },
+      "RebuildRequest": {
+        "properties": {
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "description": "必须显式确认为 true 才允许触发批量重建"
+          },
+          "force_reembed": {
+            "type": "boolean",
+            "title": "Force Reembed",
+            "default": true
+          },
+          "backfill_only": {
+            "type": "boolean",
+            "title": "Backfill Only",
+            "default": false
+          },
+          "batch_size": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Batch Size",
+            "default": 10
+          },
+          "run_sync": {
+            "type": "boolean",
+            "title": "Run Sync",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "confirmed"
+        ],
+        "title": "RebuildRequest",
+        "description": "确认触发知识库代际安全重建请求。"
+      },
+      "RebuildStartOut": {
+        "properties": {
+          "knowledge_base_id": {
+            "type": "integer",
+            "title": "Knowledge Base Id"
+          },
+          "job_id": {
+            "type": "integer",
+            "title": "Job Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "target_generation": {
+            "type": "integer",
+            "title": "Target Generation"
+          },
+          "affected_documents": {
+            "type": "integer",
+            "title": "Affected Documents"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "knowledge_base_id",
+          "job_id",
+          "status",
+          "target_generation",
+          "affected_documents",
+          "message"
+        ],
+        "title": "RebuildStartOut"
+      },
       "RecycleBatchRestoreRequest": {
         "properties": {
           "record_ids": {
@@ -42655,6 +44116,16 @@
             "title": "Chunk Overlap",
             "default": 80
           },
+          "retrieval_mode": {
+            "type": "string",
+            "enum": [
+              "hybrid",
+              "keyword_only",
+              "vector_only"
+            ],
+            "title": "Retrieval Mode",
+            "default": "hybrid"
+          },
           "vector_weight": {
             "type": "number",
             "maximum": 1.0,
@@ -42719,6 +44190,15 @@
             "title": "Rerank Top N",
             "default": 10
           },
+          "rerank_failure_policy": {
+            "type": "string",
+            "enum": [
+              "degrade",
+              "strict"
+            ],
+            "title": "Rerank Failure Policy",
+            "default": "degrade"
+          },
           "deduplicate_by_document": {
             "type": "boolean",
             "title": "Deduplicate By Document",
@@ -42742,6 +44222,83 @@
         "type": "object",
         "title": "RetrievalConfig",
         "description": "知识库检索与分块可配置参数。"
+      },
+      "RetrievalDiagnosticsOut": {
+        "properties": {
+          "vector_status": {
+            "type": "string",
+            "title": "Vector Status",
+            "default": "disabled"
+          },
+          "rerank_status": {
+            "type": "string",
+            "title": "Rerank Status",
+            "default": "disabled"
+          },
+          "effective_embedding_source": {
+            "type": "string",
+            "title": "Effective Embedding Source",
+            "default": "unavailable"
+          },
+          "effective_rerank_source": {
+            "type": "string",
+            "title": "Effective Rerank Source",
+            "default": "unavailable"
+          },
+          "embedding_fingerprint": {
+            "type": "string",
+            "title": "Embedding Fingerprint",
+            "default": ""
+          },
+          "index_generations_queried": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Index Generations Queried"
+          },
+          "vector_candidates": {
+            "type": "integer",
+            "title": "Vector Candidates",
+            "default": 0
+          },
+          "keyword_candidates": {
+            "type": "integer",
+            "title": "Keyword Candidates",
+            "default": 0
+          },
+          "fused_candidates": {
+            "type": "integer",
+            "title": "Fused Candidates",
+            "default": 0
+          },
+          "reranked_candidates": {
+            "type": "integer",
+            "title": "Reranked Candidates",
+            "default": 0
+          },
+          "vector_coverage_ratio": {
+            "type": "number",
+            "title": "Vector Coverage Ratio",
+            "default": 0.0
+          },
+          "rerank_partial": {
+            "type": "boolean",
+            "title": "Rerank Partial",
+            "default": false
+          },
+          "rerank_error": {
+            "type": "string",
+            "title": "Rerank Error",
+            "default": ""
+          },
+          "stage_timings_ms": {
+            "$ref": "#/components/schemas/StageTimingsOut"
+          }
+        },
+        "type": "object",
+        "title": "RetrievalDiagnosticsOut",
+        "description": "检索全链路诊断信息（区分配置态、尝试态、成功态、零命中与降级原因）。"
       },
       "RunnerPreflightOut": {
         "properties": {
@@ -43904,6 +45461,43 @@
         },
         "type": "object",
         "title": "ShareReviewDecision"
+      },
+      "StageTimingsOut": {
+        "properties": {
+          "query_embedding_ms": {
+            "type": "number",
+            "title": "Query Embedding Ms",
+            "default": 0.0
+          },
+          "vector_recall_ms": {
+            "type": "number",
+            "title": "Vector Recall Ms",
+            "default": 0.0
+          },
+          "keyword_recall_ms": {
+            "type": "number",
+            "title": "Keyword Recall Ms",
+            "default": 0.0
+          },
+          "fusion_ms": {
+            "type": "number",
+            "title": "Fusion Ms",
+            "default": 0.0
+          },
+          "rerank_ms": {
+            "type": "number",
+            "title": "Rerank Ms",
+            "default": 0.0
+          },
+          "total_ms": {
+            "type": "number",
+            "title": "Total Ms",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "title": "StageTimingsOut",
+        "description": "检索各阶段独立耗时（毫秒）。"
       },
       "SuperAgentArtifactOut": {
         "properties": {

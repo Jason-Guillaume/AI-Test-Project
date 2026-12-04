@@ -25,6 +25,7 @@ export function ModelsManagementPage() {
   const activeOrgId = orgId ?? organizations[0]?.id ?? 0;
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [kindFilter, setKindFilter] = useState<string>('all');
   const [form] = Form.useForm();
 
   const modelsQuery = useQuery({
@@ -89,22 +90,32 @@ export function ModelsManagementPage() {
 
   const testMutation = useMutation({
     mutationFn: (modelId: number) => adminAiApi.testModel(activeOrgId, modelId),
-    onSuccess: () => message.success('模型连通性探测通过'),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.admin.models(activeOrgId) });
+      if (res.ok) message.success(String(res.detail || '模型能力探针通过'));
+      else message.error(String(res.detail || '模型能力探针失败'));
+    },
     onError: (e) => message.error(getErrorMessage(e, '连通性探测失败')),
   });
 
   const catalogItems = useMemo<ModelRow[]>(
     () =>
-      (modelsQuery.data ?? []).map((m) => ({
-        ...m,
-        title: m.name,
-        subtitle: `${m.provider} / ${m.model_id}`,
-        description: m.base_url || '默认官方端点',
-        status: m.is_active ? 'enabled' : 'disabled',
-        tags: [m.provider, ...(m.is_default ? ['默认模型'] : [])],
-        meta: `用量 ${m.total_tokens_used} tok`,
-      })),
-    [modelsQuery.data],
+      (modelsQuery.data ?? [])
+        .filter((m) => kindFilter === 'all' || m.model_kind === kindFilter)
+        .map((m) => {
+          const probe = (m.capability_probe_json ?? {}) as Record<string, unknown>;
+          const dimTag = typeof probe.dimension === 'number' ? `${probe.dimension}d` : null;
+          return {
+            ...m,
+            title: m.name,
+            subtitle: `${m.model_kind} · ${m.provider} / ${m.model_id}`,
+            description: m.base_url || '默认官方端点',
+            status: m.is_active ? 'enabled' : 'disabled',
+            tags: [m.model_kind, m.provider, ...(dimTag ? [dimTag] : []), ...(m.is_default ? ['默认模型'] : [])],
+            meta: m.model_kind === 'chat' ? `用量 ${m.total_tokens_used} tok` : `健康: ${m.last_health_status}`,
+          };
+        }),
+    [modelsQuery.data, kindFilter],
   );
 
   const { open, resource: inspectModel, select: setInspectModel } = useAiResourceSelection(catalogItems);
@@ -123,7 +134,12 @@ export function ModelsManagementPage() {
                     <Descriptions.Item label="提供商">{inspectModel.provider}</Descriptions.Item>
                     <Descriptions.Item label="Model ID">{inspectModel.model_id}</Descriptions.Item>
                     <Descriptions.Item label="Endpoint">{inspectModel.base_url || '-'}</Descriptions.Item>
+                    <Descriptions.Item label="模型类型">{inspectModel.model_kind}</Descriptions.Item>
                     <Descriptions.Item label="API Key 脱敏">{inspectModel.masked_api_key || '******'}</Descriptions.Item>
+                    <Descriptions.Item label="最近能力探针">
+                      <Tag>{inspectModel.last_health_status}</Tag>
+                      {inspectModel.last_tested_at ? ` · ${formatDateTime(inspectModel.last_tested_at)}` : ' · 未探测'}
+                    </Descriptions.Item>
                     <Descriptions.Item label="用量与状态">
                       {inspectModel.total_tokens_used} tokens · <StatusTag value={inspectModel.is_active ? 'enabled' : 'disabled'} />
                     </Descriptions.Item>
@@ -160,6 +176,18 @@ export function ModelsManagementPage() {
               onChange={setOrgId}
               options={organizations.map((o) => ({ value: o.id, label: o.name }))}
             />
+            <Select
+              size="small"
+              style={{ width: 150 }}
+              value={kindFilter}
+              onChange={setKindFilter}
+              options={[
+                { value: 'all', label: '全部模型类型' },
+                { value: 'chat', label: '对话 (chat)' },
+                { value: 'embedding', label: '向量化 (embedding)' },
+                { value: 'rerank', label: '重排 (rerank)' },
+              ]}
+            />
             <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
               新增模型
             </Button>
@@ -186,9 +214,11 @@ export function ModelsManagementPage() {
         )}
         columns={[
           { title: '模型名称', dataIndex: 'name' },
+          { title: '类型', dataIndex: 'model_kind', width: 95, render: (v: string) => <Tag color={v === 'embedding' ? 'purple' : v === 'rerank' ? 'cyan' : 'blue'}>{v}</Tag> },
           { title: '提供商', dataIndex: 'provider', width: 110, render: (v: string) => <Tag>{v}</Tag> },
           { title: 'Model ID', dataIndex: 'model_id' },
-          { title: '状态', dataIndex: 'status', width: 90, render: (v: string) => <StatusTag value={v} /> },
+          { title: '探针健康', dataIndex: 'last_health_status', width: 95, render: (v: string) => <Tag color={v === 'healthy' ? 'green' : v === 'unknown' ? 'default' : 'orange'}>{v}</Tag> },
+          { title: '状态', dataIndex: 'status', width: 85, render: (v: string) => <StatusTag value={v} /> },
           { title: '默认', dataIndex: 'is_default', width: 70, render: (v: boolean) => (v ? <Tag color="blue">默认</Tag> : '-') },
           {
             title: '操作',
@@ -210,69 +240,43 @@ export function ModelsManagementPage() {
         ]}
       />
 
-      <Modal
-        title="新增 LLM 模型配置"
-        open={createOpen}
-        onCancel={() => setCreateOpen(false)}
-        onOk={() => form.submit()}
-        confirmLoading={createMutation.isPending}
-        destroyOnHidden
-      >
+      <Modal title="新增模型配置" open={createOpen} onCancel={() => setCreateOpen(false)} onOk={() => form.submit()} confirmLoading={createMutation.isPending} destroyOnHidden>
         <Form form={form} layout="vertical" onFinish={(v) => createMutation.mutate(v)}>
           <Form.Item name="name" label="配置名称" rules={[{ required: true, message: '请输入名称' }]}>
-            <Input placeholder="例如：生产主模型 DeepSeek-V3" />
+            <Input placeholder="例如：生产主模型 DeepSeek-V3 / BGE-M3" />
           </Form.Item>
           <Form.Item name="provider" label="提供商" initialValue="openai_compatible">
-            <Select
-              options={[
-                { value: 'openai_compatible', label: 'OpenAI 兼容 (OpenAI/DeepSeek/vLLM)' },
-                { value: 'anthropic', label: 'Anthropic Claude' },
-                { value: 'domestic', label: '国产大模型' },
-                { value: 'test_double', label: '测试桩模型' },
-              ]}
-            />
+            <Select options={[
+              { value: 'openai_compatible', label: 'OpenAI 兼容 (OpenAI/DeepSeek/vLLM)' },
+              { value: 'tei', label: 'Hugging Face TEI (/embed, /rerank)' },
+              { value: 'anthropic', label: 'Anthropic Claude' },
+              { value: 'domestic', label: '国产大模型' },
+              { value: 'test_double', label: '测试桩模型' },
+            ]} />
           </Form.Item>
           <Form.Item name="model_kind" label="模型类型" initialValue="chat">
-            <Select
-              options={[
-                { value: 'chat', label: '对话 / 推理 / 编码 / 复审 (chat)' },
-                { value: 'embedding', label: '向量化 (embedding)' },
-                { value: 'rerank', label: '重排 (rerank)' },
-              ]}
-            />
+            <Select options={[
+              { value: 'chat', label: '对话 / 推理 / 编码 / 复审 (chat)' },
+              { value: 'embedding', label: '向量化 (embedding)' },
+              { value: 'rerank', label: '重排 (rerank)' },
+            ]} />
           </Form.Item>
           <Form.Item name="routing_tags" label="角色路由标签">
-            <Select
-              mode="multiple"
-              placeholder="选择能力路由标签"
-              options={[
-                { value: 'fast_chat', label: '快速对话' },
-                { value: 'reasoning', label: '深度推理' },
-                { value: 'coding', label: '代码与脚本' },
-                { value: 'long_context', label: '长上下文' },
-                { value: 'multimodal', label: '多模态理解' },
-                { value: 'embedding', label: '文本向量化' },
-                { value: 'rerank', label: '检索重排' },
-                { value: 'review', label: '质量复审' },
-              ]}
-            />
+            <Select mode="multiple" placeholder="选择能力路由标签" options={[
+              { value: 'fast_chat', label: '快速对话' }, { value: 'reasoning', label: '深度推理' },
+              { value: 'coding', label: '代码与脚本' }, { value: 'long_context', label: '长上下文' },
+              { value: 'multimodal', label: '多模态理解' }, { value: 'embedding', label: '文本向量化' },
+              { value: 'rerank', label: '检索重排' }, { value: 'review', label: '质量复审' },
+            ]} />
           </Form.Item>
           <Form.Item name="model_id" label="模型标识 (Model ID)" rules={[{ required: true, message: '请输入模型 ID' }]}>
-            <Input placeholder="例如：gpt-4o / deepseek-chat" />
+            <Input placeholder="例如：gpt-4o / BAAI/bge-m3 / BAAI/bge-reranker-v2-m3" />
           </Form.Item>
-          <Form.Item name="base_url" label="API Base URL" initialValue="https://api.openai.com/v1">
-            <Input />
-          </Form.Item>
-          <Form.Item name="api_key" label="API Key（后端加密存储，不回显明文）" rules={[{ required: true, message: '请输入 API Key' }]}>
-            <Input.Password />
-          </Form.Item>
+          <Form.Item name="base_url" label="API Base URL" initialValue="https://api.openai.com/v1"><Input /></Form.Item>
+          <Form.Item name="api_key" label="API Key（后端加密存储，不回显明文）" rules={[{ required: true, message: '请输入 API Key' }]}><Input.Password /></Form.Item>
           <Space size={16}>
-            <Form.Item name="timeout_seconds" label="超时 (秒)" initialValue={60}>
-              <InputNumber min={5} max={300} />
-            </Form.Item>
-            <Form.Item name="is_default" label="设为组织默认" valuePropName="checked">
-              <Switch />
-            </Form.Item>
+            <Form.Item name="timeout_seconds" label="超时 (秒)" initialValue={60}><InputNumber min={5} max={300} /></Form.Item>
+            <Form.Item name="is_default" label="设为组织默认" valuePropName="checked"><Switch /></Form.Item>
           </Space>
         </Form>
       </Modal>

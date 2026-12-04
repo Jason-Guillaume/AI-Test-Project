@@ -22,47 +22,74 @@ from app.modules.agents.event_store import emit_event
 from app.modules.agents.model_center import ModelCenterService, classify_model_error
 from app.modules.agents.models import ModelConfig
 from app.modules.agents.plan_validator import ROLE_TEMPLATES
+from app.modules.agents.task_context import task_knowledge_with_diagnostics
 from app.modules.agents.worker_model import execute_model_worker
 from app.modules.agents.workspace_models import SuperAgentTask, SuperAgentWorkerRun
 from app.modules.api_testing.models import ApiDefinition
-from app.modules.knowledge.schemas import KnowledgeSearchRequest
-from app.modules.knowledge.service import KnowledgeService
 from app.modules.test_management.models import TestCase, TestRequirement
 
 
 def _search_project_knowledge(
     db: Session, auth: AuthContext, task: SuperAgentTask, worker: SuperAgentWorkerRun
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """委托 KnowledgeService.agent_search 执行项目隔离检索，保留 document_id/chunk_id/score 引用。"""
+    """委托 task_knowledge_with_diagnostics 执行授权与 Token 预算感知检索，并在任务事件暴露检索模式与降级态。"""
     rag_hits: list[dict[str, Any]] = []
     refs: list[dict[str, Any]] = []
-    query_text = str((worker.input_json or {}).get("query") or task.goal or worker.title).strip()[:300]
+    query_text = str((worker.input_json or {}).get("query") or task.goal or worker.title).strip()
     if not query_text:
         return rag_hits, refs
 
     kb_ids = (task.effective_team_snapshot_json or {}).get("knowledge_base_ids") or []
-    kb_id = kb_ids[0] if kb_ids and isinstance(kb_ids[0], int) else None
     emit_event(
         db, project_id=task.project_id, task_id=task.id, session_id=task.session_id, worker_run_id=worker.id, job_id=worker.job_id,
         event_family="tool.started",
-        payload={"tool_name": "search_knowledge", "tool_source": "platform", "args_summary": {"query": query_text[:120], "knowledge_base_id": kb_id}},
+        payload={"tool_name": "search_knowledge", "tool_source": "platform", "args_summary": {"query": query_text[:120], "knowledge_base_ids": kb_ids}},
     )
     t0 = time.perf_counter()
     try:
-        resp = KnowledgeService.agent_search(db, auth, task.project_id, KnowledgeSearchRequest(query=query_text, top_k=5, knowledge_base_id=kb_id))
+        assembled, diag = task_knowledge_with_diagnostics(db, auth, task, query_text)
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
-        for hit in resp.hits:
-            rag_hits.append({"document_id": hit.document_id, "chunk_id": hit.chunk_id, "title": hit.title, "score": hit.score, "content": hit.content[:500], "trust_level": "UNTRUSTED_KNOWLEDGE"})
+        for hit in assembled:
+            rag_hits.append(
+                {
+                    "document_id": hit["document_id"],
+                    "document_version": hit["document_version"],
+                    "chunk_id": hit["chunk_id"],
+                    "title": hit["title"],
+                    "section_path": hit.get("section_path", ""),
+                    "page_number": hit.get("page_number"),
+                    "score": hit["score"],
+                    "content": hit["content"],
+                    "citation_label": hit["citation_label"],
+                    "trust_level": "UNTRUSTED_KNOWLEDGE",
+                }
+            )
             refs.append({
-                "ref_type": "knowledge_chunk", "document_id": hit.document_id, "chunk_id": hit.chunk_id,
-                "title": hit.title, "score": hit.score,
-                "citation_label": hit.citation.citation_label if hit.citation else f"doc#{hit.document_id}",
+                "ref_type": "knowledge_chunk",
+                "document_id": hit["document_id"],
+                "document_version": hit["document_version"],
+                "chunk_id": hit["chunk_id"],
+                "title": hit["title"],
+                "score": hit["score"],
+                "citation_label": hit["citation_label"],
                 "untrusted_data": True,
             })
         emit_event(
             db, project_id=task.project_id, task_id=task.id, session_id=task.session_id, worker_run_id=worker.id, job_id=worker.job_id,
             event_family="tool.completed",
-            payload={"tool_name": "search_knowledge", "tool_source": "platform", "duration_ms": elapsed_ms, "hit_count": len(rag_hits)},
+            payload={
+                "tool_name": "search_knowledge",
+                "tool_source": "platform",
+                "duration_ms": elapsed_ms,
+                "hit_count": len(rag_hits),
+                "retrieval_mode": diag.get("retrieval_mode"),
+                "vector_status": diag.get("vector_status"),
+                "rerank_status": diag.get("rerank_status"),
+                "degraded_reason": diag.get("degraded_reason"),
+                "embedding_model": diag.get("embedding_model"),
+                "rerank_model": diag.get("rerank_model"),
+                "stage_timings_ms": diag.get("stage_timings_ms"),
+            },
         )
         worker.tool_calls_count += 1
     except Exception as exc:  # noqa: BLE001

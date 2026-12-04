@@ -5333,6 +5333,125 @@ export interface paths {
         patch: operations["update_knowledge_base_api_v1_projects__project_id__knowledge_bases__kb_id__patch"];
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/knowledge/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Knowledge Models */
+        get: operations["list_knowledge_models_api_v1_projects__project_id__knowledge_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/models/{model_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Knowledge Model */
+        post: operations["test_knowledge_model_api_v1_projects__project_id__knowledge_models__model_id__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/bases/{kb_id}/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Knowledge Base Health */
+        get: operations["get_knowledge_base_health_api_v1_projects__project_id__knowledge_bases__kb_id__health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/bases/{kb_id}/chunk-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Chunking */
+        post: operations["preview_chunking_api_v1_projects__project_id__knowledge_bases__kb_id__chunk_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/bases/{kb_id}/rebuild-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview Rebuild */
+        get: operations["preview_rebuild_api_v1_projects__project_id__knowledge_bases__kb_id__rebuild_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/bases/{kb_id}/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Rebuild */
+        post: operations["start_rebuild_api_v1_projects__project_id__knowledge_bases__kb_id__rebuild_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/chunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Document Chunks */
+        get: operations["list_document_chunks_api_v1_projects__project_id__knowledge_documents__document_id__chunks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/knowledge/documents": {
         parameters: {
             query?: never;
@@ -5724,7 +5843,7 @@ export interface components {
         };
         /**
          * AgentKnowledgeSearchResponse
-         * @description 面向 Agent Runtime 的统一知识搜索响应（防全量注入、强制不可信数据边界）。
+         * @description 面向 Agent Runtime 与前端诊断台统一的混合检索响应。
          */
         AgentKnowledgeSearchResponse: {
             /** Project Id */
@@ -5748,6 +5867,7 @@ export interface components {
             degraded_reason?: string | null;
             /** Latency Ms */
             latency_ms: number;
+            diagnostics?: components["schemas"]["RetrievalDiagnosticsOut"];
             /** Hits */
             hits: components["schemas"]["KnowledgeHitOut"][];
             /**
@@ -7504,6 +7624,115 @@ export interface components {
              */
             submit_as_job: boolean;
         };
+        /** ChunkPreviewItemOut */
+        ChunkPreviewItemOut: {
+            /** Chunk Index */
+            chunk_index: number;
+            /**
+             * Section Path
+             * @default
+             */
+            section_path: string;
+            /** Page Number */
+            page_number?: number | null;
+            /**
+             * Chunk Type
+             * @default text
+             */
+            chunk_type: string;
+            /** Token Count */
+            token_count: number;
+            /** Char Count */
+            char_count: number;
+            /** Content */
+            content: string;
+            /** Doc Item Refs */
+            doc_item_refs?: {
+                [key: string]: unknown;
+            }[];
+        };
+        /**
+         * ChunkPreviewRequest
+         * @description 知识库分块策略实时预览请求。
+         */
+        ChunkPreviewRequest: {
+            /**
+             * Title
+             * @default 分块预览示例
+             */
+            title: string;
+            /** Content */
+            content: string;
+            /**
+             * Source Type
+             * @default markdown
+             */
+            source_type: string;
+            chunking_config?: components["schemas"]["ChunkingConfig"] | null;
+        };
+        /** ChunkPreviewResponse */
+        ChunkPreviewResponse: {
+            /** Parser Used */
+            parser_used: string;
+            /** Chunker Used */
+            chunker_used: string;
+            /**
+             * Fallback Reason
+             * @default
+             */
+            fallback_reason: string;
+            /** Estimated Chunks */
+            estimated_chunks: number;
+            /** Max Token Count */
+            max_token_count: number;
+            /** Max Embedding Tokens */
+            max_embedding_tokens: number;
+            /** Items */
+            items: components["schemas"]["ChunkPreviewItemOut"][];
+        };
+        /**
+         * ChunkingConfig
+         * @description 知识库分块策略配置（区分 Docling Token 感知分块与结构感知回退，语义切分仅可选）。
+         */
+        ChunkingConfig: {
+            /**
+             * Strategy
+             * @default docling_hybrid
+             * @enum {string}
+             */
+            strategy: "docling_hybrid" | "structure_aware" | "semantic_optional";
+            /**
+             * Unit
+             * @default chars
+             * @enum {string}
+             */
+            unit: "tokens" | "chars";
+            /**
+             * Max Size
+             * @default 600
+             */
+            max_size: number;
+            /**
+             * Overlap
+             * @default 80
+             */
+            overlap: number;
+            /**
+             * Max Embedding Tokens
+             * @default 512
+             */
+            max_embedding_tokens: number;
+            /**
+             * Tokenizer Name
+             * @default cl100k_base
+             */
+            tokenizer_name: string;
+            /**
+             * Include Metadata Prefix
+             * @default true
+             */
+            include_metadata_prefix: boolean;
+        };
         /** ConfigRevisionOut */
         ConfigRevisionOut: {
             /** Id */
@@ -8480,6 +8709,53 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /**
+         * EffectiveModelBindingOut
+         * @description 知识库实际生效模型解析结果（明确区分绑定来源、健康状态与维度）。
+         */
+        EffectiveModelBindingOut: {
+            /**
+             * Model Kind
+             * @enum {string}
+             */
+            model_kind: "embedding" | "rerank";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "override" | "kb" | "org_default" | "unavailable";
+            /** Model Config Id */
+            model_config_id?: number | null;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Provider
+             * @default
+             */
+            provider: string;
+            /**
+             * Model Id
+             * @default
+             */
+            model_id: string;
+            /**
+             * Last Health Status
+             * @default unknown
+             */
+            last_health_status: string;
+            /** Probed Dimension */
+            probed_dimension?: number | null;
+            /**
+             * Probed Protocol
+             * @default
+             */
+            probed_protocol: string;
+            /** Last Tested At */
+            last_tested_at?: string | null;
+        };
         /** EnvironmentCreateRequest */
         EnvironmentCreateRequest: {
             /** Name */
@@ -9129,6 +9405,7 @@ export interface components {
             embedding_model_id?: number | null;
             /** Rerank Model Id */
             rerank_model_id?: number | null;
+            chunking_config?: components["schemas"]["ChunkingConfig"] | null;
             retrieval_config?: components["schemas"]["RetrievalConfig"];
             /** Authorized Asset Types */
             authorized_asset_types?: string[];
@@ -9139,8 +9416,56 @@ export interface components {
             is_default: boolean;
         };
         /**
+         * KnowledgeBaseHealthOut
+         * @description 知识库模型生效态、索引代际指纹与解析/关键词/向量覆盖度诊断摘要。
+         */
+        KnowledgeBaseHealthOut: {
+            /** Knowledge Base Id */
+            knowledge_base_id: number;
+            /** Active Index Generation */
+            active_index_generation: number;
+            /** Active Embedding Fingerprint */
+            active_embedding_fingerprint: string;
+            /** Active Embedding Dim */
+            active_embedding_dim?: number | null;
+            /**
+             * Active Embedding Model
+             * @default
+             */
+            active_embedding_model: string;
+            /** Rebuild Required */
+            rebuild_required: boolean;
+            /**
+             * Rebuild Reason
+             * @default
+             */
+            rebuild_reason: string;
+            effective_embedding: components["schemas"]["EffectiveModelBindingOut"];
+            effective_rerank: components["schemas"]["EffectiveModelBindingOut"];
+            /** Total Documents */
+            total_documents: number;
+            /** Parsed Documents */
+            parsed_documents: number;
+            /** Keyword Indexed Documents */
+            keyword_indexed_documents: number;
+            /** Vector Indexed Documents */
+            vector_indexed_documents: number;
+            /** Failed Documents */
+            failed_documents: number;
+            /** Keyword Only Documents */
+            keyword_only_documents: number;
+            /** Stale Generation Documents */
+            stale_generation_documents: number;
+            /** Total Active Chunks */
+            total_active_chunks: number;
+            /** Vector Active Chunks */
+            vector_active_chunks: number;
+            /** Vector Coverage Ratio */
+            vector_coverage_ratio: number;
+        };
+        /**
          * KnowledgeBaseOut
-         * @description 知识库响应模型。
+         * @description 知识库响应模型（含冻结索引代际指纹、重建标记与分块/检索配置）。
          */
         KnowledgeBaseOut: {
             /** Id */
@@ -9157,6 +9482,39 @@ export interface components {
             embedding_model_id: number | null;
             /** Rerank Model Id */
             rerank_model_id: number | null;
+            /**
+             * Active Index Generation
+             * @default 1
+             */
+            active_index_generation: number;
+            /**
+             * Active Embedding Fingerprint
+             * @default
+             */
+            active_embedding_fingerprint: string;
+            /** Active Embedding Dim */
+            active_embedding_dim?: number | null;
+            /**
+             * Active Embedding Model
+             * @default
+             */
+            active_embedding_model: string;
+            /** Active Embedding Model Id */
+            active_embedding_model_id?: number | null;
+            /**
+             * Rebuild Required
+             * @default false
+             */
+            rebuild_required: boolean;
+            /**
+             * Rebuild Reason
+             * @default
+             */
+            rebuild_reason: string;
+            /** Chunking Config Json */
+            chunking_config_json?: {
+                [key: string]: unknown;
+            };
             /** Retrieval Config Json */
             retrieval_config_json: {
                 [key: string]: unknown;
@@ -9193,11 +9551,75 @@ export interface components {
             embedding_model_id?: number | null;
             /** Rerank Model Id */
             rerank_model_id?: number | null;
+            chunking_config?: components["schemas"]["ChunkingConfig"] | null;
             retrieval_config?: components["schemas"]["RetrievalConfig"] | null;
             /** Authorized Asset Types */
             authorized_asset_types?: string[] | null;
             /** Is Default */
             is_default?: boolean | null;
+        };
+        /**
+         * KnowledgeChunkOut
+         * @description 单个知识切片与溯源详情响应。
+         */
+        KnowledgeChunkOut: {
+            /** Id */
+            id: number;
+            /** Document Id */
+            document_id: number;
+            /** Knowledge Base Id */
+            knowledge_base_id?: number | null;
+            /** Version Number */
+            version_number: number;
+            /**
+             * Index Generation
+             * @default 1
+             */
+            index_generation: number;
+            /** Chunk Index */
+            chunk_index: number;
+            /** Content */
+            content: string;
+            /** Content Hash */
+            content_hash: string;
+            /**
+             * Section Path
+             * @default
+             */
+            section_path: string;
+            /** Page Number */
+            page_number?: number | null;
+            /**
+             * Chunk Type
+             * @default text
+             */
+            chunk_type: string;
+            /**
+             * Token Count
+             * @default 0
+             */
+            token_count: number;
+            /** Doc Item Refs */
+            doc_item_refs?: {
+                [key: string]: unknown;
+            }[];
+            /** Embedding Dim */
+            embedding_dim?: number | null;
+            /**
+             * Embedding Model
+             * @default
+             */
+            embedding_model: string;
+            /**
+             * Embedding Fingerprint
+             * @default
+             */
+            embedding_fingerprint: string;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
         };
         /**
          * KnowledgeCitation
@@ -9278,7 +9700,7 @@ export interface components {
         };
         /**
          * KnowledgeDocOut
-         * @description 知识文档响应模型（向后兼容原字段并扩展版本与索引状态）。
+         * @description 知识文档响应模型（含独立解析/关键词/向量状态与代际指纹）。
          */
         KnowledgeDocOut: {
             /** Id */
@@ -9323,6 +9745,46 @@ export interface components {
              * @default pending
              */
             index_status: string;
+            /**
+             * Parse Status
+             * @default pending
+             */
+            parse_status: string;
+            /**
+             * Keyword Status
+             * @default pending
+             */
+            keyword_status: string;
+            /**
+             * Vector Status
+             * @default pending
+             */
+            vector_status: string;
+            /**
+             * Parser Used
+             * @default
+             */
+            parser_used: string;
+            /**
+             * Chunker Used
+             * @default
+             */
+            chunker_used: string;
+            /**
+             * Index Generation
+             * @default 1
+             */
+            index_generation: number;
+            /**
+             * Embedding Fingerprint
+             * @default
+             */
+            embedding_fingerprint: string;
+            /**
+             * Vector Chunk Count
+             * @default 0
+             */
+            vector_chunk_count: number;
             /**
              * Index Error
              * @default
@@ -9407,7 +9869,7 @@ export interface components {
         };
         /**
          * KnowledgeHitOut
-         * @description 单条混合检索命中结果（含向量/关键词/RRF/重排得分与权限范围）。
+         * @description 单条混合检索命中结果（向量/关键词/RRF/重排得分分离，不混用不可比尺度）。
          */
         KnowledgeHitOut: {
             /** Document Id */
@@ -9445,6 +9907,11 @@ export interface components {
             /** Recall Score */
             recall_score: number;
             /**
+             * Rrf Score
+             * @default 0
+             */
+            rrf_score: number;
+            /**
              * Vector Score
              * @default 0
              */
@@ -9456,6 +9923,15 @@ export interface components {
             keyword_score: number;
             /** Rerank Score */
             rerank_score?: number | null;
+            /**
+             * Score Explanation
+             * @default
+             */
+            score_explanation: string;
+            /** Doc Item Refs */
+            doc_item_refs?: {
+                [key: string]: unknown;
+            }[];
             /** Permission Scope */
             permission_scope: string;
             citation: components["schemas"]["KnowledgeCitation"];
@@ -9466,14 +9942,55 @@ export interface components {
             trust_level: string;
         };
         /**
+         * KnowledgeModelOptionOut
+         * @description 项目内可选的组织授权 Embedding/Rerank 模型（无明文凭据）。
+         */
+        KnowledgeModelOptionOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Provider */
+            provider: string;
+            /** Model Kind */
+            model_kind: string;
+            /** Model Id */
+            model_id: string;
+            /** Base Url */
+            base_url: string;
+            /** Masked Api Key */
+            masked_api_key: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Is Active */
+            is_active: boolean;
+            /** Last Health Status */
+            last_health_status: string;
+            /** Last Tested At */
+            last_tested_at?: string | null;
+            /** Probed Dimension */
+            probed_dimension?: number | null;
+            /**
+             * Probed Protocol
+             * @default
+             */
+            probed_protocol: string;
+            /** Capability Probe Json */
+            capability_probe_json?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
          * KnowledgeSearchRequest
-         * @description 混合检索请求契约（支持 REST 与 Agent Runtime 共用）。
+         * @description 混合检索请求契约（支持 REST、策略对比调试与 Agent Runtime 共用）。
          */
         KnowledgeSearchRequest: {
             /** Query */
             query: string;
             /** Knowledge Base Id */
             knowledge_base_id?: number | null;
+            /** Knowledge Base Ids */
+            knowledge_base_ids?: number[] | null;
             /** Categories */
             categories?: string[] | null;
             /** Source Types */
@@ -9482,29 +9999,36 @@ export interface components {
             metadata_filters?: {
                 [key: string]: unknown;
             } | null;
-            /**
-             * Top K
-             * @default 5
-             */
-            top_k: number;
+            /** Top K */
+            top_k?: number | null;
+            /** Candidate K */
+            candidate_k?: number | null;
             /** Score Threshold */
             score_threshold?: number | null;
-            /**
-             * Use Vector
-             * @default true
-             */
-            use_vector: boolean;
-            /**
-             * Use Keyword
-             * @default true
-             */
-            use_keyword: boolean;
+            /** Use Vector */
+            use_vector?: boolean | null;
+            /** Use Keyword */
+            use_keyword?: boolean | null;
+            /** Retrieval Mode */
+            retrieval_mode?: ("hybrid" | "keyword_only" | "vector_only") | null;
+            /** Vector Weight */
+            vector_weight?: number | null;
+            /** Keyword Weight */
+            keyword_weight?: number | null;
+            /** Rrf K */
+            rrf_k?: number | null;
             /** Keyword Strategy */
             keyword_strategy?: ("hybrid_fts_trgm" | "fts_only" | "trgm_only") | null;
             /** Rerank */
             rerank?: boolean | null;
+            /** Rerank Top N */
+            rerank_top_n?: number | null;
+            /** Rerank Failure Policy */
+            rerank_failure_policy?: ("degrade" | "strict") | null;
             /** Deduplicate By Document */
             deduplicate_by_document?: boolean | null;
+            /** Max Chunks Per Document */
+            max_chunks_per_document?: number | null;
             /** Embedding Model Id */
             embedding_model_id?: number | null;
             /** Rerank Model Id */
@@ -10068,7 +10592,7 @@ export interface components {
              * @default openai_compatible
              * @enum {string}
              */
-            provider: "openai_compatible" | "anthropic" | "domestic" | "test_double";
+            provider: "openai_compatible" | "anthropic" | "domestic" | "tei" | "test_double";
             /**
              * Model Kind
              * @default chat
@@ -10299,7 +10823,7 @@ export interface components {
              * @default openai_compatible
              * @enum {string}
              */
-            provider_type: "openai_compatible" | "anthropic" | "test_double";
+            provider_type: "openai_compatible" | "anthropic" | "tei" | "test_double";
             /**
              * Base Url
              * @default
@@ -11733,6 +12257,88 @@ export interface components {
              */
             change_note: string;
         };
+        /**
+         * RebuildPreviewOut
+         * @description 知识库安全代际重建前的影响范围预览。
+         */
+        RebuildPreviewOut: {
+            /** Knowledge Base Id */
+            knowledge_base_id: number;
+            /** Current Generation */
+            current_generation: number;
+            /** Next Generation */
+            next_generation: number;
+            /** Current Fingerprint */
+            current_fingerprint: string;
+            /** Target Model Name */
+            target_model_name: string;
+            /** Target Model Id */
+            target_model_id: string;
+            /** Target Model Source */
+            target_model_source: string;
+            /** Affected Documents */
+            affected_documents: number;
+            /** Keyword Only Documents */
+            keyword_only_documents: number;
+            /** Stale Documents */
+            stale_documents: number;
+            /**
+             * Requires Confirmation
+             * @default true
+             */
+            requires_confirmation: boolean;
+            /**
+             * Warning
+             * @default
+             */
+            warning: string;
+        };
+        /**
+         * RebuildRequest
+         * @description 确认触发知识库代际安全重建请求。
+         */
+        RebuildRequest: {
+            /**
+             * Confirmed
+             * @description 必须显式确认为 true 才允许触发批量重建
+             */
+            confirmed: boolean;
+            /**
+             * Force Reembed
+             * @default true
+             */
+            force_reembed: boolean;
+            /**
+             * Backfill Only
+             * @default false
+             */
+            backfill_only: boolean;
+            /**
+             * Batch Size
+             * @default 10
+             */
+            batch_size: number;
+            /**
+             * Run Sync
+             * @default false
+             */
+            run_sync: boolean;
+        };
+        /** RebuildStartOut */
+        RebuildStartOut: {
+            /** Knowledge Base Id */
+            knowledge_base_id: number;
+            /** Job Id */
+            job_id: number;
+            /** Status */
+            status: string;
+            /** Target Generation */
+            target_generation: number;
+            /** Affected Documents */
+            affected_documents: number;
+            /** Message */
+            message: string;
+        };
         /** RecycleBatchRestoreRequest */
         RecycleBatchRestoreRequest: {
             /** Record Ids */
@@ -12119,6 +12725,12 @@ export interface components {
              */
             chunk_overlap: number;
             /**
+             * Retrieval Mode
+             * @default hybrid
+             * @enum {string}
+             */
+            retrieval_mode: "hybrid" | "keyword_only" | "vector_only";
+            /**
              * Vector Weight
              * @default 0.6
              */
@@ -12165,6 +12777,12 @@ export interface components {
              */
             rerank_top_n: number;
             /**
+             * Rerank Failure Policy
+             * @default degrade
+             * @enum {string}
+             */
+            rerank_failure_policy: "degrade" | "strict";
+            /**
              * Deduplicate By Document
              * @default false
              */
@@ -12179,6 +12797,75 @@ export interface components {
              * @default 256
              */
             embedding_dim: number;
+        };
+        /**
+         * RetrievalDiagnosticsOut
+         * @description 检索全链路诊断信息（区分配置态、尝试态、成功态、零命中与降级原因）。
+         */
+        RetrievalDiagnosticsOut: {
+            /**
+             * Vector Status
+             * @default disabled
+             */
+            vector_status: string;
+            /**
+             * Rerank Status
+             * @default disabled
+             */
+            rerank_status: string;
+            /**
+             * Effective Embedding Source
+             * @default unavailable
+             */
+            effective_embedding_source: string;
+            /**
+             * Effective Rerank Source
+             * @default unavailable
+             */
+            effective_rerank_source: string;
+            /**
+             * Embedding Fingerprint
+             * @default
+             */
+            embedding_fingerprint: string;
+            /** Index Generations Queried */
+            index_generations_queried?: number[];
+            /**
+             * Vector Candidates
+             * @default 0
+             */
+            vector_candidates: number;
+            /**
+             * Keyword Candidates
+             * @default 0
+             */
+            keyword_candidates: number;
+            /**
+             * Fused Candidates
+             * @default 0
+             */
+            fused_candidates: number;
+            /**
+             * Reranked Candidates
+             * @default 0
+             */
+            reranked_candidates: number;
+            /**
+             * Vector Coverage Ratio
+             * @default 0
+             */
+            vector_coverage_ratio: number;
+            /**
+             * Rerank Partial
+             * @default false
+             */
+            rerank_partial: boolean;
+            /**
+             * Rerank Error
+             * @default
+             */
+            rerank_error: string;
+            stage_timings_ms?: components["schemas"]["StageTimingsOut"];
         };
         /** RunnerPreflightOut */
         RunnerPreflightOut: {
@@ -12682,6 +13369,42 @@ export interface components {
              * @default
              */
             comment: string;
+        };
+        /**
+         * StageTimingsOut
+         * @description 检索各阶段独立耗时（毫秒）。
+         */
+        StageTimingsOut: {
+            /**
+             * Query Embedding Ms
+             * @default 0
+             */
+            query_embedding_ms: number;
+            /**
+             * Vector Recall Ms
+             * @default 0
+             */
+            vector_recall_ms: number;
+            /**
+             * Keyword Recall Ms
+             * @default 0
+             */
+            keyword_recall_ms: number;
+            /**
+             * Fusion Ms
+             * @default 0
+             */
+            fusion_ms: number;
+            /**
+             * Rerank Ms
+             * @default 0
+             */
+            rerank_ms: number;
+            /**
+             * Total Ms
+             * @default 0
+             */
+            total_ms: number;
         };
         /** SuperAgentArtifactOut */
         SuperAgentArtifactOut: {
@@ -27800,6 +28523,243 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KnowledgeBaseOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_knowledge_models_api_v1_projects__project_id__knowledge_models_get: {
+        parameters: {
+            query?: {
+                model_kind?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeModelOptionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_knowledge_model_api_v1_projects__project_id__knowledge_models__model_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                model_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_knowledge_base_health_api_v1_projects__project_id__knowledge_bases__kb_id__health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                kb_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeBaseHealthOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_chunking_api_v1_projects__project_id__knowledge_bases__kb_id__chunk_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                kb_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChunkPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChunkPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_rebuild_api_v1_projects__project_id__knowledge_bases__kb_id__rebuild_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                kb_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RebuildPreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_rebuild_api_v1_projects__project_id__knowledge_bases__kb_id__rebuild_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                kb_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RebuildRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RebuildStartOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_document_chunks_api_v1_projects__project_id__knowledge_documents__document_id__chunks_get: {
+        parameters: {
+            query?: {
+                include_inactive?: boolean;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeChunkOut"][];
                 };
             };
             /** @description Validation Error */
