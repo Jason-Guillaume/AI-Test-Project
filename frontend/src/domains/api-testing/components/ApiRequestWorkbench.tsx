@@ -1,19 +1,37 @@
 /**
- * 接口请求与响应调试工作台组件：
- * 支持环境选择、方法与路径编辑、Params/Headers/Auth/Body（Monaco JSON/YAML）/断言与变量提取，以及响应格式化查看。
+ * 接口请求与响应可视化调试工作台：
+ * 支持默认环境异步同步、Key-Value 表格/JSON 双视图、结构化认证与 Body 编辑、
+ * 草稿态标注与“保存并发送”不阻塞调试、以及默认脱敏的 cURL 复制。
  */
 import { CopyOutlined, SaveOutlined, SendOutlined } from '@ant-design/icons';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Input, Select, Space, Tabs, Tooltip } from 'antd';
-import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { App, Button, Card, Input, Select, Space, Tabs, Tag } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
+import { ApiAuthEditor, ApiBodyEditor, type ApiBodyType } from './ApiAuthBodyPanel';
 import { ApiResponsePanel } from './ApiResponsePanel';
 import { apiTestingApi } from '@/domains/api-testing/api/apiTestingApi';
+import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { ApiDebugResponse, ApiDefinitionOut, EnvironmentOut, Schemas } from '@/shared/api/types';
 import { CodeEditor } from '@/shared/components/CodeEditor';
+import { KeyValueEditor } from '@/shared/components/KeyValueEditor';
 import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
+import { copyTextWithFallback } from '@/shared/lib/fileDownload';
 import { safeJsonParse, safeJsonStringify } from '@/shared/lib/formatters';
+
+function redactCurlSecrets(curl: string): string {
+  return curl.replace(
+    /(-H\s+['"](?:Authorization|Cookie|X-Api-Key|X-Auth-Token|Api-Key|Token|Secret)[^:'"]*:\s*)([^'"]+)(['"])/gi,
+    '$1***REDACTED***$3',
+  );
+}
+
+function toStringRecord(input: Record<string, unknown> | undefined | null): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input ?? {})) out[k] = typeof v === 'string' ? v : JSON.stringify(v ?? '');
+  return out;
+}
 
 export function ApiRequestWorkbench({
   projectId,
@@ -30,47 +48,74 @@ export function ApiRequestWorkbench({
   const [name, setName] = useState(apiDef.name);
   const [method, setMethod] = useState(apiDef.method);
   const [path, setPath] = useState(apiDef.path);
-  const [envId, setEnvId] = useState<number | undefined>(environments.find((e) => e.is_default)?.id ?? environments[0]?.id);
+  const [envId, setEnvId] = useState<number | undefined>();
   const [baseUrlOverride, setBaseUrlOverride] = useState('');
-  const [headersJson, setHeadersJson] = useState('{}');
-  const [queryJson, setQueryJson] = useState('{}');
-  const [authJson, setAuthJson] = useState('{}');
+  const [headers, setHeaders] = useState<Record<string, string>>(() => toStringRecord(apiDef.headers));
+  const [queryParams, setQueryParams] = useState<Record<string, string>>(() => toStringRecord(apiDef.query_params));
+  const [authConfig, setAuthConfig] = useState<Record<string, unknown>>(apiDef.auth_config ?? {});
+  const [bodyType, setBodyType] = useState<ApiBodyType>((apiDef.body_type as ApiBodyType) || 'json');
   const [bodyText, setBodyText] = useState('{}');
   const [extractJson, setExtractJson] = useState('[]');
   const [assertionJson, setAssertionJson] = useState('[]');
   const [variablesJson, setVariablesJson] = useState('{}');
-  const requestNeedsSave = method !== apiDef.method || path !== apiDef.path
-    || authJson !== safeJsonStringify(apiDef.auth_config ?? {});
   const [debugRes, setDebugRes] = useState<ApiDebugResponse | null>(null);
+
+  const credentialsQuery = useQuery({
+    queryKey: queryKeys.projects.credentials(projectId),
+    queryFn: () => projectsApi.listCredentials(projectId),
+    enabled: Boolean(projectId),
+  });
+
+  // 修复异步加载环境列表时默认环境未选中的竞态
+  useEffect(() => {
+    if (envId === undefined && environments.length > 0) {
+      setEnvId(environments.find((e) => e.is_default)?.id ?? environments[0]?.id);
+    }
+  }, [environments, envId]);
 
   useEffect(() => {
     setName(apiDef.name);
     setMethod(apiDef.method);
     setPath(apiDef.path);
-    setHeadersJson(safeJsonStringify(apiDef.headers ?? {}));
-    setQueryJson(safeJsonStringify(apiDef.query_params ?? {}));
-    setAuthJson(safeJsonStringify(apiDef.auth_config ?? {}));
-    setBodyText(safeJsonStringify(apiDef.body_content ?? {}));
+    setHeaders(toStringRecord(apiDef.headers));
+    setQueryParams(toStringRecord(apiDef.query_params));
+    setAuthConfig(apiDef.auth_config ?? {});
+    setBodyType(((apiDef.body_type as ApiBodyType) || 'json'));
+    setBodyText(
+      typeof apiDef.body_content === 'string'
+        ? apiDef.body_content
+        : safeJsonStringify(apiDef.body_content ?? {}),
+    );
     setDebugRes(null);
   }, [apiDef]);
 
+  const activeEnv = useMemo(() => environments.find((e) => e.id === envId), [environments, envId]);
+  const variableHints = useMemo(() => Object.keys(activeEnv?.variables ?? {}), [activeEnv]);
+
+  const needsSaveForDebug =
+    method !== apiDef.method ||
+    path !== apiDef.path ||
+    JSON.stringify(authConfig) !== JSON.stringify(apiDef.auth_config ?? {});
+
+  const isDraftDirty =
+    needsSaveForDebug ||
+    name !== apiDef.name ||
+    bodyType !== ((apiDef.body_type as ApiBodyType) || 'json') ||
+    JSON.stringify(headers) !== JSON.stringify(apiDef.headers ?? {}) ||
+    JSON.stringify(queryParams) !== JSON.stringify(apiDef.query_params ?? {});
+
   const saveMutation = useMutation({
     mutationFn: () => {
-      const h = safeJsonParse<Record<string, string>>(headersJson || '{}');
-      const q = safeJsonParse<Record<string, string>>(queryJson || '{}');
-      const a = safeJsonParse<Record<string, unknown>>(authJson || '{}');
-      if (!h.ok || !q.ok || !a.ok) {
-        throw new Error('Headers / Query / Auth 必须是合法的 JSON 对象');
-      }
-      const parsedBody = safeJsonParse(bodyText || '{}');
+      const parsedBody = bodyType === 'raw' ? { ok: false as const } : safeJsonParse(bodyText || '{}');
       return apiTestingApi.updateApi(projectId, apiDef.id, {
         name,
         method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS',
         path,
-        headers: h.data,
-        query_params: q.data,
-        auth_config: a.data,
-        body_content: parsedBody.ok ? parsedBody.data : bodyText,
+        headers,
+        query_params: queryParams,
+        auth_config: authConfig,
+        body_type: bodyType,
+        body_content: bodyType === 'none' ? null : parsedBody.ok ? parsedBody.data : bodyText,
       });
     },
     onSuccess: () => {
@@ -81,22 +126,24 @@ export function ApiRequestWorkbench({
   });
 
   const debugMutation = useMutation({
-    mutationFn: () => {
-      const h = safeJsonParse<Record<string, string>>(headersJson || '{}');
-      const q = safeJsonParse<Record<string, string>>(queryJson || '{}');
-      const b = safeJsonParse(bodyText || '{}');
+    mutationFn: async () => {
+      if (needsSaveForDebug) {
+        await saveMutation.mutateAsync();
+      }
+      const b = bodyType === 'raw' ? { ok: false as const } : safeJsonParse(bodyText || '{}');
       const assertions = safeJsonParse<Schemas['ApiAssertionRule'][]>(assertionJson);
       const extractRules = safeJsonParse<Schemas['ApiExtractRule'][]>(extractJson);
       const variables = safeJsonParse<Record<string, unknown>>(variablesJson);
-      if (!h.ok || !q.ok || !assertions.ok || !extractRules.ok || !variables.ok) {
-        throw new Error('请检查请求参数、断言、提取规则和变量的 JSON 格式');
+      if (!assertions.ok || !extractRules.ok || !variables.ok) {
+        throw new Error('请检查断言、提取规则和请求变量的 JSON 格式');
       }
       return apiTestingApi.debugApi(projectId, apiDef.id, {
         environment_id: envId ?? null,
         base_url_override: baseUrlOverride.trim() || null,
-        headers_override: h.data,
-        query_override: q.data,
-        body_override: apiDef.body_type === 'none' ? undefined : (b.ok ? b.data : bodyText || undefined),
+        headers_override: headers,
+        query_override: queryParams,
+        body_type_override: bodyType,
+        body_override: bodyType === 'none' ? undefined : b.ok ? b.data : bodyText || undefined,
         assertions: assertions.data,
         extract_rules: extractRules.data,
         variables: variables.data,
@@ -115,8 +162,9 @@ export function ApiRequestWorkbench({
   const handleExportCurl = async () => {
     try {
       const { curl } = await apiTestingApi.exportCurl(projectId, apiDef.id);
-      await navigator.clipboard.writeText(curl);
-      message.success('cURL 命令已复制到剪贴板');
+      const copied = await copyTextWithFallback(redactCurlSecrets(curl));
+      if (copied) message.success('已复制脱敏后的 cURL 命令');
+      else message.warning('浏览器阻止了自动复制，请检查剪贴板权限');
     } catch (e) {
       message.error(getErrorMessage(e, '导出 cURL 失败'));
     }
@@ -127,102 +175,71 @@ export function ApiRequestWorkbench({
       <Card size="small">
         <Space direction="vertical" style={{ width: '100%' }} size={10}>
           <Space style={{ width: '100%', justifyContent: 'space-between' }} wrap>
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              style={{ width: 200, fontWeight: 600 }}
-              placeholder="接口名称"
-            />
+            <Space size={8} wrap>
+              <Input value={name} onChange={(e) => setName(e.target.value)} style={{ width: 220, fontWeight: 600 }} placeholder="接口名称" />
+              {isDraftDirty ? <Tag color="warning">未保存草稿</Tag> : <Tag color="success">已同步</Tag>}
+            </Space>
             <Space wrap>
               <Select
                 allowClear
                 placeholder="选择环境"
-                style={{ width: 170 }}
+                style={{ width: 190 }}
                 value={envId}
                 onChange={setEnvId}
                 options={environments.map((e) => ({ value: e.id, label: `${e.name} (${e.base_url})` }))}
               />
-              <Button icon={<CopyOutlined />} onClick={() => void handleExportCurl()}>
-                复制 cURL
-              </Button>
-              <Button icon={<SaveOutlined />} loading={saveMutation.isPending} onClick={() => saveMutation.mutate()}>
-                保存
-              </Button>
+              <Button icon={<CopyOutlined />} onClick={() => void handleExportCurl()}>复制 cURL（脱敏）</Button>
+              <Button icon={<SaveOutlined />} loading={saveMutation.isPending} onClick={() => saveMutation.mutate()}>保存</Button>
             </Space>
           </Space>
 
           <div className="atp-request-form">
-            <Input
-              aria-label="覆盖基础地址"
-              value={baseUrlOverride}
-              onChange={(e) => setBaseUrlOverride(e.target.value)}
-              placeholder="基础地址（选填，默认使用所选环境）"
-            />
+            <Input aria-label="覆盖基础地址" value={baseUrlOverride}
+              onChange={(e) => setBaseUrlOverride(e.target.value)} placeholder="基础地址覆盖（选填，默认使用所选环境）" />
             <div className="atp-request-line">
-              <Select
-                aria-label="请求方法"
-                value={method}
-                options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => ({ value: m, label: m }))}
-                onChange={setMethod}
-              />
+              <Select aria-label="请求方法" value={method} onChange={setMethod}
+                options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => ({ value: m, label: m }))} />
               <Input aria-label="请求路径" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/api/v1/resource" />
-              <Tooltip title={requestNeedsSave ? '请先保存请求方法、路径或认证变更' : undefined}>
-                <span>
-                  <Button type="primary" icon={<SendOutlined />} loading={debugMutation.isPending}
-                    disabled={requestNeedsSave || saveMutation.isPending} onClick={() => debugMutation.mutate()}>
-                    发送调试
-                  </Button>
-                </span>
-              </Tooltip>
+              <Button type="primary" icon={<SendOutlined />}
+                loading={debugMutation.isPending || saveMutation.isPending} onClick={() => debugMutation.mutate()}>
+                {needsSaveForDebug ? '保存并发送' : '发送调试'}
+              </Button>
             </div>
           </div>
         </Space>
       </Card>
 
       <SplitWorkspace sizes={[52, 48]} minimums={[40, 34]} label="调整请求与响应宽度" wide>
-      <Card size="small" title="请求配置">
-        <Tabs
-          size="small"
-          items={[
-            {
-              key: 'params',
-              label: 'Query 参数',
-              children: <CodeEditor language="json" height={180} value={queryJson} onChange={setQueryJson} />,
-            },
-            {
-              key: 'headers',
-              label: 'Headers',
-              children: <CodeEditor language="json" height={180} value={headersJson} onChange={setHeadersJson} />,
-            },
-            {
-              key: 'auth',
-              label: '认证配置',
-              children: <CodeEditor language="json" height={180} value={authJson} onChange={setAuthJson} />,
-            },
-            {
-              key: 'body',
-              label: 'Body (JSON/YAML)',
-              children: <CodeEditor language="json" height={200} value={bodyText} onChange={setBodyText} />,
-            },
-            {
-              key: 'extract',
-              label: '变量提取',
-              children: <CodeEditor language="json" height={180} value={extractJson} onChange={setExtractJson} title="规则数组：name、source、jsonpath" />,
-            },
-            {
-              key: 'assertions',
-              label: '响应断言',
-              children: <CodeEditor height={180} value={assertionJson} onChange={setAssertionJson} title="断言数组：type、target、expected" />,
-            },
-            {
-              key: 'variables',
-              label: '请求变量',
-              children: <CodeEditor height={180} value={variablesJson} onChange={setVariablesJson} />,
-            },
-          ]}
-        />
-      </Card>
-
+        <Card size="small" title="请求配置">
+          <Tabs
+            size="small"
+            items={[
+              {
+                key: 'params',
+                label: `Query (${Object.keys(queryParams).length})`,
+                children: <KeyValueEditor value={queryParams} onChange={setQueryParams} keyPlaceholder="Query 参数名" variableHints={variableHints} />,
+              },
+              {
+                key: 'headers',
+                label: `Headers (${Object.keys(headers).length})`,
+                children: <KeyValueEditor value={headers} onChange={setHeaders} keyPlaceholder="Header 名（如 Content-Type）" variableHints={variableHints} />,
+              },
+              {
+                key: 'auth',
+                label: '认证配置',
+                children: <ApiAuthEditor authConfig={authConfig} credentials={credentialsQuery.data ?? []} onChange={setAuthConfig} />,
+              },
+              {
+                key: 'body',
+                label: `Body (${bodyType})`,
+                children: <ApiBodyEditor bodyType={bodyType} bodyText={bodyText} onBodyTypeChange={setBodyType} onBodyTextChange={setBodyText} variableHints={variableHints} />,
+              },
+              { key: 'extract', label: '变量提取', children: <CodeEditor language="json" height={180} value={extractJson} onChange={setExtractJson} title="规则数组：name、source、jsonpath" /> },
+              { key: 'assertions', label: '响应断言', children: <CodeEditor height={180} value={assertionJson} onChange={setAssertionJson} title="断言数组：type、target、expected" /> },
+              { key: 'variables', label: '请求变量', children: <CodeEditor height={180} value={variablesJson} onChange={setVariablesJson} /> },
+            ]}
+          />
+        </Card>
         <ApiResponsePanel debugRes={debugRes} />
       </SplitWorkspace>
     </div>

@@ -2,9 +2,13 @@
  * 本地流水线、授权本地项目与远端 Git 仓库创建弹窗。
  * 修复原实现未绑定真实 LocalProject 且硬编码关闭调度/通知的问题。
  */
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { App, Form, Input, Modal, Select, Switch } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { App, Button, Form, Input, Modal, Select, Space, Switch } from 'antd';
+import { useState } from 'react';
+import { QuickCredentialModal } from './QuickCredentialModal';
 import { pipelinesApi } from '@/domains/pipelines/api/pipelinesApi';
+import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { GitRepoOut, Schemas } from '@/shared/api/types';
@@ -42,6 +46,13 @@ export function PipelineCreateModal({
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const [form] = Form.useForm();
+  const [credModalOpen, setCredModalOpen] = useState(false);
+
+  const credentialsQuery = useQuery({
+    queryKey: queryKeys.projects.credentials(projectId),
+    queryFn: () => projectsApi.listCredentials(projectId),
+    enabled: Boolean(projectId) && mode === 'workspace',
+  });
 
   const handleClose = () => {
     form.resetFields();
@@ -49,8 +60,11 @@ export function PipelineCreateModal({
   };
 
   const createWorkspaceMutation = useMutation({
-    mutationFn: (v: { name: string; repo_url: string; default_branch: string }) =>
-      pipelinesApi.createWorkspace(projectId, v),
+    mutationFn: (v: { name: string; repo_url: string; default_branch: string; credential_id?: number | null }) =>
+      pipelinesApi.createWorkspace(projectId, {
+        ...v,
+        credential_id: v.credential_id ?? null,
+      }),
     onSuccess: () => {
       message.success('远端 Git 仓库已登记');
       handleClose();
@@ -129,6 +143,7 @@ export function PipelineCreateModal({
     mode === 'workspace' ? '登记远端 Git / Codeup 仓库' : mode === 'local_project' ? '注册授权本地项目' : '新建本地流水线';
 
   return (
+    <>
     <Modal
       title={title}
       open={mode !== null}
@@ -149,6 +164,21 @@ export function PipelineCreateModal({
           </Form.Item>
           <Form.Item name="default_branch" label="默认分支" initialValue="main">
             <Input />
+          </Form.Item>
+          <Form.Item label="Git 拉取凭据（一站式绑定，复用项目加密凭据库）">
+            <Space.Compact style={{ width: '100%' }}>
+              <Form.Item name="credential_id" noStyle>
+                <Select
+                  allowClear
+                  style={{ width: '100%' }}
+                  placeholder="可选：绑定项目凭据用于私有仓库拉取"
+                  options={(credentialsQuery.data ?? []).map((c) => ({ value: c.id, label: `${c.name} (${c.kind})` }))}
+                />
+              </Form.Item>
+              <Button icon={<PlusOutlined />} onClick={() => setCredModalOpen(true)}>
+                新建凭据
+              </Button>
+            </Space.Compact>
           </Form.Item>
         </Form>
       ) : mode === 'local_project' ? (
@@ -207,5 +237,12 @@ export function PipelineCreateModal({
         </Form>
       )}
     </Modal>
+    <QuickCredentialModal
+      projectId={projectId}
+      open={credModalOpen}
+      onCancel={() => setCredModalOpen(false)}
+      onCreated={(cred) => form.setFieldValue('credential_id', cred.id)}
+    />
+    </>
   );
 }
