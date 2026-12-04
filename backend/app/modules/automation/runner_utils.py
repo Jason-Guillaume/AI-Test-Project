@@ -36,7 +36,9 @@ def build_sanitized_env(
 ) -> tuple[dict[str, str], list[str]]:
     """构造最小权限子进程环境变量，剔除宿主机敏感环境变量并收集待脱敏值。"""
     safe_base: dict[str, str] = {}
-    allow_host_keys = {"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "VIRTUAL_ENV", "PYTHONPATH"}
+    allow_host_keys = {
+        "PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "VIRTUAL_ENV", "PYTHONPATH", "PLAYWRIGHT_BROWSERS_PATH",
+    }
     for k, v in os.environ.items():
         if k in allow_host_keys and not any(m in k.upper() for m in _SENSITIVE_KEY_MARKERS):
             safe_base[k] = v
@@ -108,14 +110,10 @@ def make_preexec_limits(max_cpu_seconds: int | None, max_memory_mb: int | None) 
                 resource.setrlimit(resource.RLIMIT_CPU, (target, hard))
             except (ValueError, OSError):
                 pass
-        if max_memory_mb and max_memory_mb > 0 and hasattr(resource, "RLIMIT_AS"):
-            try:
-                limit_bytes = max_memory_mb * 1024 * 1024
-                _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-                if hard == resource.RLIM_INFINITY or limit_bytes <= hard:
-                    resource.setrlimit(resource.RLIMIT_AS, (limit_bytes, hard))
-            except (ValueError, OSError):
-                pass
+        # 不在受限子进程模式设置 RLIMIT_AS：其限制虚拟地址空间而非物理 RSS，
+        # 会导致 Chromium(V8 PartitionAlloc) / JVM 等运行时启动即触发 SIGTRAP/OOM；
+        # 真实物理内存限制由容器隔离模式的 Docker cgroup (--memory) 强制保障。
+        _ = max_memory_mb
 
     return _preexec
 
