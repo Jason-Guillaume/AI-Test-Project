@@ -245,7 +245,16 @@ export function ModelsManagementPage() {
             <Select
               mode="multiple"
               placeholder="选择能力路由标签"
-              options={['fast_chat', 'reasoning', 'coding', 'long_context', 'multimodal', 'embedding', 'rerank', 'review'].map((t) => ({ value: t, label: t }))}
+              options={[
+                { value: 'fast_chat', label: '快速对话' },
+                { value: 'reasoning', label: '深度推理' },
+                { value: 'coding', label: '代码与脚本' },
+                { value: 'long_context', label: '长上下文' },
+                { value: 'multimodal', label: '多模态理解' },
+                { value: 'embedding', label: '文本向量化' },
+                { value: 'rerank', label: '检索重排' },
+                { value: 'review', label: '质量复审' },
+              ]}
             />
           </Form.Item>
           <Form.Item name="model_id" label="模型标识 (Model ID)" rules={[{ required: true, message: '请输入模型 ID' }]}>

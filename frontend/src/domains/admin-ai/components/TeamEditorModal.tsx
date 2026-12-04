@@ -8,11 +8,11 @@ import type { AgentTeamOut, AgentTeamPayload, RoleModelPolicy } from '../api/tea
 import type { AgentConfigOut } from '@/shared/api/types';
 
 const ROUTING_TAG_OPTIONS = [
-  { value: 'fast_chat', label: 'fast_chat（快速响应）' },
-  { value: 'reasoning', label: 'reasoning（深度推理）' },
-  { value: 'coding', label: 'coding（代码/脚本）' },
-  { value: 'review', label: 'review（独立复审）' },
-  { value: 'long_context', label: 'long_context（长上下文）' },
+  { value: 'fast_chat', label: '快速对话' },
+  { value: 'reasoning', label: '深度推理' },
+  { value: 'coding', label: '代码与脚本' },
+  { value: 'review', label: '质量复审' },
+  { value: 'long_context', label: '长上下文' },
 ];
 
 interface TeamFormValues {
