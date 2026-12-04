@@ -1,9 +1,11 @@
 """RAG 知识库 pgvector + 全文混合检索全生命周期端到端验收测试。"""
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app.core.config import settings
 from app.core.database import engine
 from app.modules.agents.tools import PLATFORM_TOOLS
 from tests.conftest import create_admin_and_login, register_and_login
@@ -15,8 +17,9 @@ from tests.helpers.knowledge_fixtures import (
 )
 
 
-def test_knowledge_pgvector_hybrid_retrieval_full_lifecycle(client: TestClient) -> None:
+def test_knowledge_pgvector_hybrid_retrieval_full_lifecycle(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """端到端验收：pgvector + 全文混合检索、增量更新、多格式解析、业务资产同步、权限隔离与异常处理。"""
+    monkeypatch.setattr(settings, "OUTBOUND_ALLOWED_HOSTS", "127.0.0.1")
     model_srv = ControlledModelServer().start()
     try:
         # 1. 初始化两个用户与两个隔离项目
@@ -29,13 +32,14 @@ def test_knowledge_pgvector_hybrid_retrieval_full_lifecycle(client: TestClient) 
         pid = client.post("/api/v1/projects", headers=h, json={"organization_id": org_id, "name": "支付测试项目", "key": "PAYRAG"}).json()["id"]
         pid_b = client.post("/api/v1/projects", headers=h, json={"organization_id": org_id, "name": "隔离对比项目", "key": "ISORAG"}).json()["id"]
 
-        # 2. 在统一模型中心注册真实 HTTP Embedding 与 Rerank 模型配置（验证密钥脱敏）
+        # 2. 在统一模型中心注册真实 HTTP Embedding 与 Rerank 模型配置（验证密钥脱敏与 model_kind 强绑定）
         emb_model = client.post(
             f"/api/v1/organizations/{org_id}/models",
             headers=h,
             json={
                 "name": "BGE 中文向量模型",
                 "provider": "openai_compatible",
+                "model_kind": "embedding",
                 "base_url": f"http://127.0.0.1:{model_srv.port}/v1",
                 "model_id": "bge-small-zh-v1.5",
                 "api_key": "sk-embed-secret-value-999",
@@ -50,6 +54,7 @@ def test_knowledge_pgvector_hybrid_retrieval_full_lifecycle(client: TestClient) 
             json={
                 "name": "BGE 中文重排序模型",
                 "provider": "openai_compatible",
+                "model_kind": "rerank",
                 "base_url": f"http://127.0.0.1:{model_srv.port}/v1",
                 "model_id": "bge-reranker-v2-m3",
                 "api_key": "sk-rerank-secret-value-888",
