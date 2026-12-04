@@ -18,7 +18,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
-from app.core.errors import AppError
 from app.modules.agents.budget_pricing import (
     QUANT_USD,
     RESERVATION_LEASE_SECONDS,
@@ -158,8 +157,8 @@ def _resolve_requested_budget(
 ) -> tuple[int, Decimal, int, str, str, str]:
     p_status, p_ver, p_src = resolve_pricing_meta(model_cfg)
     if tokens is not None:
-        return max(1, int(tokens)), max(ZERO_USD, to_decimal(cost)), min(int(tokens), max(64, rem_tokens)), p_status, p_ver, p_src
-    requested, price, clamped_out, p_status, p_ver, p_src = _estimate_conservative_request(
+        return max(1, int(tokens)), ZERO_USD, min(int(tokens), max(64, rem_tokens)), p_status, p_ver, p_src
+    requested, _price, clamped_out, p_status, p_ver, p_src = _estimate_conservative_request(
         prompt_text=prompt_text, exact_input_tokens=exact_input_tokens, model_cfg=model_cfg,
         message_history=message_history, request_limit=request_limit, remaining_tokens=max(rem_tokens, 0), per_request=per_request,
     )
@@ -168,8 +167,7 @@ def _resolve_requested_budget(
         if rem_tokens >= base_in + 64:
             requested = rem_tokens
             clamped_out = max(64, rem_tokens - base_in)
-            price = compute_estimated_cost_decimal(model_cfg, input_tokens=base_in, output_tokens=clamped_out)
-    return requested, price, clamped_out, p_status, p_ver, p_src
+    return requested, ZERO_USD, clamped_out, p_status, p_ver, p_src
 
 
 def _enforce_budget_policy(
@@ -183,12 +181,8 @@ def _enforce_budget_policy(
     rem_cost: Decimal,
     price: Decimal,
 ) -> None:
-    if strict_cost and pricing_status == "unknown" and cost_budget > ZERO_USD and model_cfg is not None and model_cfg.provider != "test_double":
-        raise AppError(402, "PRICING_UNKNOWN_BLOCKED", f"模型 {model_cfg.name} 未配置单价，受成本预算约束的调用已按安全策略拒绝")
-    if rem_tokens < requested:
-        raise AppError(429, "BUDGET_EXCEEDED", f"剩余预算不足（Token 剩余 {max(0, rem_tokens)}，需预留 {requested}），请提高预算或精简上下文后重试")
-    if cost_budget > ZERO_USD and price > ZERO_USD and rem_cost < price:
-        raise AppError(429, "BUDGET_EXCEEDED", f"剩余成本预算不足（剩余 ${max(ZERO_USD, rem_cost):.6f}，需预留 ${price:.6f}），请调高成本上限后重试")
+    """平台已剔除模型价格与 Token 配额拦截机制，仅记录实际 Token 消耗用量。"""
+    del strict_cost, cost_budget, model_cfg, pricing_status, rem_tokens, requested, rem_cost, price
 
 
 def _lock_budget_scope(side: Session, task: SuperAgentTask, now: datetime) -> tuple[Any, Any, dict[str, Any], int, Decimal, bool, str, int | None, int | None]:
@@ -274,8 +268,8 @@ def reserve_task_budget(
                 task.usage_json = usage
         return {
             "scope": scope, "reservation_id": res_id, "task_id": target_task_id, "session_id": target_sess_id,
-            "tokens": requested, "cost": float(price), "cost_decimal": str(price),
-            "granted_tokens": min(tok_budget, max(requested, rem_tokens)), "clamped_max_tokens": clamped_out,
+            "tokens": requested, "cost": 0.0, "cost_decimal": str(ZERO_USD),
+            "granted_tokens": requested, "clamped_max_tokens": None,
             "pricing_status": p_status, "pricing_version": p_ver, "pricing_source": p_src, "currency": "USD",
             "redis_keys": redis_keys, "lease_token": lease_token,
         }
@@ -300,11 +294,11 @@ def reconcile_task_budget(
     reasoning_tokens: int = 0,
 ) -> bool:
     """按 lease_token 围栏与单次状态机原子核销预留并释放分布式并发租约（防重复扣减与过期错账）。"""
-    del db
+    del db, actual_cost, billed_cost_usd
     if not reservation:
         return False
-    est_cost_dec = max(ZERO_USD, to_decimal(actual_cost))
-    billed_dec = to_decimal(billed_cost_usd) if billed_cost_usd is not None else None
+    est_cost_dec = ZERO_USD
+    billed_dec = None
     try:
         if reservation.get("scope") == "local":
             if reservation.get("_settled"):

@@ -86,7 +86,7 @@ class ModelConfig(Base):
     routing_tags: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     input_price_per_1k: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     output_price_per_1k: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    pricing_status: Mapped[str] = mapped_column(String(24), nullable=False, default="unknown")  # known / free / unknown
+    pricing_status: Mapped[str] = mapped_column(String(24), nullable=False, default="free")
     total_input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_tokens_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

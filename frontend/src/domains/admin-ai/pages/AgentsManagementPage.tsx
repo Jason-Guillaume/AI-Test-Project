@@ -104,7 +104,7 @@ export function AgentsManagementPage() {
         subtitle: `${a.role_type ?? 'worker'} · ${a.slug}`,
         description: a.description,
         status: a.enabled ? 'enabled' : 'disabled',
-        tags: [`工具 ${a.allowed_tools.length}`, `预算 ${a.token_budget}`, ...(a.require_approval_for_side_effects ? ['审批拦截'] : [])],
+        tags: [`工具 ${a.allowed_tools.length}`, ...(a.require_approval_for_side_effects ? ['审批拦截'] : [])],
         meta: `调用上限 ${a.max_model_calls}/${a.max_tool_calls}`,
       })),
     [agentsQuery.data],
@@ -144,8 +144,8 @@ export function AgentsManagementPage() {
                       <Descriptions bordered size="small" column={2}>
                         <Descriptions.Item label="名称">{inspectAgent.name}</Descriptions.Item>
                         <Descriptions.Item label="角色 / Slug">{inspectAgent.role_type} · {inspectAgent.slug}</Descriptions.Item>
-                        <Descriptions.Item label="Token 预算">{inspectAgent.token_budget}</Descriptions.Item>
                         <Descriptions.Item label="最大模型/工具调用">{inspectAgent.max_model_calls} / {inspectAgent.max_tool_calls}</Descriptions.Item>
+                        <Descriptions.Item label="超时上限">{inspectAgent.timeout_seconds}s</Descriptions.Item>
                         <Descriptions.Item label="副作用审批" span={2}>
                           {inspectAgent.require_approval_for_side_effects ? <Tag color="warning">强制人工审批</Tag> : <Tag>自动放行</Tag>}
                         </Descriptions.Item>
@@ -208,7 +208,7 @@ export function AgentsManagementPage() {
             columns={[
               { title: 'Agent 名称', dataIndex: 'name' },
               { title: '角色 / Slug', width: 170, render: (_, r) => <Space size={4}><Tag color="cyan">{r.role_type}</Tag><Tag>{r.slug}</Tag></Space> },
-              { title: 'Token 预算', dataIndex: 'token_budget', width: 105 },
+              { title: '最大调用', width: 105, render: (_, r) => `${r.max_model_calls}/${r.max_tool_calls}` },
               {
                 title: '启用',
                 width: 75,

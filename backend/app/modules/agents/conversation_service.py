@@ -180,8 +180,6 @@ def _prepare_auto_team_snapshot(
         from app.modules.agents.role_runtime import validate_role_model_overrides
 
         team_snap["requested_role_model_ids"] = validate_role_model_overrides(db, auth, project_id, payload["role_model_ids"])
-    if payload.get("cost_budget_usd") is not None or bool((team.approval_rules_json or {}).get("strict_cost_limit")):
-        team_snap["strict_cost_limit"] = True
     return team, team_snap
 
 

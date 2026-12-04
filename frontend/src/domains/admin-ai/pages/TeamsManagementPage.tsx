@@ -195,9 +195,9 @@ function TeamsManagementBody({
                 render: (_, r) => `${r.max_concurrency} 并发 · ${r.max_nodes} 节点 · ${r.max_rework_rounds} 轮`,
               },
               {
-                title: '预算与超时',
-                width: 200,
-                render: (_, r) => `${r.token_budget.toLocaleString()} tok / $${r.cost_budget_usd} / ${r.timeout_seconds}s`,
+                title: '超时上限',
+                width: 110,
+                render: (_, r) => `${r.timeout_seconds}s`,
               },
               {
                 title: '启用',

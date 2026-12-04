@@ -162,19 +162,6 @@ def _select_next_wave(db: Session, task_id: int) -> tuple[list[int], int]:
         _finalize_dag_outcome(db, task, parent_job, workers)
         return [], 0
 
-    usage = aggregate_task_usage(workers)
-    if usage["total_tokens"] > task.token_budget or (usage["actual_cost_usd"] + usage["estimated_cost_usd"]) > task.cost_budget_usd:
-        task.phase, task.status = "failed", "failed"
-        task.status_reason = "BUDGET_EXCEEDED: 任务超出 Token 或成本预算上限，已中止派发"
-        if parent_job is not None:
-            parent_job.status, parent_job.phase, parent_job.error_message = "failed", "failed", task.status_reason
-        emit_event(
-            db, project_id=task.project_id, task_id=task.id, session_id=task.session_id, job_id=task.parent_job_id,
-            event_family="task.failed", payload={"task_id": task.id, "phase": "failed", "status_reason": task.status_reason},
-        )
-        db.commit()
-        return [], 0
-
     _mark_blocked_downstream(db, workers)
     completed_keys = {w.node_key for w in workers if w.phase == "completed"}
     ready = [w for w in workers if w.phase in {"queued", "ready"} and all(d in completed_keys for d in (w.depends_on_keys or []))]

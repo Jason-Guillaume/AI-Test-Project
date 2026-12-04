@@ -135,22 +135,17 @@ export function AgentEditorModal({
           </Col>
         </Row>
         <Row gutter={12}>
-          <Col span={6}>
+          <Col span={8}>
             <Form.Item name="max_model_calls" label="最大模型调用">
               <InputNumber min={1} max={50} precision={0} style={{ width: '100%' }} />
             </Form.Item>
           </Col>
-          <Col span={6}>
+          <Col span={8}>
             <Form.Item name="max_tool_calls" label="最大工具调用">
               <InputNumber min={1} max={100} precision={0} style={{ width: '100%' }} />
             </Form.Item>
           </Col>
-          <Col span={6}>
-            <Form.Item name="token_budget" label="Token 预算">
-              <InputNumber min={1024} max={1000000} step={2000} precision={0} style={{ width: '100%' }} />
-            </Form.Item>
-          </Col>
-          <Col span={6}>
+          <Col span={8}>
             <Form.Item name="timeout_seconds" label="超时 (秒)">
               <InputNumber min={5} max={600} precision={0} style={{ width: '100%' }} />
             </Form.Item>

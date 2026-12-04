@@ -133,22 +133,16 @@ def test_f4_strict_cost_unknown_pricing_fail_closed_and_crash_reservation_recove
         cfg = db.get(ModelConfig, model_id)
         assert task is not None and cfg is not None
 
-        # 1. 严格成本受控任务 + 未知定价模型 -> 默认拒绝 402 PRICING_UNKNOWN_BLOCKED
-        with pytest.raises(AppError) as blocked:
-            reserve_task_budget(db, task, prompt_text="测试未知定价拒绝", model_cfg=cfg, role_name="worker")
-        assert blocked.value.code == "PRICING_UNKNOWN_BLOCKED"
+        # 1. 平台已剔除模型单价与配额拦截，未配置单价模型正常放行且不计价
+        first_hold = reserve_task_budget(db, task, prompt_text="测试未配置单价正常放行", model_cfg=cfg, role_name="worker")
+        assert first_hold["pricing_status"] == "free"
+        assert reconcile_task_budget(db, task, first_hold, 100, 0.0, charge_actual=True) is True
 
-        # 2. 补充真实单价后预留成功，并验证重复核销不会双重扣减
-        cfg.input_price_per_1k = 0.01
-        cfg.output_price_per_1k = 0.02
-        cfg.pricing_status = "known"
-        db.commit()
-
-        hold = reserve_task_budget(db, task, tokens=3000, cost=0.1, model_cfg=cfg, role_name="worker")
+        # 2. 验证重复核销幂等不重复累加 Token 用量
+        hold = reserve_task_budget(db, task, tokens=3000, cost=0.0, model_cfg=cfg, role_name="worker")
         assert hold["reservation_id"] is not None
-        # 第一次核销为 estimated，计入 estimated_charged_tokens；第二次重复核销必须幂等忽略
-        reconcile_task_budget(db, task, hold, 800, 0.02, charge_actual=False)
-        reconcile_task_budget(db, task, hold, 800, 0.02, charge_actual=False)
+        reconcile_task_budget(db, task, hold, 800, 0.0, charge_actual=False)
+        reconcile_task_budget(db, task, hold, 800, 0.0, charge_actual=False)
         db.expire_all()
         reloaded = db.get(SuperAgentTask, task_id)
         assert reloaded is not None
@@ -156,19 +150,19 @@ def test_f4_strict_cost_unknown_pricing_fail_closed_and_crash_reservation_recove
         assert reloaded.usage_json.get("reserved_tokens") == 0
 
         # 3. 模拟进程崩溃遗留过期预留 -> 下一次预留自动过期回收并记为 uncertain_tokens
-        stale_hold = reserve_task_budget(db, reloaded, tokens=2000, cost=0.05, model_cfg=cfg, role_name="worker")
+        stale_hold = reserve_task_budget(db, reloaded, tokens=2000, cost=0.0, model_cfg=cfg, role_name="worker")
         res_row = db.get(SuperAgentBudgetReservation, stale_hold["reservation_id"])
         assert res_row is not None
         res_row.lease_expires_at = datetime.now(UTC) - timedelta(seconds=10)
         db.commit()
 
-        fresh_hold = reserve_task_budget(db, reloaded, tokens=1000, cost=0.02, model_cfg=cfg, role_name="worker")
-        reconcile_task_budget(db, reloaded, fresh_hold, 500, 0.01, charge_actual=True)
+        fresh_hold = reserve_task_budget(db, reloaded, tokens=1000, cost=0.0, model_cfg=cfg, role_name="worker")
+        reconcile_task_budget(db, reloaded, fresh_hold, 500, 0.0, charge_actual=True)
         db.expire_all()
         final_task = db.get(SuperAgentTask, task_id)
         assert final_task is not None
         assert final_task.usage_json.get("uncertain_tokens") == 2000
-        assert final_task.usage_json.get("charged_tokens") == 500
+        assert final_task.usage_json.get("charged_tokens") == 600
 
         # 4. Redis 分布式供应商并发上限校验（连接本机 6380 Redis）
         monkeypatch.setattr(settings, "REDIS_URL", "redis://127.0.0.1:6380/1")

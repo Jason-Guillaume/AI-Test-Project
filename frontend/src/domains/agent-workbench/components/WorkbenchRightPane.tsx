@@ -98,7 +98,6 @@ export function WorkbenchRightPane({
               <StatusTag value={task.phase} />
               <Tag>计划 v{task.current_plan_version}</Tag>
               <Tag>并发 ≤ {task.max_concurrency}</Tag>
-              <Tag>预算 {task.token_budget.toLocaleString()} tok / ${task.cost_budget_usd}</Tag>
             </Space>
             <Space wrap size={6}>
               <Button

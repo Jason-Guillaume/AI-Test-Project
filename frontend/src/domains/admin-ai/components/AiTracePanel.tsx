@@ -70,7 +70,7 @@ export function AiTracePanel({ projectId }: { projectId: number }) {
         items={[
           {
             key: 'workers',
-            label: `Worker 执行与模型成本 (${workers.length})`,
+            label: `Worker 执行与 Token 用量 (${workers.length})`,
             children: workers.length === 0 ? (
               <EmptyState description="暂无 Worker 执行记录" />
             ) : (
@@ -93,16 +93,11 @@ export function AiTracePanel({ projectId }: { projectId: number }) {
                     ),
                   },
                   {
-                    title: 'Token / 成本',
-                    width: 170,
+                    title: 'Token 用量',
+                    width: 120,
                     render: (_, r) => {
                       const totalTok = readUsageNumber(r.usage, 'total_tokens', 'tokens');
-                      const cost = readUsageNumber(r.usage, 'cost_usd', 'estimated_cost_usd');
-                      return (
-                        <span>
-                          {totalTok} tok / ${cost.toFixed(4)}
-                        </span>
-                      );
+                      return <span>{totalTok} tok</span>;
                     },
                   },
                   { title: '工具调用', dataIndex: 'tool_calls_count', width: 85 },

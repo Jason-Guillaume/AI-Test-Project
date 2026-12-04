@@ -23,7 +23,7 @@ import { usePageContext } from '@/shared/context/PageContext';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 const DEFAULT_SETTINGS: ComposerAdvancedSettings = {
-  mode: 'auto', roleModelIds: {}, maxConcurrency: 3, tokenBudget: 120000, costBudgetUsd: 5,
+  mode: 'auto', roleModelIds: {}, maxConcurrency: 3,
 };
 
 export function TaskComposerPage() {
@@ -98,7 +98,6 @@ function ConversationHomeBody({ projectId, projectName, organizationId }: { proj
     const res = await conv.sendMessage({
       message: trimmed, mode: settings.mode, team_id: settings.teamId ?? null,
       role_model_ids: settings.roleModelIds, max_concurrency: settings.maxConcurrency,
-      token_budget: settings.tokenBudget, cost_budget_usd: settings.costBudgetUsd,
       page_context: context.extra_refs.length || context.resource_type ? { ...context } : undefined,
     });
     if (res) {

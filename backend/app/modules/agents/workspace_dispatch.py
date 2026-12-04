@@ -18,7 +18,6 @@ from app.core.deps import AuthContext
 from app.modules.agents.dag_scheduler import (
     _finalize_dag_outcome,
     _mark_blocked_downstream,
-    aggregate_task_usage,
 )
 from app.modules.agents.durable_planning import dispatch_durable_plan_jobs, dispatch_orphan_reviews
 from app.modules.agents.event_store import emit_event
@@ -102,17 +101,6 @@ def _ready_workers(db: Session, task: SuperAgentTask, queue: Queue | None) -> li
         _finalize_dag_outcome(db, task, parent, workers)
         return []
 
-    usage = aggregate_task_usage(workers)
-    planner = (task.effective_team_snapshot_json or {}).get("planning", {})
-    tokens = usage["total_tokens"] + planner.get("input_tokens", 0) + planner.get("output_tokens", 0)
-    if tokens >= task.token_budget or usage["actual_cost_usd"] + usage["estimated_cost_usd"] > task.cost_budget_usd:
-        if not active:
-            task.phase, task.status, task.status_reason = "failed", "failed", "BUDGET_EXCEEDED: 已停止派发"
-            if parent:
-                parent.phase, parent.status, parent.finished_at = "failed", "failed", now
-            emit_event(db, project_id=task.project_id, task_id=task.id, job_id=task.parent_job_id,
-                       event_family="task.failed", payload={"status_reason": task.status_reason})
-        return []
     quota = execution_engine.get_or_default_quota(db, task.project_id)
     project_running = db.scalar(select(func.count()).select_from(Job).where(
         Job.project_id == task.project_id, Job.status == "running", Job.job_type != "superagent_parent",

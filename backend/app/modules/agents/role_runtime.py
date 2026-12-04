@@ -283,7 +283,7 @@ def _try_role_candidate(
                 remaining, started, stream, allow_deferred, message_history, deferred_tool_results, worker_run_id,
             )
         except AppError as exc:
-            if exc.code in {"SESSION_CANCELLED", "BUDGET_EXCEEDED", "PRICING_UNKNOWN_BLOCKED", "PROVIDER_CONCURRENCY_EXCEEDED", "TOOL_DEFERRED_UNEXPECTED"}:
+            if exc.code in {"SESSION_CANCELLED", "BUDGET_EXCEEDED", "PROVIDER_CONCURRENCY_EXCEEDED", "TOOL_DEFERRED_UNEXPECTED"}:
                 raise
             return None
         except UnexpectedModelBehavior as exc:

@@ -30,10 +30,6 @@ const PHASE_META: Partial<Record<ConversationTurnPhase, { color: string; label: 
 
 function formatFriendlyError(error: { code: string; message: string }): string {
   switch (error.code) {
-    case 'BUDGET_EXCEEDED':
-      return '当前会话或任务已触达 Token / 成本预算上限，请调高预算或新建对话后重试。';
-    case 'PRICING_UNKNOWN_BLOCKED':
-      return '当前模型未配置单价，严格成本限额策略已拦截本次执行；请联系管理员在模型中心补充单价或切换已定价/免费模型。';
     case 'CONVERSATION_TURN_IN_PROGRESS':
       return '当前对话已有另一轮回复正在执行，请稍候完成后再发送，或刷新同步最新进度。';
     case 'IDEMPOTENCY_CONFLICT':

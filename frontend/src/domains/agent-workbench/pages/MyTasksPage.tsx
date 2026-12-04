@@ -166,7 +166,16 @@ function MyTasksBody({ projectId }: { projectId: number }) {
             { title: '模式', dataIndex: 'mode', width: 96, render: (v: string) => <Tag color="cyan">{v}</Tag> },
             { title: '阶段', dataIndex: 'phase', width: 120, render: (v: string) => <StatusTag value={v} /> },
             { title: '计划版本', dataIndex: 'current_plan_version', width: 88, render: (v: number) => `v${v}` },
-            { title: '预算上限', key: 'budget', width: 145, render: (_: unknown, r) => `${r.token_budget.toLocaleString()} / $${r.cost_budget_usd}` },
+            {
+              title: 'Token 用量',
+              key: 'usage',
+              width: 120,
+              render: (_: unknown, r) => {
+                const u = (r.usage_json ?? {}) as Record<string, unknown>;
+                const total = Number(u.total_tokens ?? u.charged_tokens ?? u.observed_tokens ?? 0) || 0;
+                return `${total.toLocaleString()} tok`;
+              },
+            },
             { title: '更新时间', dataIndex: 'updated_at', width: 165, render: (v: string) => formatDateTime(v) },
             {
               title: '操作',

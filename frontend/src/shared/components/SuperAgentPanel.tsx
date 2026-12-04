@@ -25,7 +25,7 @@ const QUICK_PROMPTS: Record<string, string[]> = {
   knowledge_base: ['梳理核心业务规则并列出关键测试点'],
   default: ['分析当前页面资产的测试覆盖缺口', '针对当前内容给出测试建议'],
 };
-const DEFAULT_SETTINGS: ComposerAdvancedSettings = { mode: 'auto', roleModelIds: {}, maxConcurrency: 3, tokenBudget: 120000, costBudgetUsd: 5 };
+const DEFAULT_SETTINGS: ComposerAdvancedSettings = { mode: 'auto', roleModelIds: {}, maxConcurrency: 3 };
 
 export function SuperAgentPanel() {
   const { pathname } = useLocation();
@@ -100,7 +100,7 @@ function SuperAgentPanelBody({ projectId, projectName, organizationId }: { proje
     const effectiveCtx = pinned && Object.keys(pinned).length > 0 && scopeDismissedSig === buildScopeSignature(context) ? pinned : { ...context };
     const res = await conv.sendMessage({
       message: trimmed, mode: settings.mode, team_id: settings.teamId ?? null, role_model_ids: settings.roleModelIds,
-      max_concurrency: settings.maxConcurrency, token_budget: settings.tokenBudget, cost_budget_usd: settings.costBudgetUsd,
+      max_concurrency: settings.maxConcurrency,
       page_context: effectiveCtx,
     });
     if (res) setInputText('');

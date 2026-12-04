@@ -15,8 +15,6 @@ export interface ComposerAdvancedSettings {
   teamId?: number;
   roleModelIds: Partial<Record<TaskModelRole, number>>;
   maxConcurrency: number;
-  tokenBudget: number;
-  costBudgetUsd: number;
 }
 
 interface ConversationSettingsPopoverProps {
@@ -115,22 +113,6 @@ export function ConversationSettingsPopover({
                 size="small" min={1} max={16} style={{ width: 64 }}
                 value={value.maxConcurrency}
                 onChange={(v) => onChange({ ...value, maxConcurrency: v ?? 3 })}
-              />
-            </Space>
-            <Space size={4}>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>Token 预算</Typography.Text>
-              <InputNumber
-                size="small" min={4096} max={2000000} step={8000} style={{ width: 98 }}
-                value={value.tokenBudget}
-                onChange={(v) => onChange({ ...value, tokenBudget: v ?? 120000 })}
-              />
-            </Space>
-            <Space size={4}>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>成本上限($)</Typography.Text>
-              <InputNumber
-                size="small" min={0} max={1000} step={1} style={{ width: 72 }}
-                value={value.costBudgetUsd}
-                onChange={(v) => onChange({ ...value, costBudgetUsd: v ?? 5 })}
               />
             </Space>
           </Space>

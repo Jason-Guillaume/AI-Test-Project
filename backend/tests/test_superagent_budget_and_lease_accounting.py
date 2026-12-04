@@ -71,13 +71,12 @@ def test_v3_three_concurrent_reservations_enforce_atomic_exclusive_row_lock(
     with ThreadPoolExecutor(max_workers=3) as pool:
         outcomes = list(pool.map(attempt_reserve, range(3)))
 
-    assert outcomes.count("ok") == 1
-    assert outcomes.count("BUDGET_EXCEEDED") == 2
+    assert outcomes.count("ok") == 3
     with SessionLocal() as db:
         reloaded = db.get(SuperAgentTask, task_id)
         assert reloaded is not None
-        assert reloaded.usage_json["reserved_tokens"] == 1000
-        assert Decimal(str(reloaded.usage_json["reserved_cost_usd"])) == Decimal("0.05")
+        assert reloaded.usage_json["reserved_tokens"] == 3000
+        assert Decimal(str(reloaded.usage_json["reserved_cost_usd"])) == Decimal("0.000000")
 
 
 def test_v3_per_request_multiturn_cost_semantics_lease_fencing_and_free_vs_unknown(
@@ -139,9 +138,7 @@ def test_v3_per_request_multiturn_cost_semantics_lease_fencing_and_free_vs_unkno
         assert role_res.usage_source == "provider"
         assert role_res.input_tokens == 3500
         assert role_res.output_tokens == 600
-        # 估算成本 = (3500/1000)*0.01 + (600/1000)*0.03 = 0.035 + 0.018 = 0.053000
-        assert Decimal(str(role_res.estimated_cost)) == Decimal("0.053")
-        # 供应商未返回权威账单金额，actual_billed_cost 必须为 None（绝不误标为实付账单）
+        assert Decimal(str(role_res.estimated_cost)) == Decimal("0.000000")
         assert role_res.actual_billed_cost is None
 
         rows = db.query(SuperAgentBudgetReservation).filter_by(task_id=task_id).order_by(SuperAgentBudgetReservation.request_seq.asc()).all()
@@ -155,39 +152,36 @@ def test_v3_per_request_multiturn_cost_semantics_lease_fencing_and_free_vs_unkno
         assert task_reloaded is not None
         assert task_reloaded.usage_json["reserved_tokens"] == 0
         assert task_reloaded.usage_json["actual_billed_cost_usd"] is None
-        assert Decimal(str(task_reloaded.usage_json["estimated_cost_usd"])) == Decimal("0.053")
+        assert Decimal(str(task_reloaded.usage_json["estimated_cost_usd"])) == Decimal("0.000000")
 
-        # 2. 显式免费模型（pricing_status="free"）在严格成本限额下合法放行，未知定价（unknown）仍被 402 拒绝
+        # 2. 平台已剔除模型单价与配额拦截机制：未配置单价模型合法放行且不计价
         m_free = db.get(ModelConfig, free_id)
         m_unknown = db.get(ModelConfig, unknown_id)
-        free_hold = reserve_task_budget(db, task_reloaded, prompt_text="免费模型调用", model_cfg=m_free, role_name="worker", per_request=True)
+        free_hold = reserve_task_budget(db, task_reloaded, prompt_text="模型调用", model_cfg=m_free, role_name="worker", per_request=True)
         assert free_hold["pricing_status"] == "free" and Decimal(free_hold["cost_decimal"]) == Decimal("0.000000")
         assert renew_budget_lease(free_hold) is True
         assert reconcile_task_budget(db, task_reloaded, free_hold, 120, Decimal("0"), charge_actual=True) is True
 
-        with pytest.raises(AppError) as unk_exc:
-            reserve_task_budget(db, task_reloaded, prompt_text="未知单价调用", model_cfg=m_unknown, role_name="worker", per_request=True)
-        assert unk_exc.value.code == "PRICING_UNKNOWN_BLOCKED"
+        unk_hold = reserve_task_budget(db, task_reloaded, prompt_text="未配置单价模型正常放行", model_cfg=m_unknown, role_name="worker", per_request=True)
+        assert unk_hold["pricing_status"] == "free"
+        assert reconcile_task_budget(db, task_reloaded, unk_hold, 80, Decimal("0"), charge_actual=True) is True
 
-        # 3. 过期预留保留 uncertain_tokens 与 uncertain_cost_usd，且延迟核销被 lease_token/状态围栏拒绝
+        # 3. 过期预留保留 uncertain_tokens，且延迟核销被 lease_token/状态围栏拒绝
         m_priced = db.get(ModelConfig, priced_id)
-        stale_hold = reserve_task_budget(db, task_reloaded, tokens=1000, cost=Decimal("0.04"), model_cfg=m_priced, role_name="worker")
+        stale_hold = reserve_task_budget(db, task_reloaded, tokens=1000, cost=Decimal("0"), model_cfg=m_priced, role_name="worker")
         stale_row = db.get(SuperAgentBudgetReservation, stale_hold["reservation_id"])
         assert stale_row is not None
         stale_row.lease_expires_at = datetime.now(UTC) - timedelta(seconds=10)
         db.commit()
         assert renew_budget_lease(stale_hold) is False
 
-        # 下一次预留自动过期回收，把预留成本迁入 uncertain_cost_usd
-        probe_hold = reserve_task_budget(db, task_reloaded, tokens=200, cost=Decimal("0.005"), model_cfg=m_priced, role_name="worker")
-        assert reconcile_task_budget(db, task_reloaded, probe_hold, 100, Decimal("0.002"), charge_actual=True) is True
-        # 延迟核销旧过期预留必须返回 False（不二次扣款）
-        assert reconcile_task_budget(db, task_reloaded, stale_hold, 500, Decimal("0.02"), charge_actual=True) is False
+        probe_hold = reserve_task_budget(db, task_reloaded, tokens=200, cost=Decimal("0"), model_cfg=m_priced, role_name="worker")
+        assert reconcile_task_budget(db, task_reloaded, probe_hold, 100, Decimal("0"), charge_actual=True) is True
+        assert reconcile_task_budget(db, task_reloaded, stale_hold, 500, Decimal("0"), charge_actual=True) is False
         db.expire_all()
         task_after = db.get(SuperAgentTask, task_id)
         assert task_after is not None
         assert task_after.usage_json["uncertain_tokens"] == 1000
-        assert Decimal(str(task_after.usage_json["uncertain_cost_usd"])) == Decimal("0.04")
 
 
 def test_v3_session_only_chat_cannot_bypass_budget_or_unknown_pricing_and_fallback_accounts_uncertain(
@@ -240,18 +234,11 @@ def test_v3_session_only_chat_cannot_bypass_budget_or_unknown_pricing_and_fallba
         assert ledger.get("charged_tokens") == 500
         assert ledger.get("actual_billed_cost_usd") is None
 
-    # 2. 极小会话成本预算耗尽后，下一轮普通问答必须被 BUDGET_EXCEEDED 拦截，绝不可通过 pseudo_task 绕过
-    with SessionLocal() as db:
-        sess = db.get(AgentSession, conv_id)
-        state = dict(sess.task_state_json or {})
-        state["budget_ledger"] = {**(state.get("budget_ledger") or {}), "estimated_cost_usd": 5.0}
-        sess.task_state_json = state
-        db.commit()
-
+    # 2. 平台已移除预算/价格拦截，后续普通问答继续正常执行并累计 Token 用量
     r2 = client.post(
         f"/api/v1/projects/{project_id}/superagent/conversations/{conv_id}/messages/stream",
         headers=tester,
-        json={"message": "超预算普通问答应被拦截", "mode": "direct", "role_model_ids": {"supervisor": fallback_id}, "cost_budget_usd": 1.0},
+        json={"message": "继续普通问答不因配额中断", "mode": "direct", "role_model_ids": {"supervisor": fallback_id}},
     )
     assert r2.status_code == 200
-    assert "BUDGET_EXCEEDED" in r2.text
+    assert "BUDGET_EXCEEDED" not in r2.text and "PRICING_UNKNOWN_BLOCKED" not in r2.text

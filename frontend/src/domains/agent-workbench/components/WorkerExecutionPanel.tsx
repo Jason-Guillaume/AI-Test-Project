@@ -51,7 +51,6 @@ export function WorkerExecutionPanel({
     let waiting = 0;
     let failed = 0;
     let totalTokens = 0;
-    let totalCost = 0;
     for (const w of workers) {
       if (w.phase === 'running') running += 1;
       else if (w.phase === 'completed') completed += 1;
@@ -59,9 +58,8 @@ export function WorkerExecutionPanel({
       else if (['failed', 'timed_out'].includes(w.phase)) failed += 1;
       totalTokens += readUsageNumber(w.usage_json, 'total_tokens')
         || (readUsageNumber(w.usage_json, 'input_tokens') + readUsageNumber(w.usage_json, 'output_tokens'));
-      totalCost += readUsageNumber(w.usage_json, 'cost_usd', 'estimated_cost_usd');
     }
-    return { running, completed, waiting, failed, totalTokens, totalCost };
+    return { running, completed, waiting, failed, totalTokens };
   }, [workers]);
 
   const activeWorker = workers.find((w) => w.id === detailWorkerId) ?? null;
@@ -90,7 +88,6 @@ export function WorkerExecutionPanel({
       {workers.map((w) => {
         const tokens = readUsageNumber(w.usage_json, 'total_tokens')
           || (readUsageNumber(w.usage_json, 'input_tokens') + readUsageNumber(w.usage_json, 'output_tokens'));
-        const cost = readUsageNumber(w.usage_json, 'cost_usd', 'estimated_cost_usd');
         const duration = calcWorkerDurationMs(w);
         const isBusy = busyWorkerId === w.id;
         const canPause = ['running', 'queued', 'ready'].includes(w.phase);
@@ -126,7 +123,6 @@ export function WorkerExecutionPanel({
                 <span>工具调用：{w.tool_calls_count} 次</span>
                 <span>重试：{w.attempt_no}/{w.max_retries}</span>
                 <span>Token：{tokens}</span>
-                <span>价目估算：${cost.toFixed(4)}</span>
               </Space>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 开始：{formatDateTime(w.started_at)} · 结束：{formatDateTime(w.finished_at)}

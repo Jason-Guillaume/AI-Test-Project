@@ -47,34 +47,15 @@ def compute_estimated_cost_decimal(
     cached_tokens: int = 0,
     reasoning_tokens: int = 0,
 ) -> Decimal:
-    """按价目表使用 Decimal 精确计算估算成本（包含输入、输出、缓存与推理单位）。"""
-    if model_cfg is None or model_cfg.provider == "test_double":
-        return ZERO_USD
-    in_price = to_decimal(model_cfg.input_price_per_1k)
-    out_price = to_decimal(model_cfg.output_price_per_1k)
-    billable_in = max(0, int(input_tokens) - max(0, int(cached_tokens)))
-    cached_in = max(0, int(cached_tokens))
-    out_total = max(0, int(output_tokens)) + max(0, int(reasoning_tokens))
-    cost = (
-        (Decimal(billable_in) / THOUSAND) * in_price
-        + (Decimal(cached_in) / THOUSAND) * (in_price * Decimal("0.5"))
-        + (Decimal(out_total) / THOUSAND) * out_price
-    )
-    return cost.quantize(QUANT_USD, rounding=ROUND_HALF_UP)
+    """平台已剔除模型定价与货币成本计费机制，统一返回 0。"""
+    del model_cfg, input_tokens, output_tokens, cached_tokens, reasoning_tokens
+    return ZERO_USD
 
 
 def resolve_pricing_meta(model_cfg: ModelConfig | None) -> tuple[str, str, str]:
-    """返回 (pricing_status, pricing_version, pricing_source)。"""
-    if model_cfg is None or model_cfg.provider == "test_double":
-        return "free", "test_double:v1", "test_double"
-    ts = model_cfg.updated_at.isoformat() if getattr(model_cfg, "updated_at", None) else "v1"
-    ver = f"model:{model_cfg.id}:{ts}"[:48]
-    if to_decimal(model_cfg.input_price_per_1k) > ZERO_USD or to_decimal(model_cfg.output_price_per_1k) > ZERO_USD:
-        return "known", ver, "model_config"
-    status = str(getattr(model_cfg, "pricing_status", "unknown") or "unknown")
-    if status in {"known", "free"}:
-        return status, ver, "model_config"
-    return "unknown", ver, "unknown"
+    """平台无模型定价机制，统一返回免计价标识。"""
+    del model_cfg
+    return "free", "disabled", "none"
 
 
 def resolve_pricing_status(model_cfg: ModelConfig | None) -> str:

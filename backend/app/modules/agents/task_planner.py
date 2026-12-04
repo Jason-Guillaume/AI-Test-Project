@@ -56,7 +56,7 @@ def _validate_plan(plan: StructuredTaskPlan, task: SuperAgentTask, user_role: st
             errors.append(f"节点 {node.node_key} 包含不受支持的模型输入字段")
         if settings.ENVIRONMENT != "test" and set(node.inputs) & _TEST_INPUTS:
             errors.append(f"节点 {node.node_key} 包含仅供测试的控制字段")
-        if from_model and (node.token_budget > task.token_budget or node.timeout_seconds > task.timeout_seconds):
+        if from_model and node.timeout_seconds > task.timeout_seconds:
             errors.append(f"节点 {node.node_key} 的预算或超时超出任务上限")
         if node.inputs.get("draft_code") and settings.ENVIRONMENT != "test":
             errors.append(f"节点 {node.node_key} 禁止携带待执行脚本")

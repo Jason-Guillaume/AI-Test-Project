@@ -96,8 +96,6 @@ def setup_task_and_session(
         raise AppError(409, "TEAM_DISABLED", "所选协作团队已停用")
     team_snap = snapshot_team_config(db, project_id, team)
     team_snap["requested_role_model_ids"] = validate_role_model_overrides(db, auth, project_id, body.get("role_model_ids") or {})
-    if body.get("cost_budget_usd") is not None or bool((team.approval_rules_json or {}).get("strict_cost_limit")):
-        team_snap["strict_cost_limit"] = True
     page_ctx = resolve_page_context(db, auth, project_id, body.get("page_context"))
     if page_ctx["stale_warning"] and mode not in {"direct", "auto"}:
         raise AppError(409, "TASK_CONTEXT_STALE", "所选资产版本已变化，请刷新后重新选择")

@@ -22,8 +22,6 @@ interface TeamFormValues {
   planner_tag?: string;
   reviewer_tag?: string;
   max_concurrency: number;
-  token_budget: number;
-  cost_budget_usd: number;
   timeout_seconds: number;
   max_nodes: number;
   max_rework_rounds: number;
@@ -37,8 +35,6 @@ const DEFAULT_VALUES: Partial<TeamFormValues> = {
   planner_tag: 'reasoning',
   reviewer_tag: 'review',
   max_concurrency: 3,
-  token_budget: 120000,
-  cost_budget_usd: 5,
   timeout_seconds: 1800,
   max_nodes: 12,
   max_rework_rounds: 2,
@@ -90,8 +86,6 @@ export function TeamEditorModal({
       planner_tag: readTag(editingTeam.role_model_policies_json, 'planner', 'reasoning'),
       reviewer_tag: readTag(editingTeam.role_model_policies_json, 'reviewer', 'review'),
       max_concurrency: editingTeam.max_concurrency,
-      token_budget: editingTeam.token_budget,
-      cost_budget_usd: editingTeam.cost_budget_usd,
       timeout_seconds: editingTeam.timeout_seconds,
       max_nodes: editingTeam.max_nodes,
       max_rework_rounds: editingTeam.max_rework_rounds,
@@ -118,8 +112,7 @@ export function TeamEditorModal({
         reviewer: { routing_tag: v.reviewer_tag || 'review' },
       },
       max_concurrency: v.max_concurrency,
-      token_budget: v.token_budget,
-      cost_budget_usd: v.cost_budget_usd,
+      cost_budget_usd: 0,
       timeout_seconds: v.timeout_seconds,
       max_nodes: v.max_nodes,
       max_rework_rounds: v.max_rework_rounds,
@@ -169,14 +162,10 @@ export function TeamEditorModal({
           <Col span={8}><Form.Item name="reviewer_tag" label="Reviewer 模型策略"><Select options={ROUTING_TAG_OPTIONS} /></Form.Item></Col>
         </Row>
         <Row gutter={12}>
-          <Col span={8}><Form.Item name="max_concurrency" label="最大并发 (1~16)"><InputNumber min={1} max={16} precision={0} className="atp-full-width" /></Form.Item></Col>
-          <Col span={8}><Form.Item name="token_budget" label="Token 预算"><InputNumber min={1024} max={2000000} step={10000} precision={0} className="atp-full-width" /></Form.Item></Col>
-          <Col span={8}><Form.Item name="cost_budget_usd" label="成本预算 (USD)"><InputNumber min={0} max={1000} step={0.5} className="atp-full-width" /></Form.Item></Col>
-        </Row>
-        <Row gutter={12}>
-          <Col span={8}><Form.Item name="timeout_seconds" label="超时上限 (秒)"><InputNumber min={10} max={86400} precision={0} className="atp-full-width" /></Form.Item></Col>
-          <Col span={8}><Form.Item name="max_nodes" label="最大节点数 (1~50)"><InputNumber min={1} max={50} precision={0} className="atp-full-width" /></Form.Item></Col>
-          <Col span={8}><Form.Item name="max_rework_rounds" label="最大返修轮次 (0~5)"><InputNumber min={0} max={5} precision={0} className="atp-full-width" /></Form.Item></Col>
+          <Col span={6}><Form.Item name="max_concurrency" label="最大并发 (1~16)"><InputNumber min={1} max={16} precision={0} className="atp-full-width" /></Form.Item></Col>
+          <Col span={6}><Form.Item name="timeout_seconds" label="超时上限 (秒)"><InputNumber min={10} max={86400} precision={0} className="atp-full-width" /></Form.Item></Col>
+          <Col span={6}><Form.Item name="max_nodes" label="最大节点数 (1~50)"><InputNumber min={1} max={50} precision={0} className="atp-full-width" /></Form.Item></Col>
+          <Col span={6}><Form.Item name="max_rework_rounds" label="最大返修轮次 (0~5)"><InputNumber min={0} max={5} precision={0} className="atp-full-width" /></Form.Item></Col>
         </Row>
         <Row gutter={12}>
           <Col span={6}><Form.Item name="enabled" label="启用团队" valuePropName="checked"><Switch /></Form.Item></Col>

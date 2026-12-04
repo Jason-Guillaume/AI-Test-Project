@@ -324,7 +324,7 @@ def test_budget_lease_renewal_delayed_settlement_and_billed_cost_separation(
         assert reloaded is not None
         usage = reloaded.usage_json
         assert usage["uncertain_tokens"] == 2000
-        assert Decimal(str(usage["uncertain_cost_usd"])) == Decimal("0.04")
+        assert Decimal(str(usage["uncertain_cost_usd"])) == Decimal("0.000000")
         assert usage["reserved_tokens"] == 0
-        assert Decimal(str(usage["estimated_cost_usd"])) == Decimal("0.015")
+        assert Decimal(str(usage["estimated_cost_usd"])) == Decimal("0.000000")
         assert usage["actual_billed_cost_usd"] is None
