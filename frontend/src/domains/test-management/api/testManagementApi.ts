@@ -20,13 +20,21 @@ export const testManagementApi = {
       page_size?: number;
       keyword?: string;
       suite_id?: number;
+      include_descendants?: boolean;
+      case_type?: string;
+      priority?: string;
       review_status?: string;
       include_archived?: boolean;
+      archived_only?: boolean;
+      sort_by?: string;
+      sort_order?: 'asc' | 'desc';
     },
   ) =>
     httpClient
       .get<Paginated<TestCaseOut>>(`/projects/${projectId}/test-cases`, { params })
       .then((r) => r.data),
+  cloneCase: (projectId: number, caseId: number, body?: Schemas['TestCaseCloneRequest']) =>
+    httpClient.post<TestCaseOut>(`/projects/${projectId}/test-cases/${caseId}/clone`, body ?? {}).then((r) => r.data),
   createCase: (projectId: number, body: Schemas['TestCaseCreate']) =>
     httpClient.post<TestCaseOut>(`/projects/${projectId}/test-cases`, body).then((r) => r.data),
   updateCase: (projectId: number, caseId: number, body: Schemas['TestCaseUpdate']) =>
@@ -158,8 +166,14 @@ export const testManagementApi = {
 
   listSuites: (projectId: number) =>
     httpClient.get<TestSuiteOut[]>(`/projects/${projectId}/test-suites`).then((r) => r.data),
+  listSuitesTree: (projectId: number) =>
+    httpClient.get<Schemas['TestSuiteTreeNode'][]>(`/projects/${projectId}/test-suites/tree`).then((r) => r.data),
   createSuite: (projectId: number, body: Schemas['TestSuiteCreate']) =>
     httpClient.post<TestSuiteOut>(`/projects/${projectId}/test-suites`, body).then((r) => r.data),
+  updateSuite: (projectId: number, suiteId: number, body: Schemas['TestSuiteUpdate']) =>
+    httpClient.patch<TestSuiteOut>(`/projects/${projectId}/test-suites/${suiteId}`, body).then((r) => r.data),
+  deleteSuite: (projectId: number, suiteId: number) =>
+    httpClient.delete(`/projects/${projectId}/test-suites/${suiteId}`).then((r) => r.data),
   executeSuite: (projectId: number, suiteId: number) =>
     httpClient.post(`/projects/${projectId}/test-suites/${suiteId}/execute`, {}).then((r) => r.data),
 

@@ -5,7 +5,7 @@ import csv
 import io
 
 import openpyxl
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
@@ -48,31 +48,50 @@ class DefectIOService:
     """缺陷批量导入与 Excel 导出服务。"""
 
     @staticmethod
-    def export_excel(db: Session, auth: AuthContext, project_id: int) -> bytes:
+    def export_excel(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        *,
+        defect_ids: list[int] | None = None,
+        status_filter: str | None = None,
+        severity: str | None = None,
+        priority: str | None = None,
+        keyword: str | None = None,
+    ) -> bytes:
         require_project_role(db, auth, project_id, min_role="viewer")
-        rows = db.scalars(
-            select(Defect).where(Defect.project_id == project_id, Defect.deleted_at.is_(None)).order_by(Defect.id.desc())
-        ).all()
+        stmt = select(Defect).where(Defect.project_id == project_id, Defect.deleted_at.is_(None))
+        if defect_ids:
+            stmt = stmt.where(Defect.id.in_(defect_ids))
+        if status_filter:
+            stmt = stmt.where(Defect.status == status_filter)
+        if severity:
+            stmt = stmt.where(Defect.severity == severity)
+        if priority:
+            stmt = stmt.where(Defect.priority == priority)
+        if keyword and keyword.strip():
+            pattern = f"%{keyword.strip()}%"
+            stmt = stmt.where(or_(Defect.title.ilike(pattern), Defect.defect_key.ilike(pattern)))
+        rows = db.scalars(stmt.order_by(Defect.id.desc())).all()
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = "Defects"
-        ws.append(["编号", "标题", "模块", "类型", "严重程度", "优先级", "状态", "复现步骤", "实际结果", "预期结果", "修复记录"])
-        for d in rows:
-            ws.append(
-                [
-                    d.defect_key,
-                    d.title,
-                    d.module_name,
-                    d.category,
-                    d.severity,
-                    d.priority,
-                    d.status,
-                    d.reproduction_steps,
-                    d.actual_result,
-                    d.expected_result,
-                    d.fix_record,
-                ]
-            )
+        headers = ["编号", "标题", "模块", "类型", "严重程度", "优先级", "状态", "复现步骤", "实际结果", "预期结果", "修复记录"]
+        for c_idx, val in enumerate(headers, start=1):
+            cell = ws.cell(row=1, column=c_idx)
+            cell.value = val
+            cell.data_type = "s"
+            cell.number_format = "@"
+        for r_idx, d in enumerate(rows, start=2):
+            vals = [
+                d.defect_key, d.title, d.module_name, d.category, d.severity, d.priority,
+                d.status, d.reproduction_steps, d.actual_result, d.expected_result, d.fix_record,
+            ]
+            for c_idx, val in enumerate(vals, start=1):
+                cell = ws.cell(row=r_idx, column=c_idx)
+                cell.value = "" if val is None else str(val)
+                cell.data_type = "s"
+                cell.number_format = "@"
         buf = io.BytesIO()
         wb.save(buf)
         return buf.getvalue()

@@ -21,6 +21,8 @@ export function ProjectsManagementPage() {
   const queryClient = useQueryClient();
   const { organizations, orgId, refreshWorkspace } = useWorkspace();
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [filterOrgId, setFilterOrgId] = useState<number | undefined>(undefined);
   const [keyword, setKeyword] = useState('');
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -37,16 +39,16 @@ export function ProjectsManagementPage() {
 
   const listQuery = useQuery({
     queryKey: queryKeys.projects.list({
-      page: 1,
-      page_size: 100,
+      page,
+      page_size: pageSize,
       organization_id: filterOrgId,
       keyword,
       include_archived: includeArchived,
     }),
     queryFn: () =>
       projectsApi.list({
-        page: 1,
-        page_size: 100,
+        page,
+        page_size: pageSize,
         organization_id: filterOrgId,
         keyword: keyword || undefined,
         include_archived: includeArchived,
@@ -137,17 +139,17 @@ export function ProjectsManagementPage() {
               placeholder="按所属组织筛选"
               style={{ width: 190 }}
               value={filterOrgId}
-              onChange={setFilterOrgId}
+              onChange={(v) => { setFilterOrgId(v); setPage(1); }}
               options={organizations.map((o) => ({ value: o.id, label: o.name }))}
             />
             <Input.Search
               allowClear
               placeholder="搜索项目名称或标识 Key"
               style={{ width: 250 }}
-              onSearch={setKeyword}
+              onSearch={(v) => { setKeyword(v); setPage(1); }}
             />
             <Space size={6}>
-              <Switch size="small" checked={includeArchived} onChange={setIncludeArchived} />
+              <Switch size="small" checked={includeArchived} onChange={(v) => { setIncludeArchived(v); setPage(1); }} />
               <span style={{ fontSize: 12, color: 'var(--atp-muted)' }}>包含已归档</span>
             </Space>
           </Space>
@@ -159,6 +161,17 @@ export function ProjectsManagementPage() {
           rowKey="id"
           loading={listQuery.isFetching}
           dataSource={listQuery.data.items}
+          pagination={{
+            current: page,
+            pageSize,
+            total: listQuery.data.total,
+            showSizeChanger: true,
+            showTotal: (t) => `共 ${t} 个项目`,
+            onChange: (nextPage, nextSize) => {
+              setPage(nextSize !== pageSize ? 1 : nextPage);
+              setPageSize(nextSize);
+            },
+          }}
           columns={[
             {
               title: '项目名称',

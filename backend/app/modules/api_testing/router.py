@@ -12,8 +12,12 @@ from app.core.pagination import PaginatedResponse
 from app.modules.api_testing.contract_runner import run_contract_tests
 from app.modules.api_testing.models import ApiDefinition
 from app.modules.api_testing.schemas import (
+    ApiBatchDeleteRequest,
+    ApiBatchMoveRequest,
+    ApiBatchOutcome,
     ApiCollectionCreate,
     ApiCollectionOut,
+    ApiCollectionTreeNode,
     ApiCollectionUpdate,
     ApiDebugHistoryOut,
     ApiDebugRequest,
@@ -41,6 +45,15 @@ def list_collections(
     db: Session = Depends(get_db),
 ) -> list[ApiCollectionOut]:
     return ApiTestingService.list_collections(db, auth, project_id)
+
+
+@router.get("/projects/{project_id}/api-collections/tree", response_model=list[ApiCollectionTreeNode])
+def get_collection_tree(
+    project_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[ApiCollectionTreeNode]:
+    return ApiTestingService.get_collection_tree(db, auth, project_id)
 
 
 @router.post("/projects/{project_id}/api-collections", response_model=ApiCollectionOut, status_code=status.HTTP_201_CREATED)
@@ -80,14 +93,47 @@ def list_apis(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     collection_id: int | None = Query(default=None),
+    method: str | None = Query(default=None),
     keyword: str | None = Query(default=None),
     tag: str | None = Query(default=None),
+    sort_by: str = Query(default="id"),
+    sort_order: str = Query(default="desc"),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> PaginatedResponse[ApiDefinitionOut]:
     return ApiTestingService.list_definitions(
-        db, auth, project_id, page=page, page_size=page_size, collection_id=collection_id, keyword=keyword, tag=tag
+        db,
+        auth,
+        project_id,
+        page=page,
+        page_size=page_size,
+        collection_id=collection_id,
+        method=method,
+        keyword=keyword,
+        tag=tag,
+        sort_by=sort_by,
+        sort_order=sort_order,
     )
+
+
+@router.post("/projects/{project_id}/apis/batch-move", response_model=ApiBatchOutcome)
+def batch_move_apis(
+    project_id: int,
+    body: ApiBatchMoveRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ApiBatchOutcome:
+    return ApiTestingService.batch_move_definitions(db, auth, project_id, body)
+
+
+@router.post("/projects/{project_id}/apis/batch-delete", response_model=ApiBatchOutcome)
+def batch_delete_apis(
+    project_id: int,
+    body: ApiBatchDeleteRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ApiBatchOutcome:
+    return ApiTestingService.batch_delete_definitions(db, auth, project_id, body)
 
 
 @router.post("/projects/{project_id}/apis", response_model=ApiDefinitionOut, status_code=status.HTTP_201_CREATED)
@@ -129,6 +175,17 @@ def delete_api(
     db: Session = Depends(get_db),
 ) -> None:
     ApiTestingService.delete_definition(db, auth, project_id, api_id)
+
+
+@router.post("/projects/{project_id}/apis/{api_id}/clone", response_model=ApiDefinitionOut, status_code=status.HTTP_201_CREATED)
+def clone_api(
+    project_id: int,
+    api_id: int,
+    target_collection_id: int | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ApiDefinitionOut:
+    return ApiTestingService.clone_definition(db, auth, project_id, api_id, target_collection_id=target_collection_id)
 
 
 @router.get("/projects/{project_id}/apis/{api_id}/history", response_model=list[ApiHistoryOut])

@@ -21,6 +21,8 @@ export function TestPlansPage() {
   const { projectId } = useWorkspace();
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [inspectRun, setInspectRun] = useState<TestRunOut | null>(null);
+  const [runsPage, setRunsPage] = useState(1);
+  const [runsPageSize, setRunsPageSize] = useState(20);
   const [form] = Form.useForm();
 
   const suitesQuery = useQuery({
@@ -34,8 +36,8 @@ export function TestPlansPage() {
     enabled: Boolean(projectId),
   });
   const runsQuery = useQuery({
-    queryKey: queryKeys.testManagement.runs(projectId ?? 0),
-    queryFn: () => testManagementApi.listRuns(projectId!, { page: 1, page_size: 50 }),
+    queryKey: [...queryKeys.testManagement.runs(projectId ?? 0), runsPage, runsPageSize],
+    queryFn: () => testManagementApi.listRuns(projectId!, { page: runsPage, page_size: runsPageSize }),
     enabled: Boolean(projectId),
   });
   const runResultsQuery = useQuery({
@@ -191,6 +193,17 @@ export function TestPlansPage() {
                   rowKey="id"
                   loading={runsQuery.isFetching}
                   dataSource={runsQuery.data?.items ?? []}
+                  pagination={{
+                    current: runsPage,
+                    pageSize: runsPageSize,
+                    total: runsQuery.data?.total ?? 0,
+                    showSizeChanger: true,
+                    showTotal: (t) => `共 ${t} 条执行记录`,
+                    onChange: (nextPage, nextSize) => {
+                      setRunsPage(nextSize !== runsPageSize ? 1 : nextPage);
+                      setRunsPageSize(nextSize);
+                    },
+                  }}
                   columns={[
                     { title: '运行名称', dataIndex: 'name' },
                     { title: '类型', dataIndex: 'run_type', width: 100, render: (v: string) => <Tag>{v}</Tag> },

@@ -6,9 +6,8 @@ import { DeleteOutlined, UndoOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, App, Button, Card, Input, Popconfirm, Select, Space, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
-import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
+import { RecycleArchivedCasesTab } from '@/domains/recycle-bin/components/RecycleArchivedCasesTab';
 import { getErrorMessage, httpClient } from '@/shared/api/httpClient';
-import { queryKeys } from '@/shared/api/queryKeys';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { ProjectRequiredState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
@@ -43,13 +42,16 @@ export function RecycleBinPage() {
   const [keyword, setKeyword] = useState('');
   const [conflictStrategy, setConflictStrategy] = useState<'rename' | 'reject'>('rename');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [recyclePage, setRecyclePage] = useState(1);
+  const [recyclePageSize, setRecyclePageSize] = useState(20);
+  const [archivedTotal, setArchivedTotal] = useState<number>(0);
 
   const recycleQuery = useQuery({
-    queryKey: ['project', projectId, 'unified-recycle-bin', resourceType, keyword],
+    queryKey: ['project', projectId, 'unified-recycle-bin', resourceType, keyword, recyclePage, recyclePageSize],
     queryFn: async () => {
       const resp = await httpClient.get<{ items: RecycleRecordRow[]; total: number }>(
         `/projects/${projectId}/recycle-bin`,
-        { params: { page: 1, page_size: 100, resource_type: resourceType, keyword: keyword || undefined } },
+        { params: { page: recyclePage, page_size: recyclePageSize, resource_type: resourceType, keyword: keyword || undefined } },
       );
       return resp.data;
     },
@@ -66,13 +68,6 @@ export function RecycleBinPage() {
     queryKey: ['project', projectId, 'recycle-purge-approvals'],
     queryFn: async () => (await httpClient.get<PurgeApprovalRow[]>(`/projects/${projectId}/recycle-bin/purge-approvals`)).data,
     enabled: Boolean(projectId),
-  });
-
-  const archivedCasesQuery = useQuery({
-    queryKey: queryKeys.testManagement.cases(projectId ?? 0, { include_archived: true }),
-    queryFn: () => testManagementApi.listCases(projectId!, { page: 1, page_size: 100, include_archived: true }),
-    enabled: Boolean(projectId),
-    select: (data) => data.items.filter((c) => Boolean(c.archived_at)),
   });
 
   const refreshAll = () => {
@@ -121,15 +116,6 @@ export function RecycleBinPage() {
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
-  const restoreCase = useMutation({
-    mutationFn: (caseId: number) => testManagementApi.restoreCase(projectId!, caseId),
-    onSuccess: () => {
-      message.success('归档测试用例已恢复');
-      refreshAll();
-    },
-    onError: (e) => message.error(getErrorMessage(e)),
-  });
-
   if (!projectId) return <ProjectRequiredState />;
 
   return (
@@ -158,10 +144,21 @@ export function RecycleBinPage() {
                         placeholder="按资源类型筛选"
                         style={{ width: 160 }}
                         value={resourceType}
-                        onChange={setResourceType}
+                        onChange={(v) => {
+                          setResourceType(v);
+                          setRecyclePage(1);
+                        }}
                         options={(typesQuery.data ?? []).map((t) => ({ value: t, label: t }))}
                       />
-                      <Input.Search allowClear placeholder="搜索资源名称" style={{ width: 220 }} onSearch={setKeyword} />
+                      <Input.Search
+                        allowClear
+                        placeholder="搜索资源名称"
+                        style={{ width: 220 }}
+                        onSearch={(v) => {
+                          setKeyword(v);
+                          setRecyclePage(1);
+                        }}
+                      />
                       <Select
                         style={{ width: 150 }}
                         value={conflictStrategy}
@@ -189,7 +186,22 @@ export function RecycleBinPage() {
                     rowKey="id"
                     loading={recycleQuery.isFetching}
                     dataSource={recycleQuery.data?.items ?? []}
-                    rowSelection={{ selectedRowKeys: selectedIds, onChange: (keys) => setSelectedIds(keys as number[]) }}
+                    pagination={{
+                      current: recyclePage,
+                      pageSize: recyclePageSize,
+                      total: recycleQuery.data?.total ?? 0,
+                      showSizeChanger: true,
+                      showTotal: (t) => `共 ${t} 条记录`,
+                      onChange: (nextPage, nextSize) => {
+                        setRecyclePage(nextSize !== recyclePageSize ? 1 : nextPage);
+                        setRecyclePageSize(nextSize);
+                      },
+                    }}
+                    rowSelection={{
+                      selectedRowKeys: selectedIds,
+                      preserveSelectedRowKeys: true,
+                      onChange: (keys) => setSelectedIds(keys as number[]),
+                    }}
                     columns={[
                       { title: '类型', dataIndex: 'resource_type', width: 130, render: (v: string) => <Tag>{v}</Tag> },
                       { title: '资源名称', dataIndex: 'resource_name', ellipsis: true },
@@ -249,27 +261,12 @@ export function RecycleBinPage() {
             },
             {
               key: 'archived-cases',
-              label: `已归档用例 (${archivedCasesQuery.data?.length ?? 0})`,
+              label: `已归档用例 (${archivedTotal})`,
               children: (
-                <Table
-                  size="small"
-                  rowKey="id"
-                  loading={archivedCasesQuery.isFetching}
-                  dataSource={archivedCasesQuery.data ?? []}
-                  columns={[
-                    { title: '用例标题', dataIndex: 'title' },
-                    { title: '优先级', dataIndex: 'priority', width: 85, render: (v: string) => <Tag>{v}</Tag> },
-                    { title: '归档时间', dataIndex: 'archived_at', width: 165, render: (v: string | null) => formatDateTime(v) },
-                    {
-                      title: '操作',
-                      width: 100,
-                      render: (_, r) => (
-                        <Popconfirm title="确认恢复该测试用例？" onConfirm={() => restoreCase.mutate(r.id)}>
-                          <Button size="small" type="link" icon={<UndoOutlined />}>恢复</Button>
-                        </Popconfirm>
-                      ),
-                    },
-                  ]}
+                <RecycleArchivedCasesTab
+                  projectId={projectId}
+                  onRestored={refreshAll}
+                  onTotalChange={setArchivedTotal}
                 />
               ),
             },

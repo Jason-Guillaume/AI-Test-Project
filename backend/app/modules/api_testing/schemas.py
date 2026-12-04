@@ -36,6 +36,32 @@ class ApiCollectionOut(BaseModel):
     created_at: datetime
 
 
+class ApiCollectionTreeNode(BaseModel):
+    id: int
+    project_id: int
+    parent_id: int | None = None
+    name: str
+    description: str = ""
+    api_count: int = 0
+    children: list[ApiCollectionTreeNode] = Field(default_factory=list)
+
+
+class ApiBatchMoveRequest(BaseModel):
+    api_ids: list[int] = Field(..., min_length=1)
+    collection_id: int | None = None
+
+
+class ApiBatchDeleteRequest(BaseModel):
+    api_ids: list[int] = Field(..., min_length=1)
+
+
+class ApiBatchOutcome(BaseModel):
+    requested: int
+    succeeded: int
+    failed: int = 0
+    errors: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class ApiDefinitionCreate(BaseModel):
     collection_id: int | None = None
     name: str = Field(..., min_length=1, max_length=200)

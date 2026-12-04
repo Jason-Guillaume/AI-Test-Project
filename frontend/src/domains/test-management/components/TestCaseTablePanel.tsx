@@ -1,22 +1,33 @@
 /**
- * 测试用例列表与筛选面板：包含关键词检索、审核状态筛选、批量审核/归档与单条操作。
+ * 测试用例服务端分页列表与筛选面板：支持多条件筛选、稳定排序、跨页选择、批量移动/审批/归档与复制。
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Input, Popconfirm, Select, Space, Table, Tag } from 'antd';
+import { useState } from 'react';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
-import type { TestCaseOut } from '@/shared/api/types';
+import type { TestCaseOut, TestSuiteOut } from '@/shared/api/types';
 import { StatusTag } from '@/shared/components/StatusTag';
 import { formatDateTime } from '@/shared/lib/formatters';
 
 interface TestCaseTablePanelProps {
   projectId: number;
   items: TestCaseOut[];
+  total: number;
+  page: number;
+  pageSize: number;
   loading: boolean;
+  suites: TestSuiteOut[];
   reviewFilter?: string;
+  priorityFilter?: string;
+  caseTypeFilter?: string;
   selectedIds: number[];
+  onPageChange: (page: number, pageSize: number) => void;
+  onSortChange: (sortBy: string, sortOrder: 'asc' | 'desc') => void;
   onKeywordChange: (value: string) => void;
   onReviewFilterChange: (value: string | undefined) => void;
+  onPriorityFilterChange: (value: string | undefined) => void;
+  onCaseTypeFilterChange: (value: string | undefined) => void;
   onSelectedIdsChange: (ids: number[]) => void;
   onEditCase: (testCase: TestCaseOut) => void;
 }
@@ -24,23 +35,79 @@ interface TestCaseTablePanelProps {
 export function TestCaseTablePanel({
   projectId,
   items,
+  total,
+  page,
+  pageSize,
   loading,
+  suites,
   reviewFilter,
+  priorityFilter,
+  caseTypeFilter,
   selectedIds,
+  onPageChange,
+  onSortChange,
   onKeywordChange,
   onReviewFilterChange,
+  onPriorityFilterChange,
+  onCaseTypeFilterChange,
   onSelectedIdsChange,
   onEditCase,
 }: TestCaseTablePanelProps) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
+  const [moveSuiteId, setMoveSuiteId] = useState<number | undefined>(undefined);
+
+  const invalidateCases = () => {
+    void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-cases'] });
+    void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-suites-tree'] });
+  };
+
+  const batchApproveMutation = useMutation({
+    mutationFn: () => testManagementApi.batchUpdateCases(projectId, { case_ids: selectedIds, review_status: 'approved' }),
+    onSuccess: (res: { updated?: number }) => {
+      message.success(`批量审核通过完成：实际更新 ${res?.updated ?? selectedIds.length} 条`);
+      onSelectedIdsChange([]);
+      invalidateCases();
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  const batchMoveMutation = useMutation({
+    mutationFn: (targetSuiteId: number) =>
+      testManagementApi.batchUpdateCases(projectId, { case_ids: selectedIds, suite_id: targetSuiteId }),
+    onSuccess: (res: { updated?: number }) => {
+      message.success(`批量移动完成：实际移动 ${res?.updated ?? selectedIds.length} 条`);
+      setMoveSuiteId(undefined);
+      onSelectedIdsChange([]);
+      invalidateCases();
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
 
   const batchDeleteMutation = useMutation({
     mutationFn: () => testManagementApi.batchDeleteCases(projectId, selectedIds),
-    onSuccess: () => {
-      message.success(`已归档 ${selectedIds.length} 条用例到回收站`);
+    onSuccess: (res: { deleted?: number }) => {
+      message.success(`批量归档完成：实际移入回收站 ${res?.deleted ?? selectedIds.length} 条`);
       onSelectedIdsChange([]);
-      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-cases'] });
+      invalidateCases();
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  const archiveMutation = useMutation({
+    mutationFn: (caseId: number) => testManagementApi.archiveCase(projectId, caseId),
+    onSuccess: () => {
+      message.success('已归档用例');
+      invalidateCases();
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  const cloneMutation = useMutation({
+    mutationFn: (caseId: number) => testManagementApi.cloneCase(projectId, caseId),
+    onSuccess: () => {
+      message.success('已复制用例副本');
+      invalidateCases();
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
@@ -49,50 +116,64 @@ export function TestCaseTablePanel({
     <Card size="small">
       <div className="atp-toolbar">
         <Space wrap>
-          <Input.Search
+          <Input.Search allowClear placeholder="搜索标题或外部编号" style={{ width: 210 }} onSearch={onKeywordChange} />
+          <Select
             allowClear
-            placeholder="搜索用例标题"
-            style={{ width: 220 }}
-            onSearch={onKeywordChange}
+            placeholder="类型"
+            style={{ width: 105 }}
+            value={caseTypeFilter}
+            onChange={onCaseTypeFilterChange}
+            options={['manual', 'api', 'web', 'script', 'scenario'].map((t) => ({ value: t, label: t }))}
+          />
+          <Select
+            allowClear
+            placeholder="优先级"
+            style={{ width: 95 }}
+            value={priorityFilter}
+            onChange={onPriorityFilterChange}
+            options={['P0', 'P1', 'P2', 'P3'].map((p) => ({ value: p, label: p }))}
           />
           <Select
             allowClear
             placeholder="审核状态"
-            style={{ width: 130 }}
+            style={{ width: 115 }}
             value={reviewFilter}
             onChange={onReviewFilterChange}
             options={[
               { value: 'draft', label: '草稿' },
-              { value: 'pending', label: '待审核' },
               { value: 'approved', label: '已通过' },
               { value: 'rejected', label: '已驳回' },
             ]}
           />
         </Space>
-        {selectedIds.length > 0 ? (
-          <Space>
-            <Tag color="blue">已选 {selectedIds.length} 项</Tag>
-            <Button
+        {selectedIds.length > 0 && (
+          <Space wrap>
+            <Tag color="blue">跨页已选 {selectedIds.length} 项</Tag>
+            <Button size="small" type="link" onClick={() => onSelectedIdsChange([])}>
+              清空
+            </Button>
+            <Select
               size="small"
-              onClick={() =>
-                void testManagementApi
-                  .batchUpdateCases(projectId, { case_ids: selectedIds, review_status: 'approved' })
-                  .then(() => {
-                    message.success('已批量审核通过');
-                    onSelectedIdsChange([]);
-                    void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-cases'] });
-                  })
-              }
-            >
+              allowClear
+              placeholder="移动到套件..."
+              style={{ width: 150 }}
+              value={moveSuiteId}
+              onChange={(sid) => {
+                setMoveSuiteId(sid);
+                if (sid) batchMoveMutation.mutate(sid);
+              }}
+              options={suites.map((s) => ({ value: s.id, label: s.name }))}
+            />
+            <Button size="small" loading={batchApproveMutation.isPending} onClick={() => batchApproveMutation.mutate()}>
               批量通过
             </Button>
-            <Popconfirm title="确认批量归档选中用例？" onConfirm={() => batchDeleteMutation.mutate()}>
+            <Popconfirm title={`确认批量删除选中的 ${selectedIds.length} 条用例到回收站？`} onConfirm={() => batchDeleteMutation.mutate()}>
               <Button size="small" danger loading={batchDeleteMutation.isPending}>
-                批量归档
+                批量删除
               </Button>
             </Popconfirm>
           </Space>
-        ) : null}
+        )}
       </div>
 
       <Table
@@ -100,34 +181,46 @@ export function TestCaseTablePanel({
         rowKey="id"
         loading={loading}
         dataSource={items}
+        scroll={{ x: 860 }}
+        pagination={{
+          current: page,
+          pageSize,
+          total,
+          showSizeChanger: true,
+          pageSizeOptions: [10, 20, 50, 100],
+          showTotal: (t) => `共 ${t} 条用例`,
+          onChange: onPageChange,
+        }}
+        onChange={(_, __, sorter) => {
+          if (!Array.isArray(sorter) && sorter.field && sorter.order) {
+            onSortChange(String(sorter.field), sorter.order === 'ascend' ? 'asc' : 'desc');
+          }
+        }}
         rowSelection={{
           selectedRowKeys: selectedIds,
+          preserveSelectedRowKeys: true,
           onChange: (keys) => onSelectedIdsChange(keys as number[]),
         }}
         columns={[
-          { title: '用例标题', dataIndex: 'title', ellipsis: true },
-          { title: '类型', dataIndex: 'case_type', width: 90, render: (v: string) => <Tag>{v}</Tag> },
-          { title: '优先级', dataIndex: 'priority', width: 80, render: (v: string) => <StatusTag value={v} /> },
-          { title: '审核状态', dataIndex: 'review_status', width: 95, render: (v: string) => <StatusTag value={v} /> },
+          { title: '用例标题', dataIndex: 'title', ellipsis: true, sorter: true },
+          { title: '类型', dataIndex: 'case_type', width: 85, render: (v: string) => <Tag>{v}</Tag> },
+          { title: '优先级', dataIndex: 'priority', width: 80, sorter: true, render: (v: string) => <StatusTag value={v} /> },
+          { title: '审核状态', dataIndex: 'review_status', width: 90, render: (v: string) => <StatusTag value={v} /> },
           { title: '版本', dataIndex: 'version', width: 65, render: (v: number) => `v${v}` },
-          { title: '更新时间', dataIndex: 'updated_at', width: 155, render: (v: string) => formatDateTime(v) },
+          { title: '更新时间', dataIndex: 'updated_at', width: 155, sorter: true, render: (v: string) => formatDateTime(v) },
           {
             title: '操作',
-            width: 140,
+            width: 175,
+            fixed: 'right',
             render: (_, r) => (
-              <Space size={4}>
+              <Space size={2}>
                 <Button size="small" type="link" onClick={() => onEditCase(r)}>
                   编辑/审核
                 </Button>
-                <Popconfirm
-                  title="确认归档该用例到回收站？"
-                  onConfirm={() =>
-                    void testManagementApi.archiveCase(projectId, r.id).then(() => {
-                      message.success('已移入回收站');
-                      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-cases'] });
-                    })
-                  }
-                >
+                <Button size="small" type="link" loading={cloneMutation.isPending} onClick={() => cloneMutation.mutate(r.id)}>
+                  复制
+                </Button>
+                <Popconfirm title="确认归档该用例？归档后可在回收站恢复。" onConfirm={() => archiveMutation.mutate(r.id)}>
                   <Button size="small" type="link" danger>
                     归档
                   </Button>

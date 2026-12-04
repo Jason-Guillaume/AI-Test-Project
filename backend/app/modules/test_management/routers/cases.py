@@ -58,6 +58,10 @@ def list_cases(
     tag: str | None = Query(default=None),
     keyword: str | None = Query(default=None),
     include_archived: bool = Query(default=False),
+    archived_only: bool = Query(default=False),
+    include_descendants: bool = Query(default=True),
+    sort_by: str = Query(default="sort_order"),
+    sort_order: str = Query(default="asc"),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> PaginatedResponse[TestCaseOut]:
@@ -78,6 +82,10 @@ def list_cases(
         tag=tag,
         keyword=keyword,
         include_archived=include_archived,
+        archived_only=archived_only,
+        include_descendants=include_descendants,
+        sort_by=sort_by,
+        sort_order=sort_order,
     )
 
 

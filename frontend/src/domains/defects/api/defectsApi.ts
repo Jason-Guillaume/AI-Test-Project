@@ -1,5 +1,5 @@
 /**
- * 缺陷管理领域 API：缺陷 CRUD、评论、批量删除/恢复、Excel 导出与公开分享批次。
+ * 缺陷管理领域 API：缺陷 CRUD、评论、批量更新/删除/恢复、范围导出、公开分享与外部反馈审核回写。
  */
 import { httpClient } from '@/shared/api/httpClient';
 import type {
@@ -12,18 +12,36 @@ import type {
 } from '@/shared/api/types';
 
 export const defectsApi = {
-  list: (projectId: number, params: { page?: number; page_size?: number; keyword?: string; status?: string; include_deleted?: boolean }) =>
-    httpClient.get<Paginated<DefectOut>>(`/projects/${projectId}/defects`, { params }).then((r) => r.data),
+  list: (
+    projectId: number,
+    params: {
+      page?: number;
+      page_size?: number;
+      keyword?: string;
+      status?: string;
+      severity?: string;
+      priority?: string;
+      sort_by?: string;
+      sort_order?: 'asc' | 'desc';
+    },
+  ) => httpClient.get<Paginated<DefectOut>>(`/projects/${projectId}/defects`, { params }).then((r) => r.data),
   create: (projectId: number, body: Schemas['DefectCreate']) =>
     httpClient.post<DefectOut>(`/projects/${projectId}/defects`, body).then((r) => r.data),
   update: (projectId: number, defectId: number, body: Schemas['DefectUpdate']) =>
     httpClient.patch<DefectOut>(`/projects/${projectId}/defects/${defectId}`, body).then((r) => r.data),
+  batchUpdate: (projectId: number, body: Schemas['DefectBatchUpdateRequest']) =>
+    httpClient.post(`/projects/${projectId}/defects/batch-update`, body).then((r) => r.data),
   batchDelete: (projectId: number, defectIds: number[]) =>
     httpClient.post(`/projects/${projectId}/defects/batch-delete`, { defect_ids: defectIds }).then((r) => r.data),
   batchRestore: (projectId: number, defectIds: number[]) =>
     httpClient.post(`/projects/${projectId}/defects/batch-restore`, { defect_ids: defectIds }).then((r) => r.data),
-  exportExcel: (projectId: number) =>
-    httpClient.get<Blob>(`/projects/${projectId}/defects/export-excel`, { responseType: 'blob' }).then((r) => r.data),
+  exportExcel: (
+    projectId: number,
+    params?: { defect_ids?: string; status?: string; severity?: string; priority?: string; keyword?: string },
+  ) =>
+    httpClient
+      .get<Blob>(`/projects/${projectId}/defects/export-excel`, { params, responseType: 'blob' })
+      .then((r) => r.data),
 
   listComments: (projectId: number, defectId: number) =>
     httpClient.get<DefectCommentOut[]>(`/projects/${projectId}/defects/${defectId}/comments`).then((r) => r.data),
@@ -32,6 +50,14 @@ export const defectsApi = {
 
   listShares: (projectId: number) =>
     httpClient.get<DefectShareBatchOut[]>(`/projects/${projectId}/defect-shares`).then((r) => r.data),
+  listShareItems: (projectId: number, batchId: number) =>
+    httpClient
+      .get<Schemas['DefectShareItemOut'][]>(`/projects/${projectId}/defect-shares/${batchId}/items`)
+      .then((r) => r.data),
+  reviewShareItem: (projectId: number, itemId: number, body: Schemas['ShareReviewDecision']) =>
+    httpClient
+      .post<Schemas['DefectShareItemOut']>(`/projects/${projectId}/defect-share-items/${itemId}/review`, body)
+      .then((r) => r.data),
   createShare: (projectId: number, body: Schemas['DefectShareCreate']) =>
     httpClient.post<DefectShareBatchOut>(`/projects/${projectId}/defect-shares`, body).then((r) => r.data),
   revokeShare: (projectId: number, batchId: number) =>

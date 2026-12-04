@@ -29,6 +29,15 @@ from app.modules.test_management.services.case_revision_service import (
     validate_case_refs,
 )
 from app.modules.test_management.services.common import build_case_snapshot
+from app.modules.test_management.services.export_service import resolve_descendant_suite_ids
+
+_CASE_SORT_COLUMNS = {
+    "id": TestCase.id,
+    "title": TestCase.title,
+    "priority": TestCase.priority,
+    "updated_at": TestCase.updated_at,
+    "sort_order": TestCase.sort_order,
+}
 
 
 class CaseService:
@@ -76,13 +85,23 @@ class CaseService:
         tag: str | None = None,
         keyword: str | None = None,
         include_archived: bool = False,
+        archived_only: bool = False,
+        include_descendants: bool = True,
+        sort_by: str = "sort_order",
+        sort_order: str = "asc",
     ) -> PaginatedResponse[TestCaseOut]:
         require_project_role(db, auth, project_id, min_role="viewer")
         stmt = select(TestCase).where(TestCase.project_id == project_id, TestCase.deleted_at.is_(None))
-        if not include_archived:
+        if archived_only:
+            stmt = stmt.where(TestCase.archived_at.is_not(None))
+        elif not include_archived:
             stmt = stmt.where(TestCase.archived_at.is_(None))
         if suite_id is not None:
-            stmt = stmt.where(TestCase.suite_id == suite_id)
+            if include_descendants:
+                suite_ids = resolve_descendant_suite_ids(db, project_id, suite_id)
+                stmt = stmt.where(TestCase.suite_id.in_(suite_ids))
+            else:
+                stmt = stmt.where(TestCase.suite_id == suite_id)
         if requirement_id is not None:
             stmt = stmt.where(TestCase.requirement_id == requirement_id)
         if scope_id is not None:
@@ -103,8 +122,10 @@ class CaseService:
             pattern = f"%{keyword.strip()}%"
             stmt = stmt.where(or_(TestCase.title.ilike(pattern), TestCase.external_id.ilike(pattern)))
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+        sort_col = _CASE_SORT_COLUMNS.get(sort_by, TestCase.sort_order)
+        primary_order = sort_col.asc() if sort_order == "asc" else sort_col.desc()
         rows = db.scalars(
-            stmt.order_by(TestCase.sort_order.asc(), TestCase.id.desc())
+            stmt.order_by(primary_order, TestCase.id.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         ).all()

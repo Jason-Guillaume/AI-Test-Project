@@ -20,12 +20,8 @@ from app.modules.api_testing.schemas import (
     ApiDefinitionCreate,
     ApiDefinitionOut,
     ApiDefinitionUpdate,
-    ApiHistoryOut,
-    ApiLinkedTestCaseOut,
 )
-from app.modules.api_testing.soft_delete_handler import TEST_CASES_LIGHT_TABLE as _TEST_CASES_TABLE
 from app.modules.recycle_bin.recycle_service import RecycleBinService
-from app.modules.system.models import AuditLog
 from app.modules.system.service import record_audit
 
 
@@ -118,8 +114,25 @@ def update_collection(
     if col is None:
         raise AppError(404, "COLLECTION_NOT_FOUND", "接口集合不存在")
     data = body.model_dump(exclude_unset=True)
-    if data.get("parent_id") == collection_id:
-        raise AppError(400, "INVALID_PARENT_COLLECTION", "不能将集合自身设为父集合")
+    if "parent_id" in data and data["parent_id"] is not None:
+        new_parent = data["parent_id"]
+        if new_parent == collection_id:
+            raise AppError(400, "INVALID_PARENT_COLLECTION", "不能将集合自身设为父集合")
+        parent_map = {
+            cid: pid
+            for cid, pid in db.execute(
+                select(ApiCollection.id, ApiCollection.parent_id).where(ApiCollection.project_id == project_id)
+            ).all()
+        }
+        if new_parent not in parent_map:
+            raise AppError(404, "COLLECTION_NOT_FOUND", "父级接口集合不存在")
+        cur: int | None = new_parent
+        visited: set[int] = set()
+        while cur is not None and cur not in visited:
+            if cur == collection_id:
+                raise AppError(400, "COLLECTION_CYCLE_DETECTED", "目录移动会形成循环嵌套，已拦截")
+            visited.add(cur)
+            cur = parent_map.get(cur)
     for k, v in data.items():
         setattr(col, k, v)
     record_audit(
@@ -161,6 +174,15 @@ def delete_collection(db: Session, auth: AuthContext, project_id: int, collectio
     db.commit()
 
 
+_API_SORT_COLUMNS = {
+    "id": ApiDefinition.id,
+    "name": ApiDefinition.name,
+    "method": ApiDefinition.method,
+    "path": ApiDefinition.path,
+    "updated_at": ApiDefinition.updated_at,
+}
+
+
 def list_definitions(
     db: Session,
     auth: AuthContext,
@@ -169,24 +191,31 @@ def list_definitions(
     page: int,
     page_size: int,
     collection_id: int | None = None,
+    method: str | None = None,
     keyword: str | None = None,
     tag: str | None = None,
+    sort_by: str = "id",
+    sort_order: str = "desc",
 ) -> PaginatedResponse[ApiDefinitionOut]:
     require_project_role(db, auth, project_id, min_role="viewer")
     stmt = select(ApiDefinition).where(ApiDefinition.project_id == project_id, ApiDefinition.deleted_at.is_(None))
     if collection_id is not None:
         stmt = stmt.where(ApiDefinition.collection_id == collection_id)
-    if keyword:
+    if method:
+        stmt = stmt.where(ApiDefinition.method == method.strip().upper())
+    if keyword and keyword.strip():
         pattern = f"%{keyword.strip()}%"
         stmt = stmt.where(or_(ApiDefinition.name.ilike(pattern), ApiDefinition.path.ilike(pattern)))
-    rows = list(db.scalars(stmt.order_by(ApiDefinition.id.desc())).all())
-    outs = [to_definition_out(a) for a in rows]
-    if tag:
-        target_tag = tag.strip()
-        outs = [o for o in outs if target_tag in o.tags]
-    total = len(outs)
-    sliced = outs[(page - 1) * page_size : page * page_size]
-    return PaginatedResponse(items=sliced, total=total, page=page, page_size=page_size)
+    if tag and tag.strip():
+        stmt = stmt.where(ApiDefinition.auth_config.contains({"_tags": [tag.strip()]}))
+
+    total = int(db.scalar(select(sa.func.count()).select_from(stmt.subquery())) or 0)
+    col = _API_SORT_COLUMNS.get(sort_by, ApiDefinition.id)
+    order_expr = col.asc() if sort_order == "asc" else col.desc()
+    rows = db.scalars(
+        stmt.order_by(order_expr, ApiDefinition.id.desc()).offset((page - 1) * page_size).limit(page_size)
+    ).all()
+    return PaginatedResponse(items=[to_definition_out(a) for a in rows], total=total, page=page, page_size=page_size)
 
 
 def get_definition(db: Session, auth: AuthContext, project_id: int, api_id: int) -> ApiDefinitionOut:
@@ -327,68 +356,3 @@ def delete_definition(db: Session, auth: AuthContext, project_id: int, api_id: i
         project_id=project_id,
     )
     db.commit()
-
-
-def list_definition_history(db: Session, auth: AuthContext, project_id: int, api_id: int) -> list[ApiHistoryOut]:
-    require_project_role(db, auth, project_id, min_role="viewer")
-    api = db.scalar(select(ApiDefinition.id).where(ApiDefinition.id == api_id, ApiDefinition.project_id == project_id))
-    if api is None:
-        raise AppError(404, "API_NOT_FOUND", "接口定义不存在")
-    rows = db.scalars(
-        select(AuditLog)
-        .where(
-            AuditLog.project_id == project_id,
-            AuditLog.resource_type == "api_definition",
-            AuditLog.resource_id == str(api_id),
-        )
-        .order_by(AuditLog.id.desc())
-        .limit(50)
-    ).all()
-    return [
-        ApiHistoryOut(
-            id=r.id,
-            action=r.action,
-            actor_username=r.actor_username,
-            summary=r.summary,
-            detail=r.detail,
-            created_at=r.created_at,
-        )
-        for r in rows
-    ]
-
-
-def list_linked_test_cases(db: Session, auth: AuthContext, project_id: int, api_id: int) -> list[ApiLinkedTestCaseOut]:
-    """通过 SQLAlchemy Core 只读查询关联测试用例，避免跨模块 ORM 循环依赖。"""
-    require_project_role(db, auth, project_id, min_role="viewer")
-    api = db.scalar(select(ApiDefinition.id).where(ApiDefinition.id == api_id, ApiDefinition.project_id == project_id))
-    if api is None:
-        raise AppError(404, "API_NOT_FOUND", "接口定义不存在")
-
-    stmt = (
-        sa.select(
-            _TEST_CASES_TABLE.c.id,
-            _TEST_CASES_TABLE.c.suite_id,
-            _TEST_CASES_TABLE.c.title,
-            _TEST_CASES_TABLE.c.case_type,
-            _TEST_CASES_TABLE.c.priority,
-            _TEST_CASES_TABLE.c.review_status,
-        )
-        .where(
-            _TEST_CASES_TABLE.c.project_id == project_id,
-            _TEST_CASES_TABLE.c.api_definition_id == api_id,
-            _TEST_CASES_TABLE.c.deleted_at.is_(None),
-        )
-        .order_by(_TEST_CASES_TABLE.c.id.desc())
-    )
-    rows = db.execute(stmt).mappings().all()
-    return [
-        ApiLinkedTestCaseOut(
-            id=r["id"],
-            suite_id=r["suite_id"],
-            title=r["title"],
-            case_type=r["case_type"],
-            priority=r["priority"],
-            review_status=r["review_status"],
-        )
-        for r in rows
-    ]

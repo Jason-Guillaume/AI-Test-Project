@@ -9,6 +9,7 @@ import { adminSystemApi } from '@/domains/admin-system/api/adminSystemApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { OrganizationOut } from '@/shared/api/types';
+import { RemoteResourceSelect } from '@/shared/components/RemoteResourceSelect';
 
 type OrgRole = 'owner' | 'admin' | 'member';
 
@@ -45,19 +46,7 @@ export function OrgMembersDrawer({
     enabled: Boolean(organization),
   });
 
-  const usersQuery = useQuery({
-    queryKey: queryKeys.admin.users({ page: 1, page_size: 100, is_active: true }),
-    queryFn: () => adminSystemApi.listUsers({ page: 1, page_size: 100, is_active: true }),
-    enabled: Boolean(organization),
-  });
-
   const existingUserIds = new Set((membersQuery.data ?? []).map((m) => m.user_id));
-  const candidateUsers = (usersQuery.data?.items ?? [])
-    .filter((u) => !existingUserIds.has(u.id))
-    .map((u) => ({
-      value: u.id,
-      label: `${u.full_name || u.username} (${u.username} · ${u.email})`,
-    }));
 
   const refreshMembers = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.organizations.members(orgId) });
@@ -165,13 +154,19 @@ export function OrgMembersDrawer({
               children: (
                 <Form form={selectForm} layout="inline" onFinish={(v) => addExistingMutation.mutate(v)}>
                   <Form.Item name="user_id" rules={[{ required: true, message: '请选择已有用户' }]}>
-                    <Select
-                      showSearch
-                      optionFilterProp="label"
-                      placeholder="搜索并选择已有平台用户"
-                      loading={usersQuery.isFetching}
+                    <RemoteResourceSelect
+                      placeholder="远程搜索并选择已有平台用户"
                       style={{ width: 320 }}
-                      options={candidateUsers}
+                      queryKeyPrefix={['admin', 'org-member-user-picker', orgId]}
+                      fetchPage={async ({ page, page_size, keyword }) => {
+                        const res = await adminSystemApi.listUsers({ page, page_size, keyword, is_active: true });
+                        return {
+                          total: res.total,
+                          items: res.items
+                            .filter((u) => !existingUserIds.has(u.id))
+                            .map((u) => ({ value: u.id, label: `${u.full_name || u.username} (${u.username} · ${u.email})` })),
+                        };
+                      }}
                     />
                   </Form.Item>
                   <Form.Item name="role" initialValue="member">

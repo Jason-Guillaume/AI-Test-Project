@@ -53,6 +53,8 @@ def list_defects(
     linked_plan_id: int | None = Query(default=None),
     linked_run_id: int | None = Query(default=None),
     keyword: str | None = Query(default=None),
+    sort_by: str = Query(default="id"),
+    sort_order: str = Query(default="desc"),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> PaginatedResponse[DefectOut]:
@@ -72,6 +74,8 @@ def list_defects(
         linked_plan_id=linked_plan_id,
         linked_run_id=linked_run_id,
         keyword=keyword,
+        sort_by=sort_by,
+        sort_order=sort_order,
     )
 
 
@@ -88,10 +92,25 @@ def get_defect_analytics(
 @router.get("/projects/{project_id}/defects/export-excel")
 def export_defects_excel(
     project_id: int,
+    defect_ids: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    severity: str | None = Query(default=None),
+    priority: str | None = Query(default=None),
+    keyword: str | None = Query(default=None),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> Response:
-    data = DefectIOService.export_excel(db, auth, project_id)
+    parsed_ids = [int(x) for x in defect_ids.split(",") if x.strip().isdigit()] if defect_ids else None
+    data = DefectIOService.export_excel(
+        db,
+        auth,
+        project_id,
+        defect_ids=parsed_ids,
+        status_filter=status_filter,
+        severity=severity,
+        priority=priority,
+        keyword=keyword,
+    )
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

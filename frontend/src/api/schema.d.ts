@@ -916,6 +916,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/api-collections/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Collection Tree */
+        get: operations["get_collection_tree_api_v1_projects__project_id__api_collections_tree_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/api-collections/{collection_id}": {
         parameters: {
             query?: never;
@@ -963,6 +980,40 @@ export interface paths {
         put?: never;
         /** Create Api */
         post: operations["create_api_api_v1_projects__project_id__apis_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/apis/batch-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Batch Delete Apis */
+        post: operations["batch_delete_apis_api_v1_projects__project_id__apis_batch_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/apis/batch-move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Batch Move Apis */
+        post: operations["batch_move_apis_api_v1_projects__project_id__apis_batch_move_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1054,6 +1105,23 @@ export interface paths {
         head?: never;
         /** Update Api */
         patch: operations["update_api_api_v1_projects__project_id__apis__api_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/apis/{api_id}/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clone Api */
+        post: operations["clone_api_api_v1_projects__project_id__apis__api_id__clone_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/projects/{project_id}/apis/{api_id}/debug": {
@@ -6252,6 +6320,34 @@ export interface components {
              */
             type: "status_code" | "jsonpath" | "field_equals" | "contains" | "json_schema" | "header_equals" | "header_contains" | "response_time_ms";
         };
+        /** ApiBatchDeleteRequest */
+        ApiBatchDeleteRequest: {
+            /** Api Ids */
+            api_ids: number[];
+        };
+        /** ApiBatchMoveRequest */
+        ApiBatchMoveRequest: {
+            /** Api Ids */
+            api_ids: number[];
+            /** Collection Id */
+            collection_id?: number | null;
+        };
+        /** ApiBatchOutcome */
+        ApiBatchOutcome: {
+            /** Errors */
+            errors?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /** Requested */
+            requested: number;
+            /** Succeeded */
+            succeeded: number;
+        };
         /** ApiCollectionCreate */
         ApiCollectionCreate: {
             /**
@@ -6289,6 +6385,29 @@ export interface components {
             variables: {
                 [key: string]: string;
             };
+        };
+        /** ApiCollectionTreeNode */
+        ApiCollectionTreeNode: {
+            /**
+             * Api Count
+             * @default 0
+             */
+            api_count: number;
+            /** Children */
+            children?: components["schemas"]["ApiCollectionTreeNode"][];
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Parent Id */
+            parent_id?: number | null;
+            /** Project Id */
+            project_id: number;
         };
         /** ApiCollectionUpdate */
         ApiCollectionUpdate: {
@@ -17521,6 +17640,37 @@ export interface operations {
             };
         };
     };
+    get_collection_tree_api_v1_projects__project_id__api_collections_tree_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiCollectionTreeNode"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delete_collection_api_v1_projects__project_id__api_collections__collection_id__delete: {
         parameters: {
             query?: never;
@@ -17626,8 +17776,11 @@ export interface operations {
                 page?: number;
                 page_size?: number;
                 collection_id?: number | null;
+                method?: string | null;
                 keyword?: string | null;
                 tag?: string | null;
+                sort_by?: string;
+                sort_order?: string;
             };
             header?: never;
             path: {
@@ -17679,6 +17832,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiDefinitionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    batch_delete_apis_api_v1_projects__project_id__apis_batch_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiBatchDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiBatchOutcome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    batch_move_apis_api_v1_projects__project_id__apis_batch_move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiBatchMoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiBatchOutcome"];
                 };
             };
             /** @description Validation Error */
@@ -17911,6 +18134,40 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiDefinitionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clone_api_api_v1_projects__project_id__apis__api_id__clone_post: {
+        parameters: {
+            query?: {
+                target_collection_id?: number | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                api_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18944,6 +19201,8 @@ export interface operations {
                 linked_plan_id?: number | null;
                 linked_run_id?: number | null;
                 keyword?: string | null;
+                sort_by?: string;
+                sort_order?: string;
             };
             header?: never;
             path: {
@@ -19154,7 +19413,13 @@ export interface operations {
     };
     export_defects_excel_api_v1_projects__project_id__defects_export_excel_get: {
         parameters: {
-            query?: never;
+            query?: {
+                defect_ids?: string | null;
+                status?: string | null;
+                severity?: string | null;
+                priority?: string | null;
+                keyword?: string | null;
+            };
             header?: never;
             path: {
                 project_id: number;
@@ -26363,6 +26628,10 @@ export interface operations {
                 tag?: string | null;
                 keyword?: string | null;
                 include_archived?: boolean;
+                archived_only?: boolean;
+                include_descendants?: boolean;
+                sort_by?: string;
+                sort_order?: string;
             };
             header?: never;
             path: {

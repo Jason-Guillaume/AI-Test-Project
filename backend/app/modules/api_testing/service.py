@@ -16,11 +16,17 @@ from app.modules.api_testing.asset_service import (
     delete_definition,
     get_definition,
     list_collections,
-    list_definition_history,
     list_definitions,
-    list_linked_test_cases,
     update_collection,
     update_definition,
+)
+from app.modules.api_testing.collection_batch_service import (
+    batch_delete_definitions,
+    batch_move_definitions,
+    clone_definition,
+    get_collection_tree,
+    list_definition_history,
+    list_linked_test_cases,
 )
 from app.modules.api_testing.debug_service import debug_api, list_debug_history
 from app.modules.api_testing.http_executor import send_controlled_http_request
@@ -52,6 +58,7 @@ class ApiTestingService:
     """接口资产、集合分组、多格式导入预览/确认、在线调试与历史管理统一门面。"""
 
     list_collections = staticmethod(list_collections)
+    get_collection_tree = staticmethod(get_collection_tree)
     create_collection = staticmethod(create_collection)
     update_collection = staticmethod(update_collection)
     delete_collection = staticmethod(delete_collection)
@@ -60,6 +67,9 @@ class ApiTestingService:
     create_definition = staticmethod(create_definition)
     update_definition = staticmethod(update_definition)
     delete_definition = staticmethod(delete_definition)
+    clone_definition = staticmethod(clone_definition)
+    batch_move_definitions = staticmethod(batch_move_definitions)
+    batch_delete_definitions = staticmethod(batch_delete_definitions)
     list_definition_history = staticmethod(list_definition_history)
     list_linked_test_cases = staticmethod(list_linked_test_cases)
     preview_import = staticmethod(preview_import)

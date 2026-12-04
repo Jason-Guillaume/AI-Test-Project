@@ -3,9 +3,9 @@
  */
 import { LinkOutlined, ShareAltOutlined } from '@ant-design/icons';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { App, Button, Card, Descriptions, Drawer, Space, Table, Tag } from 'antd';
+import { App, Button, Card, Descriptions, Drawer, Select, Space, Table, Tag } from 'antd';
 import type * as echarts from 'echarts';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { reportsApi } from '@/domains/reports/api/reportsApi';
 import { getErrorMessage, httpClient } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -22,6 +22,15 @@ export function ReportsPage() {
   const { message } = App.useApp();
   const { projectId } = useWorkspace();
   const [activeReport, setActiveReport] = useState<ReportOut | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [reportType, setReportType] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    setPage(1);
+    setReportType(undefined);
+    setActiveReport(null);
+  }, [projectId]);
 
   useRegisterPageContext(
     {
@@ -70,8 +79,8 @@ export function ReportsPage() {
   };
 
   const listQuery = useQuery({
-    queryKey: queryKeys.reports.list(projectId ?? 0),
-    queryFn: () => reportsApi.list(projectId!, { page: 1, page_size: 50 }),
+    queryKey: [...queryKeys.reports.list(projectId ?? 0), page, pageSize, reportType],
+    queryFn: () => reportsApi.list(projectId!, { page, page_size: pageSize, report_type: reportType }),
     enabled: Boolean(projectId),
   });
 
@@ -144,12 +153,49 @@ export function ReportsPage() {
         )}
       </Card>
 
-      <Card size="small" title={`测试报告列表 (${listQuery.data?.total ?? 0})`}>
+      <Card
+        size="small"
+        title={`测试报告列表 (${listQuery.data?.total ?? 0})`}
+        extra={
+          <Select
+            allowClear
+            size="small"
+            placeholder="按报告类型筛选"
+            style={{ width: 150 }}
+            value={reportType}
+            onChange={(val) => {
+              setReportType(val);
+              setPage(1);
+            }}
+            options={[
+              { value: 'local_pipeline', label: '本地流水线' },
+              { value: 'api', label: '接口测试' },
+              { value: 'scenario', label: '业务场景' },
+              { value: 'ui', label: 'Web UI' },
+              { value: 'security', label: '安全扫描' },
+              { value: 'plan', label: '测试计划' },
+              { value: 'manual', label: '手工测试' },
+            ]}
+          />
+        }
+      >
         <Table
           size="small"
           rowKey="id"
           loading={listQuery.isFetching}
           dataSource={listQuery.data?.items ?? []}
+          pagination={{
+            current: page,
+            pageSize,
+            total: listQuery.data?.total ?? 0,
+            showSizeChanger: true,
+            pageSizeOptions: [10, 20, 50, 100],
+            showTotal: (t) => `共 ${t} 份报告`,
+            onChange: (nextPage, nextSize) => {
+              setPage(nextSize !== pageSize ? 1 : nextPage);
+              setPageSize(nextSize);
+            },
+          }}
           columns={[
             { title: '报告标题', dataIndex: 'title', ellipsis: true },
             { title: '类型', dataIndex: 'report_type', width: 110, render: (v: string) => <Tag>{v}</Tag> },

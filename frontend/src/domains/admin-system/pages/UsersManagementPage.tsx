@@ -1,7 +1,7 @@
 /**
  * 系统管理后台 - 用户管理页面：支持搜索筛选、创建用户、启停账号、管理员赋权与重置密码。
  */
-import { KeyOutlined, PlusOutlined } from '@ant-design/icons';
+import { EditOutlined, KeyOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Form, Input, Modal, Select, Space, Switch, Table, Tag } from 'antd';
 import { useState } from 'react';
@@ -16,16 +16,26 @@ import { formatDateTime } from '@/shared/lib/formatters';
 export function UsersManagementPage() {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [keyword, setKeyword] = useState('');
   const [activeFilter, setActiveFilter] = useState<boolean | undefined>(undefined);
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<UserOut | null>(null);
   const [resetTarget, setResetTarget] = useState<UserOut | null>(null);
   const [form] = Form.useForm();
+  const [editForm] = Form.useForm();
   const [pwdForm] = Form.useForm();
 
   const usersQuery = useQuery({
-    queryKey: queryKeys.admin.users({ keyword, is_active: activeFilter }),
-    queryFn: () => adminSystemApi.listUsers({ page: 1, page_size: 100, keyword: keyword || undefined, is_active: activeFilter }),
+    queryKey: queryKeys.admin.users({ page, pageSize, keyword, is_active: activeFilter }),
+    queryFn: () =>
+      adminSystemApi.listUsers({
+        page,
+        page_size: pageSize,
+        keyword: keyword || undefined,
+        is_active: activeFilter,
+      }),
   });
 
   const createMutation = useMutation({
@@ -41,10 +51,12 @@ export function UsersManagementPage() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, patch }: { id: number; patch: { is_active?: boolean; is_admin?: boolean } }) =>
+    mutationFn: ({ id, patch }: { id: number; patch: { is_active?: boolean; is_admin?: boolean; full_name?: string; email?: string } }) =>
       adminSystemApi.updateUser(id, patch),
     onSuccess: () => {
-      message.success('用户状态已更新');
+      message.success('用户信息已更新');
+      setEditingUser(null);
+      editForm.resetFields();
       void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
     },
     onError: (e) => message.error(getErrorMessage(e)),
@@ -78,13 +90,18 @@ export function UsersManagementPage() {
       <Card size="small">
         <div className="atp-toolbar">
           <Space wrap>
-            <Input.Search allowClear placeholder="搜索用户名、姓名或邮箱" style={{ width: 260 }} onSearch={setKeyword} />
+            <Input.Search
+              allowClear
+              placeholder="搜索用户名、姓名或邮箱"
+              style={{ width: 260 }}
+              onSearch={(v) => { setKeyword(v); setPage(1); }}
+            />
             <Select
               allowClear
               placeholder="账号状态"
               style={{ width: 120 }}
               value={activeFilter}
-              onChange={setActiveFilter}
+              onChange={(v) => { setActiveFilter(v); setPage(1); }}
               options={[{ value: true, label: '已启用' }, { value: false, label: '已禁用' }]}
             />
           </Space>
@@ -96,6 +113,17 @@ export function UsersManagementPage() {
           rowKey="id"
           loading={usersQuery.isFetching}
           dataSource={usersQuery.data.items}
+          pagination={{
+            current: page,
+            pageSize,
+            total: usersQuery.data.total,
+            showSizeChanger: true,
+            showTotal: (t) => `共 ${t} 名用户`,
+            onChange: (nextPage, nextSize) => {
+              setPage(nextSize !== pageSize ? 1 : nextPage);
+              setPageSize(nextSize);
+            },
+          }}
           columns={[
             { title: '用户名', dataIndex: 'username', width: 140 },
             { title: '姓名', dataIndex: 'full_name', width: 130 },
@@ -129,11 +157,24 @@ export function UsersManagementPage() {
             { title: '最近登录', dataIndex: 'last_login_at', width: 160, render: (v: string | null) => formatDateTime(v) },
             {
               title: '操作',
-              width: 110,
+              width: 170,
               render: (_, r) => (
-                <Button size="small" type="link" icon={<KeyOutlined />} onClick={() => setResetTarget(r)}>
-                  重置密码
-                </Button>
+                <Space size={4}>
+                  <Button
+                    size="small"
+                    type="link"
+                    icon={<EditOutlined />}
+                    onClick={() => {
+                      setEditingUser(r);
+                      editForm.setFieldsValue({ full_name: r.full_name, email: r.email });
+                    }}
+                  >
+                    编辑
+                  </Button>
+                  <Button size="small" type="link" icon={<KeyOutlined />} onClick={() => setResetTarget(r)}>
+                    重置密码
+                  </Button>
+                </Space>
               ),
             },
           ]}
@@ -163,6 +204,30 @@ export function UsersManagementPage() {
           </Form.Item>
           <Form.Item name="is_admin" label="设为系统管理员" valuePropName="checked">
             <Switch />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={editingUser ? `编辑用户 · ${editingUser.username}` : '编辑用户'}
+        open={Boolean(editingUser)}
+        onCancel={() => setEditingUser(null)}
+        onOk={() => editForm.submit()}
+        confirmLoading={updateMutation.isPending}
+        destroyOnHidden
+      >
+        <Form
+          form={editForm}
+          layout="vertical"
+          onFinish={(v: { full_name: string; email: string }) =>
+            editingUser && updateMutation.mutate({ id: editingUser.id, patch: v })
+          }
+        >
+          <Form.Item name="full_name" label="姓名" rules={[{ required: true, message: '请输入姓名' }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="email" label="邮箱" rules={[{ required: true, type: 'email', message: '请输入有效邮箱' }]}>
+            <Input />
           </Form.Item>
         </Form>
       </Modal>

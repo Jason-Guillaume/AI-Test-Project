@@ -1,65 +1,78 @@
 /**
- * 接口测试主页面：左侧集合与接口目录树 + 右侧请求响应调试工作台 + 导入与调试历史抽屉。
+ * 接口测试主页面：左侧集合树与服务端分页目录 + 右侧请求响应调试工作台 + 4 步拖拽预览导入与调试历史。
  */
-import { FolderAddOutlined, HistoryOutlined, ImportOutlined, PlusOutlined } from '@ant-design/icons';
+import { DownloadOutlined, FolderAddOutlined, HistoryOutlined, ImportOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Drawer, Form, Input, Modal, Select, Space, Table, Tag, Tree } from 'antd';
-import type { DataNode } from 'antd/es/tree';
-import { useState } from 'react';
+import { App, Button, Card, Drawer, Form, Input, Modal, Select, Space, Table, Tag } from 'antd';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { apiTestingApi } from '@/domains/api-testing/api/apiTestingApi';
+import { ApiDirectorySidebar } from '@/domains/api-testing/components/ApiDirectorySidebar';
 import { ApiImportModal } from '@/domains/api-testing/components/ApiImportModal';
 import { ApiRequestWorkbench } from '@/domains/api-testing/components/ApiRequestWorkbench';
 import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
-import type { ApiCollectionOut, ApiDefinitionOut } from '@/shared/api/types';
-import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { PageHeader } from '@/shared/components/PageHeader';
+import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { MethodTag } from '@/shared/components/StatusTag';
+import { downloadBlob } from '@/shared/lib/fileDownload';
 import { formatDateTime, formatDuration } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
-
-function buildApiDirectory(collections: ApiCollectionOut[], apis: ApiDefinitionOut[]): DataNode[] {
-  const byId = new Map(collections.map((item) => [item.id, { key: `collection-${item.id}`, title: item.name, selectable: false, children: [] as DataNode[] }]));
-  const roots: DataNode[] = [];
-  collections.forEach((item) => {
-    const node = byId.get(item.id)!;
-    const parent = item.parent_id ? byId.get(item.parent_id) : undefined;
-    (parent && parent !== node ? parent.children : roots).push(node);
-  });
-  apis.forEach((item) => {
-    const target = item.collection_id ? byId.get(item.collection_id)?.children : undefined;
-    (target ?? roots).push({
-      key: `api-${item.id}`,
-      title: <span title={item.path}><MethodTag method={item.method} />{item.name}</span>,
-      isLeaf: true,
-    });
-  });
-  return roots;
-}
 
 export function ApiTestingPage() {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
+  const [searchParams] = useSearchParams();
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [keyword, setKeyword] = useState('');
-  const [selectedApi, setSelectedApi] = useState<ApiDefinitionOut | null>(null);
+  const [methodFilter, setMethodFilter] = useState<string | undefined>(undefined);
+  const [collectionId, setCollectionId] = useState<number | undefined>(undefined);
+  const [selectedApiId, setSelectedApiId] = useState<number | undefined>(() => {
+    const raw = searchParams.get('apiId');
+    return raw && Number(raw) > 0 ? Number(raw) : undefined;
+  });
   const [modalMode, setModalMode] = useState<'api' | 'collection' | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [form] = Form.useForm();
+
+  useEffect(() => {
+    setPage(1);
+    setCollectionId(undefined);
+    setSelectedApiId(undefined);
+  }, [projectId]);
 
   const collectionsQuery = useQuery({
     queryKey: queryKeys.apiTesting.collections(projectId ?? 0),
     queryFn: () => apiTestingApi.listCollections(projectId!),
     enabled: Boolean(projectId),
   });
-  const apisQuery = useQuery({
-    queryKey: queryKeys.apiTesting.apis(projectId ?? 0, { keyword }),
-    queryFn: () => apiTestingApi.listApis(projectId!, { page: 1, page_size: 100, keyword: keyword || undefined }),
+  const treeQuery = useQuery({
+    queryKey: ['project', projectId ?? 0, 'api-collections-tree'],
+    queryFn: () => apiTestingApi.getCollectionTree(projectId!),
     enabled: Boolean(projectId),
+  });
+  const apisQuery = useQuery({
+    queryKey: queryKeys.apiTesting.apis(projectId ?? 0, { page, pageSize, keyword, method: methodFilter, collectionId }),
+    queryFn: () =>
+      apiTestingApi.listApis(projectId!, {
+        page,
+        page_size: pageSize,
+        keyword: keyword || undefined,
+        method: methodFilter,
+        collection_id: collectionId,
+      }),
+    enabled: Boolean(projectId),
+  });
+  const selectedApiQuery = useQuery({
+    queryKey: ['project', projectId ?? 0, 'api-detail', selectedApiId],
+    queryFn: () => apiTestingApi.getApi(projectId!, selectedApiId!),
+    enabled: Boolean(projectId && selectedApiId),
   });
   const envsQuery = useQuery({
     queryKey: queryKeys.projects.environments(projectId ?? 0),
@@ -72,13 +85,19 @@ export function ApiTestingPage() {
     enabled: Boolean(projectId && historyOpen),
   });
 
+  const invalidateApis = () => {
+    void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'apis'] });
+    void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'api-collections-tree'] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.apiTesting.collections(projectId!) });
+  };
+
   const createApiMutation = useMutation({
     mutationFn: (v: { name: string; method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; collection_id?: number }) =>
       apiTestingApi.createApi(projectId!, {
         name: v.name,
         method: v.method,
         path: v.path,
-        collection_id: v.collection_id ?? null,
+        collection_id: v.collection_id ?? collectionId ?? null,
         description: '',
         body_type: 'json',
       }),
@@ -86,95 +105,103 @@ export function ApiTestingPage() {
       message.success('接口已创建');
       setModalMode(null);
       form.resetFields();
-      setSelectedApi(created);
-      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'apis'] });
+      setSelectedApiId(created.id);
+      invalidateApis();
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
   const createCollectionMutation = useMutation({
-    mutationFn: (v: { name: string; description?: string }) =>
-      apiTestingApi.createCollection(projectId!, { name: v.name, description: v.description ?? '' }),
+    mutationFn: (v: { name: string; parent_id?: number; description?: string }) =>
+      apiTestingApi.createCollection(projectId!, { name: v.name, parent_id: v.parent_id ?? null, description: v.description ?? '' }),
     onSuccess: () => {
       message.success('接口目录已创建');
       setModalMode(null);
       form.resetFields();
-      void queryClient.invalidateQueries({ queryKey: queryKeys.apiTesting.collections(projectId!) });
+      invalidateApis();
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
+
+  const cloneApiMutation = useMutation({
+    mutationFn: (apiId: number) => apiTestingApi.cloneApi(projectId!, apiId),
+    onSuccess: (cloned) => {
+      message.success(`已复制接口：${cloned.name}`);
+      setSelectedApiId(cloned.id);
+      invalidateApis();
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  const deleteApiMutation = useMutation({
+    mutationFn: (apiId: number) => apiTestingApi.deleteApi(projectId!, apiId),
+    onSuccess: (_, deletedId) => {
+      message.success('接口已软删除至回收站');
+      if (selectedApiId === deletedId) setSelectedApiId(undefined);
+      invalidateApis();
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
+  });
+
+  const handleExportOpenapi = async () => {
+    try {
+      const blob = await apiTestingApi.exportOpenapi(projectId!, { collection_id: collectionId });
+      downloadBlob(blob, `project_${projectId}_apis_openapi.json`);
+      message.success('OpenAPI 集合导出成功');
+    } catch (e) {
+      message.error(getErrorMessage(e, '导出失败'));
+    }
+  };
 
   if (!projectId) return <ProjectRequiredState />;
   if (apisQuery.isPending) return <LoadingState tip="正在加载接口目录..." />;
   if (apisQuery.isError) return <ErrorState error={apisQuery.error} onRetry={apisQuery.refetch} />;
 
   const apis = apisQuery.data.items;
-  const activeApi = apis.find((item) => item.id === selectedApi?.id) ?? (keyword ? apis[0] : selectedApi ?? apis[0]);
-  const directory = buildApiDirectory(collectionsQuery.data ?? [], apis);
+  const activeApi =
+    apis.find((item) => item.id === selectedApiId) ??
+    (selectedApiId && selectedApiQuery.data?.id === selectedApiId ? selectedApiQuery.data : apis[0]);
 
   return (
     <div className="atp-page-shell">
       <PageHeader
         title="接口测试"
-        subtitle="选择接口和环境，发送请求并检查响应。"
+        subtitle="支持集合树与服务端分页检索、拖拽预览导入、可视化请求调试与历史回查。"
         extra={
           <Space wrap>
-            <Button icon={<FolderAddOutlined />} onClick={() => setModalMode('collection')}>
-              新建目录
-            </Button>
-            <Button icon={<ImportOutlined />} onClick={() => setImportOpen(true)}>
-              导入接口
-            </Button>
-            <Button icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)}>
-              调试历史
-            </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalMode('api')}>
-              新建接口
-            </Button>
+            <Button icon={<FolderAddOutlined />} onClick={() => setModalMode('collection')}>新建目录</Button>
+            <Button icon={<ImportOutlined />} onClick={() => setImportOpen(true)}>导入接口</Button>
+            <Button icon={<DownloadOutlined />} onClick={() => void handleExportOpenapi()}>导出 OpenAPI</Button>
+            <Button icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)}>调试历史</Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalMode('api')}>新建接口</Button>
           </Space>
         }
       />
 
-      <SplitWorkspace sizes={[25, 75]} minimums={[18, 55]} label="调整接口目录宽度">
-        <Card size="small" title="接口目录">
-          <Input.Search
-            size="small"
-            allowClear
-            placeholder="过滤接口名称或路径"
-            onSearch={setKeyword}
-            className="atp-directory-search"
-          />
-          {collectionsQuery.isError ? (
-            <ErrorState error={collectionsQuery.error} onRetry={collectionsQuery.refetch} />
-          ) : directory.length ? (
-            <Tree
-              className="atp-api-directory"
-              key={collectionsQuery.dataUpdatedAt}
-              defaultExpandAll
-              blockNode
-              treeData={directory}
-              selectedKeys={activeApi ? [`api-${activeApi.id}`] : []}
-              onSelect={([key]) => {
-                const next = apis.find((item) => `api-${item.id}` === key);
-                if (next) setSelectedApi(next);
-              }}
-            />
-          ) : (
-            <EmptyState description="暂无接口定义，请新建或导入" />
-          )}
-        </Card>
+      <SplitWorkspace sizes={[26, 74]} minimums={[18, 55]} label="调整接口目录宽度">
+        <ApiDirectorySidebar
+          collectionTree={treeQuery.data ?? []}
+          selectedCollectionId={collectionId}
+          apis={apis}
+          total={apisQuery.data.total}
+          page={page}
+          pageSize={pageSize}
+          loading={apisQuery.isFetching}
+          selectedApiId={activeApi?.id}
+          methodFilter={methodFilter}
+          onSelectCollection={(cid) => { setCollectionId(cid); setPage(1); }}
+          onSearch={(kw) => { setKeyword(kw); setPage(1); }}
+          onMethodFilterChange={(m) => { setMethodFilter(m); setPage(1); }}
+          onPageChange={(nextPage, nextSize) => { setPage(nextSize !== pageSize ? 1 : nextPage); setPageSize(nextSize); }}
+          onSelectApi={(api) => setSelectedApiId(api.id)}
+          onCloneApi={(id) => cloneApiMutation.mutate(id)}
+          onDeleteApi={(id) => deleteApiMutation.mutate(id)}
+        />
 
         {activeApi ? (
-          <ApiRequestWorkbench
-            key={activeApi.id}
-            projectId={projectId}
-            apiDef={activeApi}
-            environments={envsQuery.data ?? []}
-          />
+          <ApiRequestWorkbench key={activeApi.id} projectId={projectId} apiDef={activeApi} environments={envsQuery.data ?? []} />
         ) : (
-          <Card size="small">
-            <EmptyState description="请在左侧选择接口或点击「新建接口」开始调试" />
-          </Card>
+          <Card size="small"><EmptyState description="请在左侧选择接口或点击「新建接口」开始调试" /></Card>
         )}
       </SplitWorkspace>
 
@@ -197,17 +224,17 @@ export function ApiTestingPage() {
             <Form.Item name="path" label="接口路径" rules={[{ required: true, message: '请输入路径' }]}>
               <Input placeholder="/api/v1/orders/{id}" />
             </Form.Item>
-            <Form.Item name="collection_id" label="所属目录">
-              <Select
-                allowClear
-                options={(collectionsQuery.data ?? []).map((c) => ({ value: c.id, label: c.name }))}
-              />
+            <Form.Item name="collection_id" label="所属目录" initialValue={collectionId}>
+              <Select allowClear options={(collectionsQuery.data ?? []).map((c) => ({ value: c.id, label: c.name }))} />
             </Form.Item>
           </Form>
         ) : (
           <Form form={form} layout="vertical" onFinish={(v) => createCollectionMutation.mutate(v)}>
             <Form.Item name="name" label="目录名称" rules={[{ required: true, message: '请输入目录名称' }]}>
               <Input placeholder="例如：交易核心域" />
+            </Form.Item>
+            <Form.Item name="parent_id" label="父级目录（可选）">
+              <Select allowClear options={(collectionsQuery.data ?? []).map((c) => ({ value: c.id, label: c.name }))} />
             </Form.Item>
             <Form.Item name="description" label="描述">
               <Input.TextArea rows={2} />
@@ -220,10 +247,11 @@ export function ApiTestingPage() {
         projectId={projectId}
         open={importOpen}
         collections={collectionsQuery.data ?? []}
+        defaultCollectionId={collectionId}
         onClose={() => setImportOpen(false)}
       />
 
-      <Drawer title="接口调试历史" open={historyOpen} onClose={() => setHistoryOpen(false)} width={720}>
+      <Drawer title="接口调试历史" open={historyOpen} onClose={() => setHistoryOpen(false)} width={720} destroyOnHidden>
         <Table
           size="small"
           rowKey="id"

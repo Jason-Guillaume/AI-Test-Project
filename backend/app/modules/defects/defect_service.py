@@ -23,6 +23,15 @@ from app.modules.test_management.models import TestCase, TestPlan
 
 __all__ = ["DefectService", "DefectSoftDeleteHandler", "to_defect_out"]
 
+_DEFECT_SORT_COLUMNS = {
+    "id": Defect.id,
+    "title": Defect.title,
+    "severity": Defect.severity,
+    "priority": Defect.priority,
+    "status": Defect.status,
+    "updated_at": Defect.updated_at,
+}
+
 
 class DefectService(DefectLifecycleMixin):
     """缺陷核心 CRUD、状态机流转与批量管理服务。"""
@@ -83,6 +92,8 @@ class DefectService(DefectLifecycleMixin):
         linked_plan_id: int | None = None,
         linked_run_id: int | None = None,
         keyword: str | None = None,
+        sort_by: str = "id",
+        sort_order: str = "desc",
     ) -> PaginatedResponse[DefectOut]:
         require_project_role(db, auth, project_id, min_role="viewer")
         stmt = select(Defect).where(Defect.project_id == project_id, Defect.deleted_at.is_(None))
@@ -114,7 +125,11 @@ class DefectService(DefectLifecycleMixin):
                 )
             )
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        rows = db.scalars(stmt.order_by(Defect.id.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+        sort_col = _DEFECT_SORT_COLUMNS.get(sort_by, Defect.id)
+        primary_order = sort_col.asc() if sort_order == "asc" else sort_col.desc()
+        rows = db.scalars(
+            stmt.order_by(primary_order, Defect.id.desc()).offset((page - 1) * page_size).limit(page_size)
+        ).all()
         return PaginatedResponse(items=[to_defect_out(d) for d in rows], total=total, page=page, page_size=page_size)
 
     @staticmethod
