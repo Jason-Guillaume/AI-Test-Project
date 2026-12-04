@@ -33,7 +33,6 @@ export const queryKeys = {
     cases: (projectId: number, params?: Record<string, unknown>) =>
       ['project', projectId, 'test-cases', params ?? {}] as const,
     suites: (projectId: number) => ['project', projectId, 'test-suites'] as const,
-    plans: (projectId: number) => ['project', projectId, 'test-plans'] as const,
     runs: (projectId: number) => ['project', projectId, 'test-runs'] as const,
     runResults: (projectId: number, runId: number) =>
       ['project', projectId, 'test-runs', runId, 'results'] as const,

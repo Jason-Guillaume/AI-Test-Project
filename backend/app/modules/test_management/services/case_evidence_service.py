@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
@@ -137,3 +137,16 @@ class CaseEvidenceService:
             "verified_pass_cases": passed, "verified_pass_rate": _rate(passed, total),
             "status_breakdown": {s: sum(1 for cid in executed if statuses[cid] == s) for s in sorted({statuses[c] for c in executed})},
         }
+
+    @staticmethod
+    def execution_summary(db: Session, auth: AuthContext, project_id: int, case_ids: list[int]) -> dict[str, Any]:
+        """列表页按当前页用例批量返回绑定数与推导状态（两次聚合查询，与页大小无关的固定查询次数）。"""
+        require_project_role(db, auth, project_id, min_role="viewer")
+        ids = list(dict.fromkeys(case_ids))[:200]
+        if not ids:
+            return {}
+        counts = dict(db.execute(select(TestCaseExecutionLink.case_id, func.count()).where(
+            TestCaseExecutionLink.project_id == project_id, TestCaseExecutionLink.case_id.in_(ids),
+            TestCaseExecutionLink.status == "active").group_by(TestCaseExecutionLink.case_id)).all())
+        statuses, _ = _derive_many(db, project_id, ids, datetime.min.replace(tzinfo=UTC), None)
+        return {str(cid): {"link_count": counts.get(cid, 0), "derived_status": statuses.get(cid, "no_evidence")} for cid in ids}

@@ -13,9 +13,6 @@ const RequirementsPointsPage = lazy(() =>
 const TestAssetsPage = lazy(() =>
   import('@/domains/test-management/pages/TestAssetsPage').then((m) => ({ default: m.TestAssetsPage })),
 );
-const TestPlansPage = lazy(() =>
-  import('@/domains/test-management/pages/TestPlansPage').then((m) => ({ default: m.TestPlansPage })),
-);
 const ApiManagementPage = lazy(() =>
   import('@/domains/api-testing/pages/ApiManagementPage').then((m) => ({ default: m.ApiManagementPage })),
 );
@@ -87,7 +84,8 @@ export const workspaceRouteElements = (
     <Route path="requirements" element={<RequirementsPointsPage />} />
     <Route path="test-cases" element={<TestAssetsPage />} />
     <Route path="test-assets" element={<TestAssetsPage />} />
-    <Route path="test-plans" element={<TestPlansPage />} />
+    {/* 测试计划已下线：旧链接重定向到用例库，并提示历史运行在执行记录中可查 */}
+    <Route path="test-plans" element={<Navigate to="/workspace/test-cases" replace state={{ notice: '测试计划已下线：请在用例库中直接运行用例或执行集，历史计划运行可在「执行记录」中查看。' }} />} />
     <Route path="api-management" element={<ApiManagementPage />} />
     <Route path="api-testing" element={<ApiTestingPage />} />
     <Route path="scenarios" element={<ScenariosPage />} />

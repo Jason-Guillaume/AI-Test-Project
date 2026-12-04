@@ -4,7 +4,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Input, Popconfirm, Select, Space, Table, Tag } from 'antd';
 import { useState } from 'react';
+import { DERIVED_STATUS_LABELS } from '@/domains/test-management/api/executionApi';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
+import { useCaseExecutionSummary } from '@/domains/test-management/hooks/useCaseExecutionSummary';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import type { TestCaseOut, TestSuiteOut } from '@/shared/api/types';
 import { StatusTag } from '@/shared/components/StatusTag';
@@ -30,6 +32,7 @@ interface TestCaseTablePanelProps {
   onCaseTypeFilterChange: (value: string | undefined) => void;
   onSelectedIdsChange: (ids: number[]) => void;
   onEditCase: (testCase: TestCaseOut) => void;
+  onRunSelected: () => void;
 }
 
 export function TestCaseTablePanel({
@@ -52,10 +55,12 @@ export function TestCaseTablePanel({
   onCaseTypeFilterChange,
   onSelectedIdsChange,
   onEditCase,
+  onRunSelected,
 }: TestCaseTablePanelProps) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const [moveSuiteId, setMoveSuiteId] = useState<number | undefined>(undefined);
+  const summary = useCaseExecutionSummary(projectId, items.map((c) => c.id)).data ?? {};
 
   const invalidateCases = () => {
     void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-cases'] });
@@ -164,6 +169,7 @@ export function TestCaseTablePanel({
               }}
               options={suites.map((s) => ({ value: s.id, label: s.name }))}
             />
+            <Button size="small" type="primary" onClick={onRunSelected}>运行所选</Button>
             <Button size="small" loading={batchApproveMutation.isPending} onClick={() => batchApproveMutation.mutate()}>
               批量通过
             </Button>
@@ -181,7 +187,7 @@ export function TestCaseTablePanel({
         rowKey="id"
         loading={loading}
         dataSource={items}
-        scroll={{ x: 860 }}
+        scroll={{ x: 1100 }}
         pagination={{
           current: page,
           pageSize,
@@ -202,8 +208,14 @@ export function TestCaseTablePanel({
           onChange: (keys) => onSelectedIdsChange(keys as number[]),
         }}
         columns={[
+          { title: '编号', width: 120, ellipsis: true, render: (_, r) => r.external_id || `TC-${r.id}` },
           { title: '用例标题', dataIndex: 'title', ellipsis: true, sorter: true },
-          { title: '类型', dataIndex: 'case_type', width: 85, render: (v: string) => <Tag>{v}</Tag> },
+          { title: '类别', dataIndex: 'case_type', width: 80, render: (v: string) => <Tag>{v}</Tag> },
+          { title: '绑定', width: 60, render: (_, r) => summary[r.id]?.link_count ?? '—' },
+          { title: '最新结论', width: 120, render: (_, r) => {
+            const d = DERIVED_STATUS_LABELS[summary[r.id]?.derived_status ?? ''];
+            return d ? <Tag color={d.color}>{d.label}</Tag> : '—';
+          } },
           { title: '优先级', dataIndex: 'priority', width: 80, sorter: true, render: (v: string) => <StatusTag value={v} /> },
           { title: '审核状态', dataIndex: 'review_status', width: 90, render: (v: string) => <StatusTag value={v} /> },
           { title: '版本', dataIndex: 'version', width: 65, render: (v: number) => `v${v}` },

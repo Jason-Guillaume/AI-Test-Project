@@ -31,7 +31,7 @@ export function FeishuChannelModal({ projectId, open, onClose, onCreated }: Feis
         channel_type: 'feishu_bot',
         webhook_url: v.webhook_url.trim(),
         signing_secret: v.signing_secret?.trim() || null,
-        subscribed_events: ['job_failed', 'test_plan_run'],
+        subscribed_events: ['job_failed'],
         is_enabled: v.is_enabled ?? true,
       }),
     onSuccess: (created) => {

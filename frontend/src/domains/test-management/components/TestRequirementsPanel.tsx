@@ -9,6 +9,7 @@ import { getErrorMessage, httpClient } from '@/shared/api/httpClient';
 import type { Paginated, Schemas } from '@/shared/api/types';
 import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { EmptyState, ErrorState } from '@/shared/components/StateViews';
+import { RequirementCasesCard } from '@/domains/test-management/components/RequirementCasesCard';
 
 type Requirement = Schemas['TestRequirementOut'];
 type TestPoint = Schemas['TestPointOut'];
@@ -19,6 +20,8 @@ type ModalState =
   | { kind: 'point-create' }
   | { kind: 'point-edit'; target: TestPoint }
   | null;
+
+const MODAL_TITLES: Record<string, string> = { 'req-create': '新建测试需求', 'req-edit': '编辑测试需求', 'point-create': '添加测试点', 'point-edit': '编辑测试点' };
 
 export function TestRequirementsPanel({ projectId }: { projectId: number }) {
   const { message } = App.useApp();
@@ -213,6 +216,7 @@ export function TestRequirementsPanel({ projectId }: { projectId: number }) {
                   )}
                 />
               )}
+              <RequirementCasesCard projectId={projectId} requirementId={active.id} points={points.data?.items ?? []} />
             </Space>
           ) : (
             <EmptyState description="选择左侧需求以查看与维护测试点" />
@@ -221,11 +225,7 @@ export function TestRequirementsPanel({ projectId }: { projectId: number }) {
       </SplitWorkspace>
 
       <Modal
-        title={
-          modalState?.kind === 'req-create' ? '新建测试需求'
-            : modalState?.kind === 'req-edit' ? '编辑测试需求'
-              : modalState?.kind === 'point-create' ? '添加测试点' : '编辑测试点'
-        }
+        title={modalState ? MODAL_TITLES[modalState.kind] : ''}
         open={Boolean(modalState)}
         onCancel={() => { form.resetFields(); setModalState(null); }}
         onOk={() => form.submit()}

@@ -1,5 +1,5 @@
 /**
- * 测试资产管理页面：真实父子层级套件树 + 服务端分页用例列表、跨页批量操作、多格式导入导出与 AI 草稿生成闭环。
+ * 用例库：目录树/执行集 + 服务端分页用例列表、跨页批量操作、共用新建/编辑抽屉、无计划直接运行与手工登记、多格式导入导出与 AI 草稿。
  */
 import {
   DownloadOutlined,
@@ -10,38 +10,38 @@ import {
   UploadOutlined,
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Card, Space, Tree } from 'antd';
-import type { DataNode } from 'antd/es/tree';
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Alert, Button, Space } from 'antd';
+import { useEffect, useState } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
 import {
   TestAssetCreateModal,
   type TestAssetCreateMode,
 } from '@/domains/test-management/components/TestAssetCreateModal';
-import { TestCaseDetailDrawer } from '@/domains/test-management/components/TestCaseDetailDrawer';
+import { CaseLibrarySidebar } from '@/domains/test-management/components/CaseLibrarySidebar';
+import { CaseRunDrawer } from '@/domains/test-management/components/CaseRunDrawer';
+import { CaseRunPreviewModal } from '@/domains/test-management/components/CaseRunPreviewModal';
+import { TestCaseDetailDrawer, type CaseCreateDefaults } from '@/domains/test-management/components/TestCaseDetailDrawer';
 import { TestCaseExportModal } from '@/domains/test-management/components/TestCaseExportModal';
 import { TestCaseImportModal } from '@/domains/test-management/components/TestCaseImportModal';
 import { TestCaseTablePanel } from '@/domains/test-management/components/TestCaseTablePanel';
 import { queryKeys } from '@/shared/api/queryKeys';
-import type { Schemas, TestCaseOut } from '@/shared/api/types';
+import type { TestCaseOut } from '@/shared/api/types';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { usePageContext, useRegisterPageContext } from '@/shared/context/PageContext';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
-function buildSuiteTreeNodes(nodes: Schemas['TestSuiteTreeNode'][]): DataNode[] {
-  return nodes.map((node) => ({
-    key: String(node.id),
-    title: `${node.name} (${node.case_count ?? 0})`,
-    children: buildSuiteTreeNodes(node.children ?? []),
-  }));
-}
-
 export function TestAssetsPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const routeNotice = (location.state as { notice?: string } | null)?.notice ?? null;
   const { projectId } = useWorkspace();
+  const [createDefaults, setCreateDefaults] = useState<CaseCreateDefaults | null>(null);
+  const [runSelection, setRunSelection] = useState<{ case_ids?: number[]; execution_set_id?: number; title: string } | null>(null);
+  const [runId, setRunId] = useState<number | null>(null);
   const { setPanelOpen } = usePageContext();
 
   const [selectedSuiteId, setSelectedSuiteId] = useState<number | undefined>(undefined);
@@ -59,11 +59,21 @@ export function TestAssetsPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
 
+  // 来自需求/测试点页的“新建用例”：预填关联后打开共用编辑器
+  useEffect(() => {
+    if (searchParams.get('create') !== '1') return;
+    const num = (k: string) => (searchParams.get(k) ? Number(searchParams.get(k)) : undefined);
+    setCreateDefaults({ requirement_id: num('requirement_id'), test_point_id: num('test_point_id'), title: searchParams.get('title') ?? undefined });
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
+
   // 切换项目时清空跨页选中并重置分页
   useEffect(() => {
     setSelectedSuiteId(undefined);
     setSelectedIds([]);
     setPage(1);
+    setRunId(null);
+    setRunSelection(null);
   }, [projectId]);
 
   useRegisterPageContext(
@@ -125,11 +135,6 @@ export function TestAssetsPage() {
     if (page > maxPage) setPage(maxPage);
   }, [casesQuery.data?.total, page, pageSize]);
 
-  const treeData = useMemo<DataNode[]>(() => {
-    const children = buildSuiteTreeNodes(suiteTreeQuery.data ?? []);
-    return [{ title: `全部测试资产 (${casesQuery.data?.total ?? 0})`, key: 'all', children }];
-  }, [suiteTreeQuery.data, casesQuery.data?.total]);
-
   if (!projectId) return <ProjectRequiredState />;
   if (casesQuery.isPending) return <LoadingState tip="正在加载测试资产..." />;
   if (casesQuery.isError) return <ErrorState error={casesQuery.error} onRetry={casesQuery.refetch} />;
@@ -137,15 +142,15 @@ export function TestAssetsPage() {
   return (
     <div className="atp-page-shell">
       <PageHeader
-        title="测试资产"
-        subtitle="支持嵌套套件目录、服务端分页与多维筛选、无损导入导出及版本修订审核。"
+        title="测试用例库"
+        subtitle="目录归类用例，执行集复用选择；可直接运行所选用例或执行集并登记手工结果，无需测试计划。"
         extra={
           <Space size={8} wrap>
             <Button icon={<LinkOutlined />} onClick={() => navigate('/workspace/requirements')}>
               需求与测试点
             </Button>
             <Button icon={<FolderAddOutlined />} onClick={() => setCreateModal('suite')}>
-              新建套件
+              新建目录
             </Button>
             <Button icon={<RobotOutlined />} onClick={() => setPanelOpen(true)}>
               AI 协作{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
@@ -157,27 +162,26 @@ export function TestAssetsPage() {
             <Button icon={<DownloadOutlined />} onClick={() => setExportOpen(true)}>
               导出用例
             </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModal('case')}>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateDefaults({ suite_id: selectedSuiteId })}>
               新建用例
             </Button>
           </Space>
         }
       />
 
+      {routeNotice ? <Alert type="info" showIcon closable message={routeNotice} /> : null}
       <SplitWorkspace sizes={[23, 77]} minimums={[16, 55]} label="调整测试资产目录宽度">
-        <Card size="small" title="测试套件目录（层级）">
-          <Tree
-            defaultExpandAll
-            key={suiteTreeQuery.dataUpdatedAt}
-            selectedKeys={[selectedSuiteId ? String(selectedSuiteId) : 'all']}
-            treeData={treeData}
-            onSelect={(keys) => {
-              const key = String(keys[0] ?? 'all');
-              setSelectedSuiteId(key === 'all' ? undefined : Number(key));
-              setPage(1);
-            }}
-          />
-        </Card>
+        <CaseLibrarySidebar
+          projectId={projectId}
+          tree={suiteTreeQuery.data ?? []}
+          treeVersion={suiteTreeQuery.dataUpdatedAt}
+          suites={suitesQuery.data ?? []}
+          totalCases={casesQuery.data.total}
+          selectedSuiteId={selectedSuiteId}
+          selectedCaseIds={selectedIds}
+          onSelectSuite={(sid) => { setSelectedSuiteId(sid); setPage(1); }}
+          onRunSet={(set) => setRunSelection({ execution_set_id: set.id, title: `运行执行集：${set.name}` })}
+        />
 
         <TestCaseTablePanel
           projectId={projectId}
@@ -218,6 +222,7 @@ export function TestAssetsPage() {
           }}
           onSelectedIdsChange={setSelectedIds}
           onEditCase={setEditingCase}
+          onRunSelected={() => setRunSelection({ case_ids: selectedIds, title: `运行所选 ${selectedIds.length} 条用例` })}
         />
       </SplitWorkspace>
 
@@ -231,9 +236,15 @@ export function TestAssetsPage() {
       <TestCaseDetailDrawer
         projectId={projectId}
         testCase={editingCase}
+        createDefaults={createDefaults}
         suites={suitesQuery.data ?? []}
-        onClose={() => setEditingCase(null)}
+        onClose={() => { setEditingCase(null); setCreateDefaults(null); }}
+        onOpenRun={setRunId}
       />
+
+      <CaseRunPreviewModal projectId={projectId} selection={runSelection} title={runSelection?.title}
+        onClose={() => setRunSelection(null)} onStarted={setRunId} />
+      <CaseRunDrawer projectId={projectId} runId={runId} onClose={() => setRunId(null)} onRunChange={setRunId} />
 
       <TestCaseImportModal
         projectId={projectId}

@@ -19,7 +19,6 @@ const RESOURCE_LABELS: Record<string, string> = {
   defect: '缺陷',
   report: '测试报告',
   requirement: '需求',
-  test_plan: '测试计划',
   mock_rule: 'Mock 规则',
   data_template: '数据模板',
   pipeline: '本地流水线',

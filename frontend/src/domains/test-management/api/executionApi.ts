@@ -1,0 +1,132 @@
+/**
+ * 用例执行侧 API：执行集、用例执行绑定、无计划直接运行（预览/启动/手工登记/完成/失败重跑）、执行证据与代码优先自动化资产。
+ */
+import { httpClient } from '@/shared/api/httpClient';
+import type { Paginated, Schemas, TestResultOut, TestRunOut } from '@/shared/api/types';
+
+export type ExecutionSetOut = Schemas['ExecutionSetOut'];
+export type ExecutionSetDetailOut = Schemas['ExecutionSetDetailOut'];
+export type ExecutionSetMemberIn = Schemas['ExecutionSetMemberIn'];
+export type ExecutionLinkOut = Schemas['ExecutionLinkOut'];
+export type ExecutionLinkCreate = Schemas['ExecutionLinkCreate'];
+export type CaseRunSelection = Schemas['CaseRunSelection'];
+export type CaseRunStart = Schemas['CaseRunStart'];
+export type CaseRunPreviewOut = Schemas['CaseRunPreviewOut'];
+export type CaseRunTargetOut = Schemas['CaseRunTargetOut'];
+export type ManualResultUpdate = Schemas['ManualResultUpdate'];
+export type AutomationTestOut = Schemas['AutomationTestOut'];
+export type AutomationIngestOut = Schemas['AutomationIngestOut'];
+
+export interface CaseHistoryResult {
+  result_id: number;
+  run_id: number;
+  run_name: string;
+  run_type: string;
+  environment_id: number | null;
+  status: string;
+  is_final: boolean;
+  attempt_no: number;
+  automation_test_id: number | null;
+  case_version: number | null;
+  executed_by: number | null;
+  duration_ms: number;
+  error_message: string;
+  created_at: string;
+}
+
+export interface CaseHistoryOut {
+  case_id: number;
+  case_version: number;
+  derived_status: string;
+  coverage_policy: string;
+  results: CaseHistoryResult[];
+}
+
+export interface ExecutionCoverageOut {
+  window_days: number;
+  total_cases: number;
+  design_linked_cases: number;
+  design_linked_rate: number | null;
+  approved_cases: number;
+  approved_rate: number | null;
+  executed_cases: number;
+  execution_rate: number | null;
+  verified_pass_cases: number;
+  verified_pass_rate: number | null;
+  status_breakdown: Record<string, number>;
+}
+
+const base = (projectId: number) => `/projects/${projectId}`;
+
+export const executionApi = {
+  listSets: (projectId: number, includeArchived = false) =>
+    httpClient.get<ExecutionSetOut[]>(`${base(projectId)}/execution-sets`, { params: { include_archived: includeArchived } }).then((r) => r.data),
+  getSet: (projectId: number, setId: number) =>
+    httpClient.get<ExecutionSetDetailOut>(`${base(projectId)}/execution-sets/${setId}`).then((r) => r.data),
+  createSet: (projectId: number, body: Schemas['ExecutionSetCreate']) =>
+    httpClient.post<ExecutionSetDetailOut>(`${base(projectId)}/execution-sets`, body).then((r) => r.data),
+  updateSet: (projectId: number, setId: number, body: Schemas['ExecutionSetUpdate']) =>
+    httpClient.patch<ExecutionSetDetailOut>(`${base(projectId)}/execution-sets/${setId}`, body).then((r) => r.data),
+  archiveSet: (projectId: number, setId: number, archived: boolean) =>
+    httpClient.post<ExecutionSetOut>(`${base(projectId)}/execution-sets/${setId}/${archived ? 'archive' : 'restore'}`).then((r) => r.data),
+
+  listLinks: (projectId: number, caseId: number) =>
+    httpClient.get<ExecutionLinkOut[]>(`${base(projectId)}/test-cases/${caseId}/execution-links`).then((r) => r.data),
+  createLink: (projectId: number, caseId: number, body: ExecutionLinkCreate) =>
+    httpClient.post<ExecutionLinkOut>(`${base(projectId)}/test-cases/${caseId}/execution-links`, body).then((r) => r.data),
+  updateLink: (projectId: number, caseId: number, linkId: number, body: Schemas['ExecutionLinkUpdate']) =>
+    httpClient.patch<ExecutionLinkOut>(`${base(projectId)}/test-cases/${caseId}/execution-links/${linkId}`, body).then((r) => r.data),
+  deleteLink: (projectId: number, caseId: number, linkId: number) =>
+    httpClient.delete(`${base(projectId)}/test-cases/${caseId}/execution-links/${linkId}`).then((r) => r.data),
+
+  previewRun: (projectId: number, body: CaseRunSelection) =>
+    httpClient.post<CaseRunPreviewOut>(`${base(projectId)}/case-runs/preview`, body).then((r) => r.data),
+  startRun: (projectId: number, body: CaseRunStart) =>
+    httpClient.post<TestRunOut>(`${base(projectId)}/case-runs`, body).then((r) => r.data),
+  recordManual: (projectId: number, runId: number, resultId: number, body: ManualResultUpdate) =>
+    httpClient.patch<TestResultOut>(`${base(projectId)}/case-runs/${runId}/results/${resultId}`, body).then((r) => r.data),
+  completeRun: (projectId: number, runId: number) =>
+    httpClient.post<TestRunOut>(`${base(projectId)}/case-runs/${runId}/complete`).then((r) => r.data),
+  rerunFailed: (projectId: number, runId: number) =>
+    httpClient.post<TestRunOut>(`${base(projectId)}/test-runs/${runId}/rerun-failed`).then((r) => r.data),
+  getRun: (projectId: number, runId: number) =>
+    httpClient.get<TestRunOut>(`${base(projectId)}/test-runs/${runId}`).then((r) => r.data),
+  listRunResults: (projectId: number, runId: number) =>
+    httpClient.get<TestResultOut[]>(`${base(projectId)}/test-runs/${runId}/results`).then((r) => r.data),
+
+  caseHistory: (projectId: number, caseId: number) =>
+    httpClient.get<CaseHistoryOut>(`${base(projectId)}/test-cases/${caseId}/execution-history`).then((r) => r.data),
+  coverage: (projectId: number, days = 30) =>
+    httpClient.get<ExecutionCoverageOut>(`${base(projectId)}/test-coverage/execution`, { params: { days } }).then((r) => r.data),
+
+  listAutomationTests: (projectId: number, params: { page?: number; page_size?: number; keyword?: string; source_key?: string }) =>
+    httpClient.get<Paginated<AutomationTestOut>>(`${base(projectId)}/automation-tests`, { params }).then((r) => r.data),
+  ingestResults: (projectId: number, file: File, meta: { source_key: string; run_identity: string; git_sha?: string; branch?: string }) => {
+    const form = new FormData();
+    form.append('file', file);
+    Object.entries(meta).forEach(([k, v]) => form.append(k, v ?? ''));
+    return httpClient
+      .post<AutomationIngestOut>(`${base(projectId)}/automation-tests/ingest`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+      .then((r) => r.data);
+  },
+  aliasAutomationTest: (projectId: number, testId: number, targetId: number) =>
+    httpClient.post<AutomationTestOut>(`${base(projectId)}/automation-tests/${testId}/alias`, { target_id: targetId }).then((r) => r.data),
+};
+
+export const ASSET_TYPE_OPTIONS = [
+  { value: 'api_definition', label: '接口' },
+  { value: 'scenario', label: '业务场景' },
+  { value: 'web_case', label: 'Web UI 用例' },
+  { value: 'pipeline', label: '脚本流水线' },
+  { value: 'security_scan', label: '安全扫描配置' },
+  { value: 'automation_test', label: '代码自动化测试' },
+] as const;
+
+export const DERIVED_STATUS_LABELS: Record<string, { label: string; color: string }> = {
+  passed: { label: '已验证通过', color: 'success' },
+  failed: { label: '失败', color: 'error' },
+  blocked: { label: '阻塞', color: 'warning' },
+  partial_evidence: { label: '仅部分覆盖证据', color: 'gold' },
+  not_verified: { label: '未验证', color: 'default' },
+  no_evidence: { label: '无执行证据', color: 'default' },
+};

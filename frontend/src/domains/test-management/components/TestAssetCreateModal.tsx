@@ -1,5 +1,5 @@
 /**
- * 测试资产新建弹窗：支持新建测试用例、新建测试套件及 AI 辅助生成待审核草稿入库。
+ * 测试资产新建弹窗：新建目录与 AI 辅助生成待审核草稿入库（新建用例统一使用共用编辑抽屉）。
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Form, Input, Modal, Select, Space, Table } from 'antd';
@@ -8,15 +8,7 @@ import { testManagementApi } from '@/domains/test-management/api/testManagementA
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 
-export type TestAssetCreateMode = 'case' | 'suite' | 'ai' | null;
-
-interface CreateCaseFormValues {
-  title: string;
-  case_type: 'manual' | 'api' | 'web' | 'script' | 'scenario';
-  priority: 'P0' | 'P1' | 'P2' | 'P3';
-  suite_id?: number;
-  preconditions?: string;
-}
+export type TestAssetCreateMode = 'suite' | 'ai' | null;
 
 interface CreateSuiteFormValues {
   name: string;
@@ -48,27 +40,6 @@ export function TestAssetCreateModal({
     onClose();
   };
 
-  const createCaseMutation = useMutation({
-    mutationFn: (v: CreateCaseFormValues) =>
-      testManagementApi.createCase(projectId, {
-        title: v.title,
-        category: 'functional',
-        case_type: v.case_type,
-        priority: v.priority,
-        suite_id: v.suite_id ?? selectedSuiteId ?? null,
-        preconditions: v.preconditions ?? '',
-        expected_result: '',
-        is_idempotent: true,
-        sort_order: 0,
-      }),
-    onSuccess: () => {
-      message.success('测试用例已创建');
-      handleClose();
-      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-cases'] });
-    },
-    onError: (e) => message.error(getErrorMessage(e)),
-  });
-
   const createSuiteMutation = useMutation({
     mutationFn: (v: CreateSuiteFormValues) =>
       testManagementApi.createSuite(projectId, {
@@ -79,7 +50,7 @@ export function TestAssetCreateModal({
         sort_order: 0,
       }),
     onSuccess: () => {
-      message.success('测试套件已创建');
+      message.success('用例目录已创建');
       handleClose();
       void queryClient.invalidateQueries({ queryKey: queryKeys.testManagement.suites(projectId) });
     },
@@ -107,7 +78,7 @@ export function TestAssetCreateModal({
 
   return (
     <Modal
-      title={mode === 'suite' ? '新建测试套件' : mode === 'ai' ? 'AI 辅助生成用例草稿' : '新建测试用例'}
+      title={mode === 'suite' ? '新建用例目录' : 'AI 辅助生成用例草稿'}
       open={mode !== null}
       onCancel={handleClose}
       onOk={() => {
@@ -119,35 +90,12 @@ export function TestAssetCreateModal({
       }}
       okText={mode === 'ai' ? '确认草稿入库' : '确认创建'}
       okButtonProps={{ disabled: mode === 'ai' && aiDrafts.length === 0 }}
-      confirmLoading={createCaseMutation.isPending || createSuiteMutation.isPending || commitAiMutation.isPending}
+      confirmLoading={createSuiteMutation.isPending || commitAiMutation.isPending}
       destroyOnHidden
     >
-      {mode === 'case' ? (
-        <Form form={form} layout="vertical" onFinish={(v) => createCaseMutation.mutate(v)}>
-          <Form.Item name="title" label="用例标题" rules={[{ required: true, message: '请输入标题' }]}>
-            <Input placeholder="例如：订单提交接口幂等性校验" />
-          </Form.Item>
-          <Form.Item name="case_type" label="用例类型" initialValue="api">
-            <Select
-              options={[
-                { value: 'api', label: '接口用例' },
-                { value: 'manual', label: '手工功能用例' },
-                { value: 'web', label: 'UI 用例' },
-                { value: 'scenario', label: '场景用例' },
-                { value: 'script', label: '脚本用例' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item name="priority" label="优先级" initialValue="P1">
-            <Select options={['P0', 'P1', 'P2', 'P3'].map((v) => ({ value: v, label: v }))} />
-          </Form.Item>
-          <Form.Item name="preconditions" label="前置条件">
-            <Input.TextArea rows={2} />
-          </Form.Item>
-        </Form>
-      ) : mode === 'suite' ? (
+      {mode === 'suite' ? (
         <Form form={form} layout="vertical" onFinish={(v) => createSuiteMutation.mutate(v)}>
-          <Form.Item name="name" label="套件名称" rules={[{ required: true, message: '请输入套件名' }]}>
+          <Form.Item name="name" label="目录名称" rules={[{ required: true, message: '请输入目录名' }]}>
             <Input placeholder="例如：核心交易回归套件" />
           </Form.Item>
           <Form.Item name="execution_mode" label="执行模式" initialValue="serial">

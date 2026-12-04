@@ -3907,6 +3907,186 @@
         "title": "AuthorizedTargetUpdateRequest",
         "type": "object"
       },
+      "AutomationAliasRequest": {
+        "description": "把旧身份（改名/参数变更前）标记为新身份的别名，历史结果保留在原资产上。",
+        "properties": {
+          "target_id": {
+            "minimum": 1.0,
+            "title": "Target Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "target_id"
+        ],
+        "title": "AutomationAliasRequest",
+        "type": "object"
+      },
+      "AutomationIngestOut": {
+        "properties": {
+          "attempt_count": {
+            "title": "Attempt Count",
+            "type": "integer"
+          },
+          "created_asset_count": {
+            "title": "Created Asset Count",
+            "type": "integer"
+          },
+          "deduplicated": {
+            "title": "Deduplicated",
+            "type": "boolean"
+          },
+          "ingestion_id": {
+            "title": "Ingestion Id",
+            "type": "integer"
+          },
+          "logical_count": {
+            "title": "Logical Count",
+            "type": "integer"
+          },
+          "mapped_case_links": {
+            "title": "Mapped Case Links",
+            "type": "integer"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "unresolved": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Unresolved",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ingestion_id",
+          "run_id",
+          "deduplicated",
+          "logical_count",
+          "attempt_count",
+          "created_asset_count",
+          "mapped_case_links",
+          "unresolved"
+        ],
+        "title": "AutomationIngestOut",
+        "type": "object"
+      },
+      "AutomationTestOut": {
+        "properties": {
+          "alias_of_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias Of Id"
+          },
+          "canonical_key": {
+            "title": "Canonical Key",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "explicit_case_keys": {
+            "items": {},
+            "title": "Explicit Case Keys",
+            "type": "array"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "framework": {
+            "title": "Framework",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "labels": {
+            "additionalProperties": true,
+            "title": "Labels",
+            "type": "object"
+          },
+          "last_branch": {
+            "title": "Last Branch",
+            "type": "string"
+          },
+          "last_git_sha": {
+            "title": "Last Git Sha",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "last_status": {
+            "title": "Last Status",
+            "type": "string"
+          },
+          "linked_case_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Linked Case Ids",
+            "type": "array"
+          },
+          "parameter_key": {
+            "title": "Parameter Key",
+            "type": "string"
+          },
+          "source_key": {
+            "title": "Source Key",
+            "type": "string"
+          },
+          "source_path": {
+            "title": "Source Path",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source_key",
+          "framework",
+          "canonical_key",
+          "parameter_key",
+          "display_name",
+          "source_path",
+          "labels",
+          "explicit_case_keys",
+          "status",
+          "alias_of_id",
+          "last_git_sha",
+          "last_branch",
+          "last_status",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "AutomationTestOut",
+        "type": "object"
+      },
       "BatchCommitOut": {
         "properties": {
           "batch_id": {
@@ -4172,6 +4352,40 @@
           "file"
         ],
         "title": "Body_import_junit_xml_report_api_v1_projects__project_id__reports_import_junit_post",
+        "type": "object"
+      },
+      "Body_ingest_automation_results_api_v1_projects__project_id__automation_tests_ingest_post": {
+        "properties": {
+          "branch": {
+            "default": "",
+            "title": "Branch",
+            "type": "string"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "git_sha": {
+            "default": "",
+            "title": "Git Sha",
+            "type": "string"
+          },
+          "run_identity": {
+            "title": "Run Identity",
+            "type": "string"
+          },
+          "source_key": {
+            "title": "Source Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "source_key",
+          "run_identity"
+        ],
+        "title": "Body_ingest_automation_results_api_v1_projects__project_id__automation_tests_ingest_post",
         "type": "object"
       },
       "Body_preview_import_cases_api_v1_projects__project_id__test_cases_import_preview_post": {
@@ -5408,6 +5622,308 @@
           "updated_at"
         ],
         "title": "CaseGenerationDraftOut",
+        "type": "object"
+      },
+      "CaseRunPreviewOut": {
+        "properties": {
+          "ambiguous_count": {
+            "title": "Ambiguous Count",
+            "type": "integer"
+          },
+          "auto_count": {
+            "title": "Auto Count",
+            "type": "integer"
+          },
+          "case_count": {
+            "title": "Case Count",
+            "type": "integer"
+          },
+          "environment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment Id"
+          },
+          "manual_count": {
+            "title": "Manual Count",
+            "type": "integer"
+          },
+          "not_runnable_count": {
+            "title": "Not Runnable Count",
+            "type": "integer"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/CaseRunTargetOut"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "unique_auto_target_count": {
+            "title": "Unique Auto Target Count",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "case_count",
+          "manual_count",
+          "auto_count",
+          "unique_auto_target_count",
+          "not_runnable_count",
+          "ambiguous_count",
+          "environment_id",
+          "targets"
+        ],
+        "title": "CaseRunPreviewOut",
+        "type": "object"
+      },
+      "CaseRunSelection": {
+        "description": "直接运行的选择范围：显式用例 ID 和/或一个执行集，均在服务端展开去重。",
+        "properties": {
+          "case_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 2000,
+            "title": "Case Ids",
+            "type": "array"
+          },
+          "environment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment Id"
+          },
+          "execution_set_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Set Id"
+          },
+          "link_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 4000,
+            "title": "Link Ids",
+            "type": "array"
+          }
+        },
+        "title": "CaseRunSelection",
+        "type": "object"
+      },
+      "CaseRunStart": {
+        "properties": {
+          "case_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 2000,
+            "title": "Case Ids",
+            "type": "array"
+          },
+          "environment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment Id"
+          },
+          "execution_mode": {
+            "default": "serial",
+            "enum": [
+              "serial",
+              "parallel"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "execution_set_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Set Id"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "link_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 4000,
+            "title": "Link Ids",
+            "type": "array"
+          },
+          "max_concurrency": {
+            "default": 4,
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Max Concurrency",
+            "type": "integer"
+          },
+          "name": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Name",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "default": 15.0,
+            "maximum": 120.0,
+            "minimum": 1.0,
+            "title": "Timeout Seconds",
+            "type": "number"
+          }
+        },
+        "title": "CaseRunStart",
+        "type": "object"
+      },
+      "CaseRunTargetOut": {
+        "properties": {
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "asset_revision": {
+            "default": "",
+            "title": "Asset Revision",
+            "type": "string"
+          },
+          "asset_title": {
+            "default": "",
+            "title": "Asset Title",
+            "type": "string"
+          },
+          "asset_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Type"
+          },
+          "candidate_labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Candidate Labels",
+            "type": "array"
+          },
+          "candidate_link_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Candidate Link Ids",
+            "type": "array"
+          },
+          "case_id": {
+            "title": "Case Id",
+            "type": "integer"
+          },
+          "case_key": {
+            "title": "Case Key",
+            "type": "string"
+          },
+          "case_title": {
+            "title": "Case Title",
+            "type": "string"
+          },
+          "case_version": {
+            "title": "Case Version",
+            "type": "integer"
+          },
+          "dedupe_key": {
+            "default": "",
+            "title": "Dedupe Key",
+            "type": "string"
+          },
+          "link_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link Id"
+          },
+          "mode": {
+            "enum": [
+              "manual",
+              "auto",
+              "dedicated",
+              "evidence",
+              "ambiguous"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "case_key",
+          "case_title",
+          "case_version",
+          "mode"
+        ],
+        "title": "CaseRunTargetOut",
         "type": "object"
       },
       "ChangePasswordRequest": {
@@ -8807,6 +9323,513 @@
         "title": "ExecuteRequest",
         "type": "object"
       },
+      "ExecutionLinkCreate": {
+        "properties": {
+          "asset_id": {
+            "minimum": 1.0,
+            "title": "Asset Id",
+            "type": "integer"
+          },
+          "asset_type": {
+            "enum": [
+              "api_definition",
+              "scenario",
+              "web_case",
+              "pipeline",
+              "security_scan",
+              "automation_test"
+            ],
+            "title": "Asset Type",
+            "type": "string"
+          },
+          "coverage_role": {
+            "default": "full",
+            "enum": [
+              "full",
+              "partial"
+            ],
+            "title": "Coverage Role",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 255,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset_type",
+          "asset_id"
+        ],
+        "title": "ExecutionLinkCreate",
+        "type": "object"
+      },
+      "ExecutionLinkOut": {
+        "properties": {
+          "asset_available": {
+            "title": "Asset Available",
+            "type": "boolean"
+          },
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "integer"
+          },
+          "asset_revision": {
+            "title": "Asset Revision",
+            "type": "string"
+          },
+          "asset_title": {
+            "title": "Asset Title",
+            "type": "string"
+          },
+          "asset_type": {
+            "title": "Asset Type",
+            "type": "string"
+          },
+          "asset_type_label": {
+            "title": "Asset Type Label",
+            "type": "string"
+          },
+          "case_id": {
+            "title": "Case Id",
+            "type": "integer"
+          },
+          "coverage_role": {
+            "title": "Coverage Role",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "executor": {
+            "title": "Executor",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "case_id",
+          "asset_type",
+          "asset_type_label",
+          "asset_id",
+          "asset_title",
+          "asset_revision",
+          "asset_available",
+          "executor",
+          "coverage_role",
+          "status",
+          "provenance",
+          "note",
+          "created_at"
+        ],
+        "title": "ExecutionLinkOut",
+        "type": "object"
+      },
+      "ExecutionLinkUpdate": {
+        "properties": {
+          "coverage_role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "full",
+                  "partial"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Role"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "stale"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "title": "ExecutionLinkUpdate",
+        "type": "object"
+      },
+      "ExecutionSetCreate": {
+        "properties": {
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionSetMemberIn"
+            },
+            "maxItems": 2000,
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ExecutionSetCreate",
+        "type": "object"
+      },
+      "ExecutionSetDetailOut": {
+        "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "case_count": {
+            "default": 0,
+            "title": "Case Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "member_count": {
+            "default": 0,
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionSetMemberOut"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "integer"
+          },
+          "source_plan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Plan Id"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "description",
+          "version",
+          "source_plan_id",
+          "archived_at",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ExecutionSetDetailOut",
+        "type": "object"
+      },
+      "ExecutionSetMemberIn": {
+        "properties": {
+          "case_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "include_children": {
+            "default": false,
+            "title": "Include Children",
+            "type": "boolean"
+          },
+          "suite_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suite Id"
+          }
+        },
+        "title": "ExecutionSetMemberIn",
+        "type": "object"
+      },
+      "ExecutionSetMemberOut": {
+        "properties": {
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "include_children": {
+            "title": "Include Children",
+            "type": "boolean"
+          },
+          "label": {
+            "default": "",
+            "title": "Label",
+            "type": "string"
+          },
+          "sort_order": {
+            "title": "Sort Order",
+            "type": "integer"
+          },
+          "suite_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suite Id"
+          }
+        },
+        "required": [
+          "id",
+          "case_id",
+          "suite_id",
+          "include_children",
+          "sort_order"
+        ],
+        "title": "ExecutionSetMemberOut",
+        "type": "object"
+      },
+      "ExecutionSetOut": {
+        "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "case_count": {
+            "default": 0,
+            "title": "Case Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "member_count": {
+            "default": 0,
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "integer"
+          },
+          "source_plan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Plan Id"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "description",
+          "version",
+          "source_plan_id",
+          "archived_at",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ExecutionSetOut",
+        "type": "object"
+      },
+      "ExecutionSetUpdate": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
+          },
+          "members": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ExecutionSetMemberIn"
+                },
+                "maxItems": 2000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Members"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "ExecutionSetUpdate",
+        "type": "object"
+      },
       "ExportCountOut": {
         "properties": {
           "count": {
@@ -11912,6 +12935,77 @@
         "title": "LoginRequest",
         "type": "object"
       },
+      "ManualResultUpdate": {
+        "properties": {
+          "actual_result": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "Actual Result",
+            "type": "string"
+          },
+          "comment": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Comment",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "failed",
+              "blocked",
+              "skipped",
+              "unexecuted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "step_results": {
+            "items": {
+              "$ref": "#/components/schemas/ManualStepResult"
+            },
+            "maxItems": 200,
+            "title": "Step Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ManualResultUpdate",
+        "type": "object"
+      },
+      "ManualStepResult": {
+        "properties": {
+          "actual": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Actual",
+            "type": "string"
+          },
+          "index": {
+            "minimum": 0.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "failed",
+              "blocked",
+              "not_run"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "status"
+        ],
+        "title": "ManualStepResult",
+        "type": "object"
+      },
       "McpServerCreate": {
         "properties": {
           "allow_command_execution": {
@@ -14637,6 +15731,36 @@
         "title": "PaginatedResponse[ApiDefinitionOut]",
         "type": "object"
       },
+      "PaginatedResponse_AutomationTestOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AutomationTestOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "PaginatedResponse[AutomationTestOut]",
+        "type": "object"
+      },
       "PaginatedResponse_DefectOut_": {
         "properties": {
           "items": {
@@ -15334,6 +16458,18 @@
       },
       "PipelineOut": {
         "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -17587,7 +18723,6 @@
               "test_point",
               "test_case",
               "test_suite",
-              "test_plan",
               "business_scenario"
             ],
             "title": "Resource Type",
@@ -17619,7 +18754,6 @@
               "test_point",
               "test_case",
               "test_suite",
-              "test_plan",
               "business_scenario"
             ],
             "title": "Resource Type",
@@ -17652,7 +18786,6 @@
               "test_point",
               "test_case",
               "test_suite",
-              "test_plan",
               "business_scenario"
             ],
             "title": "Resource Type",
@@ -18024,6 +19157,7 @@
                   "local_pipeline",
                   "security",
                   "plan",
+                  "case_run",
                   "ci"
                 ],
                 "type": "string"
@@ -20573,7 +21707,7 @@
             "title": "External Id"
           },
           "is_idempotent": {
-            "default": true,
+            "default": false,
             "title": "Is Idempotent",
             "type": "boolean"
           },
@@ -21387,562 +22521,6 @@
         "title": "TestCoverageSummary",
         "type": "object"
       },
-      "TestPlanCreate": {
-        "properties": {
-          "case_ids": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Case Ids",
-            "type": "array"
-          },
-          "description": {
-            "default": "",
-            "title": "Description",
-            "type": "string"
-          },
-          "environment_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Environment Id"
-          },
-          "execution_mode": {
-            "default": "serial",
-            "enum": [
-              "serial",
-              "parallel"
-            ],
-            "title": "Execution Mode",
-            "type": "string"
-          },
-          "execution_params": {
-            "additionalProperties": true,
-            "title": "Execution Params",
-            "type": "object"
-          },
-          "max_concurrency": {
-            "default": 4,
-            "maximum": 20.0,
-            "minimum": 1.0,
-            "title": "Max Concurrency",
-            "type": "integer"
-          },
-          "name": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
-          "owner_user_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Owner User Id"
-          },
-          "scenario_ids": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Scenario Ids",
-            "type": "array"
-          },
-          "scope_ids": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Scope Ids",
-            "type": "array"
-          },
-          "suite_ids": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Suite Ids",
-            "type": "array"
-          },
-          "version_name": {
-            "default": "",
-            "title": "Version Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "TestPlanCreate",
-        "type": "object"
-      },
-      "TestPlanDetailOut": {
-        "properties": {
-          "archived_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Archived At"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "environment_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Environment Id"
-          },
-          "execution_mode": {
-            "title": "Execution Mode",
-            "type": "string"
-          },
-          "execution_params": {
-            "additionalProperties": true,
-            "title": "Execution Params",
-            "type": "object"
-          },
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/TestPlanItemOut"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "max_concurrency": {
-            "title": "Max Concurrency",
-            "type": "integer"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "owner_user_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Owner User Id"
-          },
-          "project_id": {
-            "title": "Project Id",
-            "type": "integer"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "title": "Updated At",
-            "type": "string"
-          },
-          "version": {
-            "title": "Version",
-            "type": "integer"
-          },
-          "version_name": {
-            "title": "Version Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "project_id",
-          "name",
-          "version_name",
-          "version",
-          "description",
-          "execution_mode",
-          "max_concurrency",
-          "execution_params",
-          "status",
-          "created_at",
-          "updated_at"
-        ],
-        "title": "TestPlanDetailOut",
-        "type": "object"
-      },
-      "TestPlanItemOut": {
-        "properties": {
-          "case_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Case Id"
-          },
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "plan_id": {
-            "title": "Plan Id",
-            "type": "integer"
-          },
-          "scenario_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Scenario Id"
-          },
-          "scope_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Scope Id"
-          },
-          "sort_order": {
-            "title": "Sort Order",
-            "type": "integer"
-          },
-          "suite_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Suite Id"
-          }
-        },
-        "required": [
-          "id",
-          "plan_id",
-          "sort_order"
-        ],
-        "title": "TestPlanItemOut",
-        "type": "object"
-      },
-      "TestPlanOut": {
-        "properties": {
-          "archived_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Archived At"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "environment_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Environment Id"
-          },
-          "execution_mode": {
-            "title": "Execution Mode",
-            "type": "string"
-          },
-          "execution_params": {
-            "additionalProperties": true,
-            "title": "Execution Params",
-            "type": "object"
-          },
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "max_concurrency": {
-            "title": "Max Concurrency",
-            "type": "integer"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "owner_user_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Owner User Id"
-          },
-          "project_id": {
-            "title": "Project Id",
-            "type": "integer"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "title": "Updated At",
-            "type": "string"
-          },
-          "version": {
-            "title": "Version",
-            "type": "integer"
-          },
-          "version_name": {
-            "title": "Version Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "project_id",
-          "name",
-          "version_name",
-          "version",
-          "description",
-          "execution_mode",
-          "max_concurrency",
-          "execution_params",
-          "status",
-          "created_at",
-          "updated_at"
-        ],
-        "title": "TestPlanOut",
-        "type": "object"
-      },
-      "TestPlanUpdate": {
-        "properties": {
-          "case_ids": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "integer"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Case Ids"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "environment_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Environment Id"
-          },
-          "execution_mode": {
-            "anyOf": [
-              {
-                "enum": [
-                  "serial",
-                  "parallel"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Execution Mode"
-          },
-          "execution_params": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Execution Params"
-          },
-          "max_concurrency": {
-            "anyOf": [
-              {
-                "maximum": 20.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Concurrency"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "owner_user_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Owner User Id"
-          },
-          "scenario_ids": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "integer"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Scenario Ids"
-          },
-          "scope_ids": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "integer"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Scope Ids"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "enum": [
-                  "draft",
-                  "active",
-                  "completed",
-                  "archived"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Status"
-          },
-          "suite_ids": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "integer"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Suite Ids"
-          },
-          "version_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Version Name"
-          }
-        },
-        "title": "TestPlanUpdate",
-        "type": "object"
-      },
       "TestPointCreate": {
         "properties": {
           "category": {
@@ -22653,6 +23231,22 @@
             "title": "Actual Result",
             "type": "string"
           },
+          "attempt_no": {
+            "default": 1,
+            "title": "Attempt No",
+            "type": "integer"
+          },
+          "automation_test_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automation Test Id"
+          },
           "case_id": {
             "anyOf": [
               {
@@ -22681,9 +23275,25 @@
             "title": "Error Message",
             "type": "string"
           },
+          "executed_by": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executed By"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "is_final": {
+            "default": true,
+            "title": "Is Final",
+            "type": "boolean"
           },
           "metrics_json": {
             "additionalProperties": true,
@@ -24980,6 +25590,75 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/platform-dashboard": {
+      "get": {
+        "description": "平台运营看板（仅平台管理员）：按日执行量、状态分布、模型用量与可测量健康状态。",
+        "operationId": "platform_dashboard_api_v1_admin_platform_dashboard_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 14,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "organization_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Platform Dashboard Api V1 Admin Platform Dashboard Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Platform Dashboard",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/api-tokens": {
       "get": {
         "operationId": "list_api_tokens_api_v1_api_tokens_get",
@@ -30335,6 +31014,546 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/automation-tests": {
+      "get": {
+        "operationId": "list_automation_tests_api_v1_projects__project_id__automation_tests_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Keyword"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_AutomationTestOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Automation Tests",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/automation-tests/ingest": {
+      "post": {
+        "operationId": "ingest_automation_results_api_v1_projects__project_id__automation_tests_ingest_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_ingest_automation_results_api_v1_projects__project_id__automation_tests_ingest_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomationIngestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ingest Automation Results",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/automation-tests/{test_id}/alias": {
+      "post": {
+        "operationId": "alias_automation_test_api_v1_projects__project_id__automation_tests__test_id__alias_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutomationAliasRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomationTestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Alias Automation Test",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/case-execution-summary": {
+      "get": {
+        "operationId": "case_execution_summary_api_v1_projects__project_id__case_execution_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "case_ids",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 200,
+              "title": "Case Ids",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Case Execution Summary Api V1 Projects  Project Id  Case Execution Summary Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Case Execution Summary",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/case-runs": {
+      "post": {
+        "operationId": "start_case_run_api_v1_projects__project_id__case_runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseRunStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Case Run",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/case-runs/preview": {
+      "post": {
+        "operationId": "preview_case_run_api_v1_projects__project_id__case_runs_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseRunSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseRunPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Case Run",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/case-runs/{run_id}/complete": {
+      "post": {
+        "operationId": "complete_case_run_api_v1_projects__project_id__case_runs__run_id__complete_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Complete Case Run",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/case-runs/{run_id}/results/{result_id}": {
+      "patch": {
+        "operationId": "record_manual_result_api_v1_projects__project_id__case_runs__run_id__results__result_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "result_id",
+            "required": true,
+            "schema": {
+              "title": "Result Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualResultUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestResultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record Manual Result",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/credentials": {
       "get": {
         "operationId": "list_credentials_api_v1_projects__project_id__credentials_get",
@@ -33214,6 +34433,360 @@
         "summary": "Update Project Quota",
         "tags": [
           "execution"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/execution-sets": {
+      "get": {
+        "operationId": "list_execution_sets_api_v1_projects__project_id__execution_sets_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExecutionSetOut"
+                  },
+                  "title": "Response List Execution Sets Api V1 Projects  Project Id  Execution Sets Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Execution Sets",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      },
+      "post": {
+        "operationId": "create_execution_set_api_v1_projects__project_id__execution_sets_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutionSetCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionSetDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Execution Set",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/execution-sets/{set_id}": {
+      "get": {
+        "operationId": "get_execution_set_api_v1_projects__project_id__execution_sets__set_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionSetDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Execution Set",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      },
+      "patch": {
+        "operationId": "update_execution_set_api_v1_projects__project_id__execution_sets__set_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutionSetUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionSetDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Execution Set",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/execution-sets/{set_id}/archive": {
+      "post": {
+        "operationId": "archive_execution_set_api_v1_projects__project_id__execution_sets__set_id__archive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionSetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Archive Execution Set",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/execution-sets/{set_id}/restore": {
+      "post": {
+        "operationId": "restore_execution_set_api_v1_projects__project_id__execution_sets__set_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionSetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Restore Execution Set",
+        "tags": [
+          "test_management",
+          "test_management"
         ]
       }
     },
@@ -39240,6 +40813,139 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/pipelines/inventory": {
+      "get": {
+        "operationId": "pipeline_inventory_api_v1_projects__project_id__pipelines_inventory_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Keyword"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(draft|published|archived)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scheduled",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scheduled"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Pipeline Inventory Api V1 Projects  Project Id  Pipelines Inventory Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Pipeline Inventory",
+        "tags": [
+          "automation",
+          "automation"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/pipelines/runner-preflight": {
       "get": {
         "operationId": "get_runner_preflight_api_v1_projects__project_id__pipelines_runner_preflight_get",
@@ -39465,6 +41171,132 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/pipelines/{pipeline_id}/archive": {
+      "post": {
+        "operationId": "archive_pipeline_api_v1_projects__project_id__pipelines__pipeline_id__archive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pipeline_id",
+            "required": true,
+            "schema": {
+              "title": "Pipeline Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cancel_active",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Cancel Active",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Archive Pipeline Api V1 Projects  Project Id  Pipelines  Pipeline Id  Archive Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Archive Pipeline",
+        "tags": [
+          "automation",
+          "automation"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/pipelines/{pipeline_id}/duplicate": {
+      "post": {
+        "operationId": "duplicate_pipeline_api_v1_projects__project_id__pipelines__pipeline_id__duplicate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pipeline_id",
+            "required": true,
+            "schema": {
+              "title": "Pipeline Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Duplicate Pipeline",
+        "tags": [
+          "automation",
+          "automation"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/pipelines/{pipeline_id}/publish": {
       "post": {
         "operationId": "publish_pipeline_api_v1_projects__project_id__pipelines__pipeline_id__publish_post",
@@ -39527,6 +41359,63 @@
         ],
         "summary": "Publish Pipeline",
         "tags": [
+          "automation"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/pipelines/{pipeline_id}/restore": {
+      "post": {
+        "operationId": "restore_pipeline_api_v1_projects__project_id__pipelines__pipeline_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pipeline_id",
+            "required": true,
+            "schema": {
+              "title": "Pipeline Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Restore Pipeline",
+        "tags": [
+          "automation",
           "automation"
         ]
       }
@@ -47167,6 +49056,345 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/test-cases/{case_id}/execution-history": {
+      "get": {
+        "operationId": "case_execution_history_api_v1_projects__project_id__test_cases__case_id__execution_history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Case Execution History Api V1 Projects  Project Id  Test Cases  Case Id  Execution History Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Case Execution History",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/test-cases/{case_id}/execution-links": {
+      "get": {
+        "operationId": "list_execution_links_api_v1_projects__project_id__test_cases__case_id__execution_links_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExecutionLinkOut"
+                  },
+                  "title": "Response List Execution Links Api V1 Projects  Project Id  Test Cases  Case Id  Execution Links Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Execution Links",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      },
+      "post": {
+        "operationId": "create_execution_link_api_v1_projects__project_id__test_cases__case_id__execution_links_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutionLinkCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionLinkOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Execution Link",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/test-cases/{case_id}/execution-links/{link_id}": {
+      "delete": {
+        "operationId": "delete_execution_link_api_v1_projects__project_id__test_cases__case_id__execution_links__link_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "title": "Link Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Execution Link Api V1 Projects  Project Id  Test Cases  Case Id  Execution Links  Link Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Execution Link",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      },
+      "patch": {
+        "operationId": "update_execution_link_api_v1_projects__project_id__test_cases__case_id__execution_links__link_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "title": "Link Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutionLinkUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionLinkOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Execution Link",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/test-cases/{case_id}/restore": {
       "post": {
         "operationId": "restore_case_api_v1_projects__project_id__test_cases__case_id__restore_post",
@@ -47466,9 +49694,9 @@
         ]
       }
     },
-    "/api/v1/projects/{project_id}/test-plans": {
+    "/api/v1/projects/{project_id}/test-coverage/execution": {
       "get": {
-        "operationId": "list_plans_api_v1_projects__project_id__test_plans_get",
+        "operationId": "execution_coverage_api_v1_projects__project_id__test_coverage_execution_get",
         "parameters": [
           {
             "in": "path",
@@ -47481,12 +49709,30 @@
           },
           {
             "in": "query",
-            "name": "include_archived",
+            "name": "days",
             "required": false,
             "schema": {
-              "default": false,
-              "title": "Include Archived",
-              "type": "boolean"
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "environment_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment Id"
             }
           }
         ],
@@ -47495,127 +49741,8 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/TestPlanOut"
-                  },
-                  "title": "Response List Plans Api V1 Projects  Project Id  Test Plans Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "List Plans",
-        "tags": [
-          "test_management",
-          "test_management"
-        ]
-      },
-      "post": {
-        "operationId": "create_plan_api_v1_projects__project_id__test_plans_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TestPlanCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TestPlanOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Create Plan",
-        "tags": [
-          "test_management",
-          "test_management"
-        ]
-      }
-    },
-    "/api/v1/projects/{project_id}/test-plans/{plan_id}": {
-      "delete": {
-        "operationId": "delete_plan_api_v1_projects__project_id__test_plans__plan_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "path",
-            "name": "plan_id",
-            "required": true,
-            "schema": {
-              "title": "Plan Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": {
-                    "type": "integer"
-                  },
-                  "title": "Response Delete Plan Api V1 Projects  Project Id  Test Plans  Plan Id  Delete",
+                  "additionalProperties": true,
+                  "title": "Response Execution Coverage Api V1 Projects  Project Id  Test Coverage Execution Get",
                   "type": "object"
                 }
               }
@@ -47638,331 +49765,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Delete Plan",
-        "tags": [
-          "test_management",
-          "test_management"
-        ]
-      },
-      "get": {
-        "operationId": "get_plan_api_v1_projects__project_id__test_plans__plan_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "path",
-            "name": "plan_id",
-            "required": true,
-            "schema": {
-              "title": "Plan Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TestPlanDetailOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Get Plan",
-        "tags": [
-          "test_management",
-          "test_management"
-        ]
-      },
-      "patch": {
-        "operationId": "update_plan_api_v1_projects__project_id__test_plans__plan_id__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "path",
-            "name": "plan_id",
-            "required": true,
-            "schema": {
-              "title": "Plan Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TestPlanUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TestPlanDetailOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Update Plan",
-        "tags": [
-          "test_management",
-          "test_management"
-        ]
-      }
-    },
-    "/api/v1/projects/{project_id}/test-plans/{plan_id}/execute": {
-      "post": {
-        "operationId": "execute_plan_api_v1_projects__project_id__test_plans__plan_id__execute_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "path",
-            "name": "plan_id",
-            "required": true,
-            "schema": {
-              "title": "Plan Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ExecuteRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TestRunOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Execute Plan",
-        "tags": [
-          "test_management",
-          "test_management"
-        ]
-      }
-    },
-    "/api/v1/projects/{project_id}/test-plans/{plan_id}/runs": {
-      "get": {
-        "operationId": "list_plan_runs_api_v1_projects__project_id__test_plans__plan_id__runs_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "path",
-            "name": "plan_id",
-            "required": true,
-            "schema": {
-              "title": "Plan Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/TestRunOut"
-                  },
-                  "title": "Response List Plan Runs Api V1 Projects  Project Id  Test Plans  Plan Id  Runs Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "List Plan Runs",
-        "tags": [
-          "test_management",
-          "test_management"
-        ]
-      }
-    },
-    "/api/v1/projects/{project_id}/test-plans/{plan_id}/runs/{run_id}/rerun-failed": {
-      "post": {
-        "operationId": "rerun_failed_plan_cases_api_v1_projects__project_id__test_plans__plan_id__runs__run_id__rerun_failed_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "path",
-            "name": "plan_id",
-            "required": true,
-            "schema": {
-              "title": "Plan Id",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "title": "Run Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ExecuteRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TestRunOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Rerun Failed Plan Cases",
+        "summary": "Execution Coverage",
         "tags": [
           "test_management",
           "test_management"
@@ -48313,7 +50116,6 @@
                     "test_point",
                     "test_case",
                     "test_suite",
-                    "test_plan",
                     "business_scenario"
                   ],
                   "type": "string"
@@ -49038,6 +50840,63 @@
         "summary": "Get Test Run",
         "tags": [
           "execution"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/test-runs/{run_id}/rerun-failed": {
+      "post": {
+        "operationId": "rerun_failed_cases_api_v1_projects__project_id__test_runs__run_id__rerun_failed_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rerun Failed Cases",
+        "tags": [
+          "test_management",
+          "test_management"
         ]
       }
     },

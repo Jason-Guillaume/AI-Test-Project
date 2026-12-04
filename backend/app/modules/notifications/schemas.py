@@ -49,7 +49,7 @@ class NotificationChannelCreate(BaseModel):
     webhook_url: str = Field(..., min_length=10, max_length=1000)
     signing_secret: str | None = Field(default=None, max_length=256)
     subscribed_events: list[NotificationEventType] = Field(
-        default_factory=lambda: ["job_failed", "test_plan_run", "defect_status_changed", "defect_shared"]
+        default_factory=lambda: ["job_failed", "defect_status_changed", "defect_shared"]
     )
     is_enabled: bool = True
 

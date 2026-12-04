@@ -121,7 +121,9 @@ def _targets_for_case(case: TestCase, links: list[TestCaseExecutionLink], summar
                                dedupe_key=dedupe_key(case, lk.asset_type, lk.asset_id)))
         return out
     if len(runnable) > 1:
-        return [_target(case, "ambiguous", candidate_link_ids=[lk.id for lk in runnable], reason="存在多个可执行绑定，请选择要运行的绑定")]
+        labels = [f"{ASSET_TYPES[lk.asset_type].label}：{summaries[(lk.asset_type, lk.asset_id)].title}" for lk in runnable]
+        return [_target(case, "ambiguous", candidate_link_ids=[lk.id for lk in runnable], candidate_labels=labels,
+                        reason="存在多个可执行绑定，请选择要运行的绑定")]
     if usable:
         lk = usable[0]
         executor = ASSET_TYPES[lk.asset_type].executor

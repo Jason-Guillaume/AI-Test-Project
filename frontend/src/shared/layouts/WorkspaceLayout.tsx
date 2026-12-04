@@ -11,7 +11,6 @@ import {
   DatabaseOutlined,
   DeleteOutlined,
   DesktopOutlined,
-  ExperimentOutlined,
   FileSearchOutlined,
   HistoryOutlined,
   InboxOutlined,
@@ -45,7 +44,6 @@ const navigation = [
     routes: [
       { path: '/workspace/requirements', name: '需求与测试点', icon: <FileSearchOutlined /> },
       { path: '/workspace/test-cases', name: '测试用例', icon: <CheckSquareOutlined /> },
-      { path: '/workspace/test-plans', name: '套件与计划', icon: <ExperimentOutlined /> },
       { path: '/workspace/api-management', name: '接口管理', icon: <ApiOutlined /> },
       { path: '/workspace/scenarios', name: '业务场景', icon: <PartitionOutlined /> },
     ],

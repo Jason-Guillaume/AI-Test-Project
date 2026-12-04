@@ -31,7 +31,6 @@ export type ApiDebugHistoryOut = Schemas['ApiDebugHistoryOut'];
 export type ApiDebugResponse = Schemas['ApiDebugResponse'];
 export type TestCaseOut = Schemas['TestCaseOut'];
 export type TestSuiteOut = Schemas['TestSuiteOut'];
-export type TestPlanOut = Schemas['TestPlanOut'];
 export type TestRunOut = Schemas['TestRunOut'];
 export type TestResultOut = Schemas['TestResultOut'];
 export type BusinessScenarioOut = Schemas['BusinessScenarioOut'];

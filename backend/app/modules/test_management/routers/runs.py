@@ -70,6 +70,14 @@ def case_execution_history(
     return CaseEvidenceService.case_history(db, auth, project_id, case_id, limit=limit)
 
 
+@router.get("/projects/{project_id}/case-execution-summary")
+def case_execution_summary(
+    project_id: int, case_ids: list[int] = Query(default_factory=list, max_length=200),
+    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return CaseEvidenceService.execution_summary(db, auth, project_id, case_ids)
+
+
 @router.get("/projects/{project_id}/test-coverage/execution")
 def execution_coverage(
     project_id: int, days: int = Query(30, ge=1, le=365), environment_id: int | None = Query(default=None),

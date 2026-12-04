@@ -126,6 +126,7 @@ class CaseRunTargetOut(BaseModel):
     asset_title: str = ""
     asset_revision: str = ""
     candidate_link_ids: list[int] = Field(default_factory=list)
+    candidate_labels: list[str] = Field(default_factory=list)
     reason: str = ""
     # 去重键：同一资产且请求数据与断言完全一致的目标只执行一次
     dedupe_key: str = ""

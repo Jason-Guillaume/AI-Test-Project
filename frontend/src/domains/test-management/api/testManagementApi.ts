@@ -1,12 +1,11 @@
 /**
- * 测试管理领域 API：用例 CRUD/审核/批量操作/导入导出/AI草稿、测试套件、测试计划与运行结果。
+ * 测试管理领域 API：用例 CRUD/审核/批量操作/导入导出/AI草稿、测试目录与运行结果（测试计划已下线，运行见 executionApi）。
  */
 import { httpClient } from '@/shared/api/httpClient';
 import type {
   Paginated,
   Schemas,
   TestCaseOut,
-  TestPlanOut,
   TestResultOut,
   TestRunOut,
   TestSuiteOut,
@@ -20,6 +19,7 @@ export const testManagementApi = {
       page_size?: number;
       keyword?: string;
       suite_id?: number;
+      requirement_id?: number;
       include_descendants?: boolean;
       case_type?: string;
       priority?: string;
@@ -177,15 +177,6 @@ export const testManagementApi = {
   executeSuite: (projectId: number, suiteId: number, environment_id?: number | null) =>
     httpClient
       .post(`/projects/${projectId}/test-suites/${suiteId}/execute`, environment_id ? { environment_id } : {})
-      .then((r) => r.data),
-
-  listPlans: (projectId: number) =>
-    httpClient.get<TestPlanOut[]>(`/projects/${projectId}/test-plans`).then((r) => r.data),
-  createPlan: (projectId: number, body: Schemas['TestPlanCreate']) =>
-    httpClient.post<TestPlanOut>(`/projects/${projectId}/test-plans`, body).then((r) => r.data),
-  executePlan: (projectId: number, planId: number, environment_id?: number | null) =>
-    httpClient
-      .post(`/projects/${projectId}/test-plans/${planId}/execute`, environment_id ? { environment_id } : {})
       .then((r) => r.data),
 
   listRuns: (projectId: number, params?: { page?: number; page_size?: number }) =>
