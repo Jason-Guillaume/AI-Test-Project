@@ -4,16 +4,11 @@
  */
 import { Col, Form, Input, InputNumber, Modal, Row, Select, Switch } from 'antd';
 import { useEffect } from 'react';
+import { CHAT_ROUTING_TAG_OPTIONS } from '../api/adminAiApi';
 import type { AgentTeamOut, AgentTeamPayload, RoleModelPolicy } from '../api/teamsApi';
 import type { AgentConfigOut } from '@/shared/api/types';
 
-const ROUTING_TAG_OPTIONS = [
-  { value: 'fast_chat', label: '快速对话' },
-  { value: 'reasoning', label: '深度推理' },
-  { value: 'coding', label: '代码与脚本' },
-  { value: 'review', label: '质量复审' },
-  { value: 'long_context', label: '长上下文' },
-];
+const ROUTING_TAG_OPTIONS = [...CHAT_ROUTING_TAG_OPTIONS];
 
 interface TeamFormValues {
   name: string;

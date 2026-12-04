@@ -5,7 +5,7 @@ import { ApiOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Descriptions, Form, Input, InputNumber, Modal, Select, Space, Switch, Tabs, Tag } from 'antd';
 import { useMemo, useState } from 'react';
-import { adminAiApi } from '@/domains/admin-ai/api/adminAiApi';
+import { adminAiApi, CHAT_ROUTING_TAG_LABELS, CHAT_ROUTING_TAG_OPTIONS } from '@/domains/admin-ai/api/adminAiApi';
 import { AiResourceDetail, useAiResourceSelection } from '../components/AiResourceDetail';
 import { AiAssetCatalogView, type AiCatalogItem } from '@/domains/admin-ai/components/AiAssetCatalogView';
 import { getErrorMessage, httpClient } from '@/shared/api/httpClient';
@@ -27,6 +27,7 @@ export function ModelsManagementPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [kindFilter, setKindFilter] = useState<string>('all');
   const [form] = Form.useForm();
+  const selectedKind = (Form.useWatch('model_kind', form) as 'chat' | 'embedding' | 'rerank' | undefined) ?? 'chat';
 
   const modelsQuery = useQuery({
     queryKey: queryKeys.admin.models(activeOrgId),
@@ -37,7 +38,7 @@ export function ModelsManagementPage() {
   const createMutation = useMutation({
     mutationFn: (v: {
       name: string;
-      provider: 'openai_compatible' | 'anthropic' | 'domestic' | 'test_double';
+      provider: 'openai_compatible' | 'anthropic' | 'domestic' | 'tei' | 'test_double';
       model_kind: 'chat' | 'embedding' | 'rerank';
       routing_tags?: string[];
       model_id: string;
@@ -45,18 +46,19 @@ export function ModelsManagementPage() {
       api_key: string;
       is_default?: boolean;
       timeout_seconds?: number;
-    }) =>
-      adminAiApi.createModel(activeOrgId, {
+    }) => {
+      const isChat = (v.model_kind ?? 'chat') === 'chat';
+      return adminAiApi.createModel(activeOrgId, {
         name: v.name,
         provider: v.provider,
         model_kind: v.model_kind ?? 'chat',
-        routing_tags: v.routing_tags ?? [],
+        routing_tags: isChat ? (v.routing_tags ?? []) : [],
         model_id: v.model_id,
         base_url: v.base_url,
         api_key: v.api_key,
-        supports_streaming: true,
-        supports_tool_calling: (v.model_kind ?? 'chat') === 'chat',
-        supports_structured_output: (v.model_kind ?? 'chat') === 'chat',
+        supports_streaming: isChat,
+        supports_tool_calling: isChat,
+        supports_structured_output: isChat,
         context_window: 32768,
         max_output_tokens: 4096,
         temperature: 0.2,
@@ -68,7 +70,8 @@ export function ModelsManagementPage() {
         output_price_per_1k: 0,
         is_default: Boolean(v.is_default),
         is_active: true,
-      }),
+      });
+    },
     onSuccess: () => {
       message.success('模型配置已保存（API Key 已加密落库）');
       setCreateOpen(false);
@@ -135,6 +138,13 @@ export function ModelsManagementPage() {
                     <Descriptions.Item label="Model ID">{inspectModel.model_id}</Descriptions.Item>
                     <Descriptions.Item label="Endpoint">{inspectModel.base_url || '-'}</Descriptions.Item>
                     <Descriptions.Item label="模型类型">{inspectModel.model_kind}</Descriptions.Item>
+                    {inspectModel.model_kind === 'chat' ? (
+                      <Descriptions.Item label="角色路由标签">
+                        {inspectModel.routing_tags?.length
+                          ? inspectModel.routing_tags.map((t) => <Tag key={t}>{CHAT_ROUTING_TAG_LABELS[t] ?? t}</Tag>)
+                          : '未配置（仅按默认模型兜底）'}
+                      </Descriptions.Item>
+                    ) : null}
                     <Descriptions.Item label="API Key 脱敏">{inspectModel.masked_api_key || '******'}</Descriptions.Item>
                     <Descriptions.Item label="最近能力探针">
                       <Tag>{inspectModel.last_health_status}</Tag>
@@ -255,20 +265,20 @@ export function ModelsManagementPage() {
             ]} />
           </Form.Item>
           <Form.Item name="model_kind" label="模型类型" initialValue="chat">
-            <Select options={[
-              { value: 'chat', label: '对话 / 推理 / 编码 / 复审 (chat)' },
-              { value: 'embedding', label: '向量化 (embedding)' },
-              { value: 'rerank', label: '重排 (rerank)' },
-            ]} />
+            <Select
+              onChange={(kind) => { if (kind !== 'chat') form.setFieldValue('routing_tags', []); }}
+              options={[
+                { value: 'chat', label: '对话 / 推理 / 编码 / 复审 (chat)' },
+                { value: 'embedding', label: '向量化 (embedding) — 在知识库配置中绑定' },
+                { value: 'rerank', label: '重排 (rerank) — 在知识库配置中绑定' },
+              ]}
+            />
           </Form.Item>
-          <Form.Item name="routing_tags" label="角色路由标签">
-            <Select mode="multiple" placeholder="选择能力路由标签" options={[
-              { value: 'fast_chat', label: '快速对话' }, { value: 'reasoning', label: '深度推理' },
-              { value: 'coding', label: '代码与脚本' }, { value: 'long_context', label: '长上下文' },
-              { value: 'multimodal', label: '多模态理解' }, { value: 'embedding', label: '文本向量化' },
-              { value: 'rerank', label: '检索重排' }, { value: 'review', label: '质量复审' },
-            ]} />
-          </Form.Item>
+          {selectedKind === 'chat' ? (
+            <Form.Item name="routing_tags" label="角色路由标签" extra="仅对话类模型参与多角色自动路由；向量化与重排模型直接由模型类型与知识库绑定生效。">
+              <Select mode="multiple" placeholder="选择该模型承担的 Agent 角色" options={[...CHAT_ROUTING_TAG_OPTIONS]} />
+            </Form.Item>
+          ) : null}
           <Form.Item name="model_id" label="模型标识 (Model ID)" rules={[{ required: true, message: '请输入模型 ID' }]}>
             <Input placeholder="例如：gpt-4o / BAAI/bge-m3 / BAAI/bge-reranker-v2-m3" />
           </Form.Item>

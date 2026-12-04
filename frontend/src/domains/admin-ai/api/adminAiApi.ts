@@ -7,6 +7,18 @@ import type { AgentConfigOut, AgentSkillOut, McpServerOut, ModelConfigOut, Schem
 export type ConfigRevisionOut = Schemas['ConfigRevisionOut'];
 export type ToolExecutionLogOut = Schemas['ToolExecutionLogOut'];
 
+/** 对话类模型（model_kind === 'chat'）生效的角色路由标签（与后端团队策略及 ROLE_TEMPLATES 一致）。 */
+export const CHAT_ROUTING_TAG_OPTIONS = [
+  { value: 'fast_chat', label: '快速对话 (Supervisor / 检索汇总)' },
+  { value: 'reasoning', label: '深度推理 (Planner / 需求用例分析)' },
+  { value: 'coding', label: '代码与脚本 (自动化 / 流水线 Worker)' },
+  { value: 'review', label: '质量复审 (独立 Reviewer)' },
+] as const;
+
+export const CHAT_ROUTING_TAG_LABELS: Record<string, string> = Object.fromEntries(
+  CHAT_ROUTING_TAG_OPTIONS.map((item) => [item.value, item.label]),
+);
+
 export interface PlatformToolItem {
   name: string;
   category?: string;
