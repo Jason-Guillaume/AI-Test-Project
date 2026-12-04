@@ -39,6 +39,7 @@ export function ApiImportModal({ projectId, open, collections, defaultCollection
   const [files, setFiles] = useState<QueuedFileItem[]>([]);
   const [pasteText, setPasteText] = useState('');
   const [collectionId, setCollectionId] = useState<number | undefined>(defaultCollectionId);
+  const [autoCreateCollections, setAutoCreateCollections] = useState(true);
   const [extraTags, setExtraTags] = useState<string[]>([]);
   const [conflictStrategy, setConflictStrategy] = useState<'skip' | 'overwrite'>('skip');
   const [previews, setPreviews] = useState<ApiImportSourcePreview[]>([]);
@@ -95,6 +96,7 @@ export function ApiImportModal({ projectId, open, collections, defaultCollection
             source_type: src.sourceType,
             content: src.content,
             collection_id: collectionId ?? null,
+            auto_create_collections: autoCreateCollections,
             conflict_strategy: conflictStrategy,
             tags: extraTags,
           });
@@ -130,6 +132,7 @@ export function ApiImportModal({ projectId, open, collections, defaultCollection
             source_type: item.sourceType,
             content: item.content,
             collection_id: collectionId ?? null,
+            auto_create_collections: autoCreateCollections,
             conflict_strategy: conflictStrategy,
             tags: extraTags,
             preview_fingerprint: item.preview.preview_fingerprint,
@@ -149,6 +152,7 @@ export function ApiImportModal({ projectId, open, collections, defaultCollection
       setStep(3);
       void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'apis'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.apiTesting.collections(projectId) });
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'api-collections-tree'] });
     } finally {
       setBusy(false);
     }
@@ -223,6 +227,8 @@ export function ApiImportModal({ projectId, open, collections, defaultCollection
             collections={collections}
             collectionId={collectionId}
             onCollectionChange={setCollectionId}
+            autoCreateCollections={autoCreateCollections}
+            onAutoCreateCollectionsChange={setAutoCreateCollections}
             extraTags={extraTags}
             onExtraTagsChange={setExtraTags}
             conflictStrategy={conflictStrategy}

@@ -2749,6 +2749,11 @@
             "title": "Changed Fields",
             "type": "array"
           },
+          "collection_path": {
+            "default": "",
+            "title": "Collection Path",
+            "type": "string"
+          },
           "error": {
             "anyOf": [
               {
@@ -2824,6 +2829,13 @@
       },
       "ApiImportPreviewResult": {
         "properties": {
+          "collections_to_create": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Collections To Create",
+            "type": "array"
+          },
           "diffs": {
             "items": {
               "$ref": "#/components/schemas/ApiImportDiffItem"
@@ -2887,6 +2899,11 @@
       },
       "ApiImportRequest": {
         "properties": {
+          "auto_create_collections": {
+            "default": true,
+            "title": "Auto Create Collections",
+            "type": "boolean"
+          },
           "collection_id": {
             "anyOf": [
               {
@@ -2950,9 +2967,21 @@
       },
       "ApiImportResult": {
         "properties": {
+          "collections_created": {
+            "default": 0,
+            "title": "Collections Created",
+            "type": "integer"
+          },
           "created": {
             "title": "Created",
             "type": "integer"
+          },
+          "created_collection_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Created Collection Names",
+            "type": "array"
           },
           "diffs": {
             "items": {

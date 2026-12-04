@@ -32,8 +32,17 @@ def _build_debug_http_request(
             variables.update(env.variables or {})
             env_headers.update(env.headers or {})
     if api.collection_id:
-        col = db.get(ApiCollection, api.collection_id)
-        if col:
+        chain: list[ApiCollection] = []
+        seen_cids: set[int] = set()
+        cur_cid: int | None = api.collection_id
+        while cur_cid is not None and cur_cid not in seen_cids:
+            seen_cids.add(cur_cid)
+            col = db.get(ApiCollection, cur_cid)
+            if col is None:
+                break
+            chain.append(col)
+            cur_cid = col.parent_id
+        for col in reversed(chain):
             variables.update(col.variables or {})
     variables.update(body.variables)
 

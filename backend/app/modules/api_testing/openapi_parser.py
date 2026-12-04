@@ -6,6 +6,7 @@ from typing import Any
 import yaml
 
 from app.core.errors import AppError
+from app.modules.api_testing.collection_resolver import extract_folder_path_from_openapi
 from app.modules.api_testing.curl_parser import VALID_HTTP_METHODS
 
 
@@ -126,6 +127,7 @@ def _parse_openapi_operation(
         "body_content": body_content,
         "response_schema": response_schema,
         "tags": list(op.get("tags") or []),
+        "folder_path": extract_folder_path_from_openapi(op, path),
     }
 
 

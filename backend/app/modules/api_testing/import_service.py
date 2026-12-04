@@ -1,4 +1,4 @@
-"""接口批量导入差异预览（含指纹防漂移）、确认落库与集合 OpenAPI 导出服务。"""
+"""接口批量导入差异预览（含自动目录识别与指纹防漂移）、确认落库与集合 OpenAPI 导出服务。"""
 from __future__ import annotations
 
 import hashlib
@@ -13,6 +13,10 @@ from app.core.errors import AppError
 from app.modules.api_testing.asset_service import (
     diff_definition_fields,
     pack_auth_and_tags,
+)
+from app.modules.api_testing.collection_resolver import (
+    ApiCollectionResolver,
+    export_definitions_openapi,
 )
 from app.modules.api_testing.models import ApiCollection, ApiDefinition
 from app.modules.api_testing.parsers import compute_definition_hash, parse_import_source
@@ -88,6 +92,7 @@ def _compute_preview_fingerprint(
         "project_id": project_id,
         "source_type": body.source_type,
         "collection_id": body.collection_id,
+        "auto_create_collections": body.auto_create_collections,
         "conflict_strategy": body.conflict_strategy,
         "tags": sorted({t.strip() for t in body.tags if t.strip()}),
         "content_sha256": hashlib.sha256(body.content.encode("utf-8")).hexdigest(),
@@ -97,14 +102,81 @@ def _compute_preview_fingerprint(
     return hashlib.sha256(raw).hexdigest()
 
 
+def _resolve_item_folder_segments(body: ApiImportRequest, item: dict[str, Any]) -> list[str]:
+    if not body.auto_create_collections:
+        return []
+    raw_folder = item.get("folder_path")
+    if isinstance(raw_folder, list):
+        return [str(x) for x in raw_folder if str(x).strip()]
+    return []
+
+
+def _classify_existing_item(
+    existing: ApiDefinition,
+    item: dict[str, Any],
+    digest: str,
+    body: ApiImportRequest,
+    col_path: str,
+    resolved_existing_col_id: int | None,
+    merged_tags: list[str],
+) -> tuple[str, ApiImportDiffItem]:
+    """判定已存在接口的预览动作（无变更 / 跳过 / 覆盖更新，支持 overwrite 自动归位目录）。"""
+    folder_moved = (
+        body.conflict_strategy == "overwrite"
+        and bool(col_path)
+        and (resolved_existing_col_id is None or existing.collection_id != resolved_existing_col_id)
+    )
+    if existing.definition_hash == digest and not folder_moved:
+        return "unchanged", ApiImportDiffItem(
+            action="unchanged",
+            method=item["method"],
+            path=item["path"],
+            name=item["name"],
+            collection_path=col_path,
+            existing_api_id=existing.id,
+            existing_version=existing.version,
+            version=existing.version,
+            tags=merged_tags,
+        )
+    changed = diff_definition_fields(existing, item)
+    if folder_moved and "collection_id" not in changed:
+        changed.append("collection_id")
+    if body.conflict_strategy == "skip":
+        return "skip", ApiImportDiffItem(
+            action="skip",
+            method=item["method"],
+            path=item["path"],
+            name=item["name"],
+            collection_path=col_path,
+            existing_api_id=existing.id,
+            existing_version=existing.version,
+            version=existing.version,
+            changed_fields=changed,
+            tags=merged_tags,
+        )
+    return "update", ApiImportDiffItem(
+        action="update",
+        method=item["method"],
+        path=item["path"],
+        name=item["name"],
+        collection_path=col_path,
+        existing_api_id=existing.id,
+        existing_version=existing.version,
+        version=existing.version + 1,
+        changed_fields=changed,
+        tags=merged_tags,
+    )
+
+
 def _inspect_import_items(
     db: Session, project_id: int, body: ApiImportRequest, parsed_items: list[dict[str, Any]]
-) -> tuple[list[ApiImportDiffItem], dict[str, int], list[dict[str, Any]], str]:
+) -> tuple[list[ApiImportDiffItem], dict[str, int], list[dict[str, Any]], str, list[str]]:
     seen_keys: set[tuple[str, str]] = set()
     diffs: list[ApiImportDiffItem] = []
     errors: list[dict[str, Any]] = []
     revisions: list[tuple[str, str, int | None, int | None, str]] = []
     counts = {"create": 0, "update": 0, "skip": 0, "unchanged": 0, "dup": 0, "error": 0}
+    resolver = ApiCollectionResolver(db, project_id)
 
     for idx, item in enumerate(parsed_items, start=1):
         method = str(item.get("method") or "").upper()
@@ -127,45 +199,35 @@ def _inspect_import_items(
         revisions.append(
             (method, path, existing.id if existing else None, existing.version if existing else None, existing.definition_hash if existing else "")
         )
+        folder_segs = _resolve_item_folder_segments(body, item)
+        should_plan_folder = existing is None or body.conflict_strategy == "overwrite"
+        if should_plan_folder:
+            col_path, existing_col_id = resolver.preview_path(folder_segs, body.collection_id)
+        else:
+            col_path = " / ".join(folder_segs)
+            existing_col_id = body.collection_id
+
         if existing is None:
             counts["create"] += 1
-            diffs.append(ApiImportDiffItem(action="create", method=method, path=path, name=item["name"], tags=merged_tags))
-        elif existing.definition_hash == digest:
-            counts["unchanged"] += 1
             diffs.append(
                 ApiImportDiffItem(
-                    action="unchanged", method=method, path=path, name=item["name"],
-                    existing_api_id=existing.id, existing_version=existing.version, version=existing.version, tags=merged_tags,
-                )
-            )
-        elif body.conflict_strategy == "skip":
-            counts["skip"] += 1
-            diffs.append(
-                ApiImportDiffItem(
-                    action="skip", method=method, path=path, name=item["name"],
-                    existing_api_id=existing.id, existing_version=existing.version, version=existing.version,
-                    changed_fields=diff_definition_fields(existing, item), tags=merged_tags,
+                    action="create", method=method, path=path, name=item["name"], collection_path=col_path, tags=merged_tags
                 )
             )
         else:
-            counts["update"] += 1
-            diffs.append(
-                ApiImportDiffItem(
-                    action="update", method=method, path=path, name=item["name"],
-                    existing_api_id=existing.id, existing_version=existing.version, version=existing.version + 1,
-                    changed_fields=diff_definition_fields(existing, item), tags=merged_tags,
-                )
-            )
+            bucket, diff_item = _classify_existing_item(existing, item, digest, body, col_path, existing_col_id, merged_tags)
+            counts[bucket] += 1
+            diffs.append(diff_item)
 
     fingerprint = _compute_preview_fingerprint(project_id, body, revisions)
-    return diffs, counts, errors, fingerprint
+    return diffs, counts, errors, fingerprint, resolver.planned_paths
 
 
 def preview_import(db: Session, auth: AuthContext, project_id: int, body: ApiImportRequest) -> ApiImportPreviewResult:
-    """批量导入差异预览与重复接口识别（只读不落库，返回防漂移指纹）。"""
+    """批量导入差异预览与重复接口识别（只读不落库，返回防漂移指纹与预计新建目录）。"""
     require_project_role(db, auth, project_id, min_role="viewer")
     parsed_items = _validate_import_bounds(db, project_id, body)
-    diffs, counts, errors, fingerprint = _inspect_import_items(db, project_id, body, parsed_items)
+    diffs, counts, errors, fingerprint, collections_to_create = _inspect_import_items(db, project_id, body, parsed_items)
     return ApiImportPreviewResult(
         total_parsed=len(parsed_items),
         to_create=counts["create"],
@@ -175,6 +237,7 @@ def preview_import(db: Session, auth: AuthContext, project_id: int, body: ApiImp
         duplicates_in_batch=counts["dup"],
         error_count=counts["error"],
         preview_fingerprint=fingerprint,
+        collections_to_create=collections_to_create,
         diffs=diffs,
         errors=errors,
     )
@@ -185,18 +248,21 @@ def _apply_import_item(
     project_id: int,
     body: ApiImportRequest,
     item: dict[str, Any],
+    resolver: ApiCollectionResolver,
 ) -> tuple[str, dict[str, Any] | None]:
-    """处理单条导入记录的新增、覆盖更新、跳过或无变更逻辑。"""
+    """处理单条导入记录的新增、覆盖更新、跳过或无变更逻辑，并自动归属解析出的目录。"""
     digest = _compute_item_digest(item)
     existing = _find_existing_definition(db, project_id, item["method"], item["path"])
     merged_tags = _merge_item_tags(item.get("tags"), body.tags)
     packed_auth = pack_auth_and_tags(item.get("auth_config"), merged_tags)
+    folder_segs = _resolve_item_folder_segments(body, item)
 
     if existing is None:
+        target_col_id = resolver.resolve_or_create(folder_segs, body.collection_id)
         db.add(
             ApiDefinition(
                 project_id=project_id,
-                collection_id=body.collection_id,
+                collection_id=target_col_id,
                 name=item["name"],
                 method=item["method"],
                 path=item["path"],
@@ -215,14 +281,18 @@ def _apply_import_item(
         )
         return "created", {"action": "created", "method": item["method"], "path": item["path"]}
 
-    if existing.definition_hash == digest:
-        return "unchanged", None
-
     if body.conflict_strategy == "skip":
+        if existing.definition_hash == digest:
+            return "unchanged", None
         return "skipped", {"action": "skipped", "reason": "conflict_skip", "method": item["method"], "path": item["path"]}
 
-    if body.collection_id is not None:
-        existing.collection_id = body.collection_id
+    target_col_id = resolver.resolve_or_create(folder_segs, body.collection_id) if folder_segs else body.collection_id
+    folder_changed = target_col_id is not None and existing.collection_id != target_col_id
+    if existing.definition_hash == digest and not folder_changed:
+        return "unchanged", None
+
+    if target_col_id is not None:
+        existing.collection_id = target_col_id
     existing.name = item["name"]
     existing.description = item.get("description", existing.description)
     existing.headers = item.get("headers", {})
@@ -239,10 +309,10 @@ def _apply_import_item(
 
 
 def import_definitions(db: Session, auth: AuthContext, project_id: int, body: ApiImportRequest) -> ApiImportResult:
-    """支持 OpenAPI/Swagger、curl、Postman、Bruno 集合确认导入，校验预览指纹与冲突策略。"""
+    """支持 OpenAPI/Swagger、curl、Postman、Bruno 集合确认导入，自动识别建目录并校验预览指纹。"""
     org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
     parsed_items = _validate_import_bounds(db, project_id, body)
-    _, _, errors, current_fingerprint = _inspect_import_items(db, project_id, body, parsed_items)
+    _, _, errors, current_fingerprint, _ = _inspect_import_items(db, project_id, body, parsed_items)
     if body.preview_fingerprint and body.preview_fingerprint != current_fingerprint:
         raise AppError(
             409,
@@ -250,6 +320,7 @@ def import_definitions(db: Session, auth: AuthContext, project_id: int, body: Ap
             "导入预览已过期（目标接口或导入选项已发生变化），请重新预览后再确认导入",
         )
 
+    resolver = ApiCollectionResolver(db, project_id)
     counts = {"created": 0, "updated": 0, "unchanged": 0, "skipped": 0, "failed": 0}
     diffs: list[dict[str, Any]] = []
     seen_keys: set[tuple[str, str]] = set()
@@ -267,7 +338,7 @@ def import_definitions(db: Session, auth: AuthContext, project_id: int, body: Ap
             continue
         seen_keys.add(key)
 
-        outcome, diff_entry = _apply_import_item(db, project_id, body, item)
+        outcome, diff_entry = _apply_import_item(db, project_id, body, item, resolver)
         counts[outcome] += 1
         if diff_entry is not None:
             diffs.append(diff_entry)
@@ -279,7 +350,8 @@ def import_definitions(db: Session, auth: AuthContext, project_id: int, body: Ap
         resource_id=project_id,
         summary=(
             f"导入接口（{body.source_type}/{body.conflict_strategy}）：新增 {counts['created']}，"
-            f"更新 {counts['updated']}，未变更 {counts['unchanged']}，跳过 {counts['skipped']}"
+            f"更新 {counts['updated']}，未变更 {counts['unchanged']}，跳过 {counts['skipped']}，"
+            f"新建目录 {len(resolver.created_paths)}"
         ),
         actor_user_id=auth.user_id,
         actor_username=auth.username,
@@ -293,57 +365,11 @@ def import_definitions(db: Session, auth: AuthContext, project_id: int, body: Ap
         unchanged=counts["unchanged"],
         skipped=counts["skipped"],
         failed=counts["failed"],
+        collections_created=len(resolver.created_paths),
+        created_collection_names=resolver.created_paths,
         diffs=diffs,
         errors=errors,
     )
 
 
-def export_definitions_openapi(
-    db: Session,
-    auth: AuthContext,
-    project_id: int,
-    *,
-    collection_id: int | None = None,
-    api_ids: list[int] | None = None,
-) -> tuple[bytes, str, str]:
-    """将项目/目录/选中接口导出为标准 OpenAPI 3.0.3 JSON 集合（不导出明文凭据）。"""
-    require_project_role(db, auth, project_id, min_role="viewer")
-    stmt = select(ApiDefinition).where(ApiDefinition.project_id == project_id, ApiDefinition.deleted_at.is_(None))
-    if collection_id is not None:
-        stmt = stmt.where(ApiDefinition.collection_id == collection_id)
-    if api_ids:
-        stmt = stmt.where(ApiDefinition.id.in_(api_ids))
-    apis = list(db.scalars(stmt.order_by(ApiDefinition.id.asc())).all())
-
-    paths: dict[str, dict[str, Any]] = {}
-    for api in apis:
-        tags = [str(t) for t in ((api.auth_config or {}).get("_tags") or [])]
-        params: list[dict[str, Any]] = [
-            {"name": k, "in": "query", "required": False, "schema": {"type": "string"}, "example": v}
-            for k, v in (api.query_params or {}).items()
-        ]
-        params.extend(
-            {"name": k, "in": "header", "required": False, "schema": {"type": "string"}, "example": v}
-            for k, v in (api.headers or {}).items()
-            if k.lower() not in {"authorization", "cookie", "x-api-key"}
-        )
-        op: dict[str, Any] = {
-            "summary": api.name,
-            "description": api.description or "",
-            "tags": tags,
-            "parameters": params,
-            "responses": {"200": {"description": "OK"}},
-        }
-        if api.body_type == "json" and api.body_content is not None:
-            op["requestBody"] = {
-                "content": {"application/json": {"example": api.body_content}},
-            }
-        paths.setdefault(api.path, {})[api.method.lower()] = op
-
-    spec = {
-        "openapi": "3.0.3",
-        "info": {"title": f"Project {project_id} APIs", "version": "1.0.0"},
-        "paths": paths,
-    }
-    raw = json.dumps(spec, ensure_ascii=False, indent=2).encode("utf-8")
-    return raw, "application/json; charset=utf-8", f"project_{project_id}_apis_openapi.json"
+__all__ = ["export_definitions_openapi", "import_definitions", "preview_import"]

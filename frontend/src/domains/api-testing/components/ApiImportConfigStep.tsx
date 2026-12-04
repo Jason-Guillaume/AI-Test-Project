@@ -1,7 +1,7 @@
 /**
  * 接口导入向导步骤 1（文件拖拽/文本粘贴）与步骤 2（目录/标签/冲突策略）配置表单。
  */
-import { Form, Input, Radio, Select, Space, Tabs } from 'antd';
+import { Form, Input, Radio, Select, Space, Switch, Tabs, Typography } from 'antd';
 import type { ApiCollectionOut } from '@/shared/api/types';
 import { FileDropQueue, type QueuedFileItem } from '@/shared/components/FileDropQueue';
 
@@ -108,6 +108,8 @@ export function ApiImportPolicyStep({
   collections,
   collectionId,
   onCollectionChange,
+  autoCreateCollections,
+  onAutoCreateCollectionsChange,
   extraTags,
   onExtraTagsChange,
   conflictStrategy,
@@ -116,6 +118,8 @@ export function ApiImportPolicyStep({
   collections: ApiCollectionOut[];
   collectionId?: number;
   onCollectionChange: (id?: number) => void;
+  autoCreateCollections: boolean;
+  onAutoCreateCollectionsChange: (val: boolean) => void;
   extraTags: string[];
   onExtraTagsChange: (tags: string[]) => void;
   conflictStrategy: 'skip' | 'overwrite';
@@ -123,7 +127,13 @@ export function ApiImportPolicyStep({
 }) {
   return (
     <Form layout="vertical">
-      <Form.Item label="目标接口目录（留空导入至项目根目录）">
+      <Form.Item label="自动目录分类">
+        <Space align="center">
+          <Switch checked={autoCreateCollections} onChange={onAutoCreateCollectionsChange} />
+          <Typography.Text>按文档结构自动识别并创建多级目录（支持 OpenAPI tags / x-apifox-folder / 路径模块与 Postman 文件夹）</Typography.Text>
+        </Space>
+      </Form.Item>
+      <Form.Item label={autoCreateCollections ? '挂载父目录（留空则建在项目根目录下）' : '目标接口目录（留空导入至项目根目录）'}>
         <Select
           allowClear
           placeholder="选择目标目录"
@@ -139,7 +149,7 @@ export function ApiImportPolicyStep({
         <Radio.Group value={conflictStrategy} onChange={(e) => onConflictStrategyChange(e.target.value)}>
           <Space direction="vertical">
             <Radio value="skip">跳过既有接口（安全默认，避免误覆盖）</Radio>
-            <Radio value="overwrite">覆盖更新既有接口（仅更新有变更项并递增版本号）</Radio>
+            <Radio value="overwrite">覆盖更新既有接口（更新变更字段并按文档目录归位）</Radio>
           </Space>
         </Radio.Group>
       </Form.Item>

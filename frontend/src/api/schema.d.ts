@@ -6768,6 +6768,11 @@ export interface components {
             action: "create" | "update" | "skip" | "unchanged" | "duplicate_in_batch" | "error" | "created" | "updated" | "skipped";
             /** Changed Fields */
             changed_fields?: string[];
+            /**
+             * Collection Path
+             * @default
+             */
+            collection_path: string;
             /** Error */
             error?: string | null;
             /** Existing Api Id */
@@ -6790,6 +6795,8 @@ export interface components {
         };
         /** ApiImportPreviewResult */
         ApiImportPreviewResult: {
+            /** Collections To Create */
+            collections_to_create?: string[];
             /** Diffs */
             diffs?: components["schemas"]["ApiImportDiffItem"][];
             /** Duplicates In Batch */
@@ -6824,6 +6831,11 @@ export interface components {
         };
         /** ApiImportRequest */
         ApiImportRequest: {
+            /**
+             * Auto Create Collections
+             * @default true
+             */
+            auto_create_collections: boolean;
             /** Collection Id */
             collection_id?: number | null;
             /**
@@ -6846,8 +6858,15 @@ export interface components {
         };
         /** ApiImportResult */
         ApiImportResult: {
+            /**
+             * Collections Created
+             * @default 0
+             */
+            collections_created: number;
             /** Created */
             created: number;
+            /** Created Collection Names */
+            created_collection_names?: string[];
             /** Diffs */
             diffs?: {
                 [key: string]: unknown;

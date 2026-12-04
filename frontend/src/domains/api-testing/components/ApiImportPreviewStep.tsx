@@ -58,6 +58,9 @@ export function ApiImportPreviewStep({
       sourceLabel: entry.label,
     })),
   );
+  const plannedFolders = Array.from(
+    new Set(previews.flatMap((entry) => entry.preview?.collections_to_create ?? [])),
+  );
   const parseErrors = previews.filter((p) => p.error);
 
   return (
@@ -66,9 +69,24 @@ export function ApiImportPreviewStep({
         <Statistic title="预计新增" value={totals.create} />
         <Statistic title="预计覆盖更新" value={totals.update} />
         <Statistic title="预计跳过冲突" value={totals.skip} />
-        <Statistic title="无变更" value={totals.unchanged} />
+        <Statistic title="预计新建目录" value={plannedFolders.length} />
         <Statistic title="解析/校验异常" value={totals.err + parseErrors.length} />
       </div>
+      {plannedFolders.length > 0 && (
+        <Alert
+          type="info"
+          showIcon
+          message={`将自动创建 ${plannedFolders.length} 个接口目录（预览阶段未写入数据库）`}
+          description={
+            <Space wrap size={[4, 4]}>
+              {plannedFolders.slice(0, 12).map((f) => (
+                <Tag key={f} color="blue">{f}</Tag>
+              ))}
+              {plannedFolders.length > 12 ? <Tag>+{plannedFolders.length - 12} 个目录</Tag> : null}
+            </Space>
+          }
+        />
+      )}
       {conflictStrategy === 'overwrite' && totals.update > 0 && (
         <Alert
           type="warning"
@@ -88,7 +106,14 @@ export function ApiImportPreviewStep({
           { title: '来源', dataIndex: 'sourceLabel', width: 150, ellipsis: true },
           { title: '方法', dataIndex: 'method', width: 76, render: (v: string) => <MethodTag method={v} /> },
           { title: '路径', dataIndex: 'path', ellipsis: true },
-          { title: '名称', dataIndex: 'name', width: 150, ellipsis: true },
+          {
+            title: '目标目录',
+            dataIndex: 'collection_path',
+            width: 150,
+            ellipsis: true,
+            render: (v: string) => (v ? <Tag color="geekblue">{v}</Tag> : <Typography.Text type="secondary">根目录</Typography.Text>),
+          },
+          { title: '名称', dataIndex: 'name', width: 140, ellipsis: true },
           {
             title: '变更动作',
             dataIndex: 'action',
@@ -139,7 +164,7 @@ export function ApiImportOutcomeStep({ outcomes }: { outcomes: ApiImportSourceOu
             type="success"
             showIcon
             message={`${item.label} 导入完成`}
-            description={`新增 ${item.result?.created ?? 0}，覆盖更新 ${item.result?.updated ?? 0}，跳过 ${item.result?.skipped ?? 0}，无变更 ${item.result?.unchanged ?? 0}，失败 ${item.result?.failed ?? 0}`}
+            description={`新增 ${item.result?.created ?? 0}，覆盖更新 ${item.result?.updated ?? 0}，跳过 ${item.result?.skipped ?? 0}，无变更 ${item.result?.unchanged ?? 0}，自动新建目录 ${item.result?.collections_created ?? 0} 个`}
           />
         ),
       )}

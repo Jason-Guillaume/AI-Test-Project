@@ -105,6 +105,7 @@ def _parse_postman_item(item: dict[str, Any], folder_tags: list[str]) -> dict[st
         "body_content": body_content,
         "response_schema": None,
         "tags": list(folder_tags),
+        "folder_path": list(folder_tags),
     }
 
 
@@ -131,6 +132,11 @@ def parse_postman_collection(content: str) -> list[dict[str, Any]]:
 
     parsed_items: list[dict[str, Any]] = []
     _walk_postman_nodes(doc.get("item") or doc.get("items") or [], [], parsed_items)
+    # 若集合无子文件夹但 info.name 有值，则用集合名称作为默认目录避免零散堆在根目录
+    collection_name = str((doc.get("info") or {}).get("name") or "").strip() if isinstance(doc, dict) else ""
+    if collection_name and parsed_items and all(not it.get("folder_path") for it in parsed_items):
+        for it in parsed_items:
+            it["folder_path"] = [collection_name]
     return parsed_items
 
 

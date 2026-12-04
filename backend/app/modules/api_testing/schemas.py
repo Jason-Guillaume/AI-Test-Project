@@ -144,6 +144,7 @@ class ApiImportRequest(BaseModel):
     source_type: Literal["openapi", "curl", "postman", "bruno"]
     content: str = Field(..., min_length=1)
     collection_id: int | None = None
+    auto_create_collections: bool = True
     conflict_strategy: Literal["overwrite", "skip"] = "skip"
     tags: list[str] = Field(default_factory=list)
     preview_fingerprint: str | None = None
@@ -154,6 +155,7 @@ class ApiImportDiffItem(BaseModel):
     method: str
     path: str
     name: str = ""
+    collection_path: str = ""
     existing_api_id: int | None = None
     existing_version: int | None = None
     version: int | None = None
@@ -171,6 +173,7 @@ class ApiImportPreviewResult(BaseModel):
     duplicates_in_batch: int
     error_count: int = 0
     preview_fingerprint: str = ""
+    collections_to_create: list[str] = Field(default_factory=list)
     diffs: list[ApiImportDiffItem] = Field(default_factory=list)
     errors: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -181,6 +184,8 @@ class ApiImportResult(BaseModel):
     unchanged: int
     skipped: int = 0
     failed: int = 0
+    collections_created: int = 0
+    created_collection_names: list[str] = Field(default_factory=list)
     diffs: list[dict[str, Any]] = Field(default_factory=list)
     errors: list[dict[str, Any]] = Field(default_factory=list)
 

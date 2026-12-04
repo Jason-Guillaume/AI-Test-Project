@@ -280,7 +280,8 @@ def test_u3_scale_pagination_archived_cases_tree_counts_and_sql_budget(client: T
     )
     assert mv.status_code == 200 and mv.json()["succeeded"] == 3
     tree = client.get(f"/api/v1/projects/{pid}/api-collections/tree", headers=h).json()
-    assert tree[0]["children"][0]["api_count"] == 3
+    root_node = next(n for n in tree if n["name"] == "根目录")
+    assert root_node["children"][0]["api_count"] == 3
 
     csv_lines = ["标题,优先级"] + [f"规模用例-{i:03d},P2" for i in range(106)]
     conf = client.post(
@@ -343,3 +344,68 @@ def test_u4_scenario_optimistic_lock_and_defect_share_review(client: TestClient)
     assert rev.status_code == 200, rev.text
     refreshed = client.get(f"/api/v1/projects/{pid}/defects/{d['id']}", headers=h).json()
     assert refreshed["status"] == "已修复"
+
+
+def test_u2_api_import_auto_creates_nested_collections_and_reorganizes(client: TestClient) -> None:
+    """验证接口文档导入自动识别 OpenAPI/Postman 多级目录并建树、幂等复用，以及 overwrite 自动整理扁平接口。"""
+    ctx = _create_project_env(client, "u2-auto-dir", "U2F")
+    pid, h = ctx["project_id"], ctx["owner"]
+
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "Grouped APIs", "version": "1.0.0"},
+        "paths": {
+            "/api/v1/auth/login": {"post": {"summary": "登录", "x-apifox-folder": "用户中心/认证授权"}},
+            "/api/v1/orders/list": {"get": {"summary": "订单列表", "tags": ["订单管理"]}},
+            "/api/v1/payments/refund": {"post": {"summary": "发起退款"}},
+        },
+    }
+    raw_spec = json.dumps(spec, ensure_ascii=False)
+
+    # 1. 预览严格只读：返回预计新建目录，但数据库零写入
+    prev = client.post(f"/api/v1/projects/{pid}/apis/import/preview", headers=h, json={"source_type": "openapi", "content": raw_spec})
+    assert prev.status_code == 200, prev.text
+    pdata = prev.json()
+    assert len(pdata["collections_to_create"]) == 4
+    assert client.get(f"/api/v1/projects/{pid}/api-collections", headers=h).json() == []
+
+    # 2. 先关闭自动建目录扁平导入，再通过 overwrite + 自动建目录一键归位
+    flat = client.post(
+        f"/api/v1/projects/{pid}/apis/import",
+        headers=h,
+        json={"source_type": "openapi", "content": raw_spec, "auto_create_collections": False},
+    )
+    assert flat.status_code == 200 and flat.json()["collections_created"] == 0
+    assert all(a["collection_id"] is None for a in client.get(f"/api/v1/projects/{pid}/apis", headers=h).json()["items"])
+
+    reorg = client.post(
+        f"/api/v1/projects/{pid}/apis/import",
+        headers=h,
+        json={"source_type": "openapi", "content": raw_spec, "auto_create_collections": True, "conflict_strategy": "overwrite"},
+    )
+    assert reorg.status_code == 200, reorg.text
+    assert reorg.json()["collections_created"] == 4 and reorg.json()["updated"] == 3
+    tree = client.get(f"/api/v1/projects/{pid}/api-collections/tree", headers=h).json()
+    root_names = {node["name"] for node in tree}
+    assert {"用户中心", "订单管理", "payments"} <= root_names
+    user_center = next(n for n in tree if n["name"] == "用户中心")
+    assert user_center["children"][0]["name"] == "认证授权" and user_center["children"][0]["api_count"] == 1
+
+    # 3. 重复导入幂等，不重复建目录；导出保留 x-apifox-folder
+    reimp = client.post(f"/api/v1/projects/{pid}/apis/import", headers=h, json={"source_type": "openapi", "content": raw_spec})
+    assert reimp.status_code == 200 and reimp.json()["collections_created"] == 0
+    exported = client.get(f"/api/v1/projects/{pid}/apis/export", headers=h).json()
+    assert exported["paths"]["/api/v1/auth/login"]["post"]["x-apifox-folder"] == "用户中心/认证授权"
+
+    # 4. Postman 嵌套文件夹自动建树
+    pm = {
+        "info": {"name": "商城接口"},
+        "item": [
+            {
+                "name": "核心交易",
+                "item": [{"name": "下单", "item": [{"name": "创建订单", "request": {"method": "POST", "url": "https://api.example.com/v1/trade/create"}}]}],
+            }
+        ],
+    }
+    pm_res = client.post(f"/api/v1/projects/{pid}/apis/import", headers=h, json={"source_type": "postman", "content": json.dumps(pm)})
+    assert pm_res.status_code == 200 and pm_res.json()["collections_created"] == 2 and pm_res.json()["created"] == 1
