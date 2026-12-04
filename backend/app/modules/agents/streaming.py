@@ -31,7 +31,12 @@ from app.modules.agents.run_persistence import (
     persist_deferred_approvals,
     record_user_message,
 )
-from app.modules.agents.toolset_builder import AgentRunDeps, clear_session_cancelled, is_session_cancelled
+from app.modules.agents.toolset_builder import (
+    AgentRunDeps,
+    clear_session_cancelled,
+    is_session_cancelled,
+    role_knowledge_scope,
+)
 
 
 def _sse_event(event_name: str, payload: dict[str, Any] | str) -> str:
@@ -130,6 +135,7 @@ def _prepare_stream_deps(
         trace=trace,
         tool_events=[],
         pending_approvals=[],
+        knowledge_base_ids=role_knowledge_scope(agent_cfg.knowledge_base_ids),
     )
 
 

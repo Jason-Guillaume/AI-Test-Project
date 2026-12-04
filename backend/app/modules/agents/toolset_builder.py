@@ -118,10 +118,29 @@ def _validate_platform_tool_scope(deps: AgentRunDeps, t_name: str, t_spec: ToolS
     jsonschema.validate(kwargs, t_spec.json_schema)
     if t_name == "load_skill_content" and deps.skill_scope is not None and kwargs.get("slug") not in deps.skill_scope:
         raise AppError(403, "SKILL_SCOPE_DENIED", "该 Skill 超出当前节点授权范围")
-    if t_name == "search_knowledge" and deps.knowledge_base_ids is not None:
-        if len(deps.knowledge_base_ids) != 1:
-            raise AppError(403, "KNOWLEDGE_SCOPE_DENIED", "请使用已提供的多知识库检索片段")
-        kwargs["knowledge_base_id"] = deps.knowledge_base_ids[0]
+    if t_name == "search_knowledge":
+        _enforce_knowledge_tool_scope(deps, kwargs)
+def role_knowledge_scope(agent_base_ids: list[int] | None) -> tuple[int | None, ...]:
+    """把角色知识库白名单转换为工具授权范围：未配置白名单表示项目内授权知识库不限。"""
+    ids = [int(v) for v in agent_base_ids or [] if isinstance(v, int)]
+    return tuple(dict.fromkeys(ids)) if ids else (None,)
+def _enforce_knowledge_tool_scope(deps: AgentRunDeps, kwargs: dict[str, Any]) -> None:
+    """模型发起的检索只能落在服务端解析的授权范围内：空范围拒绝，受限范围只允许子集，绝不退化为全部知识库。"""
+    scope = deps.knowledge_base_ids
+    if scope is None:
+        raise AppError(403, "KNOWLEDGE_SCOPE_DENIED", "当前会话未解析知识库授权范围")
+    if not scope:
+        raise AppError(403, "KNOWLEDGE_SCOPE_DENIED", "当前角色无可检索的知识库")
+    requested = [kwargs["knowledge_base_id"]] if kwargs.get("knowledge_base_id") is not None else []
+    requested += [int(v) for v in kwargs.get("knowledge_base_ids") or []]
+    if None in scope:
+        return
+    allowed = [int(v) for v in scope if v is not None]
+    if any(v not in allowed for v in requested):
+        raise AppError(403, "KNOWLEDGE_SCOPE_DENIED", "请求的知识库超出授权范围")
+    chosen = list(dict.fromkeys(requested)) or allowed
+    kwargs["knowledge_base_id"] = chosen[0] if len(chosen) == 1 else None
+    kwargs["knowledge_base_ids"] = chosen if len(chosen) > 1 else None
 
 
 def _make_platform_handler(t_name: str, t_spec: ToolSpec):

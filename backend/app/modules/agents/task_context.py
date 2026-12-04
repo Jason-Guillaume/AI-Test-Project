@@ -17,32 +17,45 @@ DEFAULT_RAG_CONTEXT_TOKEN_BUDGET = 2400
 MAX_AGENT_QUERY_CHARS = 2000
 
 
+# 寒暄/致谢类短消息无需检索，避免无意义的 Embedding 与 Rerank 调用
+_SMALL_TALK = frozenset({
+    "你好", "您好", "嗨", "hi", "hello", "hey", "在吗", "在不在", "谢谢", "多谢", "感谢", "thanks", "thank you",
+    "好的", "好", "ok", "收到", "明白", "再见", "拜拜", "早上好", "晚上好", "下午好",
+})
+def needs_knowledge_retrieval(query: str) -> bool:
+    """判断本轮消息是否值得触发知识检索：空消息与寒暄致谢直接跳过。"""
+    normalized = query.strip().lower().rstrip("!！。.?？~～ ")
+    return bool(normalized) and normalized not in _SMALL_TALK
 def allowed_knowledge_bases(
     task: SuperAgentTask, page_context: dict[str, Any] | None, agent_base_ids: list[int] | None,
 ) -> list[int | None]:
-    """根据页面上下文、团队配置与角色授权白名单解析允许检索的知识库 ID 范围。"""
+    """解析允许检索的知识库范围：[None] 表示项目内不限、非空 ID 列表表示受限、空列表表示拒绝全部检索。
+
+    团队、角色白名单与本轮选择取交集；交集为空或检索被关闭时返回空列表，调用方必须据此跳过检索，
+    绝不能把空范围当作“未指定”退化为检索项目内全部知识库。
+    """
     context = page_context if page_context is not None else task.page_context_json or {}
     if any(ref.get("resource_type") == "knowledge_base" for ref in context.get("rejected_ids", [])):
         raise AppError(404, "KNOWLEDGE_BASE_NOT_FOUND", "所选知识库不可访问")
+    if context.get("knowledge_retrieval") == "off":
+        return []
     selected = list(dict.fromkeys(
         ref["id"] for ref in context.get("resolved_resources", []) if ref.get("resource_type") == "knowledge_base"
     ))
+    restricted = [int(v) for v in context.get("knowledge_scope_ids") or [] if isinstance(v, int)]
     team_ids = (task.effective_team_snapshot_json or {}).get("knowledge_base_ids") or []
-    scope = selected or team_ids or agent_base_ids or [None]
     if selected and any(
         (team_ids and value not in team_ids) or (agent_base_ids and value not in agent_base_ids)
         for value in selected
     ):
         raise AppError(403, "KNOWLEDGE_SCOPE_DENIED", "所选知识库超出团队或角色授权范围")
-    scope = [
-        value for value in scope
-        if (not team_ids or value in team_ids) and (not agent_base_ids or value in agent_base_ids)
-    ]
+    allowlists = [ids for ids in (selected, restricted, team_ids, agent_base_ids) if ids]
+    if not allowlists:
+        return [None]
+    scope = [value for value in allowlists[0] if all(value in ids for ids in allowlists[1:])]
     if len(scope) > 12:
         raise AppError(422, "KNOWLEDGE_SCOPE_LIMIT", "请将本次检索范围缩小至 12 个知识库")
-    return scope
-
-
+    return list(dict.fromkeys(scope))
 def _assemble_token_bounded_hits(
     raw_hits: list[dict[str, Any]], *, max_context_tokens: int
 ) -> list[dict[str, Any]]:
@@ -81,10 +94,11 @@ def task_knowledge_with_diagnostics(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """按知识库配置的检索策略执行授权检索，返回 Token 预算装配后的引用片段及诊断元数据。"""
     clean_query = " ".join(query.strip().split())[:MAX_AGENT_QUERY_CHARS]
-    if not clean_query:
-        return [], {"retrieval_mode": "skipped", "hit_count": 0}
-
+    if not needs_knowledge_retrieval(clean_query):
+        return [], {"retrieval_mode": "skipped", "hit_count": 0, "skip_reason": "no_retrieval_intent"}
     scope = allowed_knowledge_bases(task, page_context, agent_base_ids)
+    if not scope:
+        return [], {"retrieval_mode": "denied", "hit_count": 0, "skip_reason": "empty_knowledge_scope", "knowledge_base_ids": []}
     kb_ids = [b for b in scope if isinstance(b, int)]
     req = KnowledgeSearchRequest(
         query=clean_query,

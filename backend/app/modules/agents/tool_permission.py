@@ -31,7 +31,7 @@ def resolve_platform_tools(node: PlanNodeSpec, cfg: AgentConfig, deps: Any) -> l
             continue
         if key == "load_skill_content" and not deps.skill_scope:
             continue
-        if key == "search_knowledge" and len(deps.knowledge_base_ids or ()) != 1:
+        if key == "search_knowledge" and not deps.knowledge_base_ids:
             continue
         allowed.append(key)
     return allowed

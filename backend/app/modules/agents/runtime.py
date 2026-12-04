@@ -45,6 +45,7 @@ from app.modules.agents.toolset_builder import (
     build_agent_toolset,
     clear_session_cancelled,
     mark_session_cancelled,
+    role_knowledge_scope,
 )
 from app.modules.execution.service import ExecutionService
 
@@ -149,6 +150,7 @@ def _create_turn_deps(
         trace=trace,
         tool_events=[],
         pending_approvals=[],
+        knowledge_base_ids=role_knowledge_scope(agent_cfg.knowledge_base_ids),
     )
 
 

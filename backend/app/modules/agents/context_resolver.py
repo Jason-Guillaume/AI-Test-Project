@@ -189,6 +189,22 @@ def _collect_extra_refs(
     return items, rejected, stale
 
 
+def _resolve_retrieval_settings(
+    db: Session, project_id: int, raw_hint: dict[str, Any]
+) -> tuple[str, list[int], list[dict[str, Any]]]:
+    """解析本轮检索设置：auto 检索授权范围；restricted 仅检索已鉴权的指定知识库（为空即拒绝）；off 关闭检索。"""
+    mode = str(raw_hint.get("knowledge_retrieval") or "auto")
+    if mode not in {"auto", "restricted", "off"}:
+        mode = "auto"
+    if mode != "restricted":
+        return mode, [], []
+    requested = _safe_int_ids(raw_hint.get("knowledge_scope_ids"))[:12]
+    if not requested:
+        return "off", [], []
+    found, rejected = _query_resource_group(db, project_id, "knowledge_base", requested)
+    return mode, [item["id"] for item in found], rejected
+
+
 def resolve_page_context(
     db: Session,
     auth: AuthContext,
@@ -226,6 +242,9 @@ def resolve_page_context(
     rejected_ids.extend(extra_rej)
     stale_details.extend(extra_stale)
 
+    retrieval_mode, scope_ids, scope_rej = _resolve_retrieval_settings(db, ctx.project_id, raw_hint)
+    rejected_ids.extend(scope_rej)
+
     resolved_revisions = {f"{it['resource_type']}:{it['id']}": it.get("version") for it in resolved_items}
     safe_items = redact_sensitive_data(resolved_items)
     context_reference = str(raw_hint.get("context_reference") or "")[:300]
@@ -242,6 +261,8 @@ def resolve_page_context(
         "resolved_ids": [it["id"] for it in resolved_items],
         "rejected_ids": rejected_ids,
         "resolved_revisions": resolved_revisions,
+        "knowledge_retrieval": retrieval_mode,
+        "knowledge_scope_ids": scope_ids,
         "stale_warning": len(stale_details) > 0,
         "stale_details": stale_details,
         "untrusted_data": True,
