@@ -121,11 +121,12 @@ def build_pipeline_feishu_card(
         {"tag": "hr"},
         {"tag": "div", "text": {"tag": "lark_md", "content": "\n".join(stat_lines)}},
     ]
+    if mention_all:
+        elements.append({"tag": "div", "text": {"tag": "lark_md", "content": "<at id=all></at>"}})
     actions = _build_card_actions(allure_report_url, run_detail_url)
     if actions:
         elements.append({"tag": "action", "actions": actions})
-    footer = "Quality Engineering · Continuous Verification" + (" <at id=all></at>" if mention_all else "")
-    elements.append({"tag": "note", "elements": [{"tag": "lark_md", "content": footer}]})
+    elements.append({"tag": "note", "elements": [{"tag": "lark_md", "content": "Quality Engineering · Continuous Verification"}]})
     return {
         "msg_type": "interactive",
         "card": {
