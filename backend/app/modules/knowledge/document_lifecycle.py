@@ -9,12 +9,13 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.modules.execution.engine import execution_engine
 from app.modules.execution.service import ExecutionService
+from app.modules.knowledge import index_rebuild as _index_rebuild  # noqa: F401 确保注册 knowledge_index/knowledge_rebuild 处理器
 from app.modules.knowledge.chunking import compute_content_hash
 from app.modules.knowledge.indexing import (
     ASYNC_INDEX_CHAR_THRESHOLD,
     index_document_pipeline,
-    run_background_index_job,
 )
 from app.modules.knowledge.kb_ops import get_doc_or_404, resolve_kb
 from app.modules.knowledge.models import KnowledgeDocument, KnowledgeDocumentVersion
@@ -63,31 +64,35 @@ def schedule_or_run_index(
     async_index: bool = False,
     background_tasks: BackgroundTasks | None = None,
 ) -> None:
-    """按文档规模与参数决定同步执行索引或提交后台统一 Job。"""
+    """按文档规模与参数决定同步执行索引或提交持久化统一 ExecutionEngine / RQ Job。"""
     should_async = async_index or (len(doc.content) >= ASYNC_INDEX_CHAR_THRESHOLD and background_tasks is not None)
-    if should_async and background_tasks is not None:
-        job = ExecutionService.create_job(
+    if should_async:
+        job, _ = execution_engine.submit_job(
             db,
             org_id=org_id,
             project_id=doc.project_id,
             job_type="knowledge_index",
             user_id=user_id,
-            payload={"document_id": doc.id, "version": doc.current_version, "async": True},
+            payload={
+                "document_id": doc.id,
+                "version": doc.current_version,
+                "reparse_from_artifact": reparse_from_artifact,
+                "force_reembed": force_reembed,
+                "async": True,
+            },
+            concurrency_key=f"kdoc-index:{doc.id}",
             is_idempotent=True,
             max_retries=2,
+            timeout_seconds=600,
+            lease_seconds=90,
+            auto_dispatch=False,
         )
         doc.last_job_id = job.id
         doc.index_status = "pending"
         db.commit()
-        background_tasks.add_task(
-            run_background_index_job,
-            document_id=doc.id,
-            org_id=org_id,
-            user_id=user_id,
-            job_id=job.id,
-            reparse_from_artifact=reparse_from_artifact,
-            force_reembed=force_reembed,
-        )
+        execution_engine.dispatch_pending_jobs()
+        if execution_engine.dispatch_mode == "local_worker":
+            execution_engine.wait_idle(timeout=15.0)
         return
 
     try:

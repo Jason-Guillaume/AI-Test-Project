@@ -1,57 +1,55 @@
-"""知识处理与索引流水线（解析 -> 清洗 -> 分块 -> 增量向量化 -> PG 向量/全文索引 -> 统一 Job）。
-
-特性：
-- 增量更新：对比同文档旧版本切片的 `content_hash` 与 `embedding_model`，未变化切片直接复用已有向量，避免重复调用 Embedding 模型；
-- 真实向量治理：正式环境未配置 Embedding 模型时不伪造向量，仅写入 PostgreSQL 中文全文索引并显式标记降级原因；
-- 失败恢复：解析或向量化异常时准确记录 `index_status='failed'` 与 `index_error`，支持后续重试；
-- 删除同步清理：软删除时立即将 `knowledge_chunks.is_active=False`，物理删除时级联清空；
-- 大文档后台任务：复用统一 `ExecutionService.create_job(job_type='knowledge_index')`，不另建第二套调度器。
-"""
+"""知识处理与索引流水线（解析 -> 分块 -> 指纹隔离增量向量化 -> PG 混合索引 -> 代际冻结）。"""
 from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.database import SessionLocal
 from app.core.storage import resolve_artifact_path
 from app.modules.execution.models import Artifact, Job
 from app.modules.execution.service import ExecutionService
-from app.modules.knowledge.chunking import ChunkDraft, chunk_parsed_document, compute_content_hash
-from app.modules.knowledge.embedding import embed_texts
-from app.modules.knowledge.model_lookup import get_model_config_by_id
-from app.modules.knowledge.models import (
-    KnowledgeBase,
-    KnowledgeChunk,
-    KnowledgeDocument,
-    KnowledgeDocumentVersion,
+from app.modules.knowledge.chunk_persistence import (
+    EmbeddingBatchResolution,
+    activate_document_chunks,
+    deactivate_document_chunks,
+    purge_document_chunks,
+    resolve_chunk_embeddings,
+    write_document_chunks,
 )
+from app.modules.knowledge.chunking import ChunkingOutcome, compute_content_hash, run_chunking_pipeline
+from app.modules.knowledge.models import KnowledgeBase, KnowledgeDocument, KnowledgeDocumentVersion
 from app.modules.knowledge.parsers import ParsedDocument, parse_document
-from app.modules.knowledge.schemas import RetrievalConfig
+from app.modules.knowledge.schemas import ChunkingConfig, RetrievalConfig
 
 logger = logging.getLogger(__name__)
 
-# 超过该字符数的文档默认走后台统一 Job 异步索引
+# 超过该字符数的文档默认走后台统一 RQ Job 异步索引
 ASYNC_INDEX_CHAR_THRESHOLD = 20_000
 
+__all__ = [
+    "ASYNC_INDEX_CHAR_THRESHOLD",
+    "activate_document_chunks",
+    "deactivate_document_chunks",
+    "index_document_pipeline",
+    "purge_document_chunks",
+]
 
-def _load_retrieval_config(kb: KnowledgeBase | None) -> RetrievalConfig:
-    if kb is None or not kb.retrieval_config_json:
-        return RetrievalConfig()
-    return RetrievalConfig.model_validate(kb.retrieval_config_json)
+
+def _load_configs(kb: KnowledgeBase | None) -> tuple[RetrievalConfig, ChunkingConfig]:
+    rc = RetrievalConfig.model_validate(kb.retrieval_config_json) if (kb and kb.retrieval_config_json) else RetrievalConfig()
+    cc = (
+        ChunkingConfig.model_validate(kb.chunking_config_json)
+        if (kb and kb.chunking_config_json)
+        else ChunkingConfig(max_size=rc.chunk_size, overlap=rc.chunk_overlap)
+    )
+    return rc, cc
 
 
 def _ensure_index_job(
-    db: Session,
-    *,
-    doc: KnowledgeDocument,
-    org_id: int,
-    user_id: int | None,
-    force_reembed: bool,
-    job_id: int | None,
+    db: Session, *, doc: KnowledgeDocument, org_id: int, user_id: int | None, force_reembed: bool, job_id: int | None
 ) -> Job:
     job = db.get(Job, job_id) if job_id is not None else None
     if job is not None:
@@ -62,34 +60,24 @@ def _ensure_index_job(
         project_id=doc.project_id,
         job_type="knowledge_index",
         user_id=user_id,
-        payload={
-            "document_id": doc.id,
-            "version": doc.current_version,
-            "force_reembed": force_reembed,
-        },
+        payload={"document_id": doc.id, "version": doc.current_version, "force_reembed": force_reembed},
         is_idempotent=True,
         max_retries=2,
     )
 
 
 def _parse_source_for_indexing(
-    db: Session,
-    *,
-    doc: KnowledgeDocument,
-    raw_bytes: bytes | None,
-    filename: str | None,
-    reparse_from_artifact: bool,
-) -> ParsedDocument:
+    db: Session, *, doc: KnowledgeDocument, raw_bytes: bytes | None, filename: str | None, reparse_from_artifact: bool
+) -> tuple[ParsedDocument, bytes | None, str]:
     bytes_to_parse = raw_bytes
     fname = filename or doc.source_ref
-    if reparse_from_artifact and bytes_to_parse is None and doc.artifact_id:
+    if (reparse_from_artifact or bytes_to_parse is None) and doc.artifact_id and (reparse_from_artifact or doc.source_type in {"pdf", "docx", "xlsx"}):
         art = db.get(Artifact, doc.artifact_id)
         if art is not None:
             path = resolve_artifact_path(art.storage_path)
             if path.exists():
                 bytes_to_parse = path.read_bytes()
                 fname = art.name
-
     parsed = parse_document(
         raw_bytes=bytes_to_parse,
         raw_text=None if bytes_to_parse is not None else doc.content,
@@ -99,118 +87,7 @@ def _parse_source_for_indexing(
     if parsed.plain_text and (bytes_to_parse is not None or reparse_from_artifact):
         doc.content = parsed.plain_text
         doc.content_hash = compute_content_hash(parsed.plain_text)
-    return parsed
-
-
-def _load_cached_embeddings(db: Session, document_id: int) -> dict[str, tuple[list[float], int, str]]:
-    cached: dict[str, tuple[list[float], int, str]] = {}
-    old_chunks = db.scalars(
-        select(KnowledgeChunk).where(
-            KnowledgeChunk.document_id == document_id,
-            KnowledgeChunk.embedding.is_not(None),
-        )
-    ).all()
-    for oc in old_chunks:
-        if oc.content_hash and oc.embedding is not None and oc.embedding_dim:
-            cached[oc.content_hash] = (list(oc.embedding), int(oc.embedding_dim), oc.embedding_model)
-    return cached
-
-
-def _resolve_chunk_embeddings(
-    db: Session,
-    *,
-    doc: KnowledgeDocument,
-    kb: KnowledgeBase | None,
-    cfg: RetrievalConfig,
-    org_id: int,
-    drafts: list[ChunkDraft],
-    force_reembed: bool,
-) -> tuple[list[tuple[list[float], int, str] | None], int, int, bool, str]:
-    cached_vectors = {} if force_reembed else _load_cached_embeddings(db, doc.id)
-    target_model_id = kb.embedding_model_id if kb else None
-    target_model_tag = ""
-    if target_model_id is not None:
-        mc = get_model_config_by_id(db, target_model_id)
-        target_model_tag = mc.model_id if mc else ""
-
-    resolved: list[tuple[list[float], int, str] | None] = [None] * len(drafts)
-    to_embed_indices: list[int] = []
-    to_embed_texts: list[str] = []
-    reused_count = 0
-
-    for idx, draft in enumerate(drafts):
-        cached = cached_vectors.get(draft.content_hash)
-        if cached is not None and (not target_model_tag or cached[2] == target_model_tag):
-            resolved[idx] = cached
-            reused_count += 1
-        else:
-            to_embed_indices.append(idx)
-            to_embed_texts.append(draft.content)
-
-    vector_available = True
-    degraded_reason = ""
-    newly_embedded = 0
-    if to_embed_texts:
-        emb_res = embed_texts(
-            db,
-            organization_id=org_id,
-            texts=to_embed_texts,
-            model_config_id=target_model_id,
-            default_dim=cfg.embedding_dim,
-        )
-        vector_available = emb_res.vector_available
-        degraded_reason = emb_res.degraded_reason
-        if emb_res.vector_available and emb_res.vectors:
-            newly_embedded = len(to_embed_indices)
-            for pos, draft_idx in enumerate(to_embed_indices):
-                resolved[draft_idx] = (emb_res.vectors[pos], emb_res.dimension, emb_res.model_name)
-
-    return resolved, reused_count, newly_embedded, vector_available, degraded_reason
-
-
-def _replace_document_chunks(
-    db: Session,
-    *,
-    doc: KnowledgeDocument,
-    drafts: list[ChunkDraft],
-    resolved_vectors: list[tuple[list[float], int, str] | None],
-) -> None:
-    db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.document_id == doc.id))
-    db.flush()
-
-    for idx, draft in enumerate(drafts):
-        vec_info = resolved_vectors[idx]
-        emb_vec = vec_info[0] if vec_info else None
-        emb_dim = vec_info[1] if vec_info else None
-        emb_model = vec_info[2] if vec_info else ""
-        db.add(
-            KnowledgeChunk(
-                document_id=doc.id,
-                project_id=doc.project_id,
-                knowledge_base_id=doc.knowledge_base_id,
-                version_number=doc.current_version,
-                chunk_index=draft.chunk_index,
-                content=draft.content,
-                content_hash=draft.content_hash,
-                section_path=draft.section_path,
-                page_number=draft.page_number,
-                chunk_type=draft.chunk_type,
-                token_count=draft.token_count,
-                search_tokens=draft.search_tokens,
-                search_tsv=func.to_tsvector("simple", draft.search_tokens),
-                embedding=emb_vec,
-                embedding_dim=emb_dim,
-                embedding_model=emb_model,
-                is_active=doc.deleted_at is None,
-                metadata_json={
-                    **(doc.metadata_json or {}),
-                    **draft.metadata,
-                    "category": doc.category,
-                    "source_type": doc.source_type,
-                    "source_ref": doc.source_ref,
-                },
-            )
-        )
+    return parsed, bytes_to_parse, fname
 
 
 def _sync_version_status(db: Session, doc: KnowledgeDocument, *, status: str, chunk_count: int | None = None) -> None:
@@ -226,15 +103,65 @@ def _sync_version_status(db: Session, doc: KnowledgeDocument, *, status: str, ch
         ver.index_status = status
 
 
-def _mark_index_failed(db: Session, doc: KnowledgeDocument, job: Job, exc: Exception) -> None:
+def _mark_index_failed(db: Session, doc: KnowledgeDocument, job: Job | None, exc: Exception, *, stage_inactive: bool) -> None:
     err_msg = getattr(exc, "message", None) or str(exc)
-    doc.index_status = "failed"
-    doc.index_error = err_msg[:1000]
-    doc.updated_at = datetime.now(UTC)
-    _sync_version_status(db, doc, status="failed")
-    ExecutionService.finish_job(db, job, status="failed", error_message=err_msg[:1000])
+    if not stage_inactive:
+        doc.index_status = "failed"
+        doc.index_error = err_msg[:1000]
+        if doc.parse_status == "pending":
+            doc.parse_status = "failed"
+        elif doc.keyword_status == "pending":
+            doc.keyword_status = "failed"
+        else:
+            doc.vector_status = "failed"
+        doc.updated_at = datetime.now(UTC)
+        _sync_version_status(db, doc, status="failed")
+    if job is not None:
+        ExecutionService.finish_job(db, job, status="failed", error_message=err_msg[:1000])
     db.flush()
-    logger.error("知识文档索引失败 doc_id=%s error=%s", doc.id, err_msg)
+    logger.error("知识文档索引失败 doc_id=%s stage_inactive=%s error=%s", doc.id, stage_inactive, err_msg)
+
+
+def _finalize_document_index_state(
+    db: Session,
+    *,
+    doc: KnowledgeDocument,
+    kb: KnowledgeBase | None,
+    chunk_outcome: ChunkingOutcome,
+    emb_res: EmbeddingBatchResolution,
+    vec_count: int,
+    generation: int,
+    stage_inactive: bool,
+) -> str:
+    total = len(chunk_outcome.drafts)
+    vec_status = (
+        "indexed"
+        if (vec_count > 0 and vec_count == total)
+        else ("skipped_unconfigured" if not emb_res.vector_available else "partial")
+    )
+    if stage_inactive:
+        return vec_status
+    now = datetime.now(UTC)
+    doc.chunk_count = total
+    doc.vector_chunk_count = vec_count
+    doc.parse_status = "parsed"
+    doc.keyword_status = "indexed"
+    doc.vector_status = vec_status
+    doc.parser_used = chunk_outcome.parser_used
+    doc.chunker_used = chunk_outcome.chunker_used
+    doc.index_generation = generation
+    doc.embedding_fingerprint = emb_res.used_fingerprint
+    doc.index_status = "indexed"
+    doc.index_error = ""
+    doc.indexed_at = now
+    doc.updated_at = now
+    if kb is not None and emb_res.used_fingerprint and not kb.active_embedding_fingerprint:
+        kb.active_embedding_fingerprint = emb_res.used_fingerprint
+        kb.active_embedding_dim = emb_res.used_dim
+        kb.active_embedding_model = emb_res.used_model_name
+        kb.active_embedding_model_id = emb_res.used_model_id
+    _sync_version_status(db, doc, status="indexed", chunk_count=total)
+    return vec_status
 
 
 def index_document_pipeline(
@@ -248,125 +175,70 @@ def index_document_pipeline(
     reparse_from_artifact: bool = False,
     force_reembed: bool = False,
     job_id: int | None = None,
+    target_generation: int | None = None,
+    stage_inactive: bool = False,
+    manage_job: bool = True,
 ) -> dict[str, Any]:
-    """执行单篇文档的完整解析、结构分块、增量 Embedding 与 PostgreSQL 混合索引落库。"""
+    """执行单篇文档完整解析、分块、指纹隔离增量向量化与 PG 混合索引落库。"""
     kb = db.get(KnowledgeBase, doc.knowledge_base_id) if doc.knowledge_base_id else None
-    cfg = _load_retrieval_config(kb)
-    job = _ensure_index_job(
-        db, doc=doc, org_id=org_id, user_id=user_id, force_reembed=force_reembed, job_id=job_id
-    )
-    doc.last_job_id = job.id
-    doc.index_status = "parsing"
-    doc.index_error = ""
-    db.flush()
+    rc, cc = _load_configs(kb)
+    generation = target_generation if target_generation is not None else (kb.active_index_generation if kb else 1)
+    job = _ensure_index_job(db, doc=doc, org_id=org_id, user_id=user_id, force_reembed=force_reembed, job_id=job_id) if manage_job else None
+    if not stage_inactive:
+        if job is not None:
+            doc.last_job_id = job.id
+        doc.index_status, doc.parse_status, doc.keyword_status, doc.vector_status, doc.index_error = (
+            "parsing", "pending", "pending", "pending", ""
+        )
+        db.flush()
 
     try:
-        parsed = _parse_source_for_indexing(
+        parsed, bytes_used, fname_used = _parse_source_for_indexing(
             db, doc=doc, raw_bytes=raw_bytes, filename=filename, reparse_from_artifact=reparse_from_artifact
         )
-        doc.index_status = "indexing"
-        job.progress = 30
+        if not stage_inactive:
+            doc.parse_status, doc.index_status = "parsed", "indexing"
+        if job is not None:
+            job.progress = 30
         db.flush()
 
-        drafts = chunk_parsed_document(
-            parsed, title=doc.title, chunk_size=cfg.chunk_size, chunk_overlap=cfg.chunk_overlap
+        chunk_outcome = run_chunking_pipeline(
+            parsed=parsed, title=doc.title, raw_bytes=bytes_used, filename=fname_used,
+            strategy=cc.strategy, unit=cc.unit, max_size=cc.max_size, overlap=cc.overlap,
+            max_embedding_tokens=cc.max_embedding_tokens, tokenizer_name=cc.tokenizer_name,
+            include_metadata_prefix=cc.include_metadata_prefix,
         )
-        resolved_vectors, reused_count, newly_embedded, vector_available, degraded_reason = (
-            _resolve_chunk_embeddings(
-                db, doc=doc, kb=kb, cfg=cfg, org_id=org_id, drafts=drafts, force_reembed=force_reembed
-            )
+        emb_res = resolve_chunk_embeddings(
+            db, doc=doc, kb=kb, cfg=rc, org_id=org_id, drafts=chunk_outcome.drafts,
+            force_reembed=force_reembed, stage_inactive=stage_inactive,
         )
-        job.progress = 75
+        if job is not None:
+            job.progress = 75
         db.flush()
 
-        _replace_document_chunks(db, doc=doc, drafts=drafts, resolved_vectors=resolved_vectors)
-        now = datetime.now(UTC)
-        doc.chunk_count = len(drafts)
-        doc.index_status = "indexed"
-        doc.index_error = ""
-        doc.indexed_at = now
-        doc.updated_at = now
-        _sync_version_status(db, doc, status="indexed", chunk_count=len(drafts))
-        ExecutionService.finish_job(db, job, status="succeeded")
-        db.flush()
-
-        logger.info(
-            "知识文档索引完成 doc_id=%s version=%s chunks=%s reused=%s embedded=%s vector_available=%s",
-            doc.id,
-            doc.current_version,
-            len(drafts),
-            reused_count,
-            newly_embedded,
-            vector_available,
+        vec_count = write_document_chunks(
+            db, doc=doc, drafts=chunk_outcome.drafts, resolved_vectors=emb_res.resolved_vectors,
+            target_generation=generation, stage_inactive=stage_inactive,
         )
+        vec_status = _finalize_document_index_state(
+            db, doc=doc, kb=kb, chunk_outcome=chunk_outcome, emb_res=emb_res,
+            vec_count=vec_count, generation=generation, stage_inactive=stage_inactive,
+        )
+        if job is not None:
+            ExecutionService.finish_job(db, job, status="succeeded")
+        db.flush()
         return {
-            "document_id": doc.id,
-            "version": doc.current_version,
-            "chunk_count": len(drafts),
-            "reused_embeddings": reused_count,
-            "newly_embedded": newly_embedded,
-            "vector_available": vector_available,
-            "degraded_reason": degraded_reason or None,
-            "job_id": job.id,
-            "status": "indexed",
+            "document_id": doc.id, "version": doc.current_version, "generation": generation,
+            "chunk_count": len(chunk_outcome.drafts), "vector_chunk_count": vec_count,
+            "reused_embeddings": emb_res.reused_count, "newly_embedded": emb_res.newly_embedded,
+            "vector_available": emb_res.vector_available, "vector_status": vec_status,
+            "parser_used": chunk_outcome.parser_used, "chunker_used": chunk_outcome.chunker_used,
+            "embedding_fingerprint": emb_res.used_fingerprint, "embedding_dim": emb_res.used_dim,
+            "embedding_model": emb_res.used_model_name, "embedding_model_id": emb_res.used_model_id,
+            "degraded_reason": emb_res.degraded_reason or None,
+            "job_id": job.id if job is not None else job_id,
+            "status": "staged" if stage_inactive else "indexed",
         }
     except Exception as exc:  # noqa: BLE001
-        _mark_index_failed(db, doc, job, exc)
+        _mark_index_failed(db, doc, job, exc, stage_inactive=stage_inactive)
         raise
-
-
-def run_background_index_job(
-    *,
-    document_id: int,
-    org_id: int,
-    user_id: int | None,
-    job_id: int,
-    reparse_from_artifact: bool = False,
-    force_reembed: bool = False,
-) -> None:
-    """FastAPI BackgroundTasks 回调：在独立数据库会话中执行大文档索引并提交状态。"""
-    with SessionLocal() as db:
-        doc = db.get(KnowledgeDocument, document_id)
-        if doc is None:
-            return
-        try:
-            index_document_pipeline(
-                db,
-                doc=doc,
-                org_id=org_id,
-                user_id=user_id,
-                reparse_from_artifact=reparse_from_artifact,
-                force_reembed=force_reembed,
-                job_id=job_id,
-            )
-            db.commit()
-        except Exception:  # noqa: BLE001
-            db.commit()
-
-
-def deactivate_document_chunks(db: Session, document_ids: list[int]) -> int:
-    """软删除文档时同步停用对应切片，确保立刻移出混合检索范围。"""
-    if not document_ids:
-        return 0
-    res = db.execute(
-        update(KnowledgeChunk).where(KnowledgeChunk.document_id.in_(document_ids)).values(is_active=False)
-    )
-    return int(res.rowcount or 0)
-
-
-def activate_document_chunks(db: Session, document_ids: list[int]) -> int:
-    """从回收站恢复文档时同步重新激活已有切片。"""
-    if not document_ids:
-        return 0
-    res = db.execute(
-        update(KnowledgeChunk).where(KnowledgeChunk.document_id.in_(document_ids)).values(is_active=True)
-    )
-    return int(res.rowcount or 0)
-
-
-def purge_document_chunks(db: Session, document_ids: list[int]) -> int:
-    """物理删除文档前彻底清理全部切片索引。"""
-    if not document_ids:
-        return 0
-    res = db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.document_id.in_(document_ids)))
-    return int(res.rowcount or 0)

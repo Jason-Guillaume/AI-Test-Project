@@ -4,10 +4,8 @@ from __future__ import annotations
 import csv
 import io
 import json
-import os
 from typing import Any
 
-import httpx
 import openpyxl
 import yaml
 from docx import Document as DocxDocument
@@ -18,6 +16,7 @@ from docx.text.paragraph import Paragraph
 from pypdf import PdfReader
 
 from app.core.errors import AppError
+from app.modules.knowledge.docling_adapter import try_docling_convert_markdown
 from app.modules.knowledge.parsers_text import (
     ParsedBlock,
     ParsedDocument,
@@ -28,31 +27,19 @@ from app.modules.knowledge.parsers_text import (
 _HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
 
 
-def _try_parse_pdf_with_docling(raw_bytes: bytes) -> ParsedDocument | None:
-    docling_url = os.getenv("DOCLING_SERVE_URL", "").strip()
-    if not docling_url:
-        return None
-    try:
-        with httpx.Client(timeout=30.0, trust_env=False) as client:
-            resp = client.post(
-                f"{docling_url.rstrip('/')}/v1/convert/file",
-                files={"files": ("document.pdf", raw_bytes, "application/pdf")},
-            )
-        if resp.status_code == 200:
-            md_text = resp.json().get("document", {}).get("md_content", "")
-            if md_text.strip():
-                parsed = parse_markdown_or_text(md_text, source_type="markdown")
-                parsed.source_type = "pdf"
-                parsed.metadata["parser"] = "docling_serve"
-                return parsed
-    except Exception:  # noqa: BLE001
-        return None
-    return None
+def _try_parse_with_docling_convert(raw_bytes: bytes, *, filename: str, source_type: str) -> tuple[ParsedDocument | None, str]:
+    md_text, fallback_reason = try_docling_convert_markdown(raw_bytes, filename=filename, source_type=source_type)
+    if md_text:
+        parsed = parse_markdown_or_text(md_text, source_type="markdown")
+        parsed.source_type = source_type
+        parsed.metadata["parser"] = "docling_serve_convert"
+        return parsed, ""
+    return None, fallback_reason
 
 
-def parse_pdf_bytes(raw_bytes: bytes) -> ParsedDocument:
-    """使用 pypdf 解析 PDF，逐页提取文本并保留准确页码；可选调用外部 Docling Serve。"""
-    docling_parsed = _try_parse_pdf_with_docling(raw_bytes)
+def parse_pdf_bytes(raw_bytes: bytes, *, filename: str = "document.pdf") -> ParsedDocument:
+    """使用 Docling Serve（配置时）或 pypdf 解析 PDF，逐页提取文本并保留准确页码。"""
+    docling_parsed, fallback_reason = _try_parse_with_docling_convert(raw_bytes, filename=filename, source_type="pdf")
     if docling_parsed is not None:
         return docling_parsed
 
@@ -71,12 +58,16 @@ def parse_pdf_bytes(raw_bytes: bytes) -> ParsedDocument:
         source_type="pdf",
         plain_text=plain,
         blocks=blocks,
-        metadata={"page_count": len(reader.pages), "parser": "pypdf"},
+        metadata={"page_count": len(reader.pages), "parser": "pypdf", "docling_fallback_reason": fallback_reason},
     )
 
 
-def parse_docx_bytes(raw_bytes: bytes) -> ParsedDocument:
-    """使用 python-docx 解析 Word 文档，按文档真实顺序保留标题层级与表格 Markdown 结构。"""
+def parse_docx_bytes(raw_bytes: bytes, *, filename: str = "document.docx") -> ParsedDocument:
+    """使用 Docling Serve（配置时）或 python-docx 解析 Word 文档，按文档真实顺序保留标题层级与表格 Markdown 结构。"""
+    docling_parsed, fallback_reason = _try_parse_with_docling_convert(raw_bytes, filename=filename, source_type="docx")
+    if docling_parsed is not None:
+        return docling_parsed
+
     doc = DocxDocument(io.BytesIO(raw_bytes))
     heading_stack: list[tuple[int, str]] = []
     blocks: list[ParsedBlock] = []
@@ -107,7 +98,12 @@ def parse_docx_bytes(raw_bytes: bytes) -> ParsedDocument:
                 blocks.append(ParsedBlock(text=md_table, block_type="table", section_path=current_section()))
 
     plain = "\n\n".join(b.text for b in blocks)
-    return ParsedDocument(source_type="docx", plain_text=plain, blocks=blocks, metadata={"parser": "python-docx"})
+    return ParsedDocument(
+        source_type="docx",
+        plain_text=plain,
+        blocks=blocks,
+        metadata={"parser": "python-docx", "docling_fallback_reason": fallback_reason},
+    )
 
 
 def _build_table_batch_blocks(
@@ -172,6 +168,19 @@ def parse_csv_text(text: str) -> ParsedDocument:
     return ParsedDocument(source_type="csv", plain_text=plain, blocks=blocks, metadata={"row_count": len(rows)})
 
 
+def _summarize_schema_fields(schema: Any) -> str:
+    if not isinstance(schema, dict):
+        return ""
+    if "$ref" in schema:
+        return str(schema["$ref"])
+    props = schema.get("properties")
+    if isinstance(props, dict):
+        req = set(schema.get("required") or [])
+        parts = [f"{k}({v.get('type', 'any')}{', required' if k in req else ''})" for k, v in list(props.items())[:24] if isinstance(v, dict)]
+        return ", ".join(parts)
+    return str(schema.get("type", ""))
+
+
 def _format_openapi_endpoint(spec_title: str, path: str, method: str, op: dict[str, Any]) -> ParsedBlock:
     summary = op.get("summary") or ""
     desc = op.get("description") or ""
@@ -182,16 +191,30 @@ def _format_openapi_endpoint(spec_title: str, path: str, method: str, op: dict[s
         for p in params
         if isinstance(p, dict)
     ]
+    req_body = op.get("requestBody") if isinstance(op.get("requestBody"), dict) else {}
+    req_lines: list[str] = []
+    for ctype, media in (req_body.get("content") or {}).items():
+        if isinstance(media, dict):
+            fields_desc = _summarize_schema_fields(media.get("schema"))
+            req_lines.append(f"- {ctype}: {fields_desc or 'object'}")
     responses = op.get("responses") or {}
-    resp_lines = [
-        f"- {code}: {r.get('description', '') if isinstance(r, dict) else r}" for code, r in responses.items()
-    ]
+    resp_lines: list[str] = []
+    for code, r in responses.items():
+        if isinstance(r, dict):
+            r_desc = r.get("description", "")
+            r_media = (r.get("content") or {}).get("application/json")
+            r_schema = _summarize_schema_fields(r_media.get("schema")) if isinstance(r_media, dict) else ""
+            suffix = f" [schema: {r_schema}]" if r_schema else ""
+            resp_lines.append(f"- {code}: {r_desc}{suffix}")
+        else:
+            resp_lines.append(f"- {code}: {r}")
     body_parts = [
         f"接口: {method.upper()} {path}",
         f"摘要: {summary}" if summary else "",
         f"分组: {tags}" if tags else "",
         f"说明: {desc}" if desc else "",
         "参数:\n" + "\n".join(param_lines) if param_lines else "",
+        "请求体:\n" + "\n".join(req_lines) if req_lines else "",
         "响应:\n" + "\n".join(resp_lines) if resp_lines else "",
     ]
     return ParsedBlock(

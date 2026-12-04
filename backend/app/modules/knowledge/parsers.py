@@ -59,9 +59,9 @@ def parse_document(
     resolved_type = detect_source_type(filename=filename, explicit_type=source_type, raw_text=text_preview)
 
     if resolved_type == "pdf":
-        return parse_pdf_bytes(raw_bytes) if raw_bytes is not None else parse_markdown_or_text(text_preview, source_type="pdf")
+        return parse_pdf_bytes(raw_bytes, filename=filename or "document.pdf") if raw_bytes is not None else parse_markdown_or_text(text_preview, source_type="pdf")
     if resolved_type == "docx":
-        return parse_docx_bytes(raw_bytes) if raw_bytes is not None else parse_markdown_or_text(text_preview, source_type="docx")
+        return parse_docx_bytes(raw_bytes, filename=filename or "document.docx") if raw_bytes is not None else parse_markdown_or_text(text_preview, source_type="docx")
     if resolved_type == "xlsx":
         return parse_xlsx_bytes(raw_bytes) if raw_bytes is not None else parse_markdown_or_text(text_preview, source_type="xlsx")
     if resolved_type == "csv":

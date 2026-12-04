@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 # 需要自动加载并向 execution_engine 注册 handler 的业务执行器模块清单
 HANDLER_MODULES: tuple[str, ...] = (
     "app.modules.automation.executor",
+    "app.modules.knowledge.index_rebuild",
 )
 
 
