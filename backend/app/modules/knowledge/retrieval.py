@@ -1,14 +1,4 @@
-"""真正的语义向量 + 中文关键词混合检索引擎（PostgreSQL pgvector + GIN TSVECTOR + pg_trgm + RRF + Rerank）。
-
-核心链路：
-1. 强制校验项目权限（project_id 隔离，防止跨项目越权检索）；
-2. 向量语义召回：pgvector `<=>` 余弦距离检索；正式环境未配置真实 Embedding 模型时不伪造向量，
-   明确返回 `vector_available=False` 与 `degraded_reason="embedding_model_not_configured"` 并降级为中文关键词检索；
-3. 中文关键词召回：jieba 分词 + PostgreSQL GIN `search_tsv @@ to_tsquery('simple', ...)` + `pg_trgm` 模糊兜底；
-4. RRF（Reciprocal Rank Fusion）多路结果融合；
-5. 可选 Rerank 模型重排序；
-6. 相关性阈值过滤、来源/内容去重、Top-K 截断与来源引用（Citation）组装。
-"""
+"""语义向量 + 中文关键词混合检索引擎（多库异构指纹分组、官方 RRF、重排治理与全阶段诊断）。"""
 from __future__ import annotations
 
 import logging
@@ -18,7 +8,8 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
-from app.modules.knowledge.embedding import embed_texts
+from app.core.observability import TraceRecorder
+from app.modules.knowledge.models import KnowledgeBase
 from app.modules.knowledge.retrieval_fusion import (
     apply_rerank,
     assemble_search_hits,
@@ -27,133 +18,175 @@ from app.modules.knowledge.retrieval_fusion import (
 from app.modules.knowledge.retrieval_recall import (
     HNSW_INDEXED_DIMS,
     build_common_filters,
+    compute_vector_coverage,
     keyword_recall_sql,
-    resolve_active_kb,
-    vector_recall_sql,
+    resolve_target_kbs,
 )
+from app.modules.knowledge.retrieval_vector import run_grouped_vector_recall
 from app.modules.knowledge.schemas import (
     AgentKnowledgeSearchResponse,
     KnowledgeSearchRequest,
     RetrievalConfig,
+    RetrievalDiagnosticsOut,
+    StageTimingsOut,
 )
 
 logger = logging.getLogger(__name__)
 
-__all__ = [
-    "HNSW_INDEXED_DIMS",
-    "hybrid_search",
-]
+__all__ = ["HNSW_INDEXED_DIMS", "hybrid_search"]
 
 
-def _run_vector_recall(
-    db: Session,
-    *,
-    org_id: int,
-    req: KnowledgeSearchRequest,
-    cfg: RetrievalConfig,
-    embedding_model_id: int | None,
-    where_sql: str,
-    base_params: dict[str, Any],
-    candidate_k: int,
-) -> tuple[list[dict[str, Any]], str, bool, str | None]:
-    if not req.use_vector:
-        return [], "disabled", True, None
-
-    emb_res = embed_texts(
-        db,
-        organization_id=org_id,
-        texts=[req.query],
-        model_config_id=embedding_model_id,
-        default_dim=cfg.embedding_dim,
+def _resolve_effective_config(primary_kb: KnowledgeBase | None, req: KnowledgeSearchRequest) -> tuple[RetrievalConfig, dict[str, Any]]:
+    base = (
+        RetrievalConfig.model_validate(primary_kb.retrieval_config_json)
+        if (primary_kb and primary_kb.retrieval_config_json)
+        else RetrievalConfig()
     )
-    if not emb_res.vector_available:
-        reason = emb_res.degraded_reason or "embedding_model_not_configured"
-        logger.warning("向量检索不可用，降级为中文关键词检索：reason=%s", reason)
-        return [], "unavailable", False, reason
+    overrides = {
+        k: v
+        for k, v in {
+            "vector_weight": req.vector_weight, "keyword_weight": req.keyword_weight, "rrf_k": req.rrf_k,
+            "top_k": req.top_k, "candidate_k": req.candidate_k, "score_threshold": req.score_threshold,
+            "keyword_strategy": req.keyword_strategy, "rerank_enabled": req.rerank, "rerank_top_n": req.rerank_top_n,
+            "rerank_failure_policy": req.rerank_failure_policy, "deduplicate_by_document": req.deduplicate_by_document,
+            "max_chunks_per_document": req.max_chunks_per_document, "retrieval_mode": req.retrieval_mode,
+        }.items()
+        if v is not None
+    }
+    cfg = base.model_copy(update=overrides)
+    use_vec = req.use_vector if req.use_vector is not None else (cfg.retrieval_mode != "keyword_only")
+    use_kw = req.use_keyword if req.use_keyword is not None else (cfg.retrieval_mode != "vector_only")
+    opts = {
+        "use_vector": use_vec, "use_keyword": use_kw, "top_k": cfg.top_k,
+        "candidate_k": max(cfg.candidate_k, cfg.top_k * 3),
+        "override_emb_id": req.embedding_model_id, "override_rr_id": req.rerank_model_id,
+        "kb_rr_id": primary_kb.rerank_model_id if primary_kb else None,
+        "strict_rerank": cfg.rerank_failure_policy == "strict",
+    }
+    return cfg, opts
 
-    if not emb_res.vectors:
-        return [], emb_res.model_name, True, None
 
-    rows = vector_recall_sql(
-        db,
-        where_sql=where_sql,
-        base_params=base_params,
-        query_vec=emb_res.vectors[0],
-        dim=emb_res.dimension,
-        limit=candidate_k,
-    )
-    return rows, emb_res.model_name, True, None
-
-
-def _resolve_retrieval_mode(
-    *, effective_vector: bool, effective_keyword: bool, degraded: bool, used_rerank_model: str | None
-) -> str:
+def _resolve_mode_label(*, effective_vector: bool, effective_keyword: bool, degraded: bool, rerank_status: str) -> str:
     if effective_vector and effective_keyword:
         mode = "hybrid_rrf"
     elif effective_vector:
         mode = "vector_only"
     else:
         mode = "keyword_only(degraded)" if degraded else "keyword_only"
-    return f"{mode}+rerank" if used_rerank_model else mode
+    if rerank_status == "succeeded":
+        return f"{mode}+rerank"
+    if rerank_status == "lexical_fallback":
+        return f"{mode}+rerank_lexical_fallback"
+    return mode
 
 
-def _resolve_search_options(kb: Any, req: KnowledgeSearchRequest) -> tuple[RetrievalConfig, dict[str, Any]]:
-    cfg = RetrievalConfig.model_validate(kb.retrieval_config_json) if (kb and kb.retrieval_config_json) else RetrievalConfig()
-    opts = {
-        "embedding_model_id": req.embedding_model_id if req.embedding_model_id is not None else (kb.embedding_model_id if kb else None),
-        "rerank_model_id": req.rerank_model_id if req.rerank_model_id is not None else (kb.rerank_model_id if kb else None),
-        "keyword_strategy": req.keyword_strategy or cfg.keyword_strategy,
-        "rerank_enabled": req.rerank if req.rerank is not None else cfg.rerank_enabled,
-        "score_threshold": req.score_threshold if req.score_threshold is not None else cfg.score_threshold,
-        "dedup_by_doc": req.deduplicate_by_document if req.deduplicate_by_document is not None else cfg.deduplicate_by_document,
-        "candidate_k": max(cfg.candidate_k, req.top_k * 3),
+def _run_rerank_stage(
+    db: Session,
+    *,
+    org_id: int,
+    query: str,
+    fused: list[dict[str, Any]],
+    cfg: RetrievalConfig,
+    opts: dict[str, Any],
+    strict_flag: bool,
+    degraded_reason: str | None,
+) -> tuple[list[dict[str, Any]], dict[str, Any], str | None]:
+    meta: dict[str, Any] = {
+        "status": "disabled", "model": None, "source": "unavailable", "ms": 0.0,
+        "partial": False, "error": "", "count": 0,
     }
-    return cfg, opts
+    if not cfg.rerank_enabled:
+        return fused, meta, degraded_reason
+    if not fused:
+        meta["status"] = "skipped_no_candidates"
+        return fused, meta, degraded_reason
+
+    t_rr = time.perf_counter()
+    fused, rr_out = apply_rerank(
+        db, org_id=org_id, query=query, fused=fused,
+        override_rerank_model_id=opts["override_rr_id"], kb_rerank_model_id=opts["kb_rr_id"],
+        rerank_top_n=max(cfg.rerank_top_n, opts["top_k"]), strict_rerank=strict_flag,
+    )
+    meta.update({
+        "status": rr_out.status, "source": rr_out.source,
+        "ms": round((time.perf_counter() - t_rr) * 1000, 2),
+        "partial": rr_out.partial, "error": rr_out.error_message, "count": rr_out.returned_count,
+    })
+    if rr_out.status in {"succeeded", "lexical_fallback"} and rr_out.model_name:
+        meta["model"] = rr_out.model_name
+    elif rr_out.status == "failed_degraded":
+        meta["model"] = rr_out.model_name or None
+        degraded_reason = degraded_reason or "rerank_failed_degraded"
+    elif rr_out.status == "skipped_unconfigured":
+        degraded_reason = degraded_reason or "rerank_model_not_configured"
+    return fused, meta, degraded_reason
 
 
-def _execute_dual_recall(
+def _run_vector_stage(
     db: Session,
     *,
     org_id: int,
     req: KnowledgeSearchRequest,
+    target_kbs: list[KnowledgeBase],
     cfg: RetrievalConfig,
     opts: dict[str, Any],
     where_sql: str,
     base_params: dict[str, Any],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str, bool, str | None, bool, bool]:
-    vector_rows, used_embedding_model, vector_available, degraded_reason = _run_vector_recall(
-        db,
-        org_id=org_id,
-        req=req,
-        cfg=cfg,
-        embedding_model_id=opts["embedding_model_id"],
-        where_sql=where_sql,
-        base_params=base_params,
-        candidate_k=opts["candidate_k"],
+    vec_chunks: int,
+) -> dict[str, Any]:
+    if not opts["use_vector"]:
+        return {
+            "vector_lists": [], "model_name": "disabled", "available": False, "vector_status": "disabled",
+            "degraded_reason": None, "source": "unavailable", "fingerprint": "", "embed_ms": 0.0, "recall_ms": 0.0,
+        }
+    return run_grouped_vector_recall(
+        db, org_id=org_id, query=req.query, target_kbs=target_kbs, cfg=cfg,
+        override_model_id=opts["override_emb_id"], where_sql=where_sql, base_params=base_params,
+        candidate_k=opts["candidate_k"], vec_coverage_count=vec_chunks,
     )
-    effective_vector = req.use_vector and vector_available
-    effective_keyword = req.use_keyword or (req.use_vector and not vector_available)
-    keyword_rows = (
-        keyword_recall_sql(
-            db,
-            where_sql=where_sql,
-            base_params=base_params,
-            query=req.query,
-            strategy=opts["keyword_strategy"],
-            limit=opts["candidate_k"],
-        )
-        if effective_keyword
-        else []
+
+
+def _assemble_diagnostics_and_trace(
+    *,
+    auth: AuthContext,
+    project_id: int,
+    mode: str,
+    target_kbs: list[KnowledgeBase],
+    vec_out: dict[str, Any],
+    rr_meta: dict[str, Any],
+    keyword_count: int,
+    fused_count: int,
+    hits_count: int,
+    vec_coverage_ratio: float,
+    kw_ms: float,
+    fusion_ms: float,
+    total_ms: float,
+    degraded_reason: str | None,
+) -> RetrievalDiagnosticsOut:
+    vec_cand_cnt = sum(len(lst) for lst in vec_out["vector_lists"])
+    diagnostics = RetrievalDiagnosticsOut(
+        vector_status=vec_out["vector_status"], rerank_status=rr_meta["status"],
+        effective_embedding_source=vec_out["source"], effective_rerank_source=rr_meta["source"],
+        embedding_fingerprint=vec_out["fingerprint"],
+        index_generations_queried=sorted({kb.active_index_generation for kb in target_kbs}),
+        vector_candidates=vec_cand_cnt, keyword_candidates=keyword_count,
+        fused_candidates=fused_count, reranked_candidates=rr_meta["count"],
+        vector_coverage_ratio=vec_coverage_ratio, rerank_partial=rr_meta["partial"], rerank_error=rr_meta["error"],
+        stage_timings_ms=StageTimingsOut(
+            query_embedding_ms=vec_out["embed_ms"], vector_recall_ms=vec_out["recall_ms"],
+            keyword_recall_ms=kw_ms, fusion_ms=fusion_ms, rerank_ms=rr_meta["ms"], total_ms=total_ms,
+        ),
     )
-    return (
-        vector_rows,
-        keyword_rows,
-        used_embedding_model,
-        vector_available,
-        degraded_reason,
-        effective_vector,
-        effective_keyword,
+    TraceRecorder(name="knowledge.hybrid_search", user_id=auth.user_id, project_id=project_id).log_event(
+        "rag.search.completed",
+        {
+            "retrieval_mode": mode, "vector_status": vec_out["vector_status"], "rerank_status": rr_meta["status"],
+            "embedding_model": vec_out["model_name"], "rerank_model": rr_meta["model"] or "",
+            "vector_candidates": vec_cand_cnt, "keyword_candidates": keyword_count, "returned_hits": hits_count,
+            "stage_timings_ms": diagnostics.stage_timings_ms.model_dump(), "degraded_reason": degraded_reason or "",
+        },
     )
+    return diagnostics
 
 
 def hybrid_search(
@@ -164,73 +197,59 @@ def hybrid_search(
     *,
     strict_rerank: bool = False,
 ) -> AgentKnowledgeSearchResponse:
-    """执行项目级混合检索，返回带评分明细、权限范围与完整引用的标准响应。"""
+    """执行项目级多知识库混合检索，返回带分阶段耗时、状态诊断、分数解释与引用的标准响应。"""
     t0 = time.perf_counter()
     org_id, role = require_project_role(db, auth, project_id, min_role="viewer")
-    kb = resolve_active_kb(db, project_id, req.knowledge_base_id)
-    cfg, opts = _resolve_search_options(kb, req)
+    target_kbs = resolve_target_kbs(db, project_id=project_id, kb_id=req.knowledge_base_id, kb_ids=req.knowledge_base_ids)
+    cfg, opts = _resolve_effective_config(target_kbs[0] if target_kbs else None, req)
+    where_sql, base_params = build_common_filters(project_id=project_id, req=req, target_kbs=target_kbs)
+    _total_chunks, vec_chunks, vec_coverage_ratio = compute_vector_coverage(db, where_sql=where_sql, base_params=base_params)
 
-    where_sql, base_params = build_common_filters(project_id=project_id, req=req)
-    (
-        vector_rows,
-        keyword_rows,
-        used_embedding_model,
-        vector_available,
-        degraded_reason,
-        effective_vector,
-        effective_keyword,
-    ) = _execute_dual_recall(
-        db, org_id=org_id, req=req, cfg=cfg, opts=opts, where_sql=where_sql, base_params=base_params
+    vec_out = _run_vector_stage(
+        db, org_id=org_id, req=req, target_kbs=target_kbs, cfg=cfg, opts=opts,
+        where_sql=where_sql, base_params=base_params, vec_chunks=vec_chunks,
     )
+    effective_vector = bool(opts["use_vector"] and vec_out["available"])
+    degraded_to_keyword = bool(opts["use_vector"] and opts["use_keyword"] and not vec_out["available"])
+    effective_keyword = bool(opts["use_keyword"] or degraded_to_keyword)
 
+    t_kw = time.perf_counter()
+    keyword_rows = (
+        keyword_recall_sql(db, where_sql=where_sql, base_params=base_params, query=req.query, strategy=cfg.keyword_strategy, limit=opts["candidate_k"])
+        if effective_keyword
+        else []
+    )
+    kw_ms = round((time.perf_counter() - t_kw) * 1000, 2) if effective_keyword else 0.0
+
+    t_fuse = time.perf_counter()
     fused = fuse_rrf_candidates(
-        vector_rows=vector_rows,
-        keyword_rows=keyword_rows,
-        cfg=cfg,
-        use_vector=effective_vector,
-        use_keyword=effective_keyword,
+        vector_lists=vec_out["vector_lists"], keyword_rows=keyword_rows, cfg=cfg,
+        use_vector=effective_vector, use_keyword=effective_keyword,
     )
-    used_rerank_model: str | None = None
-    if opts["rerank_enabled"] and fused:
-        fused, used_rerank_model = apply_rerank(
-            db,
-            org_id=org_id,
-            query=req.query,
-            fused=fused,
-            rerank_model_id=opts["rerank_model_id"],
-            rerank_top_n=cfg.rerank_top_n,
-            strict_rerank=strict_rerank,
-        )
+    fusion_ms = round((time.perf_counter() - t_fuse) * 1000, 2)
 
+    fused, rr_meta, degraded_reason = _run_rerank_stage(
+        db, org_id=org_id, query=req.query, fused=fused, cfg=cfg, opts=opts,
+        strict_flag=strict_rerank or opts["strict_rerank"], degraded_reason=vec_out["degraded_reason"],
+    )
     hits = assemble_search_hits(
-        fused,
-        project_id=project_id,
-        role=role,
-        top_k=req.top_k,
-        score_threshold=opts["score_threshold"],
-        dedup_by_doc=opts["dedup_by_doc"],
-        max_chunks_per_document=cfg.max_chunks_per_document,
+        fused, project_id=project_id, role=role, top_k=opts["top_k"], score_threshold=cfg.score_threshold,
+        dedup_by_doc=cfg.deduplicate_by_document, max_chunks_per_document=cfg.max_chunks_per_document,
     )
-    elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
-    mode = _resolve_retrieval_mode(
-        effective_vector=effective_vector,
-        effective_keyword=effective_keyword,
-        degraded=not vector_available,
-        used_rerank_model=used_rerank_model,
+    total_ms = round((time.perf_counter() - t0) * 1000, 2)
+    mode = _resolve_mode_label(
+        effective_vector=effective_vector, effective_keyword=effective_keyword,
+        degraded=degraded_to_keyword, rerank_status=rr_meta["status"],
     )
-    logger.info(
-        "知识混合检索 project_id=%s kb_id=%s mode=%s vector_available=%s vec=%d kw=%d hits=%d latency_ms=%.2f",
-        project_id, req.knowledge_base_id, mode, vector_available, len(vector_rows), len(keyword_rows), len(hits), elapsed_ms,
+    diagnostics = _assemble_diagnostics_and_trace(
+        auth=auth, project_id=project_id, mode=mode, target_kbs=target_kbs, vec_out=vec_out, rr_meta=rr_meta,
+        keyword_count=len(keyword_rows), fused_count=len(fused), hits_count=len(hits),
+        vec_coverage_ratio=vec_coverage_ratio, kw_ms=kw_ms, fusion_ms=fusion_ms, total_ms=total_ms,
+        degraded_reason=degraded_reason,
     )
     return AgentKnowledgeSearchResponse(
-        project_id=project_id,
-        query=req.query,
-        total_hits=len(hits),
-        retrieval_mode=mode,
-        embedding_model=used_embedding_model,
-        rerank_model=used_rerank_model,
-        vector_available=vector_available,
-        degraded_reason=degraded_reason,
-        latency_ms=elapsed_ms,
-        hits=hits,
+        project_id=project_id, query=req.query, total_hits=len(hits), retrieval_mode=mode,
+        embedding_model=vec_out["model_name"], rerank_model=rr_meta["model"],
+        vector_available=vec_out["available"], degraded_reason=degraded_reason,
+        latency_ms=total_ms, diagnostics=diagnostics, hits=hits,
     )

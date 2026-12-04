@@ -13,14 +13,22 @@ from app.modules.knowledge.schemas import (
     BatchDocumentIdsRequest,
     BusinessAssetSyncOut,
     BusinessAssetSyncRequest,
+    ChunkPreviewRequest,
+    ChunkPreviewResponse,
     KnowledgeBaseCreate,
+    KnowledgeBaseHealthOut,
     KnowledgeBaseOut,
     KnowledgeBaseUpdate,
+    KnowledgeChunkOut,
     KnowledgeDocCreate,
     KnowledgeDocOut,
     KnowledgeDocUpdate,
     KnowledgeDocVersionOut,
+    KnowledgeModelOptionOut,
     KnowledgeSearchRequest,
+    RebuildPreviewOut,
+    RebuildRequest,
+    RebuildStartOut,
 )
 from app.modules.knowledge.service import KnowledgeService
 
@@ -64,6 +72,85 @@ def update_knowledge_base(
     db: Session = Depends(get_db),
 ) -> KnowledgeBaseOut:
     return KnowledgeBaseOut.model_validate(KnowledgeService.update_knowledge_base(db, auth, project_id, kb_id, body))
+
+
+@router.get("/projects/{project_id}/knowledge/models", response_model=list[KnowledgeModelOptionOut])
+def list_knowledge_models(
+    project_id: int,
+    model_kind: str | None = Query(None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[KnowledgeModelOptionOut]:
+    return KnowledgeService.list_project_knowledge_models(db, auth, project_id, model_kind=model_kind)
+
+
+@router.post("/projects/{project_id}/knowledge/models/{model_id}/test")
+def test_knowledge_model(
+    project_id: int,
+    model_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return KnowledgeService.test_project_knowledge_model(db, auth, project_id, model_id)
+
+
+@router.get("/projects/{project_id}/knowledge/bases/{kb_id}/health", response_model=KnowledgeBaseHealthOut)
+def get_knowledge_base_health(
+    project_id: int,
+    kb_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> KnowledgeBaseHealthOut:
+    return KnowledgeService.get_kb_health(db, auth, project_id, kb_id)
+
+
+@router.post("/projects/{project_id}/knowledge/bases/{kb_id}/chunk-preview", response_model=ChunkPreviewResponse)
+def preview_chunking(
+    project_id: int,
+    kb_id: int,
+    body: ChunkPreviewRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ChunkPreviewResponse:
+    return KnowledgeService.preview_kb_chunking(db, auth, project_id, kb_id, body)
+
+
+@router.get("/projects/{project_id}/knowledge/bases/{kb_id}/rebuild-preview", response_model=RebuildPreviewOut)
+def preview_rebuild(
+    project_id: int,
+    kb_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> RebuildPreviewOut:
+    return KnowledgeService.preview_kb_rebuild(db, auth, project_id, kb_id)
+
+
+@router.post("/projects/{project_id}/knowledge/bases/{kb_id}/rebuild", response_model=RebuildStartOut)
+def start_rebuild(
+    project_id: int,
+    kb_id: int,
+    body: RebuildRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> RebuildStartOut:
+    return KnowledgeService.start_kb_rebuild(db, auth, project_id, kb_id, body)
+
+
+@router.get(
+    "/projects/{project_id}/knowledge/documents/{document_id}/chunks",
+    response_model=list[KnowledgeChunkOut],
+)
+def list_document_chunks(
+    project_id: int,
+    document_id: int,
+    include_inactive: bool = Query(False),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[KnowledgeChunkOut]:
+    rows = KnowledgeService.list_document_chunks(
+        db, auth, project_id, document_id, include_inactive=include_inactive
+    )
+    return [KnowledgeChunkOut.model_validate(c) for c in rows]
 
 
 # ─── 知识文档生命周期管理 ──────────────────────────────────────────────────────

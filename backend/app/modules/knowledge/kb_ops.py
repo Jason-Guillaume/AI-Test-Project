@@ -1,9 +1,9 @@
-"""项目级知识库管理与通用文档查询辅助。"""
+"""项目级知识库 CRUD 与基础文档解析辅助。"""
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
@@ -13,14 +13,16 @@ from app.modules.knowledge.models import KnowledgeBase, KnowledgeDocument
 from app.modules.knowledge.reranking import resolve_rerank_model_config
 from app.modules.knowledge.schemas import (
     BUSINESS_ASSET_TYPES,
+    ChunkingConfig,
     KnowledgeBaseCreate,
     KnowledgeBaseUpdate,
+    RetrievalConfig,
 )
 from app.modules.system.service import record_audit
 
 
 def get_or_create_default_kb(db: Session, *, project_id: int, user_id: int | None) -> KnowledgeBase:
-    """获取或自动初始化项目默认知识库。"""
+    """获取或自动初始化项目默认知识库（不写死显式绑定，自动继承组织默认模型）。"""
     kb = db.scalar(
         select(KnowledgeBase)
         .where(KnowledgeBase.project_id == project_id, KnowledgeBase.deleted_at.is_(None))
@@ -34,6 +36,8 @@ def get_or_create_default_kb(db: Session, *, project_id: int, user_id: int | Non
         name="默认项目知识库",
         category="general",
         description="项目自动初始化的默认知识库",
+        chunking_config_json=ChunkingConfig().model_dump(),
+        retrieval_config_json=RetrievalConfig().model_dump(),
         is_default=True,
         created_by=user_id,
     )
@@ -88,7 +92,7 @@ def list_knowledge_bases(
 def create_knowledge_base(
     db: Session, auth: AuthContext, project_id: int, body: KnowledgeBaseCreate
 ) -> KnowledgeBase:
-    """创建项目级知识库并校验模型归属与业务资产白名单。"""
+    """创建项目级知识库并强校验模型类型归属与业务资产白名单。"""
     org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
     if body.embedding_model_id is not None:
         resolve_embedding_model_config(db, organization_id=org_id, model_config_id=body.embedding_model_id)
@@ -99,6 +103,10 @@ def create_knowledge_base(
     if invalid_assets:
         raise AppError(400, "INVALID_ASSET_TYPE", f"不支持的业务资产类型：{', '.join(invalid_assets)}")
 
+    chunk_cfg = body.chunking_config or ChunkingConfig(
+        max_size=body.retrieval_config.chunk_size,
+        overlap=body.retrieval_config.chunk_overlap,
+    )
     kb = KnowledgeBase(
         project_id=project_id,
         name=body.name.strip(),
@@ -106,6 +114,7 @@ def create_knowledge_base(
         description=body.description.strip(),
         embedding_model_id=body.embedding_model_id,
         rerank_model_id=body.rerank_model_id,
+        chunking_config_json=chunk_cfg.model_dump(),
         retrieval_config_json=body.retrieval_config.model_dump(),
         authorized_asset_types=list(dict.fromkeys(body.authorized_asset_types)),
         is_default=body.is_default,
@@ -132,10 +141,13 @@ def create_knowledge_base(
 def update_knowledge_base(
     db: Session, auth: AuthContext, project_id: int, kb_id: int, body: KnowledgeBaseUpdate
 ) -> KnowledgeBase:
-    """更新知识库模型绑定、检索配置与授权资产白名单。"""
+    """更新知识库配置；变更 Embedding 或分块策略时标记待重建，绝不静默混用已有向量空间。"""
     org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
     kb = resolve_kb(db, project_id=project_id, kb_id=kb_id, user_id=auth.user_id)
     patch = body.model_dump(exclude_unset=True)
+    old_emb_id = kb.embedding_model_id
+    old_chunk_cfg = dict(kb.chunking_config_json or {})
+
     if "embedding_model_id" in patch and patch["embedding_model_id"] is not None:
         resolve_embedding_model_config(db, organization_id=org_id, model_config_id=patch["embedding_model_id"])
     if "rerank_model_id" in patch and patch["rerank_model_id"] is not None:
@@ -144,14 +156,36 @@ def update_knowledge_base(
         invalid_assets = [a for a in patch["authorized_asset_types"] if a not in BUSINESS_ASSET_TYPES]
         if invalid_assets:
             raise AppError(400, "INVALID_ASSET_TYPE", f"不支持的业务资产类型：{', '.join(invalid_assets)}")
-        kb.authorized_asset_types = list(dict.fromkeys(patch["authorized_asset_types"]))
-        patch.pop("authorized_asset_types")
+        kb.authorized_asset_types = list(dict.fromkeys(patch.pop("authorized_asset_types")))
     if "retrieval_config" in patch:
         rc = patch.pop("retrieval_config")
         if rc is not None:
             kb.retrieval_config_json = rc
+    if "chunking_config" in patch:
+        cc = patch.pop("chunking_config")
+        if cc is not None:
+            kb.chunking_config_json = cc
+
     for k, v in patch.items():
         setattr(kb, k, v)
+
+    has_active_docs = bool(
+        db.scalar(
+            select(func.count(KnowledgeDocument.id)).where(
+                KnowledgeDocument.knowledge_base_id == kb.id,
+                KnowledgeDocument.deleted_at.is_(None),
+            )
+        )
+        or 0
+    )
+    if has_active_docs:
+        if "embedding_model_id" in patch and kb.embedding_model_id != old_emb_id:
+            kb.rebuild_required = True
+            kb.rebuild_reason = "Embedding 模型绑定已变更，需执行安全代际重建以切换向量空间"
+        elif kb.chunking_config_json != old_chunk_cfg and old_chunk_cfg:
+            kb.rebuild_required = True
+            kb.rebuild_reason = "分块策略已调整，需执行重建以刷新已有文档切片"
+
     kb.updated_at = datetime.now(UTC)
     db.commit()
     db.refresh(kb)

@@ -18,17 +18,24 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext
 from app.modules.knowledge import documents as doc_ops
-from app.modules.knowledge.models import KnowledgeBase, KnowledgeDocument, KnowledgeDocumentVersion
+from app.modules.knowledge.models import KnowledgeBase, KnowledgeChunk, KnowledgeDocument, KnowledgeDocumentVersion
 from app.modules.knowledge.retrieval import hybrid_search
 from app.modules.knowledge.schemas import (
     AgentKnowledgeSearchResponse,
     BusinessAssetSyncOut,
     BusinessAssetSyncRequest,
+    ChunkPreviewRequest,
+    ChunkPreviewResponse,
     KnowledgeBaseCreate,
+    KnowledgeBaseHealthOut,
     KnowledgeBaseUpdate,
     KnowledgeDocCreate,
     KnowledgeDocUpdate,
+    KnowledgeModelOptionOut,
     KnowledgeSearchRequest,
+    RebuildPreviewOut,
+    RebuildRequest,
+    RebuildStartOut,
 )
 
 
@@ -54,6 +61,44 @@ class KnowledgeService:
         db: Session, auth: AuthContext, project_id: int, kb_id: int, body: KnowledgeBaseUpdate
     ) -> KnowledgeBase:
         return doc_ops.update_knowledge_base(db, auth, project_id, kb_id, body)
+
+    @staticmethod
+    def get_kb_health(db: Session, auth: AuthContext, project_id: int, kb_id: int) -> KnowledgeBaseHealthOut:
+        return doc_ops.get_kb_health(db, auth, project_id, kb_id)
+
+    @staticmethod
+    def list_project_knowledge_models(
+        db: Session, auth: AuthContext, project_id: int, *, model_kind: str | None = None
+    ) -> list[KnowledgeModelOptionOut]:
+        return doc_ops.list_project_knowledge_models(db, auth, project_id, model_kind=model_kind)
+
+    @staticmethod
+    def test_project_knowledge_model(
+        db: Session, auth: AuthContext, project_id: int, model_id: int
+    ) -> dict[str, Any]:
+        return doc_ops.test_project_knowledge_model(db, auth, project_id, model_id)
+
+    @staticmethod
+    def preview_kb_chunking(
+        db: Session, auth: AuthContext, project_id: int, kb_id: int, body: ChunkPreviewRequest
+    ) -> ChunkPreviewResponse:
+        return doc_ops.preview_kb_chunking(db, auth, project_id, kb_id, body)
+
+    @staticmethod
+    def preview_kb_rebuild(db: Session, auth: AuthContext, project_id: int, kb_id: int) -> RebuildPreviewOut:
+        return doc_ops.preview_kb_rebuild(db, auth, project_id, kb_id)
+
+    @staticmethod
+    def start_kb_rebuild(
+        db: Session, auth: AuthContext, project_id: int, kb_id: int, body: RebuildRequest
+    ) -> RebuildStartOut:
+        return doc_ops.start_kb_rebuild(db, auth, project_id, kb_id, body)
+
+    @staticmethod
+    def list_document_chunks(
+        db: Session, auth: AuthContext, project_id: int, document_id: int, *, include_inactive: bool = False
+    ) -> list[KnowledgeChunk]:
+        return doc_ops.list_document_chunks(db, auth, project_id, document_id, include_inactive=include_inactive)
 
     # ─── 文档与版本管理 ────────────────────────────────────────────────────────
 
