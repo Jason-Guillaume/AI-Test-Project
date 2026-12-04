@@ -7,6 +7,7 @@ import { App, Button, Card, Drawer, Form, Input, Modal, Select, Space, Table, Ta
 import type { DataNode } from 'antd/es/tree';
 import { useState } from 'react';
 import { apiTestingApi } from '@/domains/api-testing/api/apiTestingApi';
+import { ApiImportModal } from '@/domains/api-testing/components/ApiImportModal';
 import { ApiRequestWorkbench } from '@/domains/api-testing/components/ApiRequestWorkbench';
 import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
@@ -45,7 +46,8 @@ export function ApiTestingPage() {
 
   const [keyword, setKeyword] = useState('');
   const [selectedApi, setSelectedApi] = useState<ApiDefinitionOut | null>(null);
-  const [modalMode, setModalMode] = useState<'api' | 'collection' | 'import' | null>(null);
+  const [modalMode, setModalMode] = useState<'api' | 'collection' | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [form] = Form.useForm();
 
@@ -102,22 +104,6 @@ export function ApiTestingPage() {
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
-  const importMutation = useMutation({
-    mutationFn: (v: { source_type: 'openapi' | 'curl' | 'postman' | 'bruno'; content: string }) =>
-      apiTestingApi.importApis(projectId!, {
-        source_type: v.source_type,
-        content: v.content,
-        conflict_strategy: 'overwrite',
-      }),
-    onSuccess: (res) => {
-      message.success(`导入完成：新增 ${res.created}，更新 ${res.updated}`);
-      setModalMode(null);
-      form.resetFields();
-      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'apis'] });
-    },
-    onError: (e) => message.error(getErrorMessage(e)),
-  });
-
   if (!projectId) return <ProjectRequiredState />;
   if (apisQuery.isPending) return <LoadingState tip="正在加载接口目录..." />;
   if (apisQuery.isError) return <ErrorState error={apisQuery.error} onRetry={apisQuery.refetch} />;
@@ -136,7 +122,7 @@ export function ApiTestingPage() {
             <Button icon={<FolderAddOutlined />} onClick={() => setModalMode('collection')}>
               新建目录
             </Button>
-            <Button icon={<ImportOutlined />} onClick={() => setModalMode('import')}>
+            <Button icon={<ImportOutlined />} onClick={() => setImportOpen(true)}>
               导入接口
             </Button>
             <Button icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)}>
@@ -193,11 +179,11 @@ export function ApiTestingPage() {
       </SplitWorkspace>
 
       <Modal
-        title={modalMode === 'collection' ? '新建接口目录' : modalMode === 'import' ? '导入接口定义' : '新建接口'}
+        title={modalMode === 'collection' ? '新建接口目录' : '新建接口'}
         open={modalMode !== null}
         onCancel={() => setModalMode(null)}
         onOk={() => form.submit()}
-        confirmLoading={createApiMutation.isPending || createCollectionMutation.isPending || importMutation.isPending}
+        confirmLoading={createApiMutation.isPending || createCollectionMutation.isPending}
         destroyOnHidden
       >
         {modalMode === 'api' ? (
@@ -218,7 +204,7 @@ export function ApiTestingPage() {
               />
             </Form.Item>
           </Form>
-        ) : modalMode === 'collection' ? (
+        ) : (
           <Form form={form} layout="vertical" onFinish={(v) => createCollectionMutation.mutate(v)}>
             <Form.Item name="name" label="目录名称" rules={[{ required: true, message: '请输入目录名称' }]}>
               <Input placeholder="例如：交易核心域" />
@@ -227,24 +213,15 @@ export function ApiTestingPage() {
               <Input.TextArea rows={2} />
             </Form.Item>
           </Form>
-        ) : (
-          <Form form={form} layout="vertical" onFinish={(v) => importMutation.mutate(v)}>
-            <Form.Item name="source_type" label="来源格式" initialValue="openapi">
-              <Select
-                options={[
-                  { value: 'openapi', label: 'OpenAPI 3.x (JSON/YAML)' },
-                  { value: 'curl', label: 'cURL 命令' },
-                  { value: 'postman', label: 'Postman Collection' },
-                  { value: 'bruno', label: 'Bruno (.bru)' },
-                ]}
-              />
-            </Form.Item>
-            <Form.Item name="content" label="导入内容" rules={[{ required: true, message: '请粘贴导入内容' }]}>
-              <Input.TextArea rows={8} placeholder="粘贴 OpenAPI JSON/YAML 或 cURL 文本" />
-            </Form.Item>
-          </Form>
         )}
       </Modal>
+
+      <ApiImportModal
+        projectId={projectId}
+        open={importOpen}
+        collections={collectionsQuery.data ?? []}
+        onClose={() => setImportOpen(false)}
+      />
 
       <Drawer title="接口调试历史" open={historyOpen} onClose={() => setHistoryOpen(false)} width={720}>
         <Table

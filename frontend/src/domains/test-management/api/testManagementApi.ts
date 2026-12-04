@@ -62,6 +62,92 @@ export const testManagementApi = {
   },
   exportCasesExcel: (projectId: number) =>
     httpClient.get<Blob>(`/projects/${projectId}/test-cases/export-excel`, { responseType: 'blob' }).then((r) => r.data),
+  countExportCases: (
+    projectId: number,
+    params: {
+      case_ids?: string;
+      suite_id?: number;
+      include_descendants?: boolean;
+      keyword?: string;
+      case_type?: string;
+      priority?: string;
+      review_status?: string;
+      include_archived?: boolean;
+    },
+  ) =>
+    httpClient
+      .get<Schemas['ExportCountOut']>(`/projects/${projectId}/test-cases/export/count`, { params })
+      .then((r) => r.data),
+  exportCases: (
+    projectId: number,
+    params: {
+      format: 'xlsx' | 'csv' | 'xmind';
+      case_ids?: string;
+      suite_id?: number;
+      include_descendants?: boolean;
+      keyword?: string;
+      case_type?: string;
+      priority?: string;
+      review_status?: string;
+      include_archived?: boolean;
+    },
+  ) =>
+    httpClient
+      .get<Blob>(`/projects/${projectId}/test-cases/export`, { params, responseType: 'blob' })
+      .then((r) => r.data),
+  downloadImportTemplate: (projectId: number, format: 'xlsx' | 'csv') =>
+    httpClient
+      .get<Blob>(`/projects/${projectId}/test-cases/import/template`, {
+        params: { format },
+        responseType: 'blob',
+      })
+      .then((r) => r.data),
+  previewImportCases: (
+    projectId: number,
+    file: File,
+    opts?: { file_format?: string; field_mapping?: Record<string, string>; sheet_name?: string },
+  ) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (opts?.file_format) form.append('file_format', opts.file_format);
+    if (opts?.field_mapping && Object.keys(opts.field_mapping).length > 0) {
+      form.append('field_mapping', JSON.stringify(opts.field_mapping));
+    }
+    if (opts?.sheet_name) form.append('sheet_name', opts.sheet_name);
+    return httpClient
+      .post<Schemas['ImportPreviewOut']>(`/projects/${projectId}/test-cases/import/preview`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => r.data);
+  },
+  confirmImportCases: (
+    projectId: number,
+    file: File,
+    opts: {
+      file_format?: string;
+      field_mapping?: Record<string, string>;
+      duplicate_strategy: 'skip' | 'overwrite' | 'create_new';
+      partial_success: boolean;
+      default_suite_id?: number | null;
+      sheet_name?: string;
+    },
+  ) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (opts.file_format) form.append('file_format', opts.file_format);
+    if (opts.field_mapping && Object.keys(opts.field_mapping).length > 0) {
+      form.append('field_mapping', JSON.stringify(opts.field_mapping));
+    }
+    form.append('duplicate_strategy', opts.duplicate_strategy);
+    form.append('partial_success', String(opts.partial_success));
+    if (opts.default_suite_id != null) form.append('default_suite_id', String(opts.default_suite_id));
+    if (opts.sheet_name) form.append('sheet_name', opts.sheet_name);
+    return httpClient
+      .post<Schemas['ImportConfirmOut']>(`/projects/${projectId}/test-cases/import/confirm`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => r.data);
+  },
 
   draftAiCases: (projectId: number, requirement_text: string) =>
     httpClient.post(`/projects/${projectId}/ai/case-generation/draft`, { requirement_text }).then((r) => r.data),

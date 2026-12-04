@@ -2604,8 +2604,10 @@
             "enum": [
               "create",
               "update",
+              "skip",
               "unchanged",
               "duplicate_in_batch",
+              "error",
               "created",
               "updated",
               "skipped"
@@ -2620,6 +2622,17 @@
             "title": "Changed Fields",
             "type": "array"
           },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "existing_api_id": {
             "anyOf": [
               {
@@ -2630,6 +2643,17 @@
               }
             ],
             "title": "Existing Api Id"
+          },
+          "existing_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Version"
           },
           "method": {
             "title": "Method",
@@ -2643,6 +2667,13 @@
           "path": {
             "title": "Path",
             "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
           },
           "version": {
             "anyOf": [
@@ -2677,8 +2708,31 @@
             "title": "Duplicates In Batch",
             "type": "integer"
           },
+          "error_count": {
+            "default": 0,
+            "title": "Error Count",
+            "type": "integer"
+          },
+          "errors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "preview_fingerprint": {
+            "default": "",
+            "title": "Preview Fingerprint",
+            "type": "string"
+          },
           "to_create": {
             "title": "To Create",
+            "type": "integer"
+          },
+          "to_skip": {
+            "default": 0,
+            "title": "To Skip",
             "type": "integer"
           },
           "to_update": {
@@ -2718,7 +2772,7 @@
             "title": "Collection Id"
           },
           "conflict_strategy": {
-            "default": "overwrite",
+            "default": "skip",
             "enum": [
               "overwrite",
               "skip"
@@ -2731,6 +2785,17 @@
             "title": "Content",
             "type": "string"
           },
+          "preview_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Fingerprint"
+          },
           "source_type": {
             "enum": [
               "openapi",
@@ -2740,6 +2805,13 @@
             ],
             "title": "Source Type",
             "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
           }
         },
         "required": [
@@ -2762,6 +2834,19 @@
             },
             "title": "Diffs",
             "type": "array"
+          },
+          "errors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
           },
           "skipped": {
             "default": 0,
@@ -3837,6 +3922,17 @@
             "default": true,
             "title": "Partial Success",
             "type": "boolean"
+          },
+          "sheet_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet Name"
           }
         },
         "required": [
@@ -3950,6 +4046,17 @@
               }
             ],
             "title": "File Format"
+          },
+          "sheet_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet Name"
           }
         },
         "required": [
@@ -8532,6 +8639,19 @@
         "title": "ExecuteRequest",
         "type": "object"
       },
+      "ExportCountOut": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "ExportCountOut",
+        "type": "object"
+      },
       "FindingReviewRequest": {
         "description": "安全发现人工复核请求；转为正式缺陷必须 review_status=confirmed。",
         "properties": {
@@ -8974,6 +9094,13 @@
             "title": "Applied Mapping",
             "type": "object"
           },
+          "available_sheets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Sheets",
+            "type": "array"
+          },
           "detected_headers": {
             "items": {
               "type": "string"
@@ -8998,12 +9125,39 @@
             "title": "Invalid Rows",
             "type": "integer"
           },
+          "is_native_format": {
+            "default": false,
+            "title": "Is Native Format",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ImportRowPreview"
             },
             "title": "Items",
             "type": "array"
+          },
+          "lossy_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lossy Warning"
+          },
+          "selected_sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Sheet"
           },
           "total_rows": {
             "title": "Total Rows",
@@ -9027,6 +9181,14 @@
       },
       "ImportRowPreview": {
         "properties": {
+          "assertions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Assertions",
+            "type": "array"
+          },
           "case_type": {
             "default": "manual",
             "title": "Case Type",
@@ -9109,6 +9271,11 @@
             },
             "title": "Tags",
             "type": "array"
+          },
+          "test_data": {
+            "additionalProperties": true,
+            "title": "Test Data",
+            "type": "object"
           },
           "title": {
             "default": "",
@@ -28945,6 +29112,83 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/apis/export": {
+      "get": {
+        "operationId": "export_apis_api_v1_projects__project_id__apis_export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "collection_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "api_ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Api Ids"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export Apis",
+        "tags": [
+          "api_testing"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/apis/import": {
       "post": {
         "operationId": "import_apis_api_v1_projects__project_id__apis_import_post",
@@ -45366,6 +45610,122 @@
               "title": "Format",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "case_ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Case Ids"
+            }
+          },
+          {
+            "in": "query",
+            "name": "suite_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Suite Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_descendants",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Descendants",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Keyword"
+            }
+          },
+          {
+            "in": "query",
+            "name": "case_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Case Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "priority",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Priority"
+            }
+          },
+          {
+            "in": "query",
+            "name": "review_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Review Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -45440,6 +45800,170 @@
           }
         ],
         "summary": "Export Cases Excel",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/test-cases/export/count": {
+      "get": {
+        "operationId": "count_export_cases_api_v1_projects__project_id__test_cases_export_count_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "case_ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Case Ids"
+            }
+          },
+          {
+            "in": "query",
+            "name": "suite_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Suite Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_descendants",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Descendants",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Keyword"
+            }
+          },
+          {
+            "in": "query",
+            "name": "case_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Case Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "priority",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Priority"
+            }
+          },
+          {
+            "in": "query",
+            "name": "review_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Review Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportCountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Count Export Cases",
         "tags": [
           "test_management",
           "test_management"
@@ -45618,6 +46142,62 @@
           }
         ],
         "summary": "Preview Import Cases",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/test-cases/import/template": {
+      "get": {
+        "operationId": "download_case_import_template_api_v1_projects__project_id__test_cases_import_template_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "xlsx",
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download Case Import Template",
         "tags": [
           "test_management",
           "test_management"

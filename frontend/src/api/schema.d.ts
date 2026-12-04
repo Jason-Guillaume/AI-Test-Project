@@ -986,6 +986,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/apis/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Apis */
+        get: operations["export_apis_api_v1_projects__project_id__apis_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/apis/import": {
         parameters: {
             query?: never;
@@ -4542,6 +4559,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/test-cases/export/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Count Export Cases */
+        get: operations["count_export_cases_api_v1_projects__project_id__test_cases_export_count_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/test-cases/import-excel": {
         parameters: {
             query?: never;
@@ -4587,6 +4621,23 @@ export interface paths {
         put?: never;
         /** Preview Import Cases */
         post: operations["preview_import_cases_api_v1_projects__project_id__test_cases_import_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/test-cases/import/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Case Import Template */
+        get: operations["download_case_import_template_api_v1_projects__project_id__test_cases_import_template_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6595,11 +6646,15 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "create" | "update" | "unchanged" | "duplicate_in_batch" | "created" | "updated" | "skipped";
+            action: "create" | "update" | "skip" | "unchanged" | "duplicate_in_batch" | "error" | "created" | "updated" | "skipped";
             /** Changed Fields */
             changed_fields?: string[];
+            /** Error */
+            error?: string | null;
             /** Existing Api Id */
             existing_api_id?: number | null;
+            /** Existing Version */
+            existing_version?: number | null;
             /** Method */
             method: string;
             /**
@@ -6609,6 +6664,8 @@ export interface components {
             name: string;
             /** Path */
             path: string;
+            /** Tags */
+            tags?: string[];
             /** Version */
             version?: number | null;
         };
@@ -6618,8 +6675,27 @@ export interface components {
             diffs?: components["schemas"]["ApiImportDiffItem"][];
             /** Duplicates In Batch */
             duplicates_in_batch: number;
+            /**
+             * Error Count
+             * @default 0
+             */
+            error_count: number;
+            /** Errors */
+            errors?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Preview Fingerprint
+             * @default
+             */
+            preview_fingerprint: string;
             /** To Create */
             to_create: number;
+            /**
+             * To Skip
+             * @default 0
+             */
+            to_skip: number;
             /** To Update */
             to_update: number;
             /** Total Parsed */
@@ -6633,17 +6709,21 @@ export interface components {
             collection_id?: number | null;
             /**
              * Conflict Strategy
-             * @default overwrite
+             * @default skip
              * @enum {string}
              */
             conflict_strategy: "overwrite" | "skip";
             /** Content */
             content: string;
+            /** Preview Fingerprint */
+            preview_fingerprint?: string | null;
             /**
              * Source Type
              * @enum {string}
              */
             source_type: "openapi" | "curl" | "postman" | "bruno";
+            /** Tags */
+            tags?: string[];
         };
         /** ApiImportResult */
         ApiImportResult: {
@@ -6653,6 +6733,15 @@ export interface components {
             diffs?: {
                 [key: string]: unknown;
             }[];
+            /** Errors */
+            errors?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
             /**
              * Skipped
              * @default 0
@@ -7070,6 +7159,8 @@ export interface components {
              * @default true
              */
             partial_success: boolean;
+            /** Sheet Name */
+            sheet_name?: string | null;
         };
         /** Body_import_cases_excel_api_v1_projects__project_id__test_cases_import_excel_post */
         Body_import_cases_excel_api_v1_projects__project_id__test_cases_import_excel_post: {
@@ -7111,6 +7202,8 @@ export interface components {
             file: string;
             /** File Format */
             file_format?: string | null;
+            /** Sheet Name */
+            sheet_name?: string | null;
         };
         /** Body_upload_allure_archive_api_v1_projects__project_id__allure_reports_upload_post */
         Body_upload_allure_archive_api_v1_projects__project_id__allure_reports_upload_post: {
@@ -8829,6 +8922,11 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** ExportCountOut */
+        ExportCountOut: {
+            /** Count */
+            count: number;
+        };
         /**
          * FindingReviewRequest
          * @description 安全发现人工复核请求；转为正式缺陷必须 review_status=confirmed。
@@ -9003,6 +9101,8 @@ export interface components {
             applied_mapping?: {
                 [key: string]: string;
             };
+            /** Available Sheets */
+            available_sheets?: string[];
             /** Detected Headers */
             detected_headers?: string[];
             /** Duplicate Rows */
@@ -9014,8 +9114,17 @@ export interface components {
             file_format: "csv" | "xlsx" | "xmind";
             /** Invalid Rows */
             invalid_rows: number;
+            /**
+             * Is Native Format
+             * @default false
+             */
+            is_native_format: boolean;
             /** Items */
             items: components["schemas"]["ImportRowPreview"][];
+            /** Lossy Warning */
+            lossy_warning?: string | null;
+            /** Selected Sheet */
+            selected_sheet?: string | null;
             /** Total Rows */
             total_rows: number;
             /** Valid Rows */
@@ -9023,6 +9132,10 @@ export interface components {
         };
         /** ImportRowPreview */
         ImportRowPreview: {
+            /** Assertions */
+            assertions?: {
+                [key: string]: unknown;
+            }[];
             /**
              * Case Type
              * @default manual
@@ -9072,6 +9185,10 @@ export interface components {
             suite_path: string;
             /** Tags */
             tags?: string[];
+            /** Test Data */
+            test_data?: {
+                [key: string]: unknown;
+            };
             /**
              * Title
              * @default
@@ -17597,6 +17714,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContractTestResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_apis_api_v1_projects__project_id__apis_export_get: {
+        parameters: {
+            query?: {
+                collection_id?: number | null;
+                api_ids?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -26354,6 +26505,14 @@ export interface operations {
         parameters: {
             query?: {
                 format?: string;
+                case_ids?: string | null;
+                suite_id?: number | null;
+                include_descendants?: boolean;
+                keyword?: string | null;
+                case_type?: string | null;
+                priority?: string | null;
+                review_status?: string | null;
+                include_archived?: boolean;
             };
             header?: never;
             path: {
@@ -26401,6 +26560,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    count_export_cases_api_v1_projects__project_id__test_cases_export_count_get: {
+        parameters: {
+            query?: {
+                case_ids?: string | null;
+                suite_id?: number | null;
+                include_descendants?: boolean;
+                keyword?: string | null;
+                case_type?: string | null;
+                priority?: string | null;
+                review_status?: string | null;
+                include_archived?: boolean;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportCountOut"];
                 };
             };
             /** @description Validation Error */
@@ -26508,6 +26707,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportPreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_case_import_template_api_v1_projects__project_id__test_cases_import_template_get: {
+        parameters: {
+            query?: {
+                format?: string;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

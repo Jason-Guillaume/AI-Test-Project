@@ -9,9 +9,14 @@ import zipfile
 from typing import Any
 
 import defusedxml.ElementTree as DefusedET
-import openpyxl
 
 from app.core.errors import AppError
+from app.modules.test_management.services.native_workbook import (
+    MAX_IMPORT_ROWS,
+    parse_xlsx_workbook,
+    validate_upload_limits,
+    validate_zip_archive,
+)
 
 DEFAULT_SUITE_NAME = "Imported"
 SUITE_PATH_SEPARATOR = "/"
@@ -38,11 +43,13 @@ COLUMN_ALIASES: dict[str, str] = {
     "用例标题": "title",
     "用例名称": "title",
     "suite": "suite_path",
+    "suite_path": "suite_path",
     "section": "suite_path",
     "module": "suite_path",
     "套件": "suite_path",
     "所属模块": "suite_path",
     "目录": "suite_path",
+    "import_key": "import_key",
     "case_type": "case_type",
     "type": "case_type",
     "类型": "case_type",
@@ -56,6 +63,9 @@ COLUMN_ALIASES: dict[str, str] = {
     "steps": "steps",
     "步骤": "steps",
     "测试步骤": "steps",
+    "step_expected": "step_expected",
+    "步骤预期": "step_expected",
+    "单步预期": "step_expected",
     "expected": "expected_result",
     "expected_result": "expected_result",
     "expected_results": "expected_result",
@@ -65,6 +75,8 @@ COLUMN_ALIASES: dict[str, str] = {
     "external_id": "external_id",
     "外部编号": "external_id",
     "用例编号": "external_id",
+    "test_data_json": "test_data_json",
+    "assertions_json": "assertions_json",
 }
 
 
@@ -89,9 +101,10 @@ def parse_tags(raw: str) -> list[str]:
     return [t.strip() for t in TAG_SEPARATORS.split(raw or "") if t.strip()]
 
 
-def parse_steps(raw_steps: str, raw_expected: str) -> list[dict[str, Any]]:
+def parse_steps(raw_steps: str, raw_step_expected: str = "") -> list[dict[str, Any]]:
+    """解析步骤文本；仅当显式提供步骤预期列时才映射单步预期，绝不将整体预期误写为单步预期。"""
     actions = [line.strip() for line in (raw_steps or "").splitlines() if line.strip()]
-    expected = [line.strip() for line in (raw_expected or "").splitlines() if line.strip()]
+    expected = [line.strip() for line in (raw_step_expected or "").splitlines() if line.strip()]
     if not actions:
         return []
     return [
@@ -130,42 +143,28 @@ def build_field_mapping(headers: list[str], custom_mapping: dict[str, str] | Non
 
 
 def extract_raw_rows_csv(payload: bytes) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
+    validate_upload_limits(payload)
     text = decode_csv(payload)
     try:
         reader = csv.DictReader(io.StringIO(text), dialect=sniff_dialect(text))
         headers = [h.strip() for h in (reader.fieldnames or []) if h and h.strip()]
         rows: list[tuple[int, dict[str, str]]] = []
         for idx, row in enumerate(reader, start=2):
-            cleaned = {(k or "").strip(): str(v or "").strip() for k, v in row.items() if k}
-            if any(cleaned.values()):
+            if len(rows) >= MAX_IMPORT_ROWS:
+                raise AppError(400, "IMPORT_ROW_LIMIT_EXCEEDED", f"导入行数超过单次上限（{MAX_IMPORT_ROWS} 行）")
+            cleaned = {(k or "").strip(): str(v or "") for k, v in row.items() if k}
+            if any(v.strip() for v in cleaned.values()):
                 rows.append((idx, cleaned))
         return headers, rows
     except csv.Error as exc:
         raise AppError(400, "INVALID_CSV_FILE", f"CSV 文件解析失败：{exc}") from exc
 
 
-def extract_raw_rows_xlsx(payload: bytes) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
-    try:
-        wb = openpyxl.load_workbook(io.BytesIO(payload), data_only=True)
-        ws = wb.active
-    except Exception as exc:  # noqa: BLE001
-        raise AppError(400, "INVALID_EXCEL_FILE", f"Excel 文件解析失败：{exc}") from exc
-
-    all_rows = list(ws.iter_rows(values_only=True))
-    if not all_rows:
-        return [], []
-    headers = [str(h).strip() if h is not None else "" for h in all_rows[0]]
-    rows: list[tuple[int, dict[str, str]]] = []
-    for idx, values in enumerate(all_rows[1:], start=2):
-        row_dict: dict[str, str] = {}
-        for col_i, header in enumerate(headers):
-            if not header:
-                continue
-            val = values[col_i] if col_i < len(values) else ""
-            row_dict[header] = "" if val is None else str(val).strip()
-        if any(row_dict.values()):
-            rows.append((idx, row_dict))
-    return [h for h in headers if h], rows
+def extract_raw_rows_xlsx(
+    payload: bytes, *, sheet_name: str | None = None
+) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
+    parsed = parse_xlsx_workbook(payload, sheet_name=sheet_name)
+    return parsed.headers, parsed.rows
 
 
 def _extract_xmind_priority(markers: list[str]) -> str:
@@ -256,9 +255,10 @@ def _extract_xmind_json(zf: zipfile.ZipFile, rows: list[tuple[int, dict[str, str
         root_topic = sheet.get("rootTopic")
         if isinstance(root_topic, dict):
             root_children = (root_topic.get("children") or {}).get("attached") or []
-            root_title = str(root_topic.get("title") or "").strip()
             for child in root_children:
-                _walk_xmind_json_topic(child, [root_title] if root_title else [], rows)
+                _walk_xmind_json_topic(child, [], rows)
+                if len(rows) > MAX_IMPORT_ROWS:
+                    raise AppError(400, "IMPORT_ROW_LIMIT_EXCEEDED", f"XMind 用例数超过单次上限（{MAX_IMPORT_ROWS} 行）")
 
 
 def _extract_xmind_xml(zf: zipfile.ZipFile, rows: list[tuple[int, dict[str, str]]]) -> None:
@@ -287,6 +287,8 @@ def _extract_xmind_xml(zf: zipfile.ZipFile, rows: list[tuple[int, dict[str, str]
 
 def extract_raw_rows_xmind(payload: bytes) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
     """安全解析 XMind 压缩包（支持 XMind Zen `content.json` 与传统 `content.xml`）。"""
+    validate_upload_limits(payload)
+    validate_zip_archive(payload, label="XMind")
     try:
         zf = zipfile.ZipFile(io.BytesIO(payload))
     except zipfile.BadZipFile as exc:

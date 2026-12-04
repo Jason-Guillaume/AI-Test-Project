@@ -24,7 +24,11 @@ from app.modules.api_testing.asset_service import (
 )
 from app.modules.api_testing.debug_service import debug_api, list_debug_history
 from app.modules.api_testing.http_executor import send_controlled_http_request
-from app.modules.api_testing.import_service import import_definitions, preview_import
+from app.modules.api_testing.import_service import (
+    export_definitions_openapi,
+    import_definitions,
+    preview_import,
+)
 from app.modules.api_testing.parsers import (
     compute_definition_hash,
     export_to_curl,
@@ -60,5 +64,6 @@ class ApiTestingService:
     list_linked_test_cases = staticmethod(list_linked_test_cases)
     preview_import = staticmethod(preview_import)
     import_definitions = staticmethod(import_definitions)
+    export_definitions_openapi = staticmethod(export_definitions_openapi)
     debug_api = staticmethod(debug_api)
     list_debug_history = staticmethod(list_debug_history)

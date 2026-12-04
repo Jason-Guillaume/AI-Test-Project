@@ -118,26 +118,35 @@ class ApiImportRequest(BaseModel):
     source_type: Literal["openapi", "curl", "postman", "bruno"]
     content: str = Field(..., min_length=1)
     collection_id: int | None = None
-    conflict_strategy: Literal["overwrite", "skip"] = "overwrite"
+    conflict_strategy: Literal["overwrite", "skip"] = "skip"
+    tags: list[str] = Field(default_factory=list)
+    preview_fingerprint: str | None = None
 
 
 class ApiImportDiffItem(BaseModel):
-    action: Literal["create", "update", "unchanged", "duplicate_in_batch", "created", "updated", "skipped"]
+    action: Literal["create", "update", "skip", "unchanged", "duplicate_in_batch", "error", "created", "updated", "skipped"]
     method: str
     path: str
     name: str = ""
     existing_api_id: int | None = None
+    existing_version: int | None = None
     version: int | None = None
     changed_fields: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    error: str | None = None
 
 
 class ApiImportPreviewResult(BaseModel):
     total_parsed: int
     to_create: int
     to_update: int
+    to_skip: int = 0
     unchanged: int
     duplicates_in_batch: int
+    error_count: int = 0
+    preview_fingerprint: str = ""
     diffs: list[ApiImportDiffItem] = Field(default_factory=list)
+    errors: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ApiImportResult(BaseModel):
@@ -145,7 +154,9 @@ class ApiImportResult(BaseModel):
     updated: int
     unchanged: int
     skipped: int = 0
+    failed: int = 0
     diffs: list[dict[str, Any]] = Field(default_factory=list)
+    errors: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ApiAssertionRule(BaseModel):

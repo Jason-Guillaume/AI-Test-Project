@@ -1,4 +1,4 @@
-"""测试用例多格式导出（Excel / CSV / XMind）与 JUnit XML 导入服务。"""
+"""测试用例多格式导出（原生双表 XLSX / 公式安全 CSV / 嵌套套件 XMind）、范围计数、模板下载与 JUnit 导入。"""
 from __future__ import annotations
 
 import csv
@@ -8,8 +8,7 @@ import zipfile
 from typing import Any
 
 import defusedxml.ElementTree as DefusedET
-import openpyxl
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
@@ -21,8 +20,28 @@ from app.modules.test_management.services.import_parser_service import (
     DEFAULT_SUITE_NAME,
     SUITE_PATH_SEPARATOR,
 )
+from app.modules.test_management.services.native_workbook import (
+    build_native_xlsx,
+    build_template_csv,
+    build_template_xlsx,
+    sanitize_csv_cell,
+)
 
-EXPORT_HEADERS = ["ID", "套件", "标题", "类型", "分类", "优先级", "前置条件", "步骤", "预期结果", "标签", "外部编号", "评审状态"]
+EXPORT_HEADERS = [
+    "ID",
+    "套件",
+    "标题",
+    "类型",
+    "分类",
+    "优先级",
+    "前置条件",
+    "步骤",
+    "步骤预期",
+    "预期结果",
+    "标签",
+    "外部编号",
+    "评审状态",
+]
 PRIORITY_TO_MARKER = {"P0": 1, "P1": 2, "P2": 3, "P3": 4}
 
 
@@ -45,47 +64,92 @@ def build_suite_path_map(db: Session, project_id: int) -> dict[int, str]:
     return paths
 
 
-def _build_export_rows(cases: list[TestCase], suite_paths: dict[int, str]) -> list[list[Any]]:
-    return [
-        [
-            c.id,
-            suite_paths.get(c.suite_id, "") if c.suite_id else "",
-            c.title,
-            c.case_type,
-            c.category,
-            c.priority,
-            c.preconditions,
-            "\n".join(str(s.get("action") or s.get("name") or "") for s in (c.steps or []) if isinstance(s, dict)),
-            c.expected_result,
-            ",".join(c.tags or []),
-            c.external_id or "",
-            c.review_status,
-        ]
-        for c in cases
-    ]
+def resolve_descendant_suite_ids(db: Session, project_id: int, root_suite_id: int) -> list[int]:
+    """递归解析某套件及其全部后代套件 ID（内置防环保护）。"""
+    rows = db.execute(
+        select(TestSuite.id, TestSuite.parent_id).where(
+            TestSuite.project_id == project_id, TestSuite.deleted_at.is_(None)
+        )
+    ).all()
+    children_map: dict[int | None, list[int]] = {}
+    for sid, pid in rows:
+        children_map.setdefault(pid, []).append(sid)
+    result: list[int] = []
+    stack = [root_suite_id]
+    seen: set[int] = set()
+    while stack:
+        cur = stack.pop()
+        if cur in seen:
+            continue
+        seen.add(cur)
+        result.append(cur)
+        stack.extend(children_map.get(cur, []))
+    return result
 
 
-def _export_xlsx(project_id: int, rows: list[list[Any]]) -> tuple[bytes, str, str]:
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "TestCases"
-    ws.append(EXPORT_HEADERS)
-    for row in rows:
-        ws.append(row)
-    buf = io.BytesIO()
-    wb.save(buf)
-    return (
-        buf.getvalue(),
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        f"project_{project_id}_cases.xlsx",
-    )
+def _build_export_filter_conditions(
+    db: Session,
+    project_id: int,
+    *,
+    case_ids: list[int] | None = None,
+    suite_id: int | None = None,
+    include_descendants: bool = True,
+    keyword: str | None = None,
+    case_type: str | None = None,
+    priority: str | None = None,
+    review_status: str | None = None,
+    include_archived: bool = False,
+) -> list[Any]:
+    conds: list[Any] = [TestCase.project_id == project_id, TestCase.deleted_at.is_(None)]
+    if not include_archived:
+        conds.append(TestCase.archived_at.is_(None))
+    if case_ids:
+        conds.append(TestCase.id.in_(case_ids))
+    if suite_id is not None:
+        ids = resolve_descendant_suite_ids(db, project_id, suite_id) if include_descendants else [suite_id]
+        conds.append(TestCase.suite_id.in_(ids))
+    if keyword and keyword.strip():
+        conds.append(TestCase.title.ilike(f"%{keyword.strip()}%"))
+    if case_type:
+        conds.append(TestCase.case_type == case_type)
+    if priority:
+        conds.append(TestCase.priority == priority)
+    if review_status:
+        conds.append(TestCase.review_status == review_status)
+    return conds
 
 
-def _export_csv(project_id: int, rows: list[list[Any]]) -> tuple[bytes, str, str]:
+def _build_csv_rows(cases: list[TestCase], suite_paths: dict[int, str]) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for c in cases:
+        steps = [s for s in (c.steps or []) if isinstance(s, dict)]
+        step_actions = "\n".join(str(s.get("action") or s.get("name") or "") for s in steps)
+        step_expected = "\n".join(str(s.get("expected") or "") for s in steps)
+        rows.append(
+            [
+                sanitize_csv_cell(c.id),
+                sanitize_csv_cell(suite_paths.get(c.suite_id, "") if c.suite_id else ""),
+                sanitize_csv_cell(c.title),
+                sanitize_csv_cell(c.case_type),
+                sanitize_csv_cell(c.category),
+                sanitize_csv_cell(c.priority),
+                sanitize_csv_cell(c.preconditions),
+                sanitize_csv_cell(step_actions),
+                sanitize_csv_cell(step_expected),
+                sanitize_csv_cell(c.expected_result),
+                sanitize_csv_cell(",".join(c.tags or [])),
+                sanitize_csv_cell(c.external_id or ""),
+                sanitize_csv_cell(c.review_status),
+            ]
+        )
+    return rows
+
+
+def _export_csv(project_id: int, cases: list[TestCase], suite_paths: dict[int, str]) -> tuple[bytes, str, str]:
     sio = io.StringIO()
     writer = csv.writer(sio)
     writer.writerow(EXPORT_HEADERS)
-    writer.writerows(rows)
+    writer.writerows(_build_csv_rows(cases, suite_paths))
     return sio.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8", f"project_{project_id}_cases.csv"
 
 
@@ -96,6 +160,8 @@ def _build_xmind_case_node(case: TestCase) -> dict[str, Any]:
     for idx, st in enumerate(case.steps or [], start=1):
         if isinstance(st, dict) and st.get("action"):
             children.append({"id": f"st-{case.id}-{idx}", "title": f"步骤：{st['action']}"})
+            if st.get("expected"):
+                children.append({"id": f"ste-{case.id}-{idx}", "title": f"预期：{st['expected']}"})
     if case.expected_result:
         children.append({"id": f"exp-{case.id}", "title": f"预期：{case.expected_result}"})
     node: dict[str, Any] = {
@@ -109,20 +175,24 @@ def _build_xmind_case_node(case: TestCase) -> dict[str, Any]:
     return node
 
 
+def _insert_nested_xmind_topic(root_children: list[dict[str, Any]], path_parts: list[str], case_node: dict[str, Any]) -> None:
+    cur_list = root_children
+    for idx, part in enumerate(path_parts):
+        existing = next((n for n in cur_list if n.get("title") == part and not str(n.get("id", "")).startswith("case-")), None)
+        if existing is None:
+            existing = {"id": f"suite-{abs(hash(tuple(path_parts[: idx + 1])))}", "title": part, "children": {"attached": []}}
+            cur_list.append(existing)
+        cur_list = existing.setdefault("children", {}).setdefault("attached", [])
+    cur_list.append(case_node)
+
+
 def _export_xmind(project_id: int, cases: list[TestCase], suite_paths: dict[int, str]) -> tuple[bytes, str, str]:
-    grouped: dict[str, list[TestCase]] = {}
+    suite_nodes: list[dict[str, Any]] = []
     for c in cases:
         spath = suite_paths.get(c.suite_id, DEFAULT_SUITE_NAME) if c.suite_id else DEFAULT_SUITE_NAME
-        grouped.setdefault(spath, []).append(c)
+        parts = [p.strip() for p in spath.split(SUITE_PATH_SEPARATOR) if p.strip()] or [DEFAULT_SUITE_NAME]
+        _insert_nested_xmind_topic(suite_nodes, parts, _build_xmind_case_node(c))
 
-    suite_nodes = [
-        {
-            "id": f"suite-{abs(hash(spath))}",
-            "title": spath,
-            "children": {"attached": [_build_xmind_case_node(c) for c in scases]},
-        }
-        for spath, scases in grouped.items()
-    ]
     content_json = [
         {
             "id": f"sheet-{project_id}",
@@ -143,30 +213,76 @@ def _export_xmind(project_id: int, cases: list[TestCase], suite_paths: dict[int,
 
 
 class ExportService:
-    """测试用例多格式导出与 JUnit XML 导入服务。"""
+    """测试用例多格式导出、范围计数、模板下载与 JUnit XML 导入服务。"""
+
+    @staticmethod
+    def count_export_cases(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        *,
+        case_ids: list[int] | None = None,
+        suite_id: int | None = None,
+        include_descendants: bool = True,
+        keyword: str | None = None,
+        case_type: str | None = None,
+        priority: str | None = None,
+        review_status: str | None = None,
+        include_archived: bool = False,
+    ) -> int:
+        require_project_role(db, auth, project_id, min_role="viewer")
+        conds = _build_export_filter_conditions(
+            db, project_id, case_ids=case_ids, suite_id=suite_id, include_descendants=include_descendants,
+            keyword=keyword, case_type=case_type, priority=priority, review_status=review_status,
+            include_archived=include_archived,
+        )
+        return int(db.scalar(select(func.count()).select_from(TestCase).where(*conds)) or 0)
 
     @staticmethod
     def export_cases(
-        db: Session, auth: AuthContext, project_id: int, *, file_format: str = "xlsx"
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        *,
+        file_format: str = "xlsx",
+        case_ids: list[int] | None = None,
+        suite_id: int | None = None,
+        include_descendants: bool = True,
+        keyword: str | None = None,
+        case_type: str | None = None,
+        priority: str | None = None,
+        review_status: str | None = None,
+        include_archived: bool = False,
     ) -> tuple[bytes, str, str]:
-        """导出测试用例为 Excel (.xlsx)、CSV (.csv) 或 XMind (.xmind)。"""
+        """按授权范围导出测试用例为原生双表 XLSX、公式安全 CSV 或 XMind。"""
         require_project_role(db, auth, project_id, min_role="viewer")
         fmt = file_format.lower()
         if fmt not in {"xlsx", "csv", "xmind"}:
             raise AppError(400, "UNSUPPORTED_EXPORT_FORMAT", "导出格式仅支持 xlsx、csv 或 xmind")
-        cases = list(
-            db.scalars(
-                select(TestCase)
-                .where(TestCase.project_id == project_id, TestCase.deleted_at.is_(None))
-                .order_by(TestCase.id.asc())
-            ).all()
+        conds = _build_export_filter_conditions(
+            db, project_id, case_ids=case_ids, suite_id=suite_id, include_descendants=include_descendants,
+            keyword=keyword, case_type=case_type, priority=priority, review_status=review_status,
+            include_archived=include_archived,
         )
+        cases = list(db.scalars(select(TestCase).where(*conds).order_by(TestCase.id.asc())).all())
         suite_paths = build_suite_path_map(db, project_id)
+        scope_desc = f"selected:{len(case_ids)}" if case_ids else (f"suite:{suite_id}" if suite_id else "filtered")
         if fmt == "xlsx":
-            return _export_xlsx(project_id, _build_export_rows(cases, suite_paths))
+            raw = build_native_xlsx(project_id, cases, suite_paths, scope_summary=scope_desc)
+            return raw, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", f"project_{project_id}_cases.xlsx"
         if fmt == "csv":
-            return _export_csv(project_id, _build_export_rows(cases, suite_paths))
+            return _export_csv(project_id, cases, suite_paths)
         return _export_xmind(project_id, cases, suite_paths)
+
+    @staticmethod
+    def download_template(db: Session, auth: AuthContext, project_id: int, *, file_format: str = "xlsx") -> tuple[bytes, str, str]:
+        require_project_role(db, auth, project_id, min_role="viewer")
+        fmt = file_format.lower()
+        if fmt == "xlsx":
+            return build_template_xlsx(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "test_cases_native_template.xlsx"
+        if fmt == "csv":
+            return build_template_csv(), "text/csv; charset=utf-8", "test_cases_template.csv"
+        raise AppError(400, "UNSUPPORTED_TEMPLATE_FORMAT", "模板格式仅支持 xlsx 或 csv")
 
     @staticmethod
     def import_junit_xml(
@@ -191,11 +307,7 @@ class ExportService:
             if failure is not None or error is not None:
                 elem = failure if failure is not None else error
                 ExecutionService.add_result(
-                    db,
-                    run=run,
-                    case_title=name,
-                    status="failed",
-                    duration_ms=duration_ms,
+                    db, run=run, case_title=name, status="failed", duration_ms=duration_ms,
                     error_message=(elem.get("message") or elem.text or "")[:2000],
                 )
             elif skipped is not None:

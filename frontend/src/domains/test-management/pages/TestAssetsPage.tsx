@@ -8,18 +8,19 @@ import {
   RobotOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Space, Tabs, Tree, Upload } from 'antd';
+import { useQuery } from '@tanstack/react-query';
+import { Button, Card, Space, Tabs, Tree } from 'antd';
 import { useMemo, useState } from 'react';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
 import {
   TestAssetCreateModal,
   type TestAssetCreateMode,
 } from '@/domains/test-management/components/TestAssetCreateModal';
+import { TestCaseExportModal } from '@/domains/test-management/components/TestCaseExportModal';
+import { TestCaseImportModal } from '@/domains/test-management/components/TestCaseImportModal';
 import { TestRequirementsPanel } from '../components/TestRequirementsPanel';
 import { TestCaseDetailDrawer } from '@/domains/test-management/components/TestCaseDetailDrawer';
 import { TestCaseTablePanel } from '@/domains/test-management/components/TestCaseTablePanel';
-import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { TestCaseOut } from '@/shared/api/types';
 import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
@@ -29,8 +30,6 @@ import { usePageContext, useRegisterPageContext } from '@/shared/context/PageCon
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function TestAssetsPage() {
-  const { message } = App.useApp();
-  const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
   const { setPanelOpen } = usePageContext();
 
@@ -40,6 +39,8 @@ export function TestAssetsPage() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [editingCase, setEditingCase] = useState<TestCaseOut | null>(null);
   const [createModal, setCreateModal] = useState<TestAssetCreateMode>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   useRegisterPageContext(
     {
@@ -96,20 +97,6 @@ export function TestAssetsPage() {
   if (casesQuery.isPending) return <LoadingState tip="正在加载测试资产..." />;
   if (casesQuery.isError) return <ErrorState error={casesQuery.error} onRetry={casesQuery.refetch} />;
 
-  const handleExport = async () => {
-    try {
-      const blob = await testManagementApi.exportCasesExcel(projectId);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `test-cases-project-${projectId}.xlsx`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch (e) {
-      message.error(getErrorMessage(e, '导出失败'));
-    }
-  };
-
   return (
     <div className="atp-page-shell">
       <PageHeader
@@ -126,24 +113,11 @@ export function TestAssetsPage() {
             <Button onClick={() => setCreateModal('ai')}>
               AI 生成草稿
             </Button>
-            <Upload
-              showUploadList={false}
-              accept=".xlsx,.xls"
-              beforeUpload={(file) => {
-                void testManagementApi
-                  .importCasesExcel(projectId, file)
-                  .then(() => {
-                    message.success('Excel 导入成功');
-                    void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-cases'] });
-                  })
-                  .catch((e) => message.error(getErrorMessage(e, '导入失败')));
-                return false;
-              }}
-            >
-              <Button icon={<UploadOutlined />}>导入 Excel</Button>
-            </Upload>
-            <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>
-              导出 Excel
+            <Button icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>
+              导入用例
+            </Button>
+            <Button icon={<DownloadOutlined />} onClick={() => setExportOpen(true)}>
+              导出用例
             </Button>
             <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModal('case')}>
               新建用例
@@ -197,6 +171,24 @@ export function TestAssetsPage() {
         testCase={editingCase}
         suites={suitesQuery.data ?? []}
         onClose={() => setEditingCase(null)}
+      />
+
+      <TestCaseImportModal
+        projectId={projectId}
+        open={importOpen}
+        suites={suitesQuery.data ?? []}
+        defaultSuiteId={selectedSuiteId}
+        onClose={() => setImportOpen(false)}
+      />
+
+      <TestCaseExportModal
+        projectId={projectId}
+        open={exportOpen}
+        selectedIds={selectedIds}
+        selectedSuiteId={selectedSuiteId}
+        keyword={keyword}
+        reviewFilter={reviewFilter}
+        onClose={() => setExportOpen(false)}
       />
     </div>
   );

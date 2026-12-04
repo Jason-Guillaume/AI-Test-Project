@@ -81,6 +81,7 @@ class ImportExportService:
         payload: bytes,
         file_format: str | None = None,
         field_mapping: dict[str, str] | None = None,
+        sheet_name: str | None = None,
     ) -> ImportPreviewOut:
         return ImportConfirmService.preview_import(
             db,
@@ -90,6 +91,7 @@ class ImportExportService:
             payload=payload,
             file_format=file_format,
             field_mapping=field_mapping,
+            sheet_name=sheet_name,
         )
 
     @staticmethod
@@ -105,6 +107,7 @@ class ImportExportService:
         duplicate_strategy: str = "skip",
         partial_success: bool = True,
         default_suite_id: int | None = None,
+        sheet_name: str | None = None,
     ) -> ImportConfirmOut:
         return ImportConfirmService.confirm_import(
             db,
@@ -117,6 +120,7 @@ class ImportExportService:
             duplicate_strategy=duplicate_strategy,
             partial_success=partial_success,
             default_suite_id=default_suite_id,
+            sheet_name=sheet_name,
         )
 
     @staticmethod
@@ -124,10 +128,20 @@ class ImportExportService:
         return build_suite_path_map(db, project_id)
 
     @staticmethod
+    def count_export_cases(db: Session, auth: AuthContext, project_id: int, **kwargs: object) -> int:
+        return ExportService.count_export_cases(db, auth, project_id, **kwargs)  # type: ignore[arg-type]
+
+    @staticmethod
     def export_cases(
+        db: Session, auth: AuthContext, project_id: int, *, file_format: str = "xlsx", **kwargs: object
+    ) -> tuple[bytes, str, str]:
+        return ExportService.export_cases(db, auth, project_id, file_format=file_format, **kwargs)  # type: ignore[arg-type]
+
+    @staticmethod
+    def download_template(
         db: Session, auth: AuthContext, project_id: int, *, file_format: str = "xlsx"
     ) -> tuple[bytes, str, str]:
-        return ExportService.export_cases(db, auth, project_id, file_format=file_format)
+        return ExportService.download_template(db, auth, project_id, file_format=file_format)
 
     @staticmethod
     def import_junit_xml(

@@ -103,7 +103,10 @@ def _resolve_curl_body(state: _CurlParseState) -> tuple[str, Any]:
 
 def parse_curl_command(curl_str: str) -> dict[str, Any]:
     """解析标准 curl 命令（含 Header、Query、JSON/Form/Multipart、Cookie、Basic Auth）。"""
-    tokens = shlex.split(curl_str.replace("\\\n", " ").replace("\\\r\n", " "))
+    try:
+        tokens = shlex.split(curl_str.replace("\\\n", " ").replace("\\\r\n", " "))
+    except ValueError as exc:
+        raise AppError(400, "INVALID_CURL", f"cURL 命令引号或语法解析失败：{exc}") from exc
     state = _CurlParseState()
 
     i = 0

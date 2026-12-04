@@ -11,6 +11,7 @@ from app.core.deps import AuthContext, get_auth_context
 from app.core.errors import AppError
 from app.core.pagination import PaginatedResponse
 from app.modules.test_management.schemas.cases import (
+    ExportCountOut,
     ImportConfirmOut,
     ImportPreviewOut,
     TestCaseBatchDelete,
@@ -90,14 +91,72 @@ def create_case(
     return CaseService.create_case(db, auth, project_id, body)
 
 
+def _parse_int_csv(raw: str | None) -> list[int] | None:
+    if not raw:
+        return None
+    ids = [int(x) for x in raw.split(",") if x.strip().isdigit()]
+    return ids or None
+
+
+@router.get("/projects/{project_id}/test-cases/export/count", response_model=ExportCountOut)
+def count_export_cases(
+    project_id: int,
+    case_ids: str | None = Query(default=None),
+    suite_id: int | None = Query(default=None),
+    include_descendants: bool = Query(default=True),
+    keyword: str | None = Query(default=None),
+    case_type: str | None = Query(default=None),
+    priority: str | None = Query(default=None),
+    review_status: str | None = Query(default=None),
+    include_archived: bool = Query(default=False),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ExportCountOut:
+    count = ImportExportService.count_export_cases(
+        db, auth, project_id,
+        case_ids=_parse_int_csv(case_ids), suite_id=suite_id, include_descendants=include_descendants,
+        keyword=keyword, case_type=case_type, priority=priority, review_status=review_status,
+        include_archived=include_archived,
+    )
+    return ExportCountOut(count=count)
+
+
 @router.get("/projects/{project_id}/test-cases/export")
 def export_cases(
+    project_id: int,
+    file_format: str = Query("xlsx", alias="format"),
+    case_ids: str | None = Query(default=None),
+    suite_id: int | None = Query(default=None),
+    include_descendants: bool = Query(default=True),
+    keyword: str | None = Query(default=None),
+    case_type: str | None = Query(default=None),
+    priority: str | None = Query(default=None),
+    review_status: str | None = Query(default=None),
+    include_archived: bool = Query(default=False),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> Response:
+    data, media_type, filename = ImportExportService.export_cases(
+        db, auth, project_id, file_format=file_format,
+        case_ids=_parse_int_csv(case_ids), suite_id=suite_id, include_descendants=include_descendants,
+        keyword=keyword, case_type=case_type, priority=priority, review_status=review_status,
+        include_archived=include_archived,
+    )
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
+@router.get("/projects/{project_id}/test-cases/import/template")
+def download_case_import_template(
     project_id: int,
     file_format: str = Query("xlsx", alias="format"),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> Response:
-    data, media_type, filename = ImportExportService.export_cases(db, auth, project_id, file_format=file_format)
+    data, media_type, filename = ImportExportService.download_template(db, auth, project_id, file_format=file_format)
     return Response(
         content=data,
         media_type=media_type,
@@ -143,6 +202,7 @@ async def preview_import_cases(
     file: UploadFile = File(...),
     file_format: str | None = Form(default=None),
     field_mapping: str | None = Form(default=None),
+    sheet_name: str | None = Form(default=None),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> ImportPreviewOut:
@@ -154,6 +214,7 @@ async def preview_import_cases(
         payload=await file.read(),
         file_format=file_format,
         field_mapping=_parse_mapping_json(field_mapping),
+        sheet_name=sheet_name,
     )
 
 
@@ -166,6 +227,7 @@ async def confirm_import_cases(
     duplicate_strategy: str = Form(default="skip"),
     partial_success: bool = Form(default=True),
     default_suite_id: int | None = Form(default=None),
+    sheet_name: str | None = Form(default=None),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> ImportConfirmOut:
@@ -180,6 +242,7 @@ async def confirm_import_cases(
         duplicate_strategy=duplicate_strategy,
         partial_success=partial_success,
         default_suite_id=default_suite_id,
+        sheet_name=sheet_name,
     )
 
 

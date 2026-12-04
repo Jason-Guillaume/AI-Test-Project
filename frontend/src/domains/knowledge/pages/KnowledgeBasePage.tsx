@@ -3,12 +3,13 @@
  */
 import { FolderAddOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Form, Input, Modal, Select, Space, Tabs, Upload } from 'antd';
+import { App, Button, Card, Form, Input, Modal, Select, Space, Tabs } from 'antd';
 import { useEffect, useState } from 'react';
 import { knowledgeApi } from '@/domains/knowledge/api/knowledgeApi';
 import { KnowledgeDocumentsPanel } from '@/domains/knowledge/components/KnowledgeDocumentsPanel';
 import { KnowledgeRetrievalPanel } from '@/domains/knowledge/components/KnowledgeRetrievalPanel';
 import { KnowledgeSettingsPanel } from '@/domains/knowledge/components/KnowledgeSettingsPanel';
+import { KnowledgeUploadModal } from '@/domains/knowledge/components/KnowledgeUploadModal';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import { PageHeader } from '@/shared/components/PageHeader';
@@ -23,6 +24,7 @@ export function KnowledgeBasePage() {
   const [baseId, setBaseId] = useState<number>();
   const [createDocOpen, setCreateDocOpen] = useState(false);
   const [createKbOpen, setCreateKbOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [docForm] = Form.useForm();
   const [kbForm] = Form.useForm();
 
@@ -88,16 +90,6 @@ export function KnowledgeBasePage() {
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
-  const uploadMut = useMutation({
-    mutationFn: (file: File) => knowledgeApi.uploadDocument(projectId!, file, baseId),
-    onSuccess: () => {
-      message.success('文件已上传并提交持久化索引队列');
-      void queryClient.invalidateQueries({ queryKey: queryKeys.knowledge.documents(projectId!) });
-      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'knowledge-health'] });
-    },
-    onError: (e) => message.error(getErrorMessage(e)),
-  });
-
   if (!projectId) return <ProjectRequiredState />;
 
   return (
@@ -123,13 +115,7 @@ export function KnowledgeBasePage() {
             {canEdit && (
               <>
                 <Button icon={<FolderAddOutlined />} onClick={() => setCreateKbOpen(true)}>新建知识库</Button>
-                <Upload
-                  showUploadList={false}
-                  accept=".md,.txt,.json,.yaml,.yml,.pdf,.docx,.xlsx,.csv"
-                  beforeUpload={(file) => { uploadMut.mutate(file); return false; }}
-                >
-                  <Button icon={<UploadOutlined />} loading={uploadMut.isPending}>上传文档</Button>
-                </Upload>
+                <Button icon={<UploadOutlined />} onClick={() => setUploadOpen(true)}>上传文档</Button>
                 <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateDocOpen(true)}>录入文档</Button>
               </>
             )}
@@ -158,6 +144,13 @@ export function KnowledgeBasePage() {
           ]}
         />
       </Card>
+
+      <KnowledgeUploadModal
+        projectId={projectId}
+        baseId={baseId}
+        open={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+      />
 
       <Modal title="新建项目知识库" open={createKbOpen} onCancel={() => setCreateKbOpen(false)} onOk={() => kbForm.submit()} confirmLoading={createKbMut.isPending} destroyOnHidden>
         <Form form={kbForm} layout="vertical" onFinish={(v) => createKbMut.mutate(v)}>

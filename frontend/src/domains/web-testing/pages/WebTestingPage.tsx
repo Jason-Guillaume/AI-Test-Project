@@ -10,6 +10,7 @@ import { webTestingApi } from '@/domains/web-testing/api/webTestingApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import { CodeEditor } from '@/shared/components/CodeEditor';
+import { FileDropQueue, type QueuedFileItem } from '@/shared/components/FileDropQueue';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { ProjectRequiredState } from '@/shared/components/StateViews';
 import { formatDateTime, safeJsonParse, safeJsonStringify } from '@/shared/lib/formatters';
@@ -20,6 +21,7 @@ export function WebTestingPage() {
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
   const [modalMode, setModalMode] = useState<'page' | 'auth' | null>(null);
+  const [authFiles, setAuthFiles] = useState<QueuedFileItem[]>([]);
   const [stepsJson, setStepsJson] = useState('[]');
   const [execResult, setExecResult] = useState('');
   const [form] = Form.useForm();
@@ -209,13 +211,37 @@ export function WebTestingPage() {
             <Form.Item name="name" label="档案名称" rules={[{ required: true, message: '请输入名称' }]}>
               <Input placeholder="例如：测试账号 Cookie 状态" />
             </Form.Item>
+            <Form.Item label="上传 Playwright storage_state JSON 文件（可选）">
+              <FileDropQueue
+                accept=".json"
+                maxSizeBytes={2 * 1024 * 1024}
+                title="拖拽或选择 .json 认证态文件"
+                hint="读取后自动校验 JSON 并回填至下方输入框，服务端加密落库"
+                items={authFiles}
+                onAddFiles={(added) => {
+                  const file = added[0];
+                  void file.text().then((txt) => {
+                    const parsed = safeJsonParse<Record<string, unknown>>(txt);
+                    if (!parsed || (!('cookies' in parsed) && !('origins' in parsed))) {
+                      message.warning('未检测到 cookies/origins 字段，请确认文件内容是否为标准 Playwright storage_state');
+                    }
+                    form.setFieldValue('storage_state_json', txt);
+                    if (!form.getFieldValue('name')) {
+                      form.setFieldValue('name', file.name.replace(/\.json$/i, ''));
+                    }
+                    setAuthFiles([{ uid: `${file.name}-${Date.now()}`, file, status: 'done', detail: '已加载至表单' }]);
+                  });
+                }}
+                onRemove={() => setAuthFiles([])}
+              />
+            </Form.Item>
             <Form.Item
               name="storage_state_json"
               label="Playwright storage_state JSON"
               initialValue='{"cookies": [], "origins": []}'
               rules={[{ required: true }]}
             >
-              <Input.TextArea rows={6} />
+              <Input.TextArea rows={5} />
             </Form.Item>
           </Form>
         )}

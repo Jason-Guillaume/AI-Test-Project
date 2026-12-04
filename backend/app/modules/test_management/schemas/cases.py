@@ -157,6 +157,8 @@ class ImportRowPreview(BaseModel):
     category: str = "functional"
     preconditions: str = ""
     steps: list[dict[str, Any]] = Field(default_factory=list)
+    test_data: dict[str, Any] = Field(default_factory=dict)
+    assertions: list[dict[str, Any]] = Field(default_factory=list)
     expected_result: str = ""
     tags: list[str] = Field(default_factory=list)
     external_id: str | None = None
@@ -168,6 +170,10 @@ class ImportRowPreview(BaseModel):
 
 class ImportPreviewOut(BaseModel):
     file_format: Literal["csv", "xlsx", "xmind"]
+    available_sheets: list[str] = Field(default_factory=list)
+    selected_sheet: str | None = None
+    is_native_format: bool = False
+    lossy_warning: str | None = None
     detected_headers: list[str] = Field(default_factory=list)
     applied_mapping: dict[str, str] = Field(default_factory=dict)
     total_rows: int
@@ -175,6 +181,10 @@ class ImportPreviewOut(BaseModel):
     invalid_rows: int
     duplicate_rows: int
     items: list[ImportRowPreview]
+
+
+class ExportCountOut(BaseModel):
+    count: int
 
 
 class ImportConfirmOut(BaseModel):
