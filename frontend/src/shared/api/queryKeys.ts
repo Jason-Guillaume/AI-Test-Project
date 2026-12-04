@@ -91,7 +91,6 @@ export const queryKeys = {
   admin: {
     users: (params?: Record<string, unknown>) => ['admin', 'users', params ?? {}] as const,
     apiTokens: ['admin', 'api-tokens'] as const,
-    auditLogs: (params?: Record<string, unknown>) => ['admin', 'audit-logs', params ?? {}] as const,
     models: (orgId: number) => ['admin', 'models', orgId] as const,
     agents: (projectId: number) => ['admin', 'agents', projectId] as const,
     skills: (projectId: number) => ['admin', 'skills', projectId] as const,

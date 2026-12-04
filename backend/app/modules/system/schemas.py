@@ -142,5 +142,8 @@ class AuditLogOut(BaseModel):
 class DashboardOverviewOut(BaseModel):
     organization_count: int
     project_count: int
+    active_project_count: int = 0
+    archived_project_count: int = 0
     active_user_count: int | None = None
-    recent_audits: list[AuditLogOut]
+    total_user_count: int | None = None
+    admin_user_count: int | None = None

@@ -28,9 +28,6 @@ const PermissionsAndTokensPage = lazy(() =>
     default: m.PermissionsAndTokensPage,
   })),
 );
-const AuditLogsPage = lazy(() =>
-  import('@/domains/admin-system/pages/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage })),
-);
 const SystemSettingsPage = lazy(() =>
   import('@/domains/admin-system/pages/SystemSettingsPage').then((m) => ({ default: m.SystemSettingsPage })),
 );
@@ -68,7 +65,16 @@ export const adminRouteElements = (
     <Route path="skills" element={<SkillsManagementPage />} />
     <Route path="tools" element={<ToolsManagementPage />} />
     <Route path="mcp" element={<McpManagementPage />} />
-    <Route path="audit-logs" element={<AuditLogsPage />} />
+    <Route
+      path="audit-logs/*"
+      element={
+        <Navigate
+          to="/admin/overview"
+          replace
+          state={{ notice: '独立审计日志界面已下线，系统内部安全留痕仍在后台正常运行。' }}
+        />
+      }
+    />
     <Route path="settings" element={<SystemSettingsPage />} />
   </>
 );

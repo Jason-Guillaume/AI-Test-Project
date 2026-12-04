@@ -9,7 +9,7 @@ const workspace = [
 ];
 const admin = [
   'users', 'organizations', 'projects', 'permissions', 'models', 'agents', 'skills',
-  'tools', 'mcp', 'audit-logs', 'settings',
+  'tools', 'mcp', 'settings',
 ];
 const sizes = [{ width: 1280, height: 800 }, { width: 1440, height: 900 }, { width: 1920, height: 1080 }];
 const baseline = process.env.E2E_CAPTURE_BASELINE === '1';

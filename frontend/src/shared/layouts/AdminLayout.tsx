@@ -1,7 +1,6 @@
 import {
   ApartmentOutlined,
   ApiOutlined,
-  AuditOutlined,
   CloudServerOutlined,
   ClusterOutlined,
   DashboardOutlined,
@@ -51,7 +50,6 @@ const navigation = [
   {
     label: '系统治理',
     routes: [
-      { path: '/admin/audit-logs', name: '审计日志', icon: <AuditOutlined /> },
       { path: '/admin/settings', name: '系统配置', icon: <SettingOutlined /> },
     ],
   },

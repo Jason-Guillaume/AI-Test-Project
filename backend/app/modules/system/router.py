@@ -12,7 +12,6 @@ from app.modules.system.schemas import (
     ApiTokenCreateRequest,
     ApiTokenCreateResponse,
     ApiTokenOut,
-    AuditLogOut,
     ChangePasswordRequest,
     LoginRequest,
     OrganizationCreateRequest,
@@ -29,7 +28,6 @@ from app.modules.system.schemas import (
 )
 from app.modules.system.service import (
     ApiTokenService,
-    AuditService,
     AuthService,
     OrganizationService,
     UserService,
@@ -244,18 +242,3 @@ def revoke_api_token(
     db: Session = Depends(get_db),
 ) -> None:
     ApiTokenService.revoke_token(db, auth, token_id)
-
-
-@router.get("/audit-logs", response_model=PaginatedResponse[AuditLogOut])
-def list_audit_logs(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-    organization_id: int | None = Query(default=None),
-    action: str | None = Query(default=None),
-    keyword: str | None = Query(default=None),
-    auth: AuthContext = Depends(require_platform_admin),
-    db: Session = Depends(get_db),
-) -> PaginatedResponse[AuditLogOut]:
-    return AuditService.list_audits(
-        db, auth, page=page, page_size=page_size, organization_id=organization_id, action=action, keyword=keyword
-    )

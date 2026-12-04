@@ -1,12 +1,11 @@
 /**
- * 系统管理后台 API：用户管理、组织与成员管理、API 令牌、审计日志与系统健康检查。
+ * 系统管理后台 API：用户管理、组织与成员管理、API 令牌与系统健康检查。
  */
 import axios from 'axios';
 import { httpClient } from '@/shared/api/httpClient';
 import type {
   ApiTokenCreateResponse,
   ApiTokenOut,
-  AuditLogOut,
   OrgMemberOut,
   OrganizationOut,
   Paginated,
@@ -46,9 +45,6 @@ export const adminSystemApi = {
     httpClient.post<ApiTokenCreateResponse>('/api-tokens', body).then((r) => r.data),
   revokeApiToken: (tokenId: number) =>
     httpClient.delete<void>(`/api-tokens/${tokenId}`).then(() => undefined),
-
-  listAuditLogs: (params: { page?: number; page_size?: number; action?: string; keyword?: string }) =>
-    httpClient.get<Paginated<AuditLogOut>>('/audit-logs', { params }).then((r) => r.data),
 
   checkReadiness: () => axios.get<{ status: string }>('/readyz').then((r) => r.data),
   checkHealth: () => axios.get<{ status: string }>('/healthz').then((r) => r.data),

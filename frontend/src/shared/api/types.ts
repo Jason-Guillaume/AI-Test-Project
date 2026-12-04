@@ -22,7 +22,6 @@ export type ProjectMemberOut = Schemas['ProjectMemberOut'];
 export type EnvironmentOut = Schemas['EnvironmentOut'];
 export type CredentialOut = Schemas['CredentialOut'];
 export type AuthorizedTargetOut = Schemas['AuthorizedTargetOut'];
-export type AuditLogOut = Schemas['AuditLogOut'];
 export type DashboardOverviewOut = Schemas['DashboardOverviewOut'];
 export type ApiTokenOut = Schemas['ApiTokenOut'];
 export type ApiTokenCreateResponse = Schemas['ApiTokenCreateResponse'];

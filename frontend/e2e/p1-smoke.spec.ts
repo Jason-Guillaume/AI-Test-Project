@@ -1,14 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { createVisualProject, login } from './visual-fixture';
 
-test('管理员真实审计、退出和普通用户后台权限校验', async ({ page, request }) => {
+test('管理员概览健康态、审计旧链接重定向、退出和普通用户后台权限校验', async ({ page, request }) => {
   const adminProject = await createVisualProject(request);
   await login(page);
   await page.getByRole('button', { name: '进入系统管理后台' }).click();
   await expect(page.getByRole('heading', { name: '管理概览' })).toBeVisible();
-  await page.getByRole('link', { name: '审计日志', exact: true }).click();
-  await expect(page.getByRole('heading', { name: /审计/ })).toBeVisible();
-  await expect(page.getByText('project.create', { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('link', { name: '审计日志', exact: true })).toHaveCount(0);
+  await page.goto('/admin/audit-logs');
+  await expect(page).toHaveURL(/\/admin\/overview$/);
+  await expect(page.getByText('独立审计日志界面已下线')).toBeVisible();
   await page.getByRole('button', { name: '用户菜单' }).click();
   await page.getByRole('menuitem', { name: '退出登录' }).click();
   await expect(page).toHaveURL(/\/login$/);

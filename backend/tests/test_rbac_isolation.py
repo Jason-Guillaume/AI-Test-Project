@@ -7,6 +7,7 @@ from sqlalchemy import select
 from app.core.crypto import decrypt_secret
 from app.core.database import SessionLocal
 from app.modules.projects.models import Credential
+from app.modules.system.models import AuditLog
 from tests.conftest import register_and_login
 
 
@@ -31,7 +32,9 @@ def test_org_project_rbac_and_cross_tenant_isolation(client: TestClient, admin_t
         ).status_code
         == 403
     )
-    assert client.get("/api/v1/audit-logs", headers=h1).status_code == 403
+    # 独立审计日志列表接口已下线，统一返回 404；管理总览仅对平台管理员开放
+    assert client.get("/api/v1/audit-logs", headers=h1).status_code == 404
+    assert client.get("/api/v1/audit-logs", headers=h_admin).status_code == 404
     assert client.get("/api/v1/dashboard/overview", headers=h1).status_code == 403
 
     # 2. 平台管理员创建组织 A、项目 P1 与项目 P2，并配置组织与项目成员
@@ -140,8 +143,17 @@ def test_org_project_rbac_and_cross_tenant_isolation(client: TestClient, admin_t
     assert client.post(f"/api/v1/projects/{proj_1_id}/restore", headers=h_admin).status_code == 200
     assert [p["id"] for p in client.get("/api/v1/projects", headers=h2).json()["items"]] == [proj_1_id]
 
-    # 8. 审计日志由平台管理员查看且绝不泄露凭据明文
-    audits = client.get(f"/api/v1/audit-logs?organization_id={org_a_id}", headers=h_admin)
-    assert audits.status_code == 200
-    assert audits.json()["total"] >= 5
-    assert "sk-secret-value-9999" not in audits.text
+    # 8. 管理概览返回真实运行统计且不含产品面审计列表；底层内部安全留痕持续记录且绝不泄露凭据明文
+    overview_resp = client.get("/api/v1/dashboard/overview", headers=h_admin)
+    assert overview_resp.status_code == 200
+    overview_body = overview_resp.json()
+    assert "recent_audits" not in overview_body
+    assert overview_body["organization_count"] >= 1
+    assert overview_body["project_count"] >= 2
+    assert overview_body["active_project_count"] >= 2
+
+    with SessionLocal() as db:
+        internal_audits = db.scalars(select(AuditLog).where(AuditLog.organization_id == org_a_id)).all()
+        assert len(internal_audits) >= 5
+        serialized = " ".join(f"{row.summary} {row.detail}" for row in internal_audits)
+        assert "sk-secret-value-9999" not in serialized
