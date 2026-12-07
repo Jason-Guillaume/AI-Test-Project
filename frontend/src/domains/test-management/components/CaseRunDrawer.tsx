@@ -2,7 +2,7 @@
  * 用例运行详情：区分作业执行完成与手工完结、展示未完成预览确认、不可变版本与受控附件下载、失败提缺陷与重跑。
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, App, Button, Descriptions, Drawer, Popconfirm, Space, Table, Tag, Typography } from 'antd';
+import { Alert, App, Button, Descriptions, Drawer, Dropdown, Popconfirm, Space, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import { executionApi } from '@/domains/test-management/api/executionApi';
 import { ManualResultModal } from '@/domains/test-management/components/ManualResultModal';
@@ -54,8 +54,12 @@ export function CaseRunDrawer({ projectId, runId, onClose, onRunChange }: CaseRu
     onError: (e) => message.error(getErrorMessage(e)),
   });
   const rerun = useMutation({
-    mutationFn: () => executionApi.rerunFailed(projectId, runId!),
-    onSuccess: (r) => { message.success(`已发起失败重跑 #${r.id}`); onRunChange?.(r.id); },
+    mutationFn: (mode: 'original_manifest' | 'current_version') =>
+      executionApi.rerunFailed(projectId, runId!, { mode }),
+    onSuccess: (r, mode) => {
+      message.success(`已按${mode === 'original_manifest' ? '原不可变清单' : '当前最新版本'}发起失败重跑 #${r.id}`);
+      onRunChange?.(r.id);
+    },
     onError: (e) => message.error(getErrorMessage(e)),
   });
   const defect = useMutation({
@@ -100,7 +104,17 @@ export function CaseRunDrawer({ projectId, runId, onClose, onRunChange }: CaseRu
             </Popconfirm>
           ) : null}
           {run?.finished_at && (run.failed_count > 0 || run.blocked_count > 0) ? (
-            <Button loading={rerun.isPending} onClick={() => rerun.mutate()}>重跑失败用例</Button>
+            <Dropdown
+              menu={{
+                items: [
+                  { key: 'original_manifest', label: '按原不可变清单重跑失败（复现原版本快照）' },
+                  { key: 'current_version', label: '按当前最新版本重跑失败（同步最新用例/绑定）' },
+                ],
+                onClick: ({ key }) => rerun.mutate(key as 'original_manifest' | 'current_version'),
+              }}
+            >
+              <Button loading={rerun.isPending}>重跑失败用例</Button>
+            </Dropdown>
           ) : null}
         </Space>
       )}
@@ -109,6 +123,20 @@ export function CaseRunDrawer({ projectId, runId, onClose, onRunChange }: CaseRu
       {run ? (
         <Space direction="vertical" style={{ width: '100%' }} size={12}>
           {run.plan_id ? <Alert type="info" showIcon message={`历史测试计划 #${run.plan_id} 产生的运行（只读）`} /> : null}
+          {run.summary_json?.rerun_mode ? (
+            <Alert
+              type="info"
+              showIcon
+              message={`失败重跑模式：${run.summary_json.rerun_mode === 'original_manifest' ? '原不可变清单快照' : '当前最新版本'}（源运行 #${String(run.summary_json.source_run_id ?? '')}）`}
+              action={
+                run.summary_json.source_run_id && onRunChange ? (
+                  <Button size="small" type="link" onClick={() => onRunChange(Number(run.summary_json?.source_run_id))}>
+                    查看源运行
+                  </Button>
+                ) : null
+              }
+            />
+          ) : null}
           {run.status === 'incomplete' ? <Alert type="warning" showIcon message="存在未执行或未登记目标，本次运行为 incomplete，绝不计为通过" /> : null}
           {run.finished_at ? <Alert type="info" showIcon message={`该运行已于 ${formatDateTime(run.finished_at)} 锁定完结（版本 v${run.version ?? 1}），结果只读留存。`} /> : null}
           <Descriptions size="small" column={3} bordered>

@@ -19,6 +19,7 @@ from app.modules.system.service import record_audit
 from app.modules.test_management.models import TestCase
 from app.modules.test_management.schemas.execution import (
     CaseRunPreviewOut,
+    CaseRunRerunRequest,
     CaseRunSelection,
     CaseRunStart,
     ManualResultAmendRequest,
@@ -28,6 +29,7 @@ from app.modules.test_management.services.case_run_executor import (
     CASE_RUN_JOB_TYPE,
     finalize_case_run_atomic,
 )
+from app.modules.test_management.services.case_run_rerun import rerun_failed_cases
 from app.modules.test_management.services.case_selection import build_preview_and_manifest
 from app.modules.test_management.services.execution_manifest import canonical_digest, normalize_step_snapshot
 from app.modules.test_management.services.manual_result_validator import validate_manual_submission
@@ -350,18 +352,8 @@ class CaseRunService:
         return TestRunOut.model_validate(run)
 
     @staticmethod
-    def rerun_failed(db: Session, auth: AuthContext, project_id: int, run_id: int) -> TestRunOut:
-        """从历史运行提取失败用例，发起新的直接运行（C6 将扩展原清单/当前版本双模式）。"""
-        source = db.scalar(select(TestRun).where(TestRun.id == run_id, TestRun.project_id == project_id))
-        if source is None:
-            raise AppError(404, "RUN_NOT_FOUND", "源运行记录不存在")
-        failed: list[Any] = list(dict.fromkeys(db.scalars(select(TestResult.case_id).where(
-            TestResult.run_id == run_id, TestResult.is_final.is_(True), TestResult.case_id.is_not(None),
-            TestResult.status.in_(["failed", "error", "blocked"]),
-        )).all()))
-        if not failed:
-            raise AppError(400, "NO_FAILED_CASES_TO_RERUN", "源运行记录中没有可重跑的失败用例")
-        body = CaseRunStart(case_ids=failed, environment_id=source.environment_id, name=f"失败重跑：源运行 #{run_id}")
-        return CaseRunService.start(
-            db, auth, project_id, body, extra_summary={"rerun_mode": "current_version", "source_run_id": run_id}
-        )
+    def rerun_failed(
+        db: Session, auth: AuthContext, project_id: int, run_id: int, body: CaseRunRerunRequest | None = None
+    ) -> TestRunOut:
+        """从历史运行提取失败用例，按原不可变清单或当前最新版本发起新的直接运行（C6）。"""
+        return rerun_failed_cases(db, auth, project_id, run_id, body)

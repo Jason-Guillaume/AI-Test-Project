@@ -53,7 +53,15 @@ export function RequirementCasesCard({ projectId, requirementId, points }: { pro
         locale={{ emptyText: '暂无关联用例' }}
         columns={[
           { title: '编号', width: 120, render: (_, c) => c.external_id || `TC-${c.id}` },
-          { title: '标题', dataIndex: 'title', ellipsis: true },
+          {
+            title: '标题',
+            ellipsis: true,
+            render: (_, c) => (
+              <Button type="link" size="small" style={{ padding: 0 }} onClick={() => navigate(`/workspace/test-cases?case_id=${c.id}`)}>
+                {c.title}
+              </Button>
+            ),
+          },
           { title: '测试点', width: 160, ellipsis: true, render: (_, c) => points.find((p) => p.id === c.test_point_id)?.title ?? '直接关联需求' },
           { title: '最新结论', width: 120, render: (_, c) => {
             const d = DERIVED_STATUS_LABELS[summary[c.id]?.derived_status ?? ''];

@@ -180,7 +180,9 @@ def delete_strategy(
 @router.get("/projects/{project_id}/test-coverage", response_model=TestCoverageSummary)
 def get_coverage(
     project_id: int,
+    days: int = Query(30, ge=1, le=365),
+    environment_id: int | None = Query(default=None),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> TestCoverageSummary:
-    return RequirementService.get_coverage(db, auth, project_id)
+    return RequirementService.get_coverage(db, auth, project_id, days=days, environment_id=environment_id)

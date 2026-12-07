@@ -60,13 +60,21 @@ export function TestAssetsPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
 
-  // 来自需求/测试点页的“新建用例”：预填关联后打开共用编辑器
+  // 来自需求/测试点页的“新建用例”或端到端追溯深链（?case_id=）
   useEffect(() => {
+    const cid = Number(searchParams.get('case_id'));
+    if (projectId && Number.isFinite(cid) && cid > 0) {
+      void testManagementApi.getCase(projectId, cid).then((tc) => {
+        setEditingCase(tc);
+        setSearchParams({}, { replace: true });
+      }).catch(() => undefined);
+      return;
+    }
     if (searchParams.get('create') !== '1') return;
     const num = (k: string) => (searchParams.get(k) ? Number(searchParams.get(k)) : undefined);
     setCreateDefaults({ requirement_id: num('requirement_id'), test_point_id: num('test_point_id'), title: searchParams.get('title') ?? undefined });
     setSearchParams({}, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [projectId, searchParams, setSearchParams]);
 
   // 切换项目时清空跨页选中并重置分页
   useEffect(() => {

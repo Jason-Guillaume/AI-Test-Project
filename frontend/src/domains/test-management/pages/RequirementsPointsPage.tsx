@@ -3,7 +3,8 @@
  * 复用现有 TestRequirementsPanel，并向全局 SuperAgent 侧栏注册当前页需求上下文。
  */
 import { RobotOutlined } from '@ant-design/icons';
-import { Button, Card } from 'antd';
+import { Button, Card, Space } from 'antd';
+import { RequirementCoverageBar } from '../components/RequirementCoverageBar';
 import { TestRequirementsPanel } from '../components/TestRequirementsPanel';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { ProjectRequiredState } from '@/shared/components/StateViews';
@@ -36,9 +37,12 @@ export function RequirementsPointsPage() {
           </Button>
         )}
       />
-      <Card size="small">
-        <TestRequirementsPanel projectId={projectId} />
-      </Card>
+      <Space direction="vertical" style={{ width: '100%' }} size={12}>
+        <RequirementCoverageBar projectId={projectId} />
+        <Card size="small">
+          <TestRequirementsPanel projectId={projectId} />
+        </Card>
+      </Space>
     </div>
   );
 }

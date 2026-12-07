@@ -121,6 +121,14 @@ class CaseRunStart(CaseRunSelection):
     confirm_environment: bool = False
 
 
+class CaseRunRerunRequest(BaseModel):
+    mode: Literal["original_manifest", "current_version"] = "current_version"
+    name: str = Field(default="", max_length=200)
+    environment_id: int | None = None
+    confirm_environment: bool = False
+    idempotency_key: str | None = Field(default=None, max_length=120)
+
+
 class CaseRunTargetOut(BaseModel):
     case_id: int
     case_key: str

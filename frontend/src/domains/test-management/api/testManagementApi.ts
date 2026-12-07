@@ -33,6 +33,8 @@ export const testManagementApi = {
     httpClient
       .get<Paginated<TestCaseOut>>(`/projects/${projectId}/test-cases`, { params })
       .then((r) => r.data),
+  getCase: (projectId: number, caseId: number) =>
+    httpClient.get<TestCaseOut>(`/projects/${projectId}/test-cases/${caseId}`).then((r) => r.data),
   cloneCase: (projectId: number, caseId: number, body?: Schemas['TestCaseCloneRequest']) =>
     httpClient.post<TestCaseOut>(`/projects/${projectId}/test-cases/${caseId}/clone`, body ?? {}).then((r) => r.data),
   createCase: (projectId: number, body: Schemas['TestCaseCreate']) =>

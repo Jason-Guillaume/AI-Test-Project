@@ -150,17 +150,34 @@ class RequirementCoverageRow(BaseModel):
     point_count: int
     case_count: int
     covered_point_count: int
+    approved_cases: int = 0
+    executed_cases: int = 0
+    verified_pass_cases: int = 0
+    needs_reverification_cases: int = 0
     latest_passed_cases: int
     latest_failed_cases: int
-    point_coverage_rate: float
+    point_coverage_rate: float | None = None
+    execution_rate: float | None = None
+    verified_pass_rate: float | None = None
 
 
 class TestCoverageSummary(BaseModel):
+    window_days: int = 30
+    environment_id: int | None = None
+    denominator: str = "未删除且未归档的活跃需求、测试点与测试用例（分母为 0 返回 null，前台显示 N/A）"
     total_requirements: int
     covered_requirements: int
-    requirement_coverage_rate: float
+    verified_requirements: int = 0
+    requirement_coverage_rate: float | None = None
+    verified_requirement_rate: float | None = None
     total_points: int
     covered_points: int
-    point_coverage_rate: float
+    point_coverage_rate: float | None = None
     total_cases: int
+    approved_cases: int = 0
+    executed_cases: int = 0
+    verified_pass_cases: int = 0
+    needs_reverification_cases: int = 0
+    execution_rate: float | None = None
+    verified_pass_rate: float | None = None
     rows: list[RequirementCoverageRow]

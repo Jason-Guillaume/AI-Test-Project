@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -12,6 +12,7 @@ from app.core.errors import AppError
 from app.modules.execution.schemas import ArtifactOut, TestResultOut, TestRunOut
 from app.modules.test_management.schemas.execution import (
     CaseRunPreviewOut,
+    CaseRunRerunRequest,
     CaseRunSelection,
     CaseRunStart,
     ManualResultAmendRequest,
@@ -80,10 +81,13 @@ def complete_case_run(
 
 @router.post("/projects/{project_id}/test-runs/{run_id}/rerun-failed", response_model=TestRunOut, status_code=201)
 def rerun_failed_cases(
-    project_id: int, run_id: int,
-    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
+    project_id: int,
+    run_id: int,
+    body: CaseRunRerunRequest | None = Body(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
 ) -> TestRunOut:
-    return CaseRunService.rerun_failed(db, auth, project_id, run_id)
+    return CaseRunService.rerun_failed(db, auth, project_id, run_id, body)
 
 
 @router.get("/projects/{project_id}/test-cases/{case_id}/execution-history")

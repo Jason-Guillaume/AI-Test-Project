@@ -311,8 +311,10 @@ class RequirementService:
         return RequirementScopeService.delete_strategy(db, auth, project_id, strategy_id)
 
     @staticmethod
-    def get_coverage(db: Session, auth: AuthContext, project_id: int) -> TestCoverageSummary:
-        return RequirementCoverageService.get_coverage(db, auth, project_id)
+    def get_coverage(
+        db: Session, auth: AuthContext, project_id: int, *, days: int = 30, environment_id: int | None = None
+    ) -> TestCoverageSummary:
+        return RequirementCoverageService.get_coverage(db, auth, project_id, days=days, environment_id=environment_id)
 
 
 __all__ = ["RequirementCoverageService", "RequirementScopeService", "RequirementService"]

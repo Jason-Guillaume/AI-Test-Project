@@ -8343,6 +8343,29 @@ export interface components {
             /** Warnings */
             warnings?: string[];
         };
+        /** CaseRunRerunRequest */
+        CaseRunRerunRequest: {
+            /**
+             * Confirm Environment
+             * @default false
+             */
+            confirm_environment: boolean;
+            /** Environment Id */
+            environment_id?: number | null;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
+            /**
+             * Mode
+             * @default current_version
+             * @enum {string}
+             */
+            mode: "original_manifest" | "current_version";
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+        };
         /**
          * CaseRunSelection
          * @description 直接运行的选择范围：显式用例 ID 和/或一个执行集，均在服务端展开去重。
@@ -13919,20 +13942,37 @@ export interface components {
         };
         /** RequirementCoverageRow */
         RequirementCoverageRow: {
+            /**
+             * Approved Cases
+             * @default 0
+             */
+            approved_cases: number;
             /** Case Count */
             case_count: number;
             /** Code */
             code: string;
             /** Covered Point Count */
             covered_point_count: number;
+            /**
+             * Executed Cases
+             * @default 0
+             */
+            executed_cases: number;
+            /** Execution Rate */
+            execution_rate?: number | null;
             /** Latest Failed Cases */
             latest_failed_cases: number;
             /** Latest Passed Cases */
             latest_passed_cases: number;
+            /**
+             * Needs Reverification Cases
+             * @default 0
+             */
+            needs_reverification_cases: number;
             /** Point Count */
             point_count: number;
             /** Point Coverage Rate */
-            point_coverage_rate: number;
+            point_coverage_rate?: number | null;
             /** Requirement Id */
             requirement_id: number;
             /** Scope Count */
@@ -13941,6 +13981,13 @@ export interface components {
             strategy_count: number;
             /** Title */
             title: string;
+            /**
+             * Verified Pass Cases
+             * @default 0
+             */
+            verified_pass_cases: number;
+            /** Verified Pass Rate */
+            verified_pass_rate?: number | null;
         };
         /** ResetPasswordRequest */
         ResetPasswordRequest: {
@@ -15125,14 +15172,38 @@ export interface components {
         };
         /** TestCoverageSummary */
         TestCoverageSummary: {
+            /**
+             * Approved Cases
+             * @default 0
+             */
+            approved_cases: number;
             /** Covered Points */
             covered_points: number;
             /** Covered Requirements */
             covered_requirements: number;
+            /**
+             * Denominator
+             * @default 未删除且未归档的活跃需求、测试点与测试用例（分母为 0 返回 null，前台显示 N/A）
+             */
+            denominator: string;
+            /** Environment Id */
+            environment_id?: number | null;
+            /**
+             * Executed Cases
+             * @default 0
+             */
+            executed_cases: number;
+            /** Execution Rate */
+            execution_rate?: number | null;
+            /**
+             * Needs Reverification Cases
+             * @default 0
+             */
+            needs_reverification_cases: number;
             /** Point Coverage Rate */
-            point_coverage_rate: number;
+            point_coverage_rate?: number | null;
             /** Requirement Coverage Rate */
-            requirement_coverage_rate: number;
+            requirement_coverage_rate?: number | null;
             /** Rows */
             rows: components["schemas"]["RequirementCoverageRow"][];
             /** Total Cases */
@@ -15141,6 +15212,25 @@ export interface components {
             total_points: number;
             /** Total Requirements */
             total_requirements: number;
+            /**
+             * Verified Pass Cases
+             * @default 0
+             */
+            verified_pass_cases: number;
+            /** Verified Pass Rate */
+            verified_pass_rate?: number | null;
+            /** Verified Requirement Rate */
+            verified_requirement_rate?: number | null;
+            /**
+             * Verified Requirements
+             * @default 0
+             */
+            verified_requirements: number;
+            /**
+             * Window Days
+             * @default 30
+             */
+            window_days: number;
         };
         /** TestPointCreate */
         TestPointCreate: {
@@ -29310,7 +29400,10 @@ export interface operations {
     };
     get_coverage_api_v1_projects__project_id__test_coverage_get: {
         parameters: {
-            query?: never;
+            query?: {
+                days?: number;
+                environment_id?: number | null;
+            };
             header?: never;
             path: {
                 project_id: number;
@@ -29912,7 +30005,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CaseRunRerunRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             201: {

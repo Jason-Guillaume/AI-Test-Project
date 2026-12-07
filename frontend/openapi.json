@@ -5818,6 +5818,55 @@
         "title": "CaseRunPreviewOut",
         "type": "object"
       },
+      "CaseRunRerunRequest": {
+        "properties": {
+          "confirm_environment": {
+            "default": false,
+            "title": "Confirm Environment",
+            "type": "boolean"
+          },
+          "environment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment Id"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "mode": {
+            "default": "current_version",
+            "enum": [
+              "original_manifest",
+              "current_version"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "title": "CaseRunRerunRequest",
+        "type": "object"
+      },
       "CaseRunSelection": {
         "description": "直接运行的选择范围：显式用例 ID 和/或一个执行集，均在服务端展开去重。",
         "properties": {
@@ -19913,6 +19962,11 @@
       },
       "RequirementCoverageRow": {
         "properties": {
+          "approved_cases": {
+            "default": 0,
+            "title": "Approved Cases",
+            "type": "integer"
+          },
           "case_count": {
             "title": "Case Count",
             "type": "integer"
@@ -19925,6 +19979,22 @@
             "title": "Covered Point Count",
             "type": "integer"
           },
+          "executed_cases": {
+            "default": 0,
+            "title": "Executed Cases",
+            "type": "integer"
+          },
+          "execution_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Rate"
+          },
           "latest_failed_cases": {
             "title": "Latest Failed Cases",
             "type": "integer"
@@ -19933,13 +20003,25 @@
             "title": "Latest Passed Cases",
             "type": "integer"
           },
+          "needs_reverification_cases": {
+            "default": 0,
+            "title": "Needs Reverification Cases",
+            "type": "integer"
+          },
           "point_count": {
             "title": "Point Count",
             "type": "integer"
           },
           "point_coverage_rate": {
-            "title": "Point Coverage Rate",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Point Coverage Rate"
           },
           "requirement_id": {
             "title": "Requirement Id",
@@ -19956,6 +20038,22 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "verified_pass_cases": {
+            "default": 0,
+            "title": "Verified Pass Cases",
+            "type": "integer"
+          },
+          "verified_pass_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Pass Rate"
           }
         },
         "required": [
@@ -19968,8 +20066,7 @@
           "case_count",
           "covered_point_count",
           "latest_passed_cases",
-          "latest_failed_cases",
-          "point_coverage_rate"
+          "latest_failed_cases"
         ],
         "title": "RequirementCoverageRow",
         "type": "object"
@@ -22852,6 +22949,11 @@
       },
       "TestCoverageSummary": {
         "properties": {
+          "approved_cases": {
+            "default": 0,
+            "title": "Approved Cases",
+            "type": "integer"
+          },
           "covered_points": {
             "title": "Covered Points",
             "type": "integer"
@@ -22860,13 +22962,64 @@
             "title": "Covered Requirements",
             "type": "integer"
           },
+          "denominator": {
+            "default": "未删除且未归档的活跃需求、测试点与测试用例（分母为 0 返回 null，前台显示 N/A）",
+            "title": "Denominator",
+            "type": "string"
+          },
+          "environment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment Id"
+          },
+          "executed_cases": {
+            "default": 0,
+            "title": "Executed Cases",
+            "type": "integer"
+          },
+          "execution_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Rate"
+          },
+          "needs_reverification_cases": {
+            "default": 0,
+            "title": "Needs Reverification Cases",
+            "type": "integer"
+          },
           "point_coverage_rate": {
-            "title": "Point Coverage Rate",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Point Coverage Rate"
           },
           "requirement_coverage_rate": {
-            "title": "Requirement Coverage Rate",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement Coverage Rate"
           },
           "rows": {
             "items": {
@@ -22886,15 +23039,50 @@
           "total_requirements": {
             "title": "Total Requirements",
             "type": "integer"
+          },
+          "verified_pass_cases": {
+            "default": 0,
+            "title": "Verified Pass Cases",
+            "type": "integer"
+          },
+          "verified_pass_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Pass Rate"
+          },
+          "verified_requirement_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Requirement Rate"
+          },
+          "verified_requirements": {
+            "default": 0,
+            "title": "Verified Requirements",
+            "type": "integer"
+          },
+          "window_days": {
+            "default": 30,
+            "title": "Window Days",
+            "type": "integer"
           }
         },
         "required": [
           "total_requirements",
           "covered_requirements",
-          "requirement_coverage_rate",
           "total_points",
           "covered_points",
-          "point_coverage_rate",
           "total_cases",
           "rows"
         ],
@@ -50471,6 +50659,34 @@
               "title": "Project Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "environment_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment Id"
+            }
           }
         ],
         "responses": {
@@ -51679,6 +51895,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CaseRunRerunRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "content": {

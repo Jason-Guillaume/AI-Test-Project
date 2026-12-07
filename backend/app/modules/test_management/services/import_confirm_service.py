@@ -175,17 +175,36 @@ def _apply_import_items(
 
 def _load_association_maps(
     db: Session, project_id: int
-) -> tuple[dict[str, int], dict[tuple[int, str], int], dict[str, list[tuple[int, int]]]]:
-    """加载当前项目活跃需求与测试点便携键索引（仅限同项目，绝不跨项目匹配）。"""
+) -> tuple[dict[str, int], set[str], dict[tuple[int, str], int], dict[str, list[tuple[int, int]]]]:
+    """加载当前项目活跃需求与测试点便携键索引（仅限同项目，冲突键记入歧义集合绝不静默错绑）。"""
     reqs = db.scalars(
-        select(TestRequirement).where(TestRequirement.project_id == project_id, TestRequirement.deleted_at.is_(None))
+        select(TestRequirement).where(
+            TestRequirement.project_id == project_id,
+            TestRequirement.deleted_at.is_(None),
+            TestRequirement.archived_at.is_(None),
+        )
     ).all()
-    req_by_key: dict[str, int] = {}
+    code_hits: dict[str, list[int]] = {}
+    title_hits: dict[str, list[int]] = {}
     for req in reqs:
         if req.code and req.code.strip():
-            req_by_key[req.code.strip().lower()] = req.id
+            code_hits.setdefault(req.code.strip().lower(), []).append(req.id)
         if req.title and req.title.strip():
-            req_by_key.setdefault(req.title.strip().lower(), req.id)
+            title_hits.setdefault(req.title.strip().lower(), []).append(req.id)
+    req_by_key: dict[str, int] = {}
+    ambiguous_req_keys: set[str] = set()
+    for k, ids in code_hits.items():
+        if len(ids) == 1:
+            req_by_key[k] = ids[0]
+        else:
+            ambiguous_req_keys.add(k)
+    for k, ids in title_hits.items():
+        if k in req_by_key or k in ambiguous_req_keys:
+            continue
+        if len(ids) == 1:
+            req_by_key[k] = ids[0]
+        else:
+            ambiguous_req_keys.add(k)
     pts = db.scalars(
         select(TestPoint).where(TestPoint.project_id == project_id, TestPoint.deleted_at.is_(None))
     ).all()
@@ -197,7 +216,7 @@ def _load_association_maps(
             if pt.requirement_id is not None:
                 points_by_req_title[(pt.requirement_id, key)] = pt.id
             points_by_title.setdefault(key, []).append((pt.id, pt.requirement_id))
-    return req_by_key, points_by_req_title, points_by_title
+    return req_by_key, ambiguous_req_keys, points_by_req_title, points_by_title
 
 
 class ImportConfirmService:
@@ -241,7 +260,7 @@ class ImportConfirmService:
         ).all()
         by_title = {c.title.strip().lower(): c.id for c in existing_cases}
         by_ext = {c.external_id.strip().lower(): c.id for c in existing_cases if c.external_id}
-        req_by_key, points_by_req_title, points_by_title = _load_association_maps(db, project_id)
+        req_by_key, ambiguous_req_keys, points_by_req_title, points_by_title = _load_association_maps(db, project_id)
         seen_in_file: set[str] = set()
         seen_ext_in_file: set[str] = set()
 
@@ -252,6 +271,7 @@ class ImportConfirmService:
                 seen_in_file=seen_in_file, seen_ext_in_file=seen_ext_in_file,
                 native_steps_by_key=native_steps,
                 req_by_key=req_by_key,
+                ambiguous_req_keys=ambiguous_req_keys,
                 points_by_req_title=points_by_req_title,
                 points_by_title=points_by_title,
             )

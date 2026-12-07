@@ -126,17 +126,22 @@ def resolve_association_links(
     test_point_title: str,
     *,
     req_by_key: dict[str, int],
+    ambiguous_req_keys: set[str] | None = None,
     points_by_req_title: dict[tuple[int, str], int],
     points_by_title: dict[str, list[tuple[int, int]]],
 ) -> tuple[int | None, int | None, list[str]]:
-    """按便携业务键解析同项目需求与测试点；缺失或冲突时显式记入警告，绝不静默丢弃。"""
+    """按便携业务键解析同项目需求与测试点；缺失或冲突时显式记入警告，绝不静默丢弃或错绑。"""
     warnings: list[str] = []
     req_id: int | None = None
     point_id: int | None = None
     if requirement_key:
-        req_id = req_by_key.get(requirement_key.lower())
-        if req_id is None:
-            warnings.append(f"未在当前项目找到需求「{requirement_key}」，导入后将不关联需求")
+        rk_norm = requirement_key.lower()
+        if ambiguous_req_keys and rk_norm in ambiguous_req_keys:
+            warnings.append(f"需求键「{requirement_key}」在当前项目匹配到多条同名/同号需求存在冲突，导入后将不自动关联需求")
+        else:
+            req_id = req_by_key.get(rk_norm)
+            if req_id is None:
+                warnings.append(f"未在当前项目找到需求「{requirement_key}」，导入后将不关联需求")
     if test_point_title:
         pt_key = test_point_title.lower()
         if req_id is not None:
@@ -165,6 +170,7 @@ def build_preview_item(
     seen_ext_in_file: set[str],
     native_steps_by_key: dict[str, list[dict[str, Any]]],
     req_by_key: dict[str, int] | None = None,
+    ambiguous_req_keys: set[str] | None = None,
     points_by_req_title: dict[tuple[int, str], int] | None = None,
     points_by_title: dict[str, list[tuple[int, int]]] | None = None,
 ) -> ImportRowPreview:
@@ -191,6 +197,7 @@ def build_preview_item(
         req_key,
         point_title,
         req_by_key=req_by_key or {},
+        ambiguous_req_keys=ambiguous_req_keys,
         points_by_req_title=points_by_req_title or {},
         points_by_title=points_by_title or {},
     )

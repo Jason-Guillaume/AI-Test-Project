@@ -155,8 +155,8 @@ export const executionApi = {
   },
   completeRun: (projectId: number, runId: number) =>
     httpClient.post<TestRunOut>(`${base(projectId)}/case-runs/${runId}/complete`).then((r) => r.data),
-  rerunFailed: (projectId: number, runId: number) =>
-    httpClient.post<TestRunOut>(`${base(projectId)}/test-runs/${runId}/rerun-failed`).then((r) => r.data),
+  rerunFailed: (projectId: number, runId: number, body?: Partial<Schemas['CaseRunRerunRequest']>) =>
+    httpClient.post<TestRunOut>(`${base(projectId)}/test-runs/${runId}/rerun-failed`, body ?? { mode: 'current_version' }).then((r) => r.data),
   getRun: (projectId: number, runId: number) =>
     httpClient.get<TestRunOut>(`${base(projectId)}/test-runs/${runId}`).then((r) => r.data),
   listRunResults: (projectId: number, runId: number) =>
@@ -168,8 +168,18 @@ export const executionApi = {
         params: environmentId ? { environment_id: environmentId } : undefined,
       })
       .then((r) => r.data),
-  coverage: (projectId: number, days = 30) =>
-    httpClient.get<ExecutionCoverageOut>(`${base(projectId)}/test-coverage/execution`, { params: { days } }).then((r) => r.data),
+  coverage: (projectId: number, days = 30, environmentId?: number | null) =>
+    httpClient
+      .get<ExecutionCoverageOut>(`${base(projectId)}/test-coverage/execution`, {
+        params: environmentId ? { days, environment_id: environmentId } : { days },
+      })
+      .then((r) => r.data),
+  requirementCoverage: (projectId: number, days = 30, environmentId?: number | null) =>
+    httpClient
+      .get<Schemas['TestCoverageSummary']>(`${base(projectId)}/test-coverage`, {
+        params: environmentId ? { days, environment_id: environmentId } : { days },
+      })
+      .then((r) => r.data),
 
   listAutomationTests: (projectId: number, params: { page?: number; page_size?: number; keyword?: string; source_key?: string }) =>
     httpClient.get<Paginated<AutomationTestOut>>(`${base(projectId)}/automation-tests`, { params }).then((r) => r.data),

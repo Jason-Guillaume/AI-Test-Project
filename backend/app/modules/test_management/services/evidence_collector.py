@@ -215,7 +215,12 @@ def _collect_scoped_envelope_rows(
 
 
 def _build_linked_evidence(
-    lk: TestCaseExecutionLink, res: TestResult, run_type: str, r_env: int | None, asset_revs: dict[tuple[str, int], str]
+    case: TestCase,
+    lk: TestCaseExecutionLink,
+    res: TestResult,
+    run_type: str,
+    r_env: int | None,
+    asset_revs: dict[tuple[str, int], str],
 ) -> NormalizedEvidence:
     env = extract_evidence_envelope(
         res.metrics_json, project_id=res.project_id, run_id=res.run_id, run_type=run_type,
@@ -224,8 +229,16 @@ def _build_linked_evidence(
     )
     asset_rev = str(env.get("asset_revision") or lk.asset_revision or "")
     cur_rev = asset_revs.get((lk.asset_type, lk.asset_id), "")
-    is_stale = lk.status == "stale" or bool(asset_rev and cur_rev and asset_rev != cur_rev)
-    stale_reason = f"绑定 #{lk.id} 资产修订已更新（{asset_rev} != {cur_rev}）" if is_stale else ""
+    case_updated_after = bool(
+        case.version > 1 and case.updated_at is not None and res.created_at is not None and case.updated_at > res.created_at
+    )
+    is_stale = lk.status == "stale" or bool(asset_rev and cur_rev and asset_rev != cur_rev) or case_updated_after
+    if case_updated_after:
+        stale_reason = f"用例已更新至 v{case.version}（晚于关联资产执行时间），需重新验证"
+    elif is_stale:
+        stale_reason = f"绑定 #{lk.id} 资产修订已更新（{asset_rev} != {cur_rev}）"
+    else:
+        stale_reason = ""
     scope = str(env.get("evidence_scope") or ("code_test" if lk.asset_type == "automation_test" else "web_ui_case"))
     if lk.asset_type == "pipeline":
         scope = "infrastructure_pipeline"
@@ -275,11 +288,12 @@ def evaluate_cases_verdicts(
             per_case_slots[case.id].setdefault(ev.source_slot, ev)
 
     for cid, case_links in links_by_case.items():
+        case_obj = case_map[cid]
         for lk in case_links:
             src_map = linked_sources.get(lk.asset_type) or {}
             for (aid, _), (res, run_type, r_env) in src_map.items():
                 if aid == lk.asset_id:
-                    ev = _build_linked_evidence(lk, res, run_type, r_env, asset_revs)
+                    ev = _build_linked_evidence(case_obj, lk, res, run_type, r_env, asset_revs)
                     per_case_slots[cid].setdefault(ev.source_slot, ev)
 
     return {
