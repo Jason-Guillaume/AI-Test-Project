@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Card, Table, Tabs, Tag } from 'antd';
 import type { TablePaginationConfig } from 'antd';
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AutomationTestsPanel } from '@/domains/test-management/components/AutomationTestsPanel';
 import { CaseRunDrawer } from '@/domains/test-management/components/CaseRunDrawer';
 import { httpClient } from '@/shared/api/httpClient';
@@ -32,8 +32,21 @@ const RUN_TYPE_LABEL: Record<string, string> = {
 
 export function ExecutionRecordsPage() {
   const { projectId } = useWorkspace();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [page, setPage] = useState(1);
-  const [activeRunId, setActiveRunId] = useState<number | null>(null);
+  const initialTab = searchParams.get('tab') === 'automation-assets' ? 'automation-assets' : 'runs';
+  const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const [activeRunId, setActiveRunId] = useState<number | null>(() => {
+    const rid = Number(searchParams.get('run_id'));
+    return Number.isFinite(rid) && rid > 0 ? rid : null;
+  });
+
+  useEffect(() => {
+    const tab = searchParams.get('tab');
+    if (tab === 'automation-assets' || tab === 'runs') setActiveTab(tab);
+    const rid = Number(searchParams.get('run_id'));
+    if (Number.isFinite(rid) && rid > 0) setActiveRunId(rid);
+  }, [searchParams]);
 
   useEffect(() => {
     setPage(1);
@@ -68,6 +81,11 @@ export function ExecutionRecordsPage() {
       />
       <Card size="small">
         <Tabs
+          activeKey={activeTab}
+          onChange={(nextKey) => {
+            setActiveTab(nextKey);
+            setSearchParams(nextKey === 'runs' ? {} : { tab: nextKey }, { replace: true });
+          }}
           items={[
             {
               key: 'runs',
@@ -112,7 +130,7 @@ export function ExecutionRecordsPage() {
             {
               key: 'automation-assets',
               label: '代码自动化资产',
-              children: <AutomationTestsPanel projectId={projectId} />,
+              children: <AutomationTestsPanel projectId={projectId} onOpenRun={setActiveRunId} />,
             },
           ]}
         />

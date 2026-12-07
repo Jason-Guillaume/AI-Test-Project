@@ -3922,8 +3922,51 @@
         "title": "AutomationAliasRequest",
         "type": "object"
       },
+      "AutomationBulkReviewRequest": {
+        "properties": {
+          "coverage_role": {
+            "default": "full",
+            "enum": [
+              "full",
+              "partial"
+            ],
+            "title": "Coverage Role",
+            "type": "string"
+          },
+          "is_required": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Required"
+          },
+          "link_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Link Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "link_ids"
+        ],
+        "title": "AutomationBulkReviewRequest",
+        "type": "object"
+      },
       "AutomationIngestOut": {
         "properties": {
+          "amendment_no": {
+            "default": 0,
+            "title": "Amendment No",
+            "type": "integer"
+          },
           "attempt_count": {
             "title": "Attempt Count",
             "type": "integer"
@@ -4042,12 +4085,28 @@
             "title": "Last Status",
             "type": "string"
           },
+          "latest_run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Run Id"
+          },
           "linked_case_ids": {
             "items": {
               "type": "integer"
             },
             "title": "Linked Case Ids",
             "type": "array"
+          },
+          "mapping_status": {
+            "default": "independent",
+            "title": "Mapping Status",
+            "type": "string"
           },
           "parameter_key": {
             "title": "Parameter Key",
@@ -4057,9 +4116,31 @@
             "title": "Source Key",
             "type": "string"
           },
+          "source_local_project_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Local Project Id"
+          },
           "source_path": {
             "title": "Source Path",
             "type": "string"
+          },
+          "source_repo_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Repo Id"
           },
           "status": {
             "title": "Status",
@@ -4356,6 +4437,11 @@
       },
       "Body_ingest_automation_results_api_v1_projects__project_id__automation_tests_ingest_post": {
         "properties": {
+          "allow_amendment": {
+            "default": false,
+            "title": "Allow Amendment",
+            "type": "boolean"
+          },
           "branch": {
             "default": "",
             "title": "Branch",
@@ -31421,6 +31507,66 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/automation-tests/bulk-review-links": {
+      "post": {
+        "operationId": "bulk_review_automation_links_api_v1_projects__project_id__automation_tests_bulk_review_links_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutomationBulkReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Bulk Review Automation Links Api V1 Projects  Project Id  Automation Tests Bulk Review Links Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Bulk Review Automation Links",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/automation-tests/ingest": {
       "post": {
         "operationId": "ingest_automation_results_api_v1_projects__project_id__automation_tests_ingest_post",
@@ -31473,6 +31619,201 @@
           }
         ],
         "summary": "Ingest Automation Results",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/automation-tests/ingestions": {
+      "get": {
+        "operationId": "list_automation_ingestions_api_v1_projects__project_id__automation_tests_ingestions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Automation Ingestions Api V1 Projects  Project Id  Automation Tests Ingestions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Automation Ingestions",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/automation-tests/label-links": {
+      "get": {
+        "operationId": "list_automation_label_links_api_v1_projects__project_id__automation_tests_label_links_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "coverage_role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "partial",
+              "title": "Coverage Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Automation Label Links Api V1 Projects  Project Id  Automation Tests Label Links Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Automation Label Links",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/automation-tests/reconcile-legacy": {
+      "post": {
+        "operationId": "reconcile_legacy_automation_assets_api_v1_projects__project_id__automation_tests_reconcile_legacy_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Dry Run",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reconcile Legacy Automation Assets Api V1 Projects  Project Id  Automation Tests Reconcile Legacy Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reconcile Legacy Automation Assets",
         "tags": [
           "test_management",
           "test_management"

@@ -12,6 +12,7 @@ from app.core.errors import AppError
 from app.core.pagination import PaginatedResponse
 from app.modules.test_management.schemas.execution import (
     AutomationAliasRequest,
+    AutomationBulkReviewRequest,
     AutomationIngestOut,
     AutomationTestOut,
     ExecutionLinkCreate,
@@ -23,6 +24,7 @@ from app.modules.test_management.schemas.execution import (
     ExecutionSetUpdate,
 )
 from app.modules.test_management.services.automation_ingest_service import AutomationIngestService
+from app.modules.test_management.services.automation_reconcile_service import AutomationReconcileService
 from app.modules.test_management.services.execution_link_service import ExecutionLinkService
 from app.modules.test_management.services.execution_set_service import ExecutionSetService
 
@@ -120,7 +122,7 @@ def list_automation_tests(
 @router.post("/projects/{project_id}/automation-tests/ingest", response_model=AutomationIngestOut, status_code=201)
 async def ingest_automation_results(
     project_id: int, file: UploadFile = File(...), source_key: str = Form(...), run_identity: str = Form(...),
-    git_sha: str = Form(""), branch: str = Form(""),
+    git_sha: str = Form(""), branch: str = Form(""), allow_amendment: bool = Form(False),
     auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
 ) -> AutomationIngestOut:
     payload = await file.read(MAX_RESULT_UPLOAD_BYTES + 1)
@@ -128,7 +130,41 @@ async def ingest_automation_results(
         raise AppError(413, "AUTOMATION_RESULT_TOO_LARGE", "结果文件超过 64MB")
     return AutomationIngestService.ingest_upload(
         db, auth, project_id, filename=file.filename or "", payload=payload, source_key=source_key,
-        run_identity=run_identity, git_sha=git_sha[:64], branch=branch[:160])
+        run_identity=run_identity, git_sha=git_sha[:64], branch=branch[:160], allow_amendment=allow_amendment)
+
+
+@router.get("/projects/{project_id}/automation-tests/ingestions")
+def list_automation_ingestions(
+    project_id: int, limit: int = Query(30, ge=1, le=100),
+    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    return AutomationReconcileService.list_ingestions(db, auth, project_id, limit=limit)
+
+
+@router.post("/projects/{project_id}/automation-tests/reconcile-legacy")
+def reconcile_legacy_automation_assets(
+    project_id: int, dry_run: bool = Query(True),
+    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return AutomationReconcileService.reconcile_legacy_pipeline_assets(db, auth, project_id, dry_run=dry_run)
+
+
+@router.get("/projects/{project_id}/automation-tests/label-links")
+def list_automation_label_links(
+    project_id: int, coverage_role: str | None = Query("partial"),
+    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    return AutomationReconcileService.list_label_links(db, auth, project_id, coverage_role=coverage_role)
+
+
+@router.post("/projects/{project_id}/automation-tests/bulk-review-links")
+def bulk_review_automation_links(
+    project_id: int, body: AutomationBulkReviewRequest,
+    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return AutomationReconcileService.bulk_review_label_links(
+        db, auth, project_id, link_ids=body.link_ids, coverage_role=body.coverage_role, is_required=body.is_required
+    )
 
 
 @router.post("/projects/{project_id}/automation-tests/{test_id}/alias", response_model=AutomationTestOut)

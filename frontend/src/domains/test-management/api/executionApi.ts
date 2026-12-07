@@ -75,6 +75,44 @@ export interface ExecutionCoverageOut {
   status_breakdown: Record<string, number>;
 }
 
+export interface AutomationLabelLinkRow {
+  link_id: number;
+  case_id: number;
+  case_title: string;
+  asset_id: number;
+  canonical_key: string;
+  source_key: string;
+  coverage_role: string;
+  is_required: boolean;
+  note: string;
+}
+
+export interface LegacyReconcileReport {
+  dry_run: boolean;
+  scanned_legacy_assets: number;
+  proposed_merges: Array<Record<string, unknown>>;
+  proposed_rekeys: Array<Record<string, unknown>>;
+  unresolved: Array<Record<string, unknown>>;
+  applied_merges: number;
+  applied_rekeys: number;
+}
+
+export interface AutomationIngestionRow {
+  id: number;
+  source_key: string;
+  run_identity: string;
+  amendment_no: number;
+  run_id: number;
+  git_sha: string;
+  branch: string;
+  logical_count: number;
+  attempt_count: number;
+  created_asset_count: number;
+  unresolved: Array<Record<string, unknown>>;
+  reconciliation: Record<string, unknown>;
+  created_at: string;
+}
+
 const base = (projectId: number) => `/projects/${projectId}`;
 
 export const executionApi = {
@@ -135,14 +173,36 @@ export const executionApi = {
 
   listAutomationTests: (projectId: number, params: { page?: number; page_size?: number; keyword?: string; source_key?: string }) =>
     httpClient.get<Paginated<AutomationTestOut>>(`${base(projectId)}/automation-tests`, { params }).then((r) => r.data),
-  ingestResults: (projectId: number, file: File, meta: { source_key: string; run_identity: string; git_sha?: string; branch?: string }) => {
+  ingestResults: (
+    projectId: number,
+    file: File,
+    meta: { source_key: string; run_identity: string; git_sha?: string; branch?: string; allow_amendment?: boolean },
+  ) => {
     const form = new FormData();
     form.append('file', file);
-    Object.entries(meta).forEach(([k, v]) => form.append(k, v ?? ''));
+    form.append('source_key', meta.source_key);
+    form.append('run_identity', meta.run_identity);
+    form.append('git_sha', meta.git_sha ?? '');
+    form.append('branch', meta.branch ?? '');
+    if (meta.allow_amendment) form.append('allow_amendment', 'true');
     return httpClient
       .post<AutomationIngestOut>(`${base(projectId)}/automation-tests/ingest`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
       .then((r) => r.data);
   },
+  listIngestions: (projectId: number, limit = 20) =>
+    httpClient.get<AutomationIngestionRow[]>(`${base(projectId)}/automation-tests/ingestions`, { params: { limit } }).then((r) => r.data),
+  listLabelLinks: (projectId: number, coverageRole?: string) =>
+    httpClient
+      .get<AutomationLabelLinkRow[]>(`${base(projectId)}/automation-tests/label-links`, {
+        params: coverageRole ? { coverage_role: coverageRole } : undefined,
+      })
+      .then((r) => r.data),
+  bulkReviewLinks: (projectId: number, body: Schemas['AutomationBulkReviewRequest']) =>
+    httpClient.post<{ updated: number; coverage_role: string }>(`${base(projectId)}/automation-tests/bulk-review-links`, body).then((r) => r.data),
+  reconcileLegacy: (projectId: number, dryRun = true) =>
+    httpClient
+      .post<LegacyReconcileReport>(`${base(projectId)}/automation-tests/reconcile-legacy`, null, { params: { dry_run: dryRun } })
+      .then((r) => r.data),
   aliasAutomationTest: (projectId: number, testId: number, targetId: number) =>
     httpClient.post<AutomationTestOut>(`${base(projectId)}/automation-tests/${testId}/alias`, { target_id: targetId }).then((r) => r.data),
 };

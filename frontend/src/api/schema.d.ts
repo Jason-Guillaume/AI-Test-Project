@@ -1280,6 +1280,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/automation-tests/bulk-review-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bulk Review Automation Links */
+        post: operations["bulk_review_automation_links_api_v1_projects__project_id__automation_tests_bulk_review_links_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/automation-tests/ingest": {
         parameters: {
             query?: never;
@@ -1291,6 +1308,57 @@ export interface paths {
         put?: never;
         /** Ingest Automation Results */
         post: operations["ingest_automation_results_api_v1_projects__project_id__automation_tests_ingest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/automation-tests/ingestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Automation Ingestions */
+        get: operations["list_automation_ingestions_api_v1_projects__project_id__automation_tests_ingestions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/automation-tests/label-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Automation Label Links */
+        get: operations["list_automation_label_links_api_v1_projects__project_id__automation_tests_label_links_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/automation-tests/reconcile-legacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reconcile Legacy Automation Assets */
+        post: operations["reconcile_legacy_automation_assets_api_v1_projects__project_id__automation_tests_reconcile_legacy_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7565,8 +7633,26 @@ export interface components {
             /** Target Id */
             target_id: number;
         };
+        /** AutomationBulkReviewRequest */
+        AutomationBulkReviewRequest: {
+            /**
+             * Coverage Role
+             * @default full
+             * @enum {string}
+             */
+            coverage_role: "full" | "partial";
+            /** Is Required */
+            is_required?: boolean | null;
+            /** Link Ids */
+            link_ids: number[];
+        };
         /** AutomationIngestOut */
         AutomationIngestOut: {
+            /**
+             * Amendment No
+             * @default 0
+             */
+            amendment_no: number;
             /** Attempt Count */
             attempt_count: number;
             /** Created Asset Count */
@@ -7620,14 +7706,25 @@ export interface components {
             last_seen_at: string;
             /** Last Status */
             last_status: string;
+            /** Latest Run Id */
+            latest_run_id?: number | null;
             /** Linked Case Ids */
             linked_case_ids?: number[];
+            /**
+             * Mapping Status
+             * @default independent
+             */
+            mapping_status: string;
             /** Parameter Key */
             parameter_key: string;
             /** Source Key */
             source_key: string;
+            /** Source Local Project Id */
+            source_local_project_id?: number | null;
             /** Source Path */
             source_path: string;
+            /** Source Repo Id */
+            source_repo_id?: number | null;
             /** Status */
             status: string;
         };
@@ -7735,6 +7832,11 @@ export interface components {
         };
         /** Body_ingest_automation_results_api_v1_projects__project_id__automation_tests_ingest_post */
         Body_ingest_automation_results_api_v1_projects__project_id__automation_tests_ingest_post: {
+            /**
+             * Allow Amendment
+             * @default false
+             */
+            allow_amendment: boolean;
             /**
              * Branch
              * @default
@@ -19286,6 +19388,43 @@ export interface operations {
             };
         };
     };
+    bulk_review_automation_links_api_v1_projects__project_id__automation_tests_bulk_review_links_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutomationBulkReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     ingest_automation_results_api_v1_projects__project_id__automation_tests_ingest_post: {
         parameters: {
             query?: never;
@@ -19308,6 +19447,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AutomationIngestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_automation_ingestions_api_v1_projects__project_id__automation_tests_ingestions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_automation_label_links_api_v1_projects__project_id__automation_tests_label_links_get: {
+        parameters: {
+            query?: {
+                coverage_role?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reconcile_legacy_automation_assets_api_v1_projects__project_id__automation_tests_reconcile_legacy_post: {
+        parameters: {
+            query?: {
+                dry_run?: boolean;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

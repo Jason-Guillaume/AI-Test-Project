@@ -76,10 +76,17 @@ def test_explicit_case_key_mapping_alias_and_coverage(client: TestClient) -> Non
     assert [u["case_key"] for u in out["unresolved"]] == ["TC-MISSING-9"]
     links = client.get(f"/api/v1/projects/{pid}/test-cases/{order}/execution-links", headers=h).json()
     assert len(links) == 2 and {lk["provenance"] for lk in links} == {"label"}
-    # 一个自动化测试仅部分覆盖时不能把用例判为通过
-    client.patch(f"/api/v1/projects/{pid}/test-cases/{refund}/execution-links/"
-                 f"{client.get(f'/api/v1/projects/{pid}/test-cases/{refund}/execution-links', headers=h).json()[0]['id']}",
-                 headers=h, json={"coverage_role": "partial"})
+    # C5 规则：标签自动建立的绑定默认 coverage_role='partial'，人工显式审核提升前不直接判为 passed
+    assert {lk["coverage_role"] for lk in links} == {"partial"}
+    assert client.get(f"/api/v1/projects/{pid}/test-cases/{order}/execution-history", headers=h).json()["derived_status"] == "partial_evidence"
+    assert client.get(f"/api/v1/projects/{pid}/test-cases/{refund}/execution-history", headers=h).json()["derived_status"] == "partial_evidence"
+    # 人工批量审核将 order 的标签绑定显式提升为 full，refund 仍保持 partial
+    promoted = client.post(
+        f"/api/v1/projects/{pid}/automation-tests/bulk-review-links",
+        headers=h,
+        json={"link_ids": [lk["id"] for lk in links], "coverage_role": "full"},
+    )
+    assert promoted.status_code == 200 and promoted.json()["updated"] == 2
     assert client.get(f"/api/v1/projects/{pid}/test-cases/{refund}/execution-history", headers=h).json()["derived_status"] == "partial_evidence"
     assert client.get(f"/api/v1/projects/{pid}/test-cases/{order}/execution-history", headers=h).json()["derived_status"] == "passed"
     cov = client.get(f"/api/v1/projects/{pid}/test-coverage/execution", headers=h).json()

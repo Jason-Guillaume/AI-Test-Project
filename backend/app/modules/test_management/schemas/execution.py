@@ -185,6 +185,8 @@ class AutomationTestOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     source_key: str
+    source_repo_id: int | None = None
+    source_local_project_id: int | None = None
     framework: str
     canonical_key: str
     parameter_key: str
@@ -200,6 +202,8 @@ class AutomationTestOut(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     linked_case_ids: list[int] = Field(default_factory=list)
+    latest_run_id: int | None = None
+    mapping_status: str = "independent"
 
 
 class AutomationAliasRequest(BaseModel):
@@ -208,10 +212,17 @@ class AutomationAliasRequest(BaseModel):
     target_id: int = Field(ge=1)
 
 
+class AutomationBulkReviewRequest(BaseModel):
+    link_ids: list[int] = Field(..., min_length=1, max_length=200)
+    coverage_role: CoverageRole = "full"
+    is_required: bool | None = None
+
+
 class AutomationIngestOut(BaseModel):
     ingestion_id: int
     run_id: int | None
     deduplicated: bool
+    amendment_no: int = 0
     logical_count: int
     attempt_count: int
     created_asset_count: int
