@@ -6832,6 +6832,11 @@ export interface components {
              * @default
              */
             description: string;
+            /**
+             * Direct Api Count
+             * @default 0
+             */
+            direct_api_count: number;
             /** Id */
             id: number;
             /** Name */
@@ -18914,6 +18919,7 @@ export interface operations {
                 page?: number;
                 page_size?: number;
                 collection_id?: number | null;
+                uncategorized?: boolean;
                 method?: string | null;
                 keyword?: string | null;
                 tag?: string | null;
@@ -19092,6 +19098,7 @@ export interface operations {
         parameters: {
             query?: {
                 collection_id?: number | null;
+                uncategorized?: boolean;
                 api_ids?: string | null;
             };
             header?: never;

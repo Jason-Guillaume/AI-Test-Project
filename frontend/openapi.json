@@ -1827,6 +1827,11 @@
             "title": "Description",
             "type": "string"
           },
+          "direct_api_count": {
+            "default": 0,
+            "title": "Direct Api Count",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -30595,6 +30600,16 @@
           },
           {
             "in": "query",
+            "name": "uncategorized",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Uncategorized",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "method",
             "required": false,
             "schema": {
@@ -30948,6 +30963,16 @@
                 }
               ],
               "title": "Collection Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "uncategorized",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Uncategorized",
+              "type": "boolean"
             }
           },
           {
