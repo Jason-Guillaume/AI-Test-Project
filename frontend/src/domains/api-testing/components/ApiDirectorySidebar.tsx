@@ -1,25 +1,22 @@
 /**
- * 接口目录侧边栏：集合嵌套树（带计数）+ 服务端分页接口列表 + 关键词/方法筛选与快捷复制/删除。
+ * 接口目录侧边栏：复用共享目录树（compact 模式）+ 服务端分页接口列表 + 关键词/方法筛选与快捷复制/删除。
  */
 import { CopyOutlined, DeleteOutlined } from '@ant-design/icons';
-import { Button, Card, Input, List, Pagination, Popconfirm, Select, Space, Tree, Typography } from 'antd';
-import type { DataNode } from 'antd/es/tree';
-import { useMemo } from 'react';
-import type { ApiDefinitionOut, Schemas } from '@/shared/api/types';
+import { Button, Card, Input, List, Pagination, Popconfirm, Select, Space, Typography } from 'antd';
+import type { ApiCollectionTreeItem, CollectionSelection } from '@/domains/api-testing/api/apiTestingApi';
+import { ApiCollectionTree } from '@/domains/api-testing/components/ApiCollectionTree';
+import type { ApiDefinitionOut } from '@/shared/api/types';
 import { EmptyState } from '@/shared/components/StateViews';
 import { MethodTag } from '@/shared/components/StatusTag';
 
-function mapCollectionTree(nodes: Schemas['ApiCollectionTreeNode'][]): DataNode[] {
-  return nodes.map((node) => ({
-    key: String(node.id),
-    title: `${node.name} (${node.api_count ?? 0})`,
-    children: mapCollectionTree(node.children ?? []),
-  }));
-}
-
 interface ApiDirectorySidebarProps {
-  collectionTree: Schemas['ApiCollectionTreeNode'][];
-  selectedCollectionId?: number;
+  collectionTree: ApiCollectionTreeItem[];
+  selection: CollectionSelection;
+  totalAllApis: number;
+  uncategorizedCount: number;
+  treeLoading?: boolean;
+  treeError?: unknown;
+  onRetryTree?: () => void;
   apis: ApiDefinitionOut[];
   total: number;
   page: number;
@@ -27,7 +24,7 @@ interface ApiDirectorySidebarProps {
   loading: boolean;
   selectedApiId?: number;
   methodFilter?: string;
-  onSelectCollection: (collectionId?: number) => void;
+  onSelectCollection: (next: CollectionSelection) => void;
   onSearch: (keyword: string) => void;
   onMethodFilterChange: (method?: string) => void;
   onPageChange: (page: number, pageSize: number) => void;
@@ -38,7 +35,12 @@ interface ApiDirectorySidebarProps {
 
 export function ApiDirectorySidebar({
   collectionTree,
-  selectedCollectionId,
+  selection,
+  totalAllApis,
+  uncategorizedCount,
+  treeLoading,
+  treeError,
+  onRetryTree,
   apis,
   total,
   page,
@@ -54,14 +56,24 @@ export function ApiDirectorySidebar({
   onCloneApi,
   onDeleteApi,
 }: ApiDirectorySidebarProps) {
-  const treeData = useMemo<DataNode[]>(
-    () => [{ key: 'all', title: '全部接口目录', children: mapCollectionTree(collectionTree) }],
-    [collectionTree],
-  );
-
   return (
-    <Card size="small" title={`接口目录 (${total})`}>
+    <Card
+      size="small"
+      title={`接口目录 (${totalAllApis})`}
+      extra={<Typography.Text type="secondary" style={{ fontSize: 12 }}>当前 {total} 项</Typography.Text>}
+    >
       <Space direction="vertical" size={8} style={{ width: '100%' }}>
+        <ApiCollectionTree
+          mode="compact"
+          treeNodes={collectionTree}
+          selection={selection}
+          totalAllApis={totalAllApis}
+          uncategorizedCount={uncategorizedCount}
+          loading={treeLoading}
+          error={treeError}
+          onRetry={onRetryTree}
+          onSelect={onSelectCollection}
+        />
         <Input.Search
           size="small"
           allowClear
@@ -77,16 +89,6 @@ export function ApiDirectorySidebar({
           onChange={onMethodFilterChange}
           options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => ({ value: m, label: m }))}
         />
-        <Tree
-          defaultExpandAll
-          blockNode
-          treeData={treeData}
-          selectedKeys={[selectedCollectionId ? String(selectedCollectionId) : 'all']}
-          onSelect={([key]) => {
-            const k = String(key ?? 'all');
-            onSelectCollection(k === 'all' ? undefined : Number(k));
-          }}
-        />
         {apis.length > 0 ? (
           <List
             size="small"
@@ -100,7 +102,7 @@ export function ApiDirectorySidebar({
                     cursor: 'pointer',
                     padding: '6px 8px',
                     borderRadius: 6,
-                    background: active ? 'var(--ant-color-primary-bg)' : undefined,
+                    background: active ? 'var(--atp-brandSoft)' : undefined,
                   }}
                   onClick={() => onSelectApi(item)}
                   actions={[
