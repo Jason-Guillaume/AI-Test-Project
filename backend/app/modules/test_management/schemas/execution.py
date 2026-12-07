@@ -14,11 +14,13 @@ class ExecutionLinkCreate(BaseModel):
     asset_type: AssetType
     asset_id: int = Field(ge=1)
     coverage_role: CoverageRole = "full"
+    is_required: bool = False
     note: str = Field(default="", max_length=255)
 
 
 class ExecutionLinkUpdate(BaseModel):
     coverage_role: CoverageRole | None = None
+    is_required: bool | None = None
     status: Literal["active", "stale"] | None = None
     note: str | None = Field(default=None, max_length=255)
 
@@ -33,7 +35,10 @@ class ExecutionLinkOut(BaseModel):
     asset_revision: str
     asset_available: bool
     executor: str
+    capability: str = "direct"  # direct / dedicated / evidence_only / unavailable
     coverage_role: str
+    is_required: bool = False
+    version: int = 1
     status: str
     provenance: str
     note: str
@@ -121,6 +126,9 @@ class CaseRunTargetOut(BaseModel):
     case_version: int
     mode: Literal["manual", "auto", "dedicated", "evidence", "ambiguous"]
     link_id: int | None = None
+    binding_version: int | None = None
+    coverage_role: str = "full"
+    is_required: bool = False
     asset_type: str | None = None
     asset_id: int | None = None
     asset_title: str = ""

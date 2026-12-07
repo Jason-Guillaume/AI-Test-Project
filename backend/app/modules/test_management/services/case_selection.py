@@ -116,9 +116,13 @@ def _targets_for_case(case: TestCase, links: list[TestCaseExecutionLink], summar
         out = []
         for lk in picked:
             s = summaries[(lk.asset_type, lk.asset_id)]
-            out.append(_target(case, "auto", link_id=lk.id, asset_type=lk.asset_type, asset_id=lk.asset_id,
-                               asset_title=s.title, asset_revision=s.revision,
-                               dedupe_key=dedupe_key(case, lk.asset_type, lk.asset_id)))
+            out.append(_target(
+                case, "auto", link_id=lk.id, binding_version=lk.version,
+                coverage_role=lk.coverage_role, is_required=lk.is_required,
+                asset_type=lk.asset_type, asset_id=lk.asset_id,
+                asset_title=s.title, asset_revision=s.revision,
+                dedupe_key=dedupe_key(case, lk.asset_type, lk.asset_id),
+            ))
         return out
     if len(runnable) > 1:
         labels = [f"{ASSET_TYPES[lk.asset_type].label}：{summaries[(lk.asset_type, lk.asset_id)].title}" for lk in runnable]
@@ -130,8 +134,12 @@ def _targets_for_case(case: TestCase, links: list[TestCaseExecutionLink], summar
         reason = ("该绑定由代码仓库流水线产生结果，请运行对应流水线或导入结果" if executor == "evidence"
                   else f"{ASSET_TYPES[lk.asset_type].label}需在对应专业页面执行，本次不会执行")
         s = summaries[(lk.asset_type, lk.asset_id)]
-        return [_target(case, "evidence" if executor == "evidence" else "dedicated", link_id=lk.id, asset_type=lk.asset_type,
-                        asset_id=lk.asset_id, asset_title=s.title, asset_revision=s.revision, reason=reason)]
+        return [_target(
+            case, "evidence" if executor == "evidence" else "dedicated", link_id=lk.id,
+            binding_version=lk.version, coverage_role=lk.coverage_role, is_required=lk.is_required,
+            asset_type=lk.asset_type, asset_id=lk.asset_id, asset_title=s.title,
+            asset_revision=s.revision, reason=reason,
+        )]
     reason = "手工执行：请逐步登记实际结果" if case.case_type == "manual" else "未绑定可执行资产，按手工执行登记实际结果"
     return [_target(case, "manual", reason=reason)]
 

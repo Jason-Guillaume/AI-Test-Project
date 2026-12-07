@@ -78,6 +78,8 @@ class TestCaseExecutionLink(Base):
     asset_id: Mapped[int] = mapped_column(Integer, nullable=False)
     asset_revision: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     coverage_role: Mapped[str] = mapped_column(String(16), nullable=False, default="full")  # full / partial
+    is_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")  # active / stale
     provenance: Mapped[str] = mapped_column(String(24), nullable=False, default="manual")  # manual / migrated / label
     note: Mapped[str] = mapped_column(String(255), nullable=False, default="")
@@ -91,12 +93,14 @@ class AutomationTest(Base):
 
     __tablename__ = "automation_tests"
     __table_args__ = (
-        UniqueConstraint("project_id", "source_key", "canonical_key", "parameter_key", name="uq_automation_test_identity"),
+        UniqueConstraint("project_id", "source_key", "framework", "canonical_key", "parameter_key", name="uq_automation_test_identity_v2"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
-    source_key: Mapped[str] = mapped_column(String(200), nullable=False)  # pipeline:<id> / repo:<url> / upload:<name>
+    source_key: Mapped[str] = mapped_column(String(200), nullable=False)  # repo:<id> / local_project:<id> / pipeline:<id> / upload:<name>
+    source_repo_id: Mapped[int | None] = mapped_column(ForeignKey("git_repositories.id", ondelete="SET NULL"), nullable=True)
+    source_local_project_id: Mapped[int | None] = mapped_column(ForeignKey("local_projects.id", ondelete="SET NULL"), nullable=True)
     framework: Mapped[str] = mapped_column(String(32), nullable=False, default="pytest")
     canonical_key: Mapped[str] = mapped_column(String(500), nullable=False)
     parameter_key: Mapped[str] = mapped_column(String(255), nullable=False, default="")
@@ -118,13 +122,14 @@ class AutomationIngestion(Base):
 
     __tablename__ = "automation_ingestions"
     __table_args__ = (
-        UniqueConstraint("project_id", "source_key", "run_identity", "input_checksum", name="uq_automation_ingestion"),
+        UniqueConstraint("project_id", "source_key", "run_identity", "amendment_no", name="uq_automation_ingestion_run_scope"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
     source_key: Mapped[str] = mapped_column(String(200), nullable=False)
     run_identity: Mapped[str] = mapped_column(String(200), nullable=False)
+    amendment_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     input_checksum: Mapped[str] = mapped_column(String(64), nullable=False)
     parser_version: Mapped[str] = mapped_column(String(32), nullable=False)
     run_id: Mapped[int | None] = mapped_column(ForeignKey("test_runs.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -134,5 +139,6 @@ class AutomationIngestion(Base):
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_asset_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     unresolved_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    reconciliation_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

@@ -16,6 +16,7 @@ from sqlalchemy import select
 from app.core.database import SessionLocal
 from app.modules.api_testing.models import ApiDefinition
 from app.modules.execution.engine import ExecutionContext, JobExecutionOutcome, execution_engine
+from app.modules.execution.evidence_adapter import attach_evidence_envelope, build_evidence_envelope
 from app.modules.execution.models import Job, TestResult, TestRun
 from app.modules.execution.service import ExecutionService
 from app.modules.reports.models import Report
@@ -30,11 +31,31 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _target_metrics(t: dict[str, Any], **extra: Any) -> dict[str, Any]:
-    return {
-        "mode": "auto", "case_key": t["case_key"], "case_version": t["case_version"], "link_id": t["link_id"],
-        "asset_type": t["asset_type"], "asset_id": t["asset_id"], "asset_revision": t["asset_revision"], **extra,
-    }
+def _target_metrics(
+    t: dict[str, Any], *, project_id: int, run_id: int, environment_id: int | None, **extra: Any
+) -> dict[str, Any]:
+    role = str(t.get("coverage_role") or "full")
+    is_req = bool(t.get("is_required", False))
+    asset_type = t.get("asset_type")
+    provenance = "direct_scenario" if asset_type == "scenario" else "direct_api"
+    scope = "full_case" if role == "full" else "partial_binding"
+    envelope = build_evidence_envelope(
+        project_id=project_id, run_id=run_id, case_key=str(t.get("case_key") or ""),
+        case_version=t.get("case_version"), binding_id=t.get("link_id"),
+        binding_version=t.get("binding_version"), asset_type=asset_type,
+        asset_id=t.get("asset_id"), asset_revision=str(t.get("asset_revision") or ""),
+        coverage_role=role, is_required=is_req, environment_id=environment_id,
+        test_identity=f"{asset_type}:{t.get('asset_id')}:{t.get('case_key') or t.get('case_id')}",
+        provenance=provenance, evidence_scope=scope,
+        manifest_digest=str(extra.get("manifest_digest") or ""),
+    )
+    return attach_evidence_envelope(
+        {
+            "mode": "auto", "case_key": t["case_key"], "case_version": t["case_version"], "link_id": t["link_id"],
+            "asset_type": t["asset_type"], "asset_id": t["asset_id"], "asset_revision": t["asset_revision"], **extra,
+        },
+        envelope,
+    )
 
 
 def _run_api(db: Any, project_id: int, t: dict[str, Any], env: tuple, timeout: float) -> tuple[str, int, str, str, list]:
@@ -74,7 +95,10 @@ def _execute_group(job_id: int, run_id: int, project_id: int, group: list[dict[s
                 ok, ms, err = ScenarioService.run_scenario_into_run(
                     db, project_id=project_id, sc=sc, run=run, base_url=env[0], env_headers=env[1], initial_vars=env[2],
                     timeout_seconds=timeout, case_id=first["case_id"], case_title=first["case_title"],
-                    metrics_extra=_target_metrics(first, started_at=started, finished_at=_now(), shared_with_case_ids=shared),
+                    metrics_extra=_target_metrics(
+                        first, project_id=project_id, run_id=run_id, environment_id=run.environment_id,
+                        started_at=started, finished_at=_now(), shared_with_case_ids=shared,
+                    ),
                 )
                 status, actual, logs = ("passed" if ok else "failed"), "", []
                 db.commit()
@@ -88,8 +112,11 @@ def _execute_group(job_id: int, run_id: int, project_id: int, group: list[dict[s
             ExecutionService.add_result(
                 db, run=run, case_id=t["case_id"], case_title=t["case_title"], status=status, duration_ms=ms,
                 actual_result=actual, error_message=err, step_logs=logs,
-                metrics_json=_target_metrics(t, started_at=started, finished_at=finished,
-                                             shared_execution=len(group) > 1 or t is not first, job_id=job_id),
+                metrics_json=_target_metrics(
+                    t, project_id=project_id, run_id=run_id, environment_id=run.environment_id,
+                    started_at=started, finished_at=finished,
+                    shared_execution=len(group) > 1 or t is not first, job_id=job_id,
+                ),
             )
         db.commit()
 
@@ -98,8 +125,13 @@ def _record_cancelled(run_id: int, group: list[dict[str, Any]]) -> None:
     with SessionLocal() as db:
         run = db.get(TestRun, run_id)
         for t in group:
-            ExecutionService.add_result(db, run=run, case_id=t["case_id"], case_title=t["case_title"], status="cancelled",
-                                        actual_result="运行已取消，未执行", metrics_json=_target_metrics(t))
+            ExecutionService.add_result(
+                db, run=run, case_id=t["case_id"], case_title=t["case_title"], status="cancelled",
+                actual_result="运行已取消，未执行",
+                metrics_json=_target_metrics(
+                    t, project_id=run.project_id, run_id=run_id, environment_id=run.environment_id
+                ),
+            )
         db.commit()
 
 

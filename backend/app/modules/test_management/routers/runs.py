@@ -64,10 +64,14 @@ def rerun_failed_cases(
 
 @router.get("/projects/{project_id}/test-cases/{case_id}/execution-history")
 def case_execution_history(
-    project_id: int, case_id: int, limit: int = Query(50, ge=1, le=200),
-    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
+    project_id: int,
+    case_id: int,
+    limit: int = Query(50, ge=1, le=200),
+    environment_id: int | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return CaseEvidenceService.case_history(db, auth, project_id, case_id, limit=limit)
+    return CaseEvidenceService.case_history(db, auth, project_id, case_id, limit=limit, environment_id=environment_id)
 
 
 @router.get("/projects/{project_id}/case-execution-summary")

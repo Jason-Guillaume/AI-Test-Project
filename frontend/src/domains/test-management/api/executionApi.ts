@@ -23,11 +23,25 @@ export interface CaseHistoryResult {
   run_name: string;
   run_type: string;
   environment_id: number | null;
+  environment_name?: string;
   status: string;
   is_final: boolean;
   attempt_no: number;
   automation_test_id: number | null;
   case_version: number | null;
+  binding_id?: number | null;
+  binding_version?: number | null;
+  asset_type?: string | null;
+  asset_id?: number | null;
+  asset_revision?: string;
+  coverage_role?: string;
+  is_required?: boolean;
+  provenance?: string;
+  evidence_scope?: string;
+  historical_unverified?: boolean;
+  reconciliation_conflict?: boolean;
+  is_stale?: boolean;
+  artifact_ids?: number[];
   executed_by: number | null;
   duration_ms: number;
   error_message: string;
@@ -37,7 +51,12 @@ export interface CaseHistoryResult {
 export interface CaseHistoryOut {
   case_id: number;
   case_version: number;
+  environment_id?: number | null;
   derived_status: string;
+  verdict_reason?: string;
+  has_contradiction?: boolean;
+  needs_review?: boolean;
+  current_version_verified?: boolean;
   coverage_policy: string;
   results: CaseHistoryResult[];
 }
@@ -94,8 +113,12 @@ export const executionApi = {
   listRunResults: (projectId: number, runId: number) =>
     httpClient.get<TestResultOut[]>(`${base(projectId)}/test-runs/${runId}/results`).then((r) => r.data),
 
-  caseHistory: (projectId: number, caseId: number) =>
-    httpClient.get<CaseHistoryOut>(`${base(projectId)}/test-cases/${caseId}/execution-history`).then((r) => r.data),
+  caseHistory: (projectId: number, caseId: number, environmentId?: number | null) =>
+    httpClient
+      .get<CaseHistoryOut>(`${base(projectId)}/test-cases/${caseId}/execution-history`, {
+        params: environmentId ? { environment_id: environmentId } : undefined,
+      })
+      .then((r) => r.data),
   coverage: (projectId: number, days = 30) =>
     httpClient.get<ExecutionCoverageOut>(`${base(projectId)}/test-coverage/execution`, { params: { days } }).then((r) => r.data),
 
@@ -127,6 +150,9 @@ export const DERIVED_STATUS_LABELS: Record<string, { label: string; color: strin
   failed: { label: '失败', color: 'error' },
   blocked: { label: '阻塞', color: 'warning' },
   partial_evidence: { label: '仅部分覆盖证据', color: 'gold' },
+  needs_verification: { label: '待补齐验证', color: 'orange' },
+  needs_reverification: { label: '需重新验证', color: 'orange' },
+  historical_unverified: { label: '历史未验证', color: 'default' },
   not_verified: { label: '未验证', color: 'default' },
   no_evidence: { label: '无执行证据', color: 'default' },
 };

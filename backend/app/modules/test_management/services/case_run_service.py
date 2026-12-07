@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.execution.engine import execution_engine
+from app.modules.execution.evidence_adapter import attach_evidence_envelope, build_evidence_envelope
 from app.modules.execution.models import TERMINAL_JOB_STATUSES, Job, TestResult, TestRun
 from app.modules.execution.schemas import TestResultOut, TestRunOut
 from app.modules.execution.service import ExecutionService
@@ -48,10 +49,24 @@ def _precreate_results(db: Session, run: TestRun, preview: CaseRunPreviewOut, us
     for t in preview.targets:
         if t.mode == "auto":
             continue
+        provenance = "manual" if t.mode == "manual" else t.mode
+        scope = "manual_steps" if t.mode == "manual" else ("code_test" if t.mode == "evidence" else "partial_binding")
+        envelope = build_evidence_envelope(
+            project_id=run.project_id, run_id=run.id, case_key=t.case_key, case_version=t.case_version,
+            binding_id=t.link_id, binding_version=t.binding_version, asset_type=t.asset_type,
+            asset_id=t.asset_id, asset_revision=t.asset_revision,
+            coverage_role="full" if t.mode == "manual" else t.coverage_role,
+            is_required=t.is_required, environment_id=run.environment_id,
+            test_identity=f"{t.case_key}:{t.mode}", provenance=provenance, evidence_scope=scope,
+        )
+        metrics = attach_evidence_envelope(
+            {"mode": t.mode, "case_key": t.case_key, "case_version": t.case_version, "link_id": t.link_id,
+             "asset_type": t.asset_type, "asset_id": t.asset_id, "asset_revision": t.asset_revision},
+            envelope,
+        )
         ExecutionService.add_result(
-            db, run=run, case_id=t.case_id, case_title=t.case_title, status="unexecuted", actual_result=t.reason,
-            metrics_json={"mode": t.mode, "case_key": t.case_key, "case_version": t.case_version, "link_id": t.link_id,
-                          "asset_type": t.asset_type, "asset_id": t.asset_id, "asset_revision": t.asset_revision},
+            db, run=run, case_id=t.case_id, case_title=t.case_title, status="unexecuted",
+            actual_result=t.reason, metrics_json=metrics,
         )
 
 
@@ -126,7 +141,20 @@ class CaseRunService:
         res.error_message = body.comment if body.status in {"failed", "blocked"} else ""
         res.step_logs = step_logs
         res.executed_by = auth.user_id
-        res.metrics_json = {**(res.metrics_json or {}), "recorded_at": datetime.now(UTC).isoformat(), "comment": body.comment}
+        now_iso = datetime.now(UTC).isoformat()
+        existing_metrics = dict(res.metrics_json or {})
+        envelope = build_evidence_envelope(
+            project_id=run.project_id, run_id=run.id,
+            case_key=str(existing_metrics.get("case_key") or ""),
+            case_version=existing_metrics.get("case_version"),
+            coverage_role="full", is_required=bool(existing_metrics.get("is_required", False)),
+            environment_id=run.environment_id, test_identity=f"{existing_metrics.get('case_key') or res.case_id}:manual",
+            attempt_no=res.attempt_no, is_final=res.is_final, executed_at=now_iso,
+            provenance="manual", evidence_scope="manual_steps",
+        )
+        res.metrics_json = attach_evidence_envelope(
+            {**existing_metrics, "recorded_at": now_iso, "comment": body.comment}, envelope
+        )
         db.commit()
         db.refresh(res)
         return TestResultOut.model_validate(res)

@@ -128,6 +128,7 @@ class TestRunOut(BaseModel):
     cancelled_count: int = 0
     unexecuted_count: int = 0
     duration_ms: int
+    version: int = 1
     summary_json: dict
     started_at: datetime
     finished_at: datetime | None = None
@@ -151,6 +152,7 @@ class TestResultOut(BaseModel):
     automation_test_id: int | None = None
     attempt_no: int = 1
     is_final: bool = True
+    version: int = 1
     executed_by: int | None = None
     created_at: datetime
 

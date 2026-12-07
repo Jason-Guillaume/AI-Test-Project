@@ -142,6 +142,7 @@ class TestRun(Base):
     unexecuted_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     import_idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     summary_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     triggered_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
@@ -172,6 +173,7 @@ class TestResult(Base):
     automation_test_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     is_final: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     executed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 

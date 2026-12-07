@@ -103,14 +103,29 @@ def resolve_assets(db: Session, project_id: int, pairs: list[tuple[str, int]]) -
     return out
 
 
+def _capability_label(executor: str, available: bool) -> str:
+    if not available:
+        return "unavailable"
+    if executor in {"api", "scenario"}:
+        return "direct"
+    if executor == "evidence":
+        return "evidence_only"
+    if executor == "dedicated":
+        return "dedicated"
+    return "unavailable"
+
+
 def to_link_out(link: TestCaseExecutionLink, summary: AssetSummary | None) -> ExecutionLinkOut:
     spec = ASSET_TYPES.get(link.asset_type)
+    executor = spec.executor if spec else "unsupported"
+    available = bool(summary and summary.available)
     return ExecutionLinkOut(
         id=link.id, case_id=link.case_id, asset_type=link.asset_type, asset_type_label=spec.label if spec else link.asset_type,
         asset_id=link.asset_id, asset_title=summary.title if summary else "（资产已不存在）",
         asset_revision=link.asset_revision or (summary.revision if summary else ""),
-        asset_available=bool(summary and summary.available), executor=spec.executor if spec else "unsupported",
-        coverage_role=link.coverage_role, status=link.status, provenance=link.provenance, note=link.note,
+        asset_available=available, executor=executor, capability=_capability_label(executor, available),
+        coverage_role=link.coverage_role, is_required=link.is_required, version=link.version,
+        status=link.status, provenance=link.provenance, note=link.note,
         created_at=link.created_at,
     )
 
@@ -151,8 +166,8 @@ class ExecutionLinkService:
             raise AppError(409, "EXECUTION_LINK_EXISTS", "该执行资产已绑定到当前用例")
         link = TestCaseExecutionLink(
             project_id=project_id, case_id=case_id, asset_type=body.asset_type, asset_id=body.asset_id,
-            asset_revision=summary.revision, coverage_role=body.coverage_role, provenance="manual",
-            note=body.note, created_by=auth.user_id,
+            asset_revision=summary.revision, coverage_role=body.coverage_role, is_required=body.is_required,
+            version=1, provenance="manual", note=body.note, created_by=auth.user_id,
         )
         db.add(link)
         db.commit()
@@ -167,6 +182,7 @@ class ExecutionLinkService:
         link = ExecutionLinkService._load_link(db, project_id, case_id, link_id)
         for field, value in body.model_dump(exclude_unset=True).items():
             setattr(link, field, value)
+        link.version = (link.version or 1) + 1
         db.commit()
         db.refresh(link)
         return to_link_out(link, resolve_assets(db, project_id, [(link.asset_type, link.asset_id)]).get((link.asset_type, link.asset_id)))
