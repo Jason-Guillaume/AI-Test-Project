@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.modules.execution.evidence_adapter import attach_evidence_envelope, build_evidence_envelope
 from app.modules.execution.models import TestResult, TestRun
 from app.modules.execution.service import ExecutionService
 from app.modules.test_management.asset_models import AutomationIngestion, AutomationTest, TestCaseExecutionLink
@@ -26,27 +27,43 @@ from app.modules.test_management.services.automation_result_parser import (
 
 
 def _upsert_assets(
-    db: Session, project_id: int, source_key: str, groups: dict[tuple[str, str], list[ParsedAttempt]], git_sha: str, branch: str
-) -> tuple[dict[tuple[str, str], AutomationTest], int]:
+    db: Session,
+    project_id: int,
+    source_key: str,
+    groups: dict[tuple[str, str], list[ParsedAttempt]],
+    git_sha: str,
+    branch: str,
+    *,
+    source_repo_id: int | None = None,
+    source_local_project_id: int | None = None,
+) -> tuple[dict[tuple[str, str, str], AutomationTest], int]:
     canonicals = list({k[0] for k in groups})
-    existing: dict[tuple[str, str], AutomationTest] = {}
+    existing: dict[tuple[str, str, str], AutomationTest] = {}
     for start in range(0, len(canonicals), 500):
         for row in db.scalars(select(AutomationTest).where(
             AutomationTest.project_id == project_id, AutomationTest.source_key == source_key,
             AutomationTest.canonical_key.in_(canonicals[start:start + 500]),
         )).all():
-            existing[(row.canonical_key, row.parameter_key)] = row
+            existing[(row.framework, row.canonical_key, row.parameter_key)] = row
     now = datetime.now(UTC)
     created = 0
     for key, attempts in groups.items():
         final = attempts[-1]
-        asset = existing.get(key)
+        asset_key = (final.framework, key[0], key[1])
+        asset = existing.get(asset_key)
         if asset is None:
-            asset = AutomationTest(project_id=project_id, source_key=source_key, canonical_key=key[0], parameter_key=key[1],
-                                   framework=final.framework, first_seen_at=now)
+            asset = AutomationTest(
+                project_id=project_id, source_key=source_key, source_repo_id=source_repo_id,
+                source_local_project_id=source_local_project_id, canonical_key=key[0],
+                parameter_key=key[1], framework=final.framework, first_seen_at=now,
+            )
             db.add(asset)
-            existing[key] = asset
+            existing[asset_key] = asset
             created += 1
+        elif source_repo_id and asset.source_repo_id is None:
+            asset.source_repo_id = source_repo_id
+        elif source_local_project_id and asset.source_local_project_id is None:
+            asset.source_local_project_id = source_local_project_id
         asset.display_name = final.display_name
         asset.source_path = final.source_path or asset.source_path
         asset.labels = {k: v for k, v in final.labels.items() if k != "case_key"}
@@ -90,20 +107,49 @@ def _map_case_keys(db: Session, project_id: int, assets: list[AutomationTest]) -
 
 
 def record_attempts(
-    db: Session, *, run: TestRun, project_id: int, source_key: str, attempts: list[ParsedAttempt], git_sha: str = "", branch: str = ""
+    db: Session,
+    *,
+    run: TestRun,
+    project_id: int,
+    source_key: str,
+    attempts: list[ParsedAttempt],
+    git_sha: str = "",
+    branch: str = "",
+    source_repo_id: int | None = None,
+    source_local_project_id: int | None = None,
 ) -> tuple[int, int, int, int, list[dict]]:
     """把解析得到的尝试写入运行：每次尝试一行结果，仅最后一次 is_final；返回（逻辑数, 尝试数, 新资产数, 新绑定数, 待对账）。"""
     groups = group_attempts(attempts)
-    assets, created = _upsert_assets(db, project_id, source_key, groups, git_sha, branch)
+    assets, created = _upsert_assets(
+        db, project_id, source_key, groups, git_sha, branch,
+        source_repo_id=source_repo_id, source_local_project_id=source_local_project_id,
+    )
     rows = []
     for key, items in groups.items():
-        asset = assets[key]
+        asset = assets[(items[-1].framework, key[0], key[1])]
         for idx, a in enumerate(items, start=1):
+            is_final = idx == len(items)
+            env = build_evidence_envelope(
+                project_id=project_id, run_id=run.id, asset_type="automation_test", asset_id=asset.id,
+                asset_revision=git_sha[:12], coverage_role="unknown", environment_id=run.environment_id,
+                test_identity=f"{asset.framework}:{asset.canonical_key}[{asset.parameter_key}]",
+                attempt_no=idx, is_final=is_final, provenance="code_automation", evidence_scope="code_test",
+                reconciliation_conflict=a.reconciliation_conflict,
+                extra={"source_format": a.source_format, "step_key": a.step_key, "shard_id": a.shard_id, "reconciliation_note": a.reconciliation_note},
+            )
+            metrics = attach_evidence_envelope(
+                {
+                    "canonical_key": asset.canonical_key, "parameter_key": asset.parameter_key,
+                    "attempt_ref": a.attempt_ref, "framework": a.framework, "git_sha": git_sha,
+                    "source_format": a.source_format, "reconciliation_conflict": a.reconciliation_conflict,
+                    "reconciliation_note": a.reconciliation_note,
+                },
+                env,
+            )
             rows.append(TestResult(
                 run_id=run.id, project_id=project_id, case_title=a.display_name[:255], status=a.status, duration_ms=a.duration_ms,
-                error_message=a.error_message, automation_test_id=asset.id, attempt_no=idx, is_final=idx == len(items),
-                metrics_json={"canonical_key": asset.canonical_key, "parameter_key": asset.parameter_key,
-                              "attempt_ref": a.attempt_ref, "framework": a.framework, "git_sha": git_sha},
+                error_message=a.error_message, automation_test_id=asset.id, attempt_no=idx, is_final=is_final,
+                metrics_json=metrics,
             ))
     db.add_all(rows)
     db.flush()

@@ -35,48 +35,64 @@ from app.modules.test_management.services.automation_result_parser import (
     attempt_from_allure,
     attempt_from_junit,
 )
+from app.modules.test_management.services.result_reconciler import reconcile_attempts
 
 logger = logging.getLogger(__name__)
 
 
 def _save_combined_log(
-    db: Session,
-    *,
-    project_id: int,
-    test_run_id: int,
-    pipeline_run_id: int,
-    step_log_paths: list[tuple[str, str]],
+    db: Session, *, project_id: int, test_run_id: int, pipeline_run_id: int, step_log_paths: list[tuple[str, str]]
 ) -> int:
-    combined_parts: list[str] = []
+    combined_parts = []
     for sid, rel_p in step_log_paths:
         abs_p = resolve_artifact_path(rel_p)
         if abs_p.exists():
             combined_parts.append(f"===== STEP: {sid} =====\n" + abs_p.read_text(encoding="utf-8", errors="replace"))
-    combined_bytes = ("\n".join(combined_parts) or "无输出日志\n").encode()
     art = ExecutionService.save_artifact(
-        db,
-        project_id=project_id,
-        run_id=test_run_id,
-        kind="log",
-        filename=f"pipeline_run_{pipeline_run_id}.log",
-        content=combined_bytes,
-        content_type="text/plain; charset=utf-8",
+        db, project_id=project_id, run_id=test_run_id, kind="log", filename=f"pipeline_run_{pipeline_run_id}.log",
+        content=("\n".join(combined_parts) or "无输出日志\n").encode(), content_type="text/plain; charset=utf-8",
     )
     return art.id
 
 
 def _to_attempt(tc: ParsedTestCaseResult, index: int) -> ParsedAttempt | None:
     metrics = tc.metrics_json or {}
+    step_key = str(metrics.get("step_key") or "")
+    shard_id = str(metrics.get("shard_id") or "")
+    source_file = str(metrics.get("source_file") or "")
     if isinstance(metrics.get("allure_identity"), dict):
-        return attempt_from_allure(metrics["allure_identity"], f"allure#{index}")
+        return attempt_from_allure(
+            metrics["allure_identity"], f"allure#{index}",
+            step_key=step_key, shard_id=shard_id, source_file=source_file,
+        )
     ident = metrics.get("junit_identity")
     if isinstance(ident, dict):
         return attempt_from_junit(
-            classname=str(ident.get("classname") or ""), name=str(ident.get("name") or tc.case_title), status=tc.status,
-            duration_ms=tc.duration_ms, message=tc.error_message, file=str(ident.get("file") or ""),
-            order=int(ident.get("order") or index), case_keys=[k for k in ident.get("case_keys") or [] if k],
+            classname=str(ident.get("classname") or ""),
+            name=str(ident.get("name") or tc.case_title),
+            status=tc.status,
+            duration_ms=tc.duration_ms,
+            message=tc.error_message,
+            file=str(ident.get("file") or ""),
+            order=int(ident.get("order") or index),
+            case_keys=[k for k in ident.get("case_keys") or [] if k],
+            step_key=str(ident.get("step_key") or step_key),
+            shard_id=str(ident.get("shard_id") or shard_id),
+            source_file=str(ident.get("source_file") or source_file),
+            properties=ident.get("properties") if isinstance(ident.get("properties"), dict) else None,
         )
     return None
+
+
+def _resolve_pipeline_source_identity(pipe: Pipeline | None, pipeline_id: int | None) -> tuple[str, int | None, int | None]:
+    """C5 稳定来源身份：优先使用仓库 ID，其次本地项目 ID，避免同仓多流水线资产分裂，绝不拼接明文凭据或原始 URL。"""
+    if pipe is not None:
+        if pipe.repository_id is not None:
+            return f"repo:{pipe.repository_id}", pipe.repository_id, pipe.local_project_id
+        if pipe.local_project_id is not None:
+            return f"local_project:{pipe.local_project_id}", None, pipe.local_project_id
+        return f"pipeline:{pipe.id}", None, None
+    return f"pipeline:{pipeline_id or 0}", None, None
 
 
 def _persist_test_results(
@@ -85,33 +101,30 @@ def _persist_test_results(
     t_run: TestRun,
     pipeline_run_id: int,
     parsed_cases: list[ParsedTestCaseResult],
+    pipe: Pipeline | None = None,
     pipeline_id: int | None = None,
     git_sha: str = "",
     branch: str = "",
-) -> None:
+) -> dict[str, Any]:
     attempts = [_to_attempt(tc, i) for i, tc in enumerate(parsed_cases)]
     if parsed_cases and all(a is not None for a in attempts):
-        # 代码优先：按稳定身份归并重试尝试并维护独立自动化资产；重试不重复计入运行总数
-        record_attempts(db, run=t_run, project_id=t_run.project_id, source_key=f"pipeline:{pipeline_id or 0}",
-                        attempts=[a for a in attempts if a is not None], git_sha=git_sha, branch=branch)
-        return
+        reconciled = reconcile_attempts([a for a in attempts if a is not None])
+        source_key, repo_id, lp_id = _resolve_pipeline_source_identity(pipe, pipeline_id)
+        record_attempts(
+            db, run=t_run, project_id=t_run.project_id, source_key=source_key,
+            attempts=reconciled.attempts, git_sha=git_sha, branch=branch,
+            source_repo_id=repo_id, source_local_project_id=lp_id,
+        )
+        return reconciled.to_summary()
     if parsed_cases:
         for tc in parsed_cases:
             ExecutionService.add_result(
-                db,
-                run=t_run,
-                case_title=tc.case_title,
-                status=tc.status,
-                duration_ms=tc.duration_ms,
-                actual_result=tc.actual_result,
-                error_message=tc.error_message,
-                metrics_json=tc.metrics_json or {},
+                db, run=t_run, case_title=tc.case_title, status=tc.status, duration_ms=tc.duration_ms,
+                actual_result=tc.actual_result, error_message=tc.error_message, metrics_json=tc.metrics_json or {},
             )
-        return
+        return {"logical_count": len(parsed_cases), "attempt_count": len(parsed_cases)}
     step_rows = db.scalars(
-        select(PipelineStepRun)
-        .where(PipelineStepRun.pipeline_run_id == pipeline_run_id)
-        .order_by(PipelineStepRun.id.asc())
+        select(PipelineStepRun).where(PipelineStepRun.pipeline_run_id == pipeline_run_id).order_by(PipelineStepRun.id.asc())
     ).all()
     for srow in step_rows:
         mapped = "passed" if srow.status == "succeeded" else "skipped" if srow.status == "skipped" else "failed"
@@ -126,68 +139,44 @@ def _persist_test_results(
             duration_ms=srow.duration_ms, error_message=srow.error_message,
             metrics_json=attach_evidence_envelope({"exit_code": srow.exit_code, "step_status": srow.status}, env),
         )
+    return {"logical_count": 0, "attempt_count": 0, "infrastructure_steps": len(step_rows)}
 
 
 def _archive_workspace_artifacts(
-    db: Session,
-    *,
-    project_id: int,
-    test_run_id: int,
-    run_dir: Path,
-    artifact_globs: list[str],
+    db: Session, *, project_id: int, test_run_id: int, run_dir: Path, artifact_globs: list[str]
 ) -> list[int]:
-    collected_files = collect_workspace_artifacts(run_dir, artifact_globs)
     ids: list[int] = []
-    for fpath in collected_files:
+    for fpath in collect_workspace_artifacts(run_dir, artifact_globs):
         ctype = mimetypes.guess_type(fpath.name)[0] or "application/octet-stream"
         art = ExecutionService.save_artifact(
-            db,
-            project_id=project_id,
-            run_id=test_run_id,
-            kind="attachment",
-            filename=fpath.name,
-            content=fpath.read_bytes(),
-            content_type=ctype,
+            db, project_id=project_id, run_id=test_run_id, kind="attachment",
+            filename=fpath.name, content=fpath.read_bytes(), content_type=ctype,
         )
         ids.append(art.id)
     return ids
 
 
 def _generate_allure_package(
-    db: Session,
-    *,
-    p_run: PipelineRun,
-    project_id: int,
-    test_run_id: int,
-    allure_results_dirs: list[Path],
+    db: Session, *, p_run: PipelineRun, project_id: int, test_run_id: int, allure_results_dirs: list[Path]
 ) -> tuple[PublishedAllurePackage | None, str, str]:
     """尝试聚合全部结果目录并调用真实 Allure 2 CLI，失败时如实记录错误不阻断归档。"""
     non_empty = [d for d in allure_results_dirs if d.exists() and list(d.glob("*-result.json"))]
     if not non_empty:
         return None, "skipped", ""
-
     prior_rel = find_prior_allure_history_dir(
-        db,
-        project_id=project_id,
-        pipeline_id=p_run.pipeline_id,
-        environment_id=p_run.environment_id,
+        db, project_id=project_id, pipeline_id=p_run.pipeline_id, environment_id=p_run.environment_id
     )
     prior_history_dir: Path | None = None
     if prior_rel:
         try:
             prior_base, _ = resolve_allure_bundle_dir(prior_rel)
-            candidate = prior_base / "history"
-            if candidate.is_dir():
-                prior_history_dir = candidate
+            if (prior_base / "history").is_dir():
+                prior_history_dir = prior_base / "history"
         except ValueError:
             prior_history_dir = None
-
     try:
         pkg = generate_and_package_allure(
-            results_dirs=non_empty,
-            project_id=project_id,
-            run_id=test_run_id,
-            prior_history_dir=prior_history_dir,
+            results_dirs=non_empty, project_id=project_id, run_id=test_run_id, prior_history_dir=prior_history_dir
         )
         return pkg, "published", ""
     except Exception as exc:  # noqa: BLE001
@@ -196,61 +185,26 @@ def _generate_allure_package(
 
 
 def _register_allure_version(
-    db: Session,
-    *,
-    pkg: PublishedAllurePackage,
-    p_run: PipelineRun,
-    report: Report,
-    project_id: int,
-    test_run_id: int,
-    triggered_by: int | None,
-    canonical_summary: dict[str, Any],
+    db: Session, *, pkg: PublishedAllurePackage, p_run: PipelineRun, report: Report,
+    project_id: int, test_run_id: int, triggered_by: int | None, canonical_summary: dict[str, Any],
 ) -> tuple[int, int]:
     """注册原始 Results ZIP、完整静态报告 ZIP 与不可变 AllureReportVersion。"""
     results_art = ExecutionService.save_artifact(
-        db,
-        project_id=project_id,
-        run_id=test_run_id,
-        kind="allure_results",
-        filename=f"allure_results_run_{test_run_id}.zip",
-        content=pkg.results_zip_bytes,
-        content_type="application/zip",
+        db, project_id=project_id, run_id=test_run_id, kind="allure_results",
+        filename=f"allure_results_run_{test_run_id}.zip", content=pkg.results_zip_bytes, content_type="application/zip",
     )
     bundle_art = ExecutionService.save_artifact(
-        db,
-        project_id=project_id,
-        run_id=test_run_id,
-        kind="allure",
-        filename=f"allure_report_run_{test_run_id}.zip",
-        content=pkg.bundle_zip_bytes,
-        content_type="application/zip",
+        db, project_id=project_id, run_id=test_run_id, kind="allure",
+        filename=f"allure_report_run_{test_run_id}.zip", content=pkg.bundle_zip_bytes, content_type="application/zip",
     )
-    current_max = (
-        db.scalar(
-            select(func.max(AllureReportVersion.version_no)).where(AllureReportVersion.project_id == project_id)
-        )
-        or 0
-    )
+    current_max = db.scalar(select(func.max(AllureReportVersion.version_no)).where(AllureReportVersion.project_id == project_id)) or 0
     version = AllureReportVersion(
-        project_id=project_id,
-        report_id=report.id,
-        run_id=test_run_id,
-        pipeline_id=p_run.pipeline_id,
-        environment_id=p_run.environment_id,
-        version_no=int(current_max) + 1,
-        source_type="allure_static_bundle",
-        results_artifact_id=results_art.id,
-        bundle_artifact_id=bundle_art.id,
-        extracted_rel_dir=pkg.report_dir_rel_path,
+        project_id=project_id, report_id=report.id, run_id=test_run_id, pipeline_id=p_run.pipeline_id,
+        environment_id=p_run.environment_id, version_no=int(current_max) + 1, source_type="allure_static_bundle",
+        results_artifact_id=results_art.id, bundle_artifact_id=bundle_art.id, extracted_rel_dir=pkg.report_dir_rel_path,
         entry_file="index.html",
-        summary_json={
-            **pkg.widgets_summary,
-            "file_count": pkg.file_count,
-            "allure_cli_version": pkg.allure_version,
-        },
-        canonical_summary_json=canonical_summary,
-        size_bytes=bundle_art.size_bytes,
-        created_by=triggered_by,
+        summary_json={**pkg.widgets_summary, "file_count": pkg.file_count, "allure_cli_version": pkg.allure_version},
+        canonical_summary_json=canonical_summary, size_bytes=bundle_art.size_bytes, created_by=triggered_by,
     )
     db.add(version)
     db.flush()
@@ -366,10 +320,19 @@ def archive_pipeline_execution(
             pipeline_run_id=pipeline_run_id, step_log_paths=step_log_paths,
         )
         p_run.log_artifact_id = combined_log_id
-        _persist_test_results(
-            db, t_run=t_run, pipeline_run_id=pipeline_run_id, parsed_cases=parsed_cases, pipeline_id=p_run.pipeline_id,
-            git_sha=p_run.resolved_commit_sha or p_run.requested_commit_sha, branch=p_run.branch,
-        )
+        reconciliation_summary: dict[str, Any] = {}
+        asset_sync_error = ""
+        try:
+            with db.begin_nested():
+                reconciliation_summary = _persist_test_results(
+                    db, t_run=t_run, pipeline_run_id=pipeline_run_id, parsed_cases=parsed_cases,
+                    pipe=pipe, pipeline_id=p_run.pipeline_id,
+                    git_sha=p_run.resolved_commit_sha or p_run.requested_commit_sha, branch=p_run.branch,
+                )
+        except Exception as exc:  # noqa: BLE001
+            # 资产同步失败不得阻断 Allure 报告发布与飞书通知，错误独立持久化便于重试
+            asset_sync_error = str(exc)[:500]
+            logger.warning("流水线运行 #%s 自动化资产同步异常（已隔离）：%s", p_run.id, exc)
         collected_ids = _archive_workspace_artifacts(
             db, project_id=project_id, test_run_id=test_run_id, run_dir=run_dir, artifact_globs=artifact_globs
         )
@@ -379,9 +342,12 @@ def archive_pipeline_execution(
         canonical_summary = build_canonical_summary(
             widgets_summary=pkg.widgets_summary if pkg else None,
             parsed_cases=parsed_cases,
-            raw_attempt_count=pkg.raw_result_file_count if pkg else len(parsed_cases),
+            raw_attempt_count=reconciliation_summary.get("attempt_count") or (pkg.raw_result_file_count if pkg else len(parsed_cases)),
             pipeline_status=final_status,
         )
+        canonical_summary["reconciliation"] = reconciliation_summary
+        if asset_sync_error:
+            canonical_summary["asset_sync_error"] = asset_sync_error
         allure_art_id = _finalize_run_and_publish_report(
             db, project_id=project_id, pipeline_run_id=pipeline_run_id, test_run_id=test_run_id,
             triggered_by=triggered_by, pipe=pipe, p_run=p_run, t_run=t_run, pkg=pkg,

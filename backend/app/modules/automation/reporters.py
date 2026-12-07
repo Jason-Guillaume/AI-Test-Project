@@ -56,13 +56,31 @@ def find_allure_cli() -> str | None:
     return None
 
 
-def parse_junit_xml_file(xml_path: Path) -> list[ParsedTestCaseResult]:
-    """使用 defusedxml 安全解析 JUnit XML（pytest --junitxml 输出）。"""
+def parse_junit_xml_file(
+    xml_path: Path,
+    *,
+    step_key: str = "",
+    shard_id: str = "",
+    diagnostics: list[dict[str, Any]] | None = None,
+) -> list[ParsedTestCaseResult]:
+    """使用 defusedxml 安全解析 JUnit XML（pytest --junitxml 输出），损坏文件记入诊断不伪造结果。"""
     if not xml_path.exists() or not xml_path.is_file():
+        if diagnostics is not None:
+            diagnostics.append({"kind": "missing_junit", "file": str(xml_path.name), "step_key": step_key, "message": "JUnit 文件不存在"})
         return []
-    tree = ET.parse(str(xml_path))
+    if xml_path.stat().st_size > 50 * 1024 * 1024:
+        if diagnostics is not None:
+            diagnostics.append({"kind": "oversized_junit", "file": str(xml_path.name), "step_key": step_key, "message": "JUnit 文件超过 50MB 限制"})
+        return []
+    try:
+        tree = ET.parse(str(xml_path))
+    except Exception as exc:  # noqa: BLE001
+        if diagnostics is not None:
+            diagnostics.append({"kind": "malformed_junit", "file": str(xml_path.name), "step_key": step_key, "message": f"JUnit XML 解析失败：{exc}"})
+        return []
     root = tree.getroot()
     cases: list[ParsedTestCaseResult] = []
+    suite_name = root.attrib.get("name", "")
 
     for order, tc in enumerate(root.iter("testcase")):
         classname = tc.attrib.get("classname", "")
@@ -73,8 +91,16 @@ def parse_junit_xml_file(xml_path: Path) -> list[ParsedTestCaseResult]:
         failure = tc.find("failure")
         error = tc.find("error")
         skipped = tc.find("skipped")
-        identity = {"classname": classname, "name": name, "file": tc.attrib.get("file", ""), "order": order,
-                    "case_keys": [p.attrib.get("value", "") for p in tc.iter("property") if p.attrib.get("name") == "case_key"]}
+        props: dict[str, list[str]] = {}
+        for p in tc.iter("property"):
+            pn, pv = p.attrib.get("name", "").strip(), p.attrib.get("value", "").strip()
+            if pn and pv:
+                props.setdefault(pn, []).append(pv)
+        identity = {
+            "classname": classname, "name": name, "file": tc.attrib.get("file", ""), "suite": suite_name,
+            "order": order, "case_keys": props.get("case_key", []), "properties": props,
+            "step_key": step_key, "shard_id": shard_id, "source_file": xml_path.name,
+        }
         before = len(cases)
 
         if failure is not None:
@@ -89,45 +115,59 @@ def parse_junit_xml_file(xml_path: Path) -> list[ParsedTestCaseResult]:
         else:
             cases.append(ParsedTestCaseResult(case_title=title, status="passed", duration_ms=duration_ms))
         if len(cases) > before:
-            cases[-1].metrics_json = {"junit_identity": identity}
+            cases[-1].metrics_json = {"source_format": "junit", "step_key": step_key, "shard_id": shard_id, "junit_identity": identity}
     return cases
 
 
-def parse_allure_results_dir(results_dir: Path) -> list[ParsedTestCaseResult]:
-    """解析 Allure Results 目录下的 *-result.json 真实测试结果文件。"""
+def parse_allure_results_dir(
+    results_dir: Path,
+    *,
+    step_key: str = "",
+    shard_id: str = "",
+    diagnostics: list[dict[str, Any]] | None = None,
+) -> list[ParsedTestCaseResult]:
+    """解析 Allure Results 目录下的 *-result.json 真实测试结果文件，保留 historyId/labels/parameters 并限流防损坏。"""
     if not results_dir.exists() or not results_dir.is_dir():
         return []
     cases: list[ParsedTestCaseResult] = []
-    status_map = {
-        "passed": "passed",
-        "failed": "failed",
-        "broken": "error",
-        "skipped": "skipped",
-        "unknown": "error",
-    }
-    for json_file in sorted(results_dir.glob("*-result.json")):
+    status_map = {"passed": "passed", "failed": "failed", "broken": "error", "skipped": "skipped", "unknown": "error"}
+    files = sorted(results_dir.glob("*-result.json"))[:20000]
+    for json_file in files:
+        if json_file.stat().st_size > 5 * 1024 * 1024:
+            if diagnostics is not None:
+                diagnostics.append({"kind": "oversized_allure", "file": json_file.name, "step_key": step_key, "message": "Allure 结果文件超 5MB"})
+            continue
         try:
             data = json.loads(json_file.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            if diagnostics is not None:
+                diagnostics.append({"kind": "malformed_allure", "file": json_file.name, "step_key": step_key, "message": f"Allure JSON 解析失败：{exc}"})
+            continue
+        if not isinstance(data, dict):
             continue
         title = str(data.get("fullName") or data.get("name") or json_file.stem)
         raw_status = str(data.get("status") or "unknown").lower()
         mapped_status = status_map.get(raw_status, "error")
-        start_ms = int(data.get("start") or 0)
-        stop_ms = int(data.get("stop") or 0)
-        duration_ms = max(0, stop_ms - start_ms)
+        start_ms, stop_ms = int(data.get("start") or 0), int(data.get("stop") or 0)
         details = data.get("statusDetails") or {}
         err_msg = str(details.get("message") or details.get("trace") or "")[:2000]
         cases.append(
             ParsedTestCaseResult(
                 case_title=title,
                 status=mapped_status,
-                duration_ms=duration_ms,
+                duration_ms=max(0, stop_ms - start_ms),
                 error_message=err_msg,
                 metrics_json={
-                    "allure_uuid": data.get("uuid", ""), "allure_status": raw_status,
-                    # 保留稳定身份字段供代码优先资产归并（fullName/参数/标签/开始时间），不含附件与步骤正文
-                    "allure_identity": {k: data.get(k) for k in ("uuid", "fullName", "name", "labels", "parameters", "start", "stop", "status")},
+                    "source_format": "allure",
+                    "step_key": step_key,
+                    "shard_id": shard_id,
+                    "source_file": json_file.name,
+                    "allure_uuid": data.get("uuid", ""),
+                    "allure_status": raw_status,
+                    "allure_identity": {
+                        k: data.get(k)
+                        for k in ("uuid", "historyId", "fullName", "name", "labels", "parameters", "start", "stop", "status", "statusDetails")
+                    },
                 },
             )
         )

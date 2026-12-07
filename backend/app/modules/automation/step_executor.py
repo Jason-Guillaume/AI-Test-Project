@@ -213,15 +213,15 @@ def collect_step_reports(
     parsed_cases: list[ParsedTestCaseResult],
     allure_results_dirs: list[Path],
     artifact_globs: list[str],
+    diagnostics: list[dict[str, Any]] | None = None,
 ) -> None:
-    """采集单步骤生成的真实 JUnit XML / Allure Results 与产物 glob 规则。"""
+    """双流采集单步骤生成的真实 JUnit XML 与 Allure Results（带 step_key 溯源，后续统一对账不丢失标签也不双计）。"""
     for jxml in spec.junit_xml_paths:
         jpath = validate_subpath_within_workspace(step_cwd, jxml)
-        parsed_cases.extend(parse_junit_xml_file(jpath))
+        parsed_cases.extend(parse_junit_xml_file(jpath, step_key=spec.id, diagnostics=diagnostics))
     if spec.allure_results_dir:
         adir = validate_subpath_within_workspace(step_cwd, spec.allure_results_dir)
         if adir.exists() and adir.is_dir():
             allure_results_dirs.append(adir)
-            if not spec.junit_xml_paths:
-                parsed_cases.extend(parse_allure_results_dir(adir))
+            parsed_cases.extend(parse_allure_results_dir(adir, step_key=spec.id, diagnostics=diagnostics))
     artifact_globs.extend(spec.artifact_globs)
