@@ -11,11 +11,63 @@ import type {
   Schemas,
 } from '@/shared/api/types';
 
+export type CollectionSelection =
+  | { kind: 'all' }
+  | { kind: 'uncategorized' }
+  | { kind: 'collection'; id: number };
+
+export type ApiCollectionTreeItem = Schemas['ApiCollectionTreeNode'] & {
+  direct_api_count?: number;
+};
+
+export function selectionToQueryParams(selection: CollectionSelection): {
+  collection_id?: number;
+  uncategorized?: boolean;
+} {
+  if (selection.kind === 'uncategorized') return { uncategorized: true };
+  if (selection.kind === 'collection') return { collection_id: selection.id };
+  return {};
+}
+
+export function calcTotalAllApis(treeNodes: ApiCollectionTreeItem[], uncategorizedCount: number): number {
+  return treeNodes.reduce((sum, node) => sum + (node.api_count ?? 0), 0) + uncategorizedCount;
+}
+
+export function collectCollectionParentKeys(nodes: ApiCollectionTreeItem[]): string[] {
+  const keys: string[] = [];
+  for (const node of nodes) {
+    if ((node.children?.length ?? 0) > 0) {
+      keys.push(String(node.id), ...collectCollectionParentKeys(node.children ?? []));
+    }
+  }
+  return keys;
+}
+
+export function filterCollectionTree(
+  nodes: ApiCollectionTreeItem[],
+  keyword: string,
+): { items: ApiCollectionTreeItem[]; expandKeys: string[] } {
+  const q = keyword.trim().toLowerCase();
+  if (!q) return { items: nodes, expandKeys: [] };
+  const items: ApiCollectionTreeItem[] = [];
+  const expandKeys: string[] = [];
+  for (const node of nodes) {
+    const childResult = filterCollectionTree(node.children ?? [], keyword);
+    if (node.name.toLowerCase().includes(q) || childResult.items.length > 0) {
+      items.push({ ...node, children: childResult.items });
+      if (childResult.items.length > 0) {
+        expandKeys.push(String(node.id), ...childResult.expandKeys);
+      }
+    }
+  }
+  return { items, expandKeys };
+}
+
 export const apiTestingApi = {
   listCollections: (projectId: number) =>
     httpClient.get<ApiCollectionOut[]>(`/projects/${projectId}/api-collections`).then((r) => r.data),
   getCollectionTree: (projectId: number) =>
-    httpClient.get<Schemas['ApiCollectionTreeNode'][]>(`/projects/${projectId}/api-collections/tree`).then((r) => r.data),
+    httpClient.get<ApiCollectionTreeItem[]>(`/projects/${projectId}/api-collections/tree`).then((r) => r.data),
   createCollection: (projectId: number, body: Schemas['ApiCollectionCreate']) =>
     httpClient.post<ApiCollectionOut>(`/projects/${projectId}/api-collections`, body).then((r) => r.data),
   updateCollection: (projectId: number, collectionId: number, body: Schemas['ApiCollectionUpdate']) =>
@@ -32,6 +84,7 @@ export const apiTestingApi = {
       page_size?: number;
       keyword?: string;
       collection_id?: number;
+      uncategorized?: boolean;
       method?: string;
       tag?: string;
       sort_by?: string;
@@ -61,7 +114,7 @@ export const apiTestingApi = {
     httpClient.post<ApiDebugResponse>(`/projects/${projectId}/apis/${apiId}/debug`, body).then((r) => r.data),
   exportCurl: (projectId: number, apiId: number) =>
     httpClient.get<{ curl: string }>(`/projects/${projectId}/apis/${apiId}/export-curl`).then((r) => r.data),
-  exportOpenapi: (projectId: number, params?: { collection_id?: number; api_ids?: string }) =>
+  exportOpenapi: (projectId: number, params?: { collection_id?: number; uncategorized?: boolean; api_ids?: string }) =>
     httpClient
       .get<Blob>(`/projects/${projectId}/apis/export`, { params, responseType: 'blob' })
       .then((r) => r.data),

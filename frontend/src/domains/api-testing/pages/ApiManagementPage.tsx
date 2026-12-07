@@ -1,21 +1,20 @@
 /**
- * 接口管理页面（/workspace/api-management）：专注接口资产目录治理、目录重命名/删除、批量移动/软删、导入导出与一键跳转调试。
+ * 接口管理页面（/workspace/api-management）：专注接口资产目录治理、批量移动/软删、导入导出与一键跳转调试。
  */
-import {
-  CopyOutlined, DeleteOutlined, DownloadOutlined, EditOutlined,
-  FolderAddOutlined, ImportOutlined, ThunderboltOutlined,
-} from '@ant-design/icons';
+import { CopyOutlined, DownloadOutlined, FolderAddOutlined, ImportOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Input, Popconfirm, Select, Space, Table, Tag, Tree } from 'antd';
-import type { DataNode } from 'antd/es/tree';
-import { useMemo, useState } from 'react';
+import { App, Button, Card, Input, Popconfirm, Select, Space, Table, Tag } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { apiTestingApi } from '@/domains/api-testing/api/apiTestingApi';
+import {
+  apiTestingApi, calcTotalAllApis, type CollectionSelection, selectionToQueryParams,
+} from '@/domains/api-testing/api/apiTestingApi';
 import { ApiCollectionModal } from '@/domains/api-testing/components/ApiCollectionModal';
+import { ApiCollectionTree } from '@/domains/api-testing/components/ApiCollectionTree';
 import { ApiImportModal } from '@/domains/api-testing/components/ApiImportModal';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
-import type { ApiCollectionOut, Schemas } from '@/shared/api/types';
+import type { ApiCollectionOut } from '@/shared/api/types';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { ErrorState, ProjectRequiredState } from '@/shared/components/StateViews';
@@ -24,28 +23,26 @@ import { downloadBlob } from '@/shared/lib/fileDownload';
 import { formatDateTime } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
-function buildColNodes(nodes: Schemas['ApiCollectionTreeNode'][]): DataNode[] {
-  return nodes.map((n) => ({
-    key: String(n.id),
-    title: `${n.name} (${n.api_count ?? 0})`,
-    children: buildColNodes(n.children ?? []),
-  }));
-}
-
 export function ApiManagementPage() {
   const { message } = App.useApp();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
 
-  const [collectionId, setCollectionId] = useState<number | undefined>(undefined);
+  const [selection, setSelection] = useState<CollectionSelection>({ kind: 'all' });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [keyword, setKeyword] = useState('');
   const [methodFilter, setMethodFilter] = useState<string | undefined>(undefined);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [importOpen, setImportOpen] = useState(false);
-  const [colModal, setColModal] = useState<{ mode: 'create' | 'edit'; target?: ApiCollectionOut } | null>(null);
+  const [colModal, setColModal] = useState<{ mode: 'create' | 'edit'; target?: ApiCollectionOut; defaultParentId?: number } | null>(null);
+
+  useEffect(() => {
+    setSelection({ kind: 'all' });
+    setPage(1);
+    setSelectedIds([]);
+  }, [projectId]);
 
   const collectionsQuery = useQuery({
     queryKey: queryKeys.apiTesting.collections(projectId ?? 0),
@@ -57,11 +54,18 @@ export function ApiManagementPage() {
     queryFn: () => apiTestingApi.getCollectionTree(projectId!),
     enabled: Boolean(projectId),
   });
+  const uncategorizedQuery = useQuery({
+    queryKey: queryKeys.apiTesting.apis(projectId ?? 0, { scope: 'uncategorized-count' }),
+    queryFn: () => apiTestingApi.listApis(projectId!, { page: 1, page_size: 1, uncategorized: true }),
+    enabled: Boolean(projectId),
+  });
+
+  const scopeParams = selectionToQueryParams(selection);
   const apisQuery = useQuery({
-    queryKey: queryKeys.apiTesting.apis(projectId ?? 0, { page, pageSize, keyword, method: methodFilter, collectionId }),
+    queryKey: queryKeys.apiTesting.apis(projectId ?? 0, { page, pageSize, keyword, method: methodFilter, ...scopeParams }),
     queryFn: () =>
       apiTestingApi.listApis(projectId!, {
-        page, page_size: pageSize, keyword: keyword || undefined, method: methodFilter, collection_id: collectionId,
+        page, page_size: pageSize, keyword: keyword || undefined, method: methodFilter, ...scopeParams,
       }),
     enabled: Boolean(projectId),
   });
@@ -73,10 +77,12 @@ export function ApiManagementPage() {
   };
 
   const saveColMut = useMutation({
-    mutationFn: (v: { name: string; parent_id?: number; description?: string }) =>
-      colModal?.mode === 'edit' && colModal.target
-        ? apiTestingApi.updateCollection(projectId!, colModal.target.id, { name: v.name, parent_id: v.parent_id ?? null, description: v.description ?? '' })
-        : apiTestingApi.createCollection(projectId!, { name: v.name, parent_id: v.parent_id ?? null, description: v.description ?? '' }),
+    mutationFn: (v: { name: string; parent_id?: number; description?: string }) => {
+      const body = { name: v.name, parent_id: v.parent_id ?? null, description: v.description ?? '' };
+      return colModal?.mode === 'edit' && colModal.target
+        ? apiTestingApi.updateCollection(projectId!, colModal.target.id, body)
+        : apiTestingApi.createCollection(projectId!, body);
+    },
     onSuccess: () => {
       message.success(colModal?.mode === 'edit' ? '接口目录已更新' : '接口目录已创建');
       setColModal(null);
@@ -87,9 +93,12 @@ export function ApiManagementPage() {
 
   const deleteColMut = useMutation({
     mutationFn: (id: number) => apiTestingApi.deleteCollection(projectId!, id),
-    onSuccess: () => {
-      message.success('目录已删除（下属接口已移至根目录）');
-      setCollectionId(undefined);
+    onSuccess: (_, deletedId) => {
+      message.success('目录已删除（下属接口已移至未分类）');
+      if (selection.kind === 'collection' && selection.id === deletedId) {
+        setSelection({ kind: 'all' });
+        setPage(1);
+      }
       refresh();
     },
     onError: (e) => message.error(getErrorMessage(e)),
@@ -116,22 +125,18 @@ export function ApiManagementPage() {
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
-  const treeData = useMemo<DataNode[]>(
-    () => [{ key: 'all', title: `全部接口 (${apisQuery.data?.total ?? 0})`, children: buildColNodes(treeQuery.data ?? []) }],
-    [treeQuery.data, apisQuery.data?.total],
-  );
+  const uncategorizedCount = uncategorizedQuery.data?.total ?? 0;
+  const totalAllApis = useMemo(() => calcTotalAllApis(treeQuery.data ?? [], uncategorizedCount), [treeQuery.data, uncategorizedCount]);
 
   if (!projectId) return <ProjectRequiredState />;
   if (apisQuery.isError) return <ErrorState error={apisQuery.error} onRetry={apisQuery.refetch} />;
 
-  const activeCol = (collectionsQuery.data ?? []).find((c) => c.id === collectionId);
+  const selectedCollectionId = selection.kind === 'collection' ? selection.id : undefined;
 
   const handleExport = async () => {
     try {
-      const blob = await apiTestingApi.exportOpenapi(projectId, {
-        collection_id: selectedIds.length > 0 ? undefined : collectionId,
-        api_ids: selectedIds.length > 0 ? selectedIds.join(',') : undefined,
-      });
+      const params = selectedIds.length > 0 ? { api_ids: selectedIds.join(',') } : selectionToQueryParams(selection);
+      const blob = await apiTestingApi.exportOpenapi(projectId, params);
       downloadBlob(blob, `project_${projectId}_apis_openapi.json`);
       message.success('OpenAPI 集合导出成功');
     } catch (e) {
@@ -146,50 +151,34 @@ export function ApiManagementPage() {
         subtitle="集中维护接口资产目录、批量归类移动、软删除与 OpenAPI 导入导出；点击接口可一键进入请求调试台。"
         extra={
           <Space wrap>
-            <Button icon={<FolderAddOutlined />} onClick={() => setColModal({ mode: 'create' })}>
-              新建目录
-            </Button>
+            <Button icon={<FolderAddOutlined />} onClick={() => setColModal({ mode: 'create' })}>新建目录</Button>
             <Button icon={<ImportOutlined />} onClick={() => setImportOpen(true)}>导入接口</Button>
             <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>
               {selectedIds.length > 0 ? `导出选中 (${selectedIds.length})` : '导出 OpenAPI'}
             </Button>
-            <Button type="primary" icon={<ThunderboltOutlined />} onClick={() => navigate('/workspace/api-testing')}>
-              进入接口调试台
-            </Button>
+            <Button type="primary" icon={<ThunderboltOutlined />} onClick={() => navigate('/workspace/api-testing')}>进入接口调试台</Button>
           </Space>
         }
       />
 
       <SplitWorkspace sizes={[24, 76]} minimums={[16, 55]} label="调整接口资产目录宽度">
-        <Card
-          size="small"
-          title="接口目录树"
-          extra={
-            activeCol && (
-              <Space size={2}>
-                <Button
-                  size="small"
-                  type="text"
-                  icon={<EditOutlined />}
-                  onClick={() => setColModal({ mode: 'edit', target: activeCol })}
-                />
-                <Popconfirm title={`确认删除目录「${activeCol.name}」？下属接口不会丢失。`} onConfirm={() => deleteColMut.mutate(activeCol.id)}>
-                  <Button size="small" type="text" danger icon={<DeleteOutlined />} />
-                </Popconfirm>
-              </Space>
-            )
-          }
-        >
-          <Tree
-            defaultExpandAll
-            blockNode
-            treeData={treeData}
-            selectedKeys={[collectionId ? String(collectionId) : 'all']}
-            onSelect={([k]) => {
-              const str = String(k ?? 'all');
-              setCollectionId(str === 'all' ? undefined : Number(str));
-              setPage(1);
+        <Card size="small" title="接口目录树">
+          <ApiCollectionTree
+            mode="manage"
+            treeNodes={treeQuery.data ?? []}
+            selection={selection}
+            totalAllApis={totalAllApis}
+            uncategorizedCount={uncategorizedCount}
+            loading={treeQuery.isLoading}
+            error={treeQuery.error}
+            onRetry={() => void treeQuery.refetch()}
+            onSelect={(next) => { setSelection(next); setPage(1); }}
+            onCreateCollection={(parentId) => setColModal({ mode: 'create', defaultParentId: parentId })}
+            onEditCollection={(id) => {
+              const target = (collectionsQuery.data ?? []).find((c) => c.id === id);
+              if (target) setColModal({ mode: 'edit', target });
             }}
+            onDeleteCollection={(id) => deleteColMut.mutate(id)}
           />
         </Card>
 
@@ -230,18 +219,11 @@ export function ApiManagementPage() {
             dataSource={apisQuery.data?.items ?? []}
             scroll={{ x: 800 }}
             pagination={{
-              current: page,
-              pageSize,
-              total: apisQuery.data?.total ?? 0,
-              showSizeChanger: true,
+              current: page, pageSize, total: apisQuery.data?.total ?? 0, showSizeChanger: true,
               showTotal: (t) => `共 ${t} 个接口`,
               onChange: (nextPage, nextSize) => { setPage(nextSize !== pageSize ? 1 : nextPage); setPageSize(nextSize); },
             }}
-            rowSelection={{
-              selectedRowKeys: selectedIds,
-              preserveSelectedRowKeys: true,
-              onChange: (keys) => setSelectedIds(keys as number[]),
-            }}
+            rowSelection={{ selectedRowKeys: selectedIds, preserveSelectedRowKeys: true, onChange: (keys) => setSelectedIds(keys.map(Number)) }}
             columns={[
               { title: '方法', dataIndex: 'method', width: 80, render: (v: string) => <MethodTag method={v} /> },
               { title: '名称', dataIndex: 'name', ellipsis: true },
@@ -249,24 +231,12 @@ export function ApiManagementPage() {
               { title: '版本', dataIndex: 'version', width: 65, render: (v: number) => `v${v}` },
               { title: '更新时间', dataIndex: 'updated_at', width: 155, render: (v: string) => formatDateTime(v) },
               {
-                title: '操作',
-                width: 175,
-                fixed: 'right',
+                title: '操作', width: 175, fixed: 'right',
                 render: (_, r) => (
                   <Space size={2}>
                     <Button size="small" type="link" onClick={() => navigate(`/workspace/api-testing?apiId=${r.id}`)}>调试</Button>
-                    <Button
-                      size="small"
-                      type="link"
-                      icon={<CopyOutlined />}
-                      onClick={() => void apiTestingApi.cloneApi(projectId, r.id).then(() => { message.success('已复制副本'); refresh(); })}
-                    >
-                      复制
-                    </Button>
-                    <Popconfirm
-                      title="确认软删至回收站？"
-                      onConfirm={() => void apiTestingApi.deleteApi(projectId, r.id).then(() => { message.success('已移入回收站'); refresh(); })}
-                    >
+                    <Button size="small" type="link" icon={<CopyOutlined />} onClick={() => void apiTestingApi.cloneApi(projectId, r.id).then(() => { message.success('已复制副本'); refresh(); })}>复制</Button>
+                    <Popconfirm title="确认软删至回收站？" onConfirm={() => void apiTestingApi.deleteApi(projectId, r.id).then(() => { message.success('已移入回收站'); refresh(); })}>
                       <Button size="small" type="link" danger>删除</Button>
                     </Popconfirm>
                   </Space>
@@ -281,13 +251,13 @@ export function ApiManagementPage() {
         open={Boolean(colModal)}
         mode={colModal?.mode ?? 'create'}
         target={colModal?.target}
+        defaultParentId={colModal?.defaultParentId}
         collections={collectionsQuery.data ?? []}
         loading={saveColMut.isPending}
         onCancel={() => setColModal(null)}
         onSubmit={(v) => saveColMut.mutate(v)}
       />
-
-      <ApiImportModal projectId={projectId} open={importOpen} collections={collectionsQuery.data ?? []} defaultCollectionId={collectionId} onClose={() => setImportOpen(false)} />
+      <ApiImportModal key={selectedCollectionId ?? 'root'} projectId={projectId} open={importOpen} collections={collectionsQuery.data ?? []} defaultCollectionId={selectedCollectionId} onClose={() => setImportOpen(false)} />
     </div>
   );
 }

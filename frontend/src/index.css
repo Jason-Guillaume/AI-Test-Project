@@ -463,3 +463,150 @@ html, body, #root {
 @media (max-width: 900px) {
   .atp-chat-workspace { grid-template-columns: 1fr; }
 }
+
+/* 现代 API 工具风格共享接口目录树（支持 manage / compact 双模式与浅深主题） */
+.atp-col-tree {
+  display: flex;
+  flex-direction: column;
+  gap: var(--atp-space-xs);
+  min-width: 0;
+}
+.atp-col-tree-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--atp-space-xs);
+}
+.atp-col-tree-fixed {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: var(--atp-space-xs);
+  border-bottom: 1px solid var(--atp-border);
+}
+.atp-col-tree-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--atp-space-sm);
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: var(--atp-radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--atp-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--atp-size-small);
+  text-align: start;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.atp-col-tree-entry:hover { background: var(--atp-subtle); }
+.atp-col-tree-entry:focus-visible { outline: 2px solid var(--atp-brand); outline-offset: -2px; }
+.atp-col-tree-entry[data-active="true"] {
+  background: var(--atp-brandSoft);
+  color: var(--atp-brand);
+  font-weight: 600;
+}
+.atp-col-tree-entry-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atp-col-tree-scroll {
+  max-height: 58vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+.atp-col-tree[data-mode="compact"] .atp-col-tree-scroll { max-height: 240px; }
+.atp-col-tree .ant-tree { background: transparent; font-size: var(--atp-size-small); }
+.atp-col-tree .ant-tree-treenode { padding: 1px 0; align-items: center; width: 100%; }
+.atp-col-tree .ant-tree-switcher {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  line-height: 28px;
+  color: var(--atp-muted);
+}
+.atp-col-tree .ant-tree-node-content-wrapper {
+  min-width: 0;
+  flex: 1;
+  padding: 0 4px !important;
+  border-radius: var(--atp-radius-md);
+  line-height: 28px;
+  transition: background 0.15s ease;
+}
+.atp-col-tree .ant-tree-node-content-wrapper:hover { background: var(--atp-subtle) !important; }
+.atp-col-tree .ant-tree-node-content-wrapper.ant-tree-node-selected {
+  background: var(--atp-brandSoft) !important;
+  color: var(--atp-brand);
+  font-weight: 600;
+}
+.atp-col-tree .ant-tree-title { display: block; min-width: 0; width: 100%; }
+.atp-col-tree-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+  height: 28px;
+}
+.atp-col-tree-icon { flex-shrink: 0; color: var(--atp-secondary); font-size: 13px; }
+.atp-col-tree-node[data-active="true"] .atp-col-tree-icon,
+.atp-col-tree-entry[data-active="true"] .atp-col-tree-icon { color: var(--atp-brand); }
+.atp-col-tree-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atp-col-tree-mark {
+  background: var(--atp-brandSoft);
+  color: var(--atp-brand);
+  padding: 0 2px;
+  border-radius: 2px;
+  font-weight: 600;
+}
+.atp-col-tree-badge {
+  flex-shrink: 0;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background: var(--atp-subtle);
+  color: var(--atp-secondary);
+}
+.atp-col-tree-badge[data-zero="true"] {
+  background: transparent;
+  color: var(--atp-muted);
+  opacity: 0.72;
+}
+.atp-col-tree-badge[data-active="true"] {
+  background: var(--atp-brand);
+  color: var(--atp-surface);
+  opacity: 1;
+}
+.atp-col-tree-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.atp-col-tree-node:hover .atp-col-tree-actions,
+.atp-col-tree-node[data-actions-visible="true"] .atp-col-tree-actions {
+  display: inline-flex;
+}
+.atp-col-tree-actions .ant-btn { width: 22px; height: 22px; padding: 0; font-size: 12px; }
