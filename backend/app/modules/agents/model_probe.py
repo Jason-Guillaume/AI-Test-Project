@@ -122,6 +122,39 @@ def probe_models_endpoint(
         }
 
 
+def _brief_upstream_error(resp: Any) -> str:
+    """提取简短脱敏的上游错误摘要（最多 160 字符），避免排查时丢失 4xx/5xx 根因。"""
+    try:
+        raw = (resp.text or "").strip().replace("\n", " ")
+    except Exception:  # noqa: BLE001
+        raw = ""
+    return raw[:160]
+
+
+def _build_chat_probe_request(
+    provider_type: str, base_url: str, model_id: str, api_key: str, extra_headers: dict[str, str], mode: str
+) -> tuple[str, dict[str, str], dict[str, Any]]:
+    base = base_url.rstrip("/")
+    headers = dict(extra_headers)
+    if provider_type == "anthropic":
+        url = f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages"
+        headers["x-api-key"] = api_key
+        headers.setdefault("anthropic-version", "2023-06-01")
+        body: dict[str, Any] = {"model": model_id, "max_tokens": 64, "messages": [{"role": "user", "content": "Return ping JSON or call ping tool"}]}
+        if mode == "tool_calling":
+            body["tools"] = [{"name": "probe_ping", "description": "健康检查探针工具", "input_schema": {"type": "object", "properties": {"ping": {"type": "string"}}, "required": ["ping"]}}]
+        return url, headers, body
+    url = f"{base}/chat/completions"
+    headers["Authorization"] = f"Bearer {api_key}"
+    prompt = "Call probe_ping tool with ping='ok'." if mode == "tool_calling" else 'Return a valid JSON object strictly like {"ok": true}.'
+    body = {"model": model_id, "max_tokens": 64, "messages": [{"role": "user", "content": prompt}]}
+    if mode == "tool_calling":
+        body["tools"] = [{"type": "function", "function": {"name": "probe_ping", "description": "健康检查探针工具", "parameters": {"type": "object", "properties": {"ping": {"type": "string"}}, "required": ["ping"]}}}]
+    else:
+        body["response_format"] = {"type": "json_object"}
+    return url, headers, body
+
+
 def _probe_chat_capability(
     *,
     provider_type: str,
@@ -134,65 +167,37 @@ def _probe_chat_capability(
     declared_supported: bool,
 ) -> dict[str, Any]:
     """针对 chat 模型执行 Tool Calling 或 Structured Output 实测探针。"""
-    base = base_url.rstrip("/")
-    headers = dict(extra_headers)
-    if provider_type == "anthropic":
-        url = f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages"
-        headers["x-api-key"] = api_key
-        headers.setdefault("anthropic-version", "2023-06-01")
-        body: dict[str, Any] = {
-            "model": model_id,
-            "max_tokens": 64,
-            "messages": [{"role": "user", "content": "Return ping JSON or call ping tool"}],
-        }
-        if mode == "tool_calling":
-            body["tools"] = [
-                {
-                    "name": "probe_ping",
-                    "description": "健康检查探针工具",
-                    "input_schema": {"type": "object", "properties": {"ping": {"type": "string"}}, "required": ["ping"]},
-                }
-            ]
-    else:
-        url = f"{base}/chat/completions"
-        headers["Authorization"] = f"Bearer {api_key}"
-        body = {
-            "model": model_id,
-            "max_tokens": 64,
-            "messages": [{"role": "user", "content": "Return {\"ok\": true} or call probe_ping"}],
-        }
-        if mode == "tool_calling":
-            body["tools"] = [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "probe_ping",
-                        "description": "健康检查探针工具",
-                        "parameters": {"type": "object", "properties": {"ping": {"type": "string"}}, "required": ["ping"]},
-                    },
-                }
-            ]
-        else:
-            body["response_format"] = {"type": "json_object"}
+    url, headers, body = _build_chat_probe_request(provider_type, base_url, model_id, api_key, extra_headers, mode)
     try:
         with build_guarded_client(timeout=min(timeout_seconds, 8)) as client:
             resp = client.post(url, headers=headers, json=body)
+            # 若上游拒绝 json_object（例如仅支持 json_schema），自动尝试一次标准 json_schema 探针
+            if resp.status_code == 400 and provider_type != "anthropic" and mode == "structured_output":
+                schema_body = {
+                    **body,
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {
+                            "name": "probe_ping", "strict": True,
+                            "schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": False},
+                        },
+                    },
+                }
+                retry_resp = client.post(url, headers=headers, json=schema_body)
+                if retry_resp.status_code < 400:
+                    resp = retry_resp
         if resp.status_code < 400:
             return {"ok": True, "supported": True, "verified": True, "status_code": resp.status_code, "detail": f"{mode} 实测探针通过"}
+        brief = _brief_upstream_error(resp)
+        suffix = f"（{brief}）" if brief else ""
         if resp.status_code in {404, 405, 501}:
             return {
-                "ok": False,
-                "supported": declared_supported,
-                "verified": False,
-                "status_code": resp.status_code,
-                "detail": f"端点未提供 {mode} 对话探针接口（HTTP {resp.status_code}），保留配置声明值",
+                "ok": False, "supported": declared_supported, "verified": False,
+                "status_code": resp.status_code, "detail": f"端点未提供 {mode} 对话探针接口（HTTP {resp.status_code}）{suffix}，保留配置声明值",
             }
         return {
-            "ok": False,
-            "supported": False,
-            "verified": True,
-            "status_code": resp.status_code,
-            "detail": f"{mode} 探针返回 HTTP {resp.status_code}",
+            "ok": False, "supported": False, "verified": True,
+            "status_code": resp.status_code, "detail": f"{mode} 探针返回 HTTP {resp.status_code}{suffix}",
         }
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "supported": declared_supported, "verified": False, "detail": f"{mode} 探针调用异常：{exc}"}
@@ -236,39 +241,23 @@ def _probe_rag_model(db: Session, cfg: ModelConfig) -> dict[str, Any]:
     from app.core.crypto import encrypt_secret
 
     record = ModelConfigRecord(
-        id=cfg.id,
-        organization_id=cfg.organization_id,
-        provider_id=cfg.provider_id,
-        name=cfg.name,
-        provider=cfg.provider,
-        model_kind=cfg.model_kind,
-        base_url=base_url,
-        model_id=cfg.model_id,
-        encrypted_api_key=encrypt_secret(api_key) if api_key else "",
-        masked_api_key=cfg.masked_api_key,
-        extra_headers=extra_headers,
-        timeout_seconds=cfg.timeout_seconds,
-        max_retries=0,
-        is_default=cfg.is_default,
-        is_active=cfg.is_active,
+        id=cfg.id, organization_id=cfg.organization_id, provider_id=cfg.provider_id, name=cfg.name,
+        provider=cfg.provider, model_kind=cfg.model_kind, base_url=base_url, model_id=cfg.model_id,
+        encrypted_api_key=encrypt_secret(api_key) if api_key else "", masked_api_key=cfg.masked_api_key,
+        extra_headers=extra_headers, timeout_seconds=cfg.timeout_seconds, max_retries=0,
+        is_default=cfg.is_default, is_active=cfg.is_active,
     )
     probe = probe_embedding_model(record) if cfg.model_kind == "embedding" else probe_rerank_model(record)
     na = {"ok": False, "supported": False, "verified": True, "detail": f"模型类型为 {cfg.model_kind}，不适用对话能力探针"}
-    result: dict[str, Any] = {
-        "ok": bool(probe.get("ok")),
-        "protocol": probe.get("protocol", ""),
-        "latency_ms": probe.get("latency_ms", 0.0),
-        "request_id": probe.get("request_id", ""),
-        "connectivity": {
-            "ok": bool(probe.get("ok")),
-            "protocol": probe.get("protocol", ""),
-            "latency_ms": probe.get("latency_ms", 0.0),
-            "request_id": probe.get("request_id", ""),
-            "detail": probe.get("detail", ""),
-        },
-        "tool_calling": na,
-        "structured_output": na,
+    conn_meta = {
+        "ok": bool(probe.get("ok")), "protocol": probe.get("protocol", ""),
+        "latency_ms": probe.get("latency_ms", 0.0), "request_id": probe.get("request_id", ""),
         "detail": probe.get("detail", ""),
+    }
+    result: dict[str, Any] = {
+        "ok": conn_meta["ok"], "protocol": conn_meta["protocol"], "latency_ms": conn_meta["latency_ms"],
+        "request_id": conn_meta["request_id"], "connectivity": conn_meta,
+        "tool_calling": na, "structured_output": na, "detail": conn_meta["detail"],
     }
     if cfg.model_kind == "embedding":
         result["embedding_probe"] = probe

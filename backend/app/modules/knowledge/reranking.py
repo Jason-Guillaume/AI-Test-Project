@@ -103,13 +103,36 @@ def resolve_effective_rerank_model(
     return None, "unavailable"
 
 
+def _classify_http_status(status_code: int) -> str:
+    if status_code in {401, 403}:
+        return "auth_error"
+    if status_code == 429:
+        return "rate_limit"
+    if status_code == 404:
+        return "endpoint_not_found"
+    if status_code >= 500:
+        return "upstream_5xx"
+    return "client_error"
+
+
 def _resolve_rerank_endpoint_and_protocol(cfg: ModelConfigRecord) -> tuple[str, str]:
     base = (cfg.base_url or "").strip().rstrip("/")
     if not base:
         raise RerankServiceError(f"Rerank 模型 [{cfg.name}] 缺少 base_url 配置", status_code=400, error_category="config_error")
-    endpoint = base if base.endswith("/rerank") else f"{base}/rerank"
-    protocol = "tei_rerank" if cfg.provider == "tei" else "standard_rerank"
-    return endpoint, protocol
+    if cfg.provider == "tei":
+        return (base if base.endswith("/rerank") else f"{base}/rerank"), "tei_rerank"
+    lower = base.lower()
+    if lower.endswith("/text-rerank"):
+        return base, "dashscope_rerank"
+    if lower.endswith("/reranks") or lower.endswith("/rerank"):
+        return base, "standard_rerank"
+    if lower.endswith("/compatible-api/v1"):
+        return f"{base}/reranks", "standard_rerank"
+    if lower.endswith("/compatible-mode/v1"):
+        return f"{base[:-len('/compatible-mode/v1')]}/compatible-api/v1/reranks", "standard_rerank"
+    if ("dashscope" in lower or "maas.aliyuncs.com" in lower) and lower.endswith("/api/v1"):
+        return f"{base}/services/rerank/text-rerank/text-rerank", "dashscope_rerank"
+    return f"{base}/rerank", "standard_rerank"
 
 
 def _parse_and_validate_rerank_scores(
@@ -117,7 +140,8 @@ def _parse_and_validate_rerank_scores(
 ) -> tuple[dict[int, float], bool]:
     raw_items: Any = body if isinstance(body, list) else (body.get("results") if isinstance(body, dict) else None)
     if raw_items is None and isinstance(body, dict):
-        raw_items = body.get("data")
+        out = body.get("output")
+        raw_items = out.get("results") if isinstance(out, dict) else body.get("data")
     if not isinstance(raw_items, list) or not raw_items:
         raise RerankServiceError(f"Rerank 模型 [{cfg_name}] 响应缺少有效结果数组", error_category="protocol_error")
 
@@ -127,10 +151,7 @@ def _parse_and_validate_rerank_scores(
             raise RerankServiceError(f"Rerank 模型 [{cfg_name}] 结果项缺少 index 字段", error_category="protocol_error")
         idx = int(item["index"])
         if idx < 0 or idx >= doc_count:
-            raise RerankServiceError(
-                f"Rerank 模型 [{cfg_name}] 返回越界下标 {idx}（候选数 {doc_count}）",
-                error_category="protocol_error",
-            )
+            raise RerankServiceError(f"Rerank 模型 [{cfg_name}] 返回越界下标 {idx}（候选数 {doc_count}）", error_category="protocol_error")
         if idx in scores:
             raise RerankServiceError(f"Rerank 模型 [{cfg_name}] 返回重复下标 {idx}", error_category="protocol_error")
         raw_score = item.get("relevance_score", item.get("score"))
@@ -143,21 +164,27 @@ def _parse_and_validate_rerank_scores(
     return scores, len(scores) < doc_count
 
 
+def _build_rerank_payload(protocol: str, cfg: ModelConfigRecord, query: str, documents: Sequence[str], top_n: int) -> dict[str, Any]:
+    docs = list(documents)
+    limit = min(top_n, len(docs))
+    if protocol == "tei_rerank":
+        return {"query": query, "texts": docs, "truncate": True, "raw_scores": False}
+    if protocol == "dashscope_rerank":
+        return {"model": cfg.model_id, "input": {"query": query, "documents": docs}, "parameters": {"top_n": limit, "return_documents": False}}
+    return {"model": cfg.model_id, "query": query, "documents": docs, "top_n": limit}
+
+
 def _call_rerank_http_api(
     cfg: ModelConfigRecord, query: str, documents: Sequence[str], top_n: int
 ) -> tuple[dict[int, float], str, str, bool]:
-    """调用标准或 TEI 原生 `/rerank` HTTP 接口，全程受出站白名单保护。"""
+    """调用标准、百炼或 TEI 原生 Rerank HTTP 接口，全程受出站白名单保护。"""
     endpoint, protocol = _resolve_rerank_endpoint_and_protocol(cfg)
     api_key = decrypt_secret(cfg.encrypted_api_key) if cfg.encrypted_api_key else ""
     headers = {"Content-Type": "application/json", **cfg.extra_headers}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    payload: dict[str, Any] = (
-        {"query": query, "texts": list(documents), "truncate": True, "raw_scores": False}
-        if protocol == "tei_rerank"
-        else {"model": cfg.model_id, "query": query, "documents": list(documents), "top_n": min(top_n, len(documents))}
-    )
+    payload = _build_rerank_payload(protocol, cfg, query, documents, top_n)
     timeout = max(float(cfg.timeout_seconds or 20), 3.0)
     retries = max(int(cfg.max_retries or 0), 0)
     last_err: Exception | None = None
@@ -167,33 +194,37 @@ def _call_rerank_http_api(
         for _ in range(retries + 1):
             try:
                 resp = client.post(endpoint, headers=headers, json=payload)
+                if resp.status_code == 404 and protocol == "standard_rerank" and endpoint.endswith("/rerank") and not (cfg.base_url or "").strip().rstrip("/").lower().endswith("/rerank"):
+                    alt = client.post(f"{endpoint}s", headers=headers, json=payload)
+                    if alt.status_code < 400:
+                        resp = alt
                 if resp.status_code < 500 and resp.status_code != 429:
                     break
                 last_err = RuntimeError(f"HTTP {resp.status_code}")
             except BlockedDestinationError as exc:
                 raise RerankServiceError(f"Rerank 端点被出站白名单拦截：{exc}", status_code=403, error_category="egress_blocked") from exc
             except httpx.TimeoutException as exc:
-                last_err = exc
-                resp = None
+                last_err, resp = exc, None
             except httpx.HTTPError as exc:
-                last_err = exc
-                resp = None
+                last_err, resp = exc, None
 
     if resp is None:
         cat = "timeout" if isinstance(last_err, httpx.TimeoutException) else "network_error"
         raise RerankServiceError(f"Rerank 模型 [{cfg.name}] 请求失败：{last_err}", error_category=cat)
     if resp.status_code >= 400:
-        cat = "auth_error" if resp.status_code in {401, 403} else ("rate_limit" if resp.status_code == 429 else "upstream_5xx")
+        cat = _classify_http_status(resp.status_code)
+        brief = (resp.text or "").strip().replace("\n", " ")[:160]
+        suffix = f"（{brief}）" if brief else ""
         raise RerankServiceError(
-            f"Rerank 模型 [{cfg.name}] 返回异常 HTTP {resp.status_code}",
+            f"Rerank 模型 [{cfg.name}] 返回异常 HTTP {resp.status_code}{suffix}",
             status_code=502 if resp.status_code >= 500 else resp.status_code,
             error_category=cat,
         )
-    req_id = (resp.headers.get("x-request-id") or resp.headers.get("request-id") or "").strip()[:120]
     try:
         body = resp.json()
     except Exception as exc:  # noqa: BLE001
         raise RerankServiceError(f"Rerank 模型 [{cfg.name}] 返回非 JSON 响应：{exc}", error_category="protocol_error") from exc
+    req_id = (resp.headers.get("x-request-id") or resp.headers.get("request-id") or (body.get("request_id") if isinstance(body, dict) else "") or "").strip()[:120]
     scores, partial = _parse_and_validate_rerank_scores(body, len(documents), cfg.name)
     return scores, protocol, req_id, partial
 

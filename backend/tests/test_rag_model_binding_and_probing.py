@@ -261,3 +261,132 @@ def test_unconfigured_defaults_and_non_test_env_guards(
         json={"name": "禁止测试桩", "provider": "test_double", "model_kind": "embedding", "model_id": "td-emb"},
     )
     assert td.status_code == 422
+
+
+class _DashScopeCompatServer:
+    """模拟阿里云百炼 OpenAI 兼容对话（强校验 json 提示词）与重排双协议（compatible-api/v1/reranks + 原生 text-rerank）。"""
+
+    def __init__(self) -> None:
+        self.chat_mode = "json_object"  # json_object / json_schema_only / reject_400
+        self.rerank_mode = "ok"  # ok / missing_404
+        parent = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _send(self, code: int, payload: Any) -> None:
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self) -> None:  # noqa: N802
+                if self.path.endswith("/models"):
+                    self._send(200, {"data": [{"id": "qwen3.8-flash"}, {"id": "qwen4-max"}]})
+                    return
+                self._send(404, {"error": "not found"})
+
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                if self.path.endswith("/chat/completions"):
+                    rf = body.get("response_format") or {}
+                    rf_type = rf.get("type")
+                    if rf_type:
+                        text_all = " ".join(str(m.get("content", "")) for m in body.get("messages", []))
+                        if parent.chat_mode == "reject_400":
+                            self._send(400, {"error": {"message": "structured output disabled"}})
+                            return
+                        if rf_type == "json_object":
+                            if parent.chat_mode == "json_schema_only":
+                                self._send(400, {"error": {"message": "only json_schema supported"}})
+                                return
+                            if "json" not in text_all.lower():
+                                self._send(400, {"error": {"message": "'messages' must contain the word 'json'"}})
+                                return
+                    self._send(200, {"choices": [{"message": {"role": "assistant", "content": '{"ok": true}'}}]})
+                    return
+                if parent.rerank_mode == "missing_404":
+                    self._send(404, {"error": {"message": "route not found"}})
+                    return
+                if self.path == "/compatible-api/v1/reranks" or self.path == "/v1/reranks":
+                    docs = body.get("documents", [])
+                    items = [{"index": i, "relevance_score": round(0.95 - i * 0.3, 4)} for i in range(len(docs))]
+                    self._send(200, {"results": items, "request_id": "req-ds-compat"})
+                    return
+                if self.path == "/api/v1/services/rerank/text-rerank/text-rerank":
+                    docs = (body.get("input") or {}).get("documents", [])
+                    items = [{"index": i, "relevance_score": round(0.92 - i * 0.25, 4)} for i in range(len(docs))]
+                    self._send(200, {"output": {"results": items}, "request_id": "req-ds-native"})
+                    return
+                self._send(404, {"error": {"message": f"unknown path {self.path}"}})
+
+            def log_message(self, *args: Any) -> None:
+                pass
+
+        self._srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self._srv.server_address[1]
+        self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
+
+    def start(self) -> _DashScopeCompatServer:
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._srv.shutdown()
+        self._srv.server_close()
+
+
+def test_dashscope_structured_output_probe_and_rerank_protocols(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """回归验证：结构化输出探针包含 json 词与 json_schema 回退；百炼重排路径适配及 404 精准分类。"""
+    srv = _DashScopeCompatServer().start()
+    try:
+        monkeypatch.setattr(settings, "OUTBOUND_ALLOWED_HOSTS", "127.0.0.1")
+        _, tok = create_admin_and_login(client, "ds_probe_admin", "ds_probe_admin@example.com")
+        h = {"Authorization": f"Bearer {tok}"}
+        org_id = client.post("/api/v1/organizations", headers=h, json={"name": "百炼适配组", "slug": "ds-probe"}).json()["id"]
+        base_compat = f"http://127.0.0.1:{srv.port}/compatible-mode/v1"
+
+        # 1) Chat 模型结构化输出探针：json_object（需含 json 词）、json_schema 回退、400 摘要透出
+        m_chat = client.post(
+            f"/api/v1/organizations/{org_id}/models", headers=h,
+            json={"name": "Qwen3.8 Flash", "provider": "openai_compatible", "model_kind": "chat", "base_url": base_compat, "model_id": "qwen3.8-flash", "api_key": "sk-ds-1", "supports_structured_output": True},
+        ).json()
+        p1 = client.post(f"/api/v1/organizations/{org_id}/models/{m_chat['id']}/test", headers=h).json()
+        assert p1["ok"] is True and p1["structured_output"]["ok"] is True and p1["structured_output"]["status_code"] == 200
+
+        srv.chat_mode = "json_schema_only"
+        p2 = client.post(f"/api/v1/organizations/{org_id}/models/{m_chat['id']}/test", headers=h).json()
+        assert p2["structured_output"]["ok"] is True and p2["structured_output"]["status_code"] == 200
+
+        srv.chat_mode = "reject_400"
+        p3 = client.post(f"/api/v1/organizations/{org_id}/models/{m_chat['id']}/test", headers=h).json()
+        assert p3["structured_output"]["ok"] is False and p3["structured_output"]["status_code"] == 400
+        assert "structured output disabled" in p3["structured_output"]["detail"]
+
+        # 2) 重排模型：继承 compatible-mode/v1、显式 compatible-api/v1/reranks、百炼原生 text-rerank 与 /v1/reranks 回退
+        urls = [
+            ("百炼继承兼容地址", base_compat, "standard_rerank"),
+            ("百炼显式reranks", f"http://127.0.0.1:{srv.port}/compatible-api/v1/reranks", "standard_rerank"),
+            ("百炼原生重排", f"http://127.0.0.1:{srv.port}/api/v1/services/rerank/text-rerank/text-rerank", "dashscope_rerank"),
+            ("通用v1复数回退", f"http://127.0.0.1:{srv.port}/v1", "standard_rerank"),
+        ]
+        last_rr_id = 0
+        for name, url, expected_proto in urls:
+            rr = client.post(
+                f"/api/v1/organizations/{org_id}/models", headers=h,
+                json={"name": name, "provider": "openai_compatible", "model_kind": "rerank", "base_url": url, "model_id": "qwen3.7-text-rerank", "api_key": "sk-ds-rr"},
+            ).json()
+            last_rr_id = rr["id"]
+            pr = client.post(f"/api/v1/organizations/{org_id}/models/{rr['id']}/test", headers=h).json()
+            assert pr["ok"] is True and pr["protocol"] == expected_proto, pr
+
+        # 3) 上游真实返回 404 时，绝不误标 upstream_5xx，必须归类 endpoint_not_found
+        srv.rerank_mode = "missing_404"
+        pr_404 = client.post(f"/api/v1/organizations/{org_id}/models/{last_rr_id}/test", headers=h).json()
+        assert pr_404["ok"] is False and pr_404["error_category"] == "endpoint_not_found"
+        assert "HTTP 404" in pr_404["detail"]
+    finally:
+        srv.stop()
