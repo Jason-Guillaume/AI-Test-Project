@@ -96,6 +96,7 @@ export const workspaceRouteElements = (
     <Route path="mocking" element={<MockServicePage />} />
     <Route path="knowledge" element={<KnowledgeBasePage />} />
     <Route path="pipelines" element={<LocalPipelinesPage />} />
+    <Route path="pipelines/:pipelineId" element={<LocalPipelinesPage />} />
     <Route path="execution-records" element={<ExecutionRecordsPage />} />
     <Route path="defects" element={<DefectsPage />} />
     <Route path="reports" element={<ReportsPage />} />

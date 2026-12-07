@@ -53,6 +53,8 @@ export function PipelineOverviewTab({
     onSuccess: (run) => {
       message.success(`已触发流水线运行 #${run.id}`);
       void queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.jobs(projectId) });
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'pipeline-runs', pipeline?.id] });
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'pipelines-inventory'] });
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
@@ -63,6 +65,7 @@ export function PipelineOverviewTab({
     onSuccess: () => {
       message.success('定时开关状态已更新');
       void queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.list(projectId) });
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'pipelines-inventory'] });
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
@@ -87,7 +90,7 @@ export function PipelineOverviewTab({
               <Switch
                 checked={pipeline.schedule_enabled}
                 loading={toggleScheduleMutation.isPending}
-                disabled={!pipeline.schedule_cron}
+                disabled={pipeline.status !== 'published' || !pipeline.schedule_cron}
                 onChange={(checked) => toggleScheduleMutation.mutate(checked)}
               />
             </Space>
@@ -140,7 +143,7 @@ export function PipelineOverviewTab({
               <Button
                 type="primary"
                 icon={<PlayCircleOutlined />}
-                disabled={!pipeline.published_version}
+                disabled={pipeline.status !== 'published' || !pipeline.published_version}
                 loading={triggerMutation.isPending}
                 onClick={() => triggerMutation.mutate()}
               >

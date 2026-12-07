@@ -5,6 +5,43 @@
 import { httpClient } from '@/shared/api/httpClient';
 import type { ArtifactOut, GitRepoOut, PipelineOut, Schemas } from '@/shared/api/types';
 
+export interface PipelineLatestRunSummary {
+  id: number;
+  status: string;
+  branch: string;
+  trigger_source: string;
+  created_at: string;
+  finished_at: string | null;
+  report_id: number | null;
+}
+
+export interface PipelineInventoryItem extends PipelineOut {
+  archived_at?: string | null;
+  latest_run?: PipelineLatestRunSummary | null;
+}
+
+export interface PipelineInventorySummary {
+  total: number;
+  scheduled_enabled: number;
+  archived: number;
+  running: number;
+  recent_failures: number;
+}
+
+export interface PipelineInventoryResponse {
+  items: PipelineInventoryItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  summary: PipelineInventorySummary;
+}
+
+export interface PipelineArchiveResponse {
+  pipeline: PipelineOut;
+  active_run_ids: number[];
+  cancelled_run_ids: number[];
+}
+
 export const pipelinesApi = {
   // 授权本地项目工作区（LocalProject）
   listLocalProjects: (projectId: number) =>
@@ -34,7 +71,31 @@ export const pipelinesApi = {
       .post<Schemas['NotificationDeliveryOut']>(`/projects/${projectId}/notification-channels/${channelId}/test`)
       .then((r) => r.data),
 
-  // 流水线定义与发布
+  // 流水线清单、定义、发布与生命周期
+  listInventory: (
+    projectId: number,
+    params: {
+      keyword?: string;
+      status?: string;
+      scheduled?: boolean;
+      include_archived?: boolean;
+      page?: number;
+      page_size?: number;
+    },
+  ) =>
+    httpClient
+      .get<PipelineInventoryResponse>(`/projects/${projectId}/pipelines/inventory`, { params })
+      .then((r) => r.data),
+  archivePipeline: (projectId: number, pipelineId: number, cancelActive = false) =>
+    httpClient
+      .post<PipelineArchiveResponse>(`/projects/${projectId}/pipelines/${pipelineId}/archive`, null, {
+        params: { cancel_active: cancelActive },
+      })
+      .then((r) => r.data),
+  restorePipeline: (projectId: number, pipelineId: number) =>
+    httpClient.post<PipelineOut>(`/projects/${projectId}/pipelines/${pipelineId}/restore`).then((r) => r.data),
+  duplicatePipeline: (projectId: number, pipelineId: number) =>
+    httpClient.post<PipelineOut>(`/projects/${projectId}/pipelines/${pipelineId}/duplicate`).then((r) => r.data),
   listPipelines: (projectId: number) =>
     httpClient.get<PipelineOut[]>(`/projects/${projectId}/pipelines`).then((r) => r.data),
   createPipeline: (projectId: number, body: Schemas['PipelineCreate']) =>

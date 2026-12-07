@@ -71,6 +71,7 @@ export function PipelineScheduleTab({ projectId, pipeline, environments }: Pipel
     onSuccess: () => {
       message.success('定时调度配置已持久化保存（由独立调度主节点同步生效）');
       void queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.list(projectId) });
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'pipelines-inventory'] });
       void eventsQuery.refetch();
     },
     onError: (e) => message.error(getErrorMessage(e)),

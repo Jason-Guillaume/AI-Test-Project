@@ -135,6 +135,7 @@ export function PipelineCreateModal({
       message.success('本地流水线已创建');
       handleClose();
       void queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.list(projectId) });
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'pipelines-inventory'] });
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
