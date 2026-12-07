@@ -118,6 +118,7 @@ class CaseRunStart(CaseRunSelection):
     name: str = Field(default="", max_length=200)
     idempotency_key: str | None = Field(default=None, max_length=120)
     preview_digest: str | None = Field(default=None, max_length=128)
+    approved_intent_digest: str | None = Field(default=None, max_length=128)
     confirm_environment: bool = False
 
 
@@ -125,6 +126,7 @@ class CaseRunRerunRequest(BaseModel):
     mode: Literal["original_manifest", "current_version"] = "current_version"
     name: str = Field(default="", max_length=200)
     environment_id: int | None = None
+    preview_digest: str | None = Field(default=None, max_length=128)
     confirm_environment: bool = False
     idempotency_key: str | None = Field(default=None, max_length=120)
 
@@ -161,6 +163,8 @@ class CaseRunPreviewOut(BaseModel):
     ambiguous_count: int
     environment_id: int | None
     environment_fingerprint: str = ""
+    effective_config_version: str = ""
+    has_sensitive_material: bool = False
     execution_set_version: int | None = None
     preview_digest: str = ""
     dedupe_groups: list[dict[str, Any]] = Field(default_factory=list)
@@ -187,6 +191,7 @@ class ManualResultUpdate(BaseModel):
 
 class ManualResultAmendRequest(ManualResultUpdate):
     amendment_reason: str = Field(..., min_length=1, max_length=1000)
+    expected_run_version: int | None = None
 
 
 class AutomationTestOut(BaseModel):
@@ -224,6 +229,7 @@ class AutomationBulkReviewRequest(BaseModel):
     link_ids: list[int] = Field(..., min_length=1, max_length=200)
     coverage_role: CoverageRole = "full"
     is_required: bool | None = None
+    reason: str = Field(default="经人工审核确认代码自动化覆盖范围", max_length=500)
 
 
 class AutomationIngestOut(BaseModel):

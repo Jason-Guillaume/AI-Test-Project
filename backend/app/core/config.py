@@ -33,6 +33,8 @@ class Settings(BaseSettings):
 
     SECRET_KEY: str = "dev-only-insecure-secret-key-change-me-32chars"
     ENCRYPTION_KEY: str = ""  # 留空时在非生产环境由 SECRET_KEY 派生；生产环境必须显式配置
+    ENCRYPTION_KEY_ID: str = "primary"  # 当前主加密密钥逻辑标识（用于密文轮换追踪）
+    ENCRYPTION_PREVIOUS_KEYS: str = ""  # 逗号分隔的历史 Fernet 密钥，仅用于平滑解密轮换前密文
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 小时
 

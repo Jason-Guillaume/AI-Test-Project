@@ -61,6 +61,7 @@ class Job(Base):
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=300)
     lease_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    claim_token: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     worker_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     pid: Mapped[int | None] = mapped_column(Integer, nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -142,6 +143,12 @@ class TestRun(Base):
     unexecuted_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     import_idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True, index=True)
+    intent_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    current_report_id: Mapped[int | None] = mapped_column(
+        ForeignKey("reports.id", ondelete="SET NULL", use_alter=True, name="fk_test_runs_current_report_id"),
+        nullable=True,
+    )
+    amended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     summary_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     triggered_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -194,3 +201,55 @@ class Artifact(Base):
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class ExecutionSnapshot(Base):
+    """受限加密执行快照表：与公开清单视图物理隔离，仅授权 Worker 按范围与用途解密。"""
+
+    __tablename__ = "execution_snapshots"
+    __table_args__ = (
+        Index("ix_exec_snapshots_project_run", "project_id", "run_id"),
+        Index("ix_exec_snapshots_job", "job_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("test_runs.id", ondelete="CASCADE"), nullable=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True)
+    schema_version: Mapped[str] = mapped_column(String(32), nullable=False, default="exec-snapshot-v1")
+    purpose: Mapped[str] = mapped_column(String(48), nullable=False, default="case_run_execution")
+    effective_config_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    manifest_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(32), nullable=False, default="primary")
+    ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+    credential_refs_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ExecutionOperationClaim(Base):
+    """持久化的执行派发/所有权围栏记录：防过期 Worker 启动或提交结果，并保护非幂等操作。"""
+
+    __tablename__ = "execution_operation_claims"
+    __table_args__ = (
+        Index("uq_exec_op_claims_run_op", "run_id", "operation_key", unique=True),
+        Index("ix_exec_op_claims_job_state", "job_id", "state"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("test_runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True)
+    operation_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    claim_token: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    state: Mapped[str] = mapped_column(String(24), nullable=False, default="claimed")
+    is_idempotent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    intended_config_version: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    observed_config_version: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    block_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    committed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -1,22 +1,20 @@
-"""用例直接运行服务：预览、不可变意图确认、作用域幂等、手工结果登记与原子完结。"""
+"""用例直接运行服务：预览、强制摘要确认、数据库原子幂等、加密快照隔离与原子完结（手工登记委托 manual_result_service）。"""
 from __future__ import annotations
 
-import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.execution.engine import execution_engine
 from app.modules.execution.evidence_adapter import attach_evidence_envelope, build_evidence_envelope
-from app.modules.execution.models import TERMINAL_JOB_STATUSES, Job, TestResult, TestRun
+from app.modules.execution.models import TERMINAL_JOB_STATUSES, Job, TestRun
 from app.modules.execution.schemas import ArtifactOut, TestResultOut, TestRunOut
 from app.modules.execution.service import ExecutionService
-from app.modules.system.service import record_audit
-from app.modules.test_management.models import TestCase
+from app.modules.execution.snapshot_service import create_execution_snapshot, inventory_legacy_manifests
 from app.modules.test_management.schemas.execution import (
     CaseRunPreviewOut,
     CaseRunRerunRequest,
@@ -31,8 +29,16 @@ from app.modules.test_management.services.case_run_executor import (
 )
 from app.modules.test_management.services.case_run_rerun import rerun_failed_cases
 from app.modules.test_management.services.case_selection import build_preview_and_manifest
-from app.modules.test_management.services.execution_manifest import canonical_digest, normalize_step_snapshot
-from app.modules.test_management.services.manual_result_validator import validate_manual_submission
+from app.modules.test_management.services.execution_manifest import canonical_digest
+from app.modules.test_management.services.manual_result_service import (
+    amend_manual_result as _amend_manual_result,
+)
+from app.modules.test_management.services.manual_result_service import (
+    record_manual_result as _record_manual_result,
+)
+from app.modules.test_management.services.manual_result_service import (
+    upload_manual_attachment as _upload_manual_attachment,
+)
 
 RUN_TYPE = "case_run"
 
@@ -54,31 +60,63 @@ def _pending_job(db: Session, run: TestRun) -> Job | None:
     return job if job is not None and job.status not in TERMINAL_JOB_STATUSES else None
 
 
-def _scoped_idempotency_key(project_id: int, user_id: int, raw_key: str | None) -> str | None:
+def _scoped_idempotency_key(project_id: int, user_id: int, raw_key: str | None, *, scope: str = "start") -> str | None:
     if not raw_key or not raw_key.strip():
         return None
-    scoped = f"case-run:p{project_id}:u{user_id}:{raw_key.strip()}"
+    scoped = f"case-run:{scope}:p{project_id}:u{user_id}:{raw_key.strip()}"
     if len(scoped) <= 128:
         return scoped
-    return f"case-run:p{project_id}:u{user_id}:{canonical_digest(raw_key.strip())[:40]}"
+    return f"case-run:{scope}:p{project_id}:u{user_id}:{canonical_digest(raw_key.strip())[:40]}"
 
 
 def _compute_intent_digest(body: CaseRunStart, manifest_digest: str) -> str:
+    confirmed_digest = (body.preview_digest or body.approved_intent_digest or manifest_digest).strip()
     return canonical_digest({
-        "case_ids": list(dict.fromkeys(body.case_ids)),
-        "execution_set_id": body.execution_set_id,
-        "environment_id": body.environment_id,
-        "link_ids": sorted(set(body.link_ids)),
-        "execution_mode": body.execution_mode,
-        "max_concurrency": body.max_concurrency,
-        "timeout_seconds": body.timeout_seconds,
-        "name": body.name.strip(),
-        "manifest_digest": body.preview_digest or manifest_digest,
+        "case_ids": list(dict.fromkeys(body.case_ids)), "execution_set_id": body.execution_set_id,
+        "environment_id": body.environment_id, "link_ids": sorted(set(body.link_ids)),
+        "execution_mode": body.execution_mode, "max_concurrency": body.max_concurrency,
+        "timeout_seconds": body.timeout_seconds, "confirm_environment": bool(body.confirm_environment),
+        "name": body.name.strip(), "manifest_digest": confirmed_digest,
     })
 
 
-def _validate_environment_policy(manifest: dict[str, Any], body: CaseRunStart) -> None:
+def _check_existing_idempotent_run(db: Session, idem: str, intent_digest: str) -> TestRunOut | None:
+    existing = db.scalar(select(TestRun).where(TestRun.import_idempotency_key == idem))
+    if existing is None:
+        return None
+    prior_digest = existing.intent_digest or (existing.summary_json or {}).get("intent_digest")
+    if prior_digest and prior_digest != intent_digest:
+        raise AppError(409, "IDEMPOTENCY_KEY_CONFLICT", "同一幂等键已用于不同执行意图，禁止复写，请使用新幂等键")
+    return TestRunOut.model_validate(existing)
+
+
+def _validate_start_preconditions(
+    preview: CaseRunPreviewOut, manifest: dict[str, Any], body: CaseRunStart
+) -> None:
+    if preview.case_count == 0:
+        raise AppError(422, "RUN_SELECTION_EMPTY", "未选择任何有效且未归档的用例")
+    if preview.ambiguous_count:
+        raise AppError(422, "RUN_BINDING_AMBIGUOUS", f"{preview.ambiguous_count} 条用例存在多个可执行绑定，请先在预览中选择")
+
+    supplied_digest = (body.preview_digest or body.approved_intent_digest or "").strip()
     auto_targets = [t for t in manifest.get("targets", []) if t.get("mode") == "auto"]
+    if auto_targets and not supplied_digest:
+        raise AppError(
+            422, "PREVIEW_DIGEST_REQUIRED",
+            "自动执行必须先预览并携带有效 preview_digest（或经授权的 approved_intent_digest）确认后启动，禁止跳过确认",
+            details={"fresh_preview": preview.model_dump(mode="json")},
+        )
+    if supplied_digest and supplied_digest != preview.preview_digest:
+        raise AppError(
+            409, "PREVIEW_STALE_CONFLICT",
+            "所选用例、绑定、资产、执行集或环境在预览后已发生变化，请基于最新预览重新确认",
+            details={"fresh_preview": preview.model_dump(mode="json")},
+        )
+    if manifest.get("missing_credentials"):
+        raise AppError(
+            422, "CREDENTIAL_UNAVAILABLE",
+            f"引用的项目凭据不存在、已吊销或无权访问：{', '.join(manifest['missing_credentials'][:5])}",
+        )
     if not auto_targets:
         return
     env_snap = manifest.get("environment") or {}
@@ -127,13 +165,71 @@ def _precreate_results(db: Session, run: TestRun, manifest: dict[str, Any]) -> N
         )
 
 
+def _persist_run_and_snapshot(
+    db: Session, *, org_id: int, project_id: int, user_id: int, body: CaseRunStart,
+    preview: CaseRunPreviewOut, manifest: dict[str, Any], executable_snapshot: dict[str, Any],
+    idem: str | None, intent_digest: str, extra_summary: dict[str, Any] | None,
+) -> tuple[TestRun, bool]:
+    auto = [t for t in manifest["targets"] if t["mode"] == "auto"]
+    eff_cfg = str(manifest.get("effective_config_version") or "")
+    summary = {
+        "case_count": preview.case_count, "manual_count": preview.manual_count, "auto_count": preview.auto_count,
+        "unique_auto_target_count": preview.unique_auto_target_count, "not_runnable_count": preview.not_runnable_count,
+        "execution_set_id": body.execution_set_id, "execution_set_version": preview.execution_set_version,
+        "manifest_digest": preview.preview_digest, "effective_config_version": eff_cfg,
+        "intent_digest": intent_digest, **(extra_summary or {}),
+    }
+    try:
+        with db.begin_nested():
+            run = ExecutionService.create_run(
+                db, org_id=org_id, project_id=project_id, run_type=RUN_TYPE, user_id=user_id,
+                name=body.name.strip() or f"用例运行：{preview.case_count} 条", environment_id=body.environment_id,
+            )
+            run.import_idempotency_key = idem
+            run.intent_digest = intent_digest
+            run.summary_json = {"status": "running", **summary, "execution_manifest": manifest}
+            db.flush()
+    except IntegrityError:
+        if idem:
+            reused = _check_existing_idempotent_run(db, idem, intent_digest)
+            if reused is not None:
+                existing = db.get(TestRun, reused.id)
+                assert existing is not None
+                return existing, True
+        raise
+
+    _precreate_results(db, run, manifest)
+    if auto:
+        snap = create_execution_snapshot(
+            db, org_id=org_id, project_id=project_id, run_id=run.id, job_id=None,
+            purpose="case_run_execution", effective_config_version=eff_cfg,
+            manifest_digest=preview.preview_digest, executable_payload=executable_snapshot,
+            credential_refs=list(manifest.get("credential_refs") or []), created_by=user_id,
+        )
+        run.summary_json = {**run.summary_json, "snapshot_id": snap.id}
+        job, _ = execution_engine.submit_job(
+            db, org_id=org_id, project_id=project_id, job_type=CASE_RUN_JOB_TYPE, user_id=user_id,
+            payload={
+                "run_id": run.id, "snapshot_id": snap.id, "environment_id": body.environment_id,
+                "execution_mode": body.execution_mode, "max_concurrency": body.max_concurrency,
+                "timeout_seconds": body.timeout_seconds, "manifest_digest": preview.preview_digest,
+                "effective_config_version": eff_cfg, "execution_manifest": manifest, "summary": summary,
+            },
+            concurrency_key=f"case-run:{run.id}", is_idempotent=False, max_retries=0,
+            timeout_seconds=int(body.timeout_seconds * max(len(auto), 1)) + 60, auto_dispatch=False,
+        )
+        snap.job_id = job.id
+        run.job_id = job.id
+    return run, False
+
+
 class CaseRunService:
     """无需测试计划的用例直接运行入口。"""
 
     @staticmethod
     def preview(db: Session, auth: AuthContext, project_id: int, body: CaseRunSelection) -> CaseRunPreviewOut:
         require_project_role(db, auth, project_id, min_role="viewer")
-        preview, _ = build_preview_and_manifest(db, project_id, body)
+        preview, _, _ = build_preview_and_manifest(db, project_id, body)
         return preview
 
     @staticmethod
@@ -141,62 +237,24 @@ class CaseRunService:
         db: Session, auth: AuthContext, project_id: int, body: CaseRunStart, *, extra_summary: dict[str, Any] | None = None
     ) -> TestRunOut:
         org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
-        preview, manifest = build_preview_and_manifest(db, project_id, body)
-        idem = _scoped_idempotency_key(project_id, auth.user_id, body.idempotency_key)
+        idem = _scoped_idempotency_key(project_id, auth.user_id, body.idempotency_key, scope="start")
+        preview, manifest, executable_snapshot = build_preview_and_manifest(db, project_id, body)
         intent_digest = _compute_intent_digest(body, preview.preview_digest)
-
         if idem:
-            existing = db.scalar(select(TestRun).where(TestRun.import_idempotency_key == idem))
-            if existing is not None:
-                prior_digest = (existing.summary_json or {}).get("intent_digest")
-                if prior_digest and prior_digest != intent_digest:
-                    raise AppError(409, "IDEMPOTENCY_KEY_CONFLICT", "同一幂等键已用于不同执行意图，禁止复写，请使用新幂等键")
-                return TestRunOut.model_validate(existing)
+            reused = _check_existing_idempotent_run(db, idem, intent_digest)
+            if reused is not None:
+                return reused
 
-        if body.preview_digest and body.preview_digest != preview.preview_digest:
-            raise AppError(
-                409,
-                "PREVIEW_STALE_CONFLICT",
-                "所选用例、绑定、资产、执行集或环境在预览后已发生变化，请基于最新预览重新确认",
-                details={"fresh_preview": preview.model_dump(mode="json")},
-            )
-        if preview.case_count == 0:
-            raise AppError(422, "RUN_SELECTION_EMPTY", "未选择任何有效且未归档的用例")
-        if preview.ambiguous_count:
-            raise AppError(422, "RUN_BINDING_AMBIGUOUS", f"{preview.ambiguous_count} 条用例存在多个可执行绑定，请先在预览中选择")
-        _validate_environment_policy(manifest, body)
-
-        auto = [t for t in manifest["targets"] if t["mode"] == "auto"]
-        fencing_token = uuid.uuid4().hex
-        summary = {
-            "case_count": preview.case_count, "manual_count": preview.manual_count, "auto_count": preview.auto_count,
-            "unique_auto_target_count": preview.unique_auto_target_count, "not_runnable_count": preview.not_runnable_count,
-            "execution_set_id": body.execution_set_id, "execution_set_version": preview.execution_set_version,
-            "manifest_digest": preview.preview_digest, "intent_digest": intent_digest, "fencing_token": fencing_token,
-            **(extra_summary or {}),
-        }
-        run = ExecutionService.create_run(
-            db, org_id=org_id, project_id=project_id, run_type=RUN_TYPE, user_id=auth.user_id,
-            name=body.name.strip() or f"用例运行：{preview.case_count} 条", environment_id=body.environment_id,
+        _validate_start_preconditions(preview, manifest, body)
+        run, deduplicated = _persist_run_and_snapshot(
+            db, org_id=org_id, project_id=project_id, user_id=auth.user_id, body=body,
+            preview=preview, manifest=manifest, executable_snapshot=executable_snapshot,
+            idem=idem, intent_digest=intent_digest, extra_summary=extra_summary,
         )
-        run.import_idempotency_key = idem
-        run.summary_json = {"status": "running", **summary, "execution_manifest": manifest}
-        _precreate_results(db, run, manifest)
-        if auto:
-            job, _ = execution_engine.submit_job(
-                db, org_id=org_id, project_id=project_id, job_type=CASE_RUN_JOB_TYPE, user_id=auth.user_id,
-                payload={
-                    "run_id": run.id, "environment_id": body.environment_id, "execution_mode": body.execution_mode,
-                    "max_concurrency": body.max_concurrency, "timeout_seconds": body.timeout_seconds,
-                    "manifest_digest": preview.preview_digest, "fencing_token": fencing_token,
-                    "execution_manifest": manifest, "summary": summary,
-                },
-                concurrency_key=f"case-run:{run.id}", is_idempotent=False, max_retries=0,
-                timeout_seconds=int(body.timeout_seconds * max(len(auto), 1)) + 60, auto_dispatch=False,
-            )
-            run.job_id = job.id
+        if deduplicated:
+            return TestRunOut.model_validate(run)
         db.commit()
-        if auto:
+        if run.job_id is not None:
             execution_engine.dispatch_pending_jobs()
         db.refresh(run)
         return TestRunOut.model_validate(run)
@@ -205,136 +263,22 @@ class CaseRunService:
     def record_manual_result(
         db: Session, auth: AuthContext, project_id: int, run_id: int, result_id: int, body: ManualResultUpdate
     ) -> TestResultOut:
-        require_project_role(db, auth, project_id, min_role="tester")
-        run = _load_run(db, project_id, run_id, for_update=True)
-        if run.finished_at is not None:
-            raise AppError(409, "RUN_ALREADY_COMPLETED", "运行已完成，结果不可再修改；如需更正请发起授权修订或重跑")
-        res = db.scalar(select(TestResult).where(TestResult.id == result_id, TestResult.run_id == run.id).with_for_update())
-        if res is None or (res.metrics_json or {}).get("mode") != "manual":
-            raise AppError(404, "MANUAL_RESULT_NOT_FOUND", "该结果不是待登记的手工结果")
-        if body.expected_version is not None and (res.version or 1) != body.expected_version:
-            raise AppError(
-                409,
-                "MANUAL_RESULT_VERSION_CONFLICT",
-                f"该手工结果已被他人更新至版本 v{res.version}，请刷新后合并提交",
-            )
-        existing_metrics = dict(res.metrics_json or {})
-        step_snapshot = existing_metrics.get("step_snapshot")
-        if step_snapshot is None:
-            case = db.get(TestCase, res.case_id) if res.case_id else None
-            step_snapshot = normalize_step_snapshot(case.steps if case else [])
-        step_logs, artifact_ids, progress = validate_manual_submission(
-            db, project_id=project_id, run_id=run.id, step_snapshot=step_snapshot, body=body
-        )
-        is_draft = body.submission_mode == "draft"
-        res.status = "unexecuted" if is_draft else body.status
-        res.actual_result = body.actual_result
-        res.error_message = body.comment if (not is_draft and body.status in {"failed", "blocked"}) else ""
-        res.step_logs = step_logs
-        res.executed_by = auth.user_id
-        res.version = (res.version or 1) + 1
-        now_iso = datetime.now(UTC).isoformat()
-        envelope = build_evidence_envelope(
-            project_id=run.project_id, run_id=run.id,
-            case_key=str(existing_metrics.get("case_key") or ""),
-            case_version=existing_metrics.get("case_version"),
-            coverage_role="full", is_required=bool(existing_metrics.get("is_required", False)),
-            environment_id=run.environment_id, test_identity=f"{existing_metrics.get('case_key') or res.case_id}:manual",
-            attempt_no=res.attempt_no, is_final=res.is_final, executed_at=now_iso,
-            provenance="manual", evidence_scope="manual_steps",
-            manifest_digest=str(existing_metrics.get("manifest_digest") or ""),
-            artifact_ids=artifact_ids,
-        )
-        res.metrics_json = attach_evidence_envelope(
-            {
-                **existing_metrics, "step_snapshot": step_snapshot, "recorded_at": now_iso,
-                "comment": body.comment, "is_draft": is_draft, "draft_status": body.status if is_draft else "",
-                "step_progress": progress, "attachment_artifact_ids": artifact_ids,
-            },
-            envelope,
-        )
-        db.commit()
-        db.refresh(res)
-        return TestResultOut.model_validate(res)
+        return _record_manual_result(db, auth, project_id, run_id, result_id, body)
 
     @staticmethod
     def amend_manual_result(
         db: Session, auth: AuthContext, project_id: int, run_id: int, result_id: int, body: ManualResultAmendRequest
     ) -> TestResultOut:
-        """已完成运行的授权修订：保留原结果行不可变，新增下一尝试记录并重算运行汇总。"""
-        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
-        run = _load_run(db, project_id, run_id, for_update=True)
-        if run.finished_at is None:
-            raise AppError(409, "RUN_NOT_COMPLETED", "运行尚未完成，请直接编辑手工结果")
-        old = db.scalar(select(TestResult).where(TestResult.id == result_id, TestResult.run_id == run.id).with_for_update())
-        if old is None or (old.metrics_json or {}).get("mode") != "manual" or not old.is_final:
-            raise AppError(404, "MANUAL_RESULT_NOT_FOUND", "待修订的最终手工结果不存在")
-        existing_metrics = dict(old.metrics_json or {})
-        step_snapshot = existing_metrics.get("step_snapshot") or []
-        final_body = body.model_copy(update={"submission_mode": "final"})
-        step_logs, artifact_ids, progress = validate_manual_submission(
-            db, project_id=project_id, run_id=run.id, step_snapshot=step_snapshot, body=final_body
-        )
-        old.is_final = False
-        now_iso = datetime.now(UTC).isoformat()
-        next_attempt = (old.attempt_no or 1) + 1
-        envelope = build_evidence_envelope(
-            project_id=run.project_id, run_id=run.id,
-            case_key=str(existing_metrics.get("case_key") or ""),
-            case_version=existing_metrics.get("case_version"),
-            coverage_role="full", is_required=bool(existing_metrics.get("is_required", False)),
-            environment_id=run.environment_id, test_identity=f"{existing_metrics.get('case_key') or old.case_id}:manual",
-            attempt_no=next_attempt, is_final=True, executed_at=now_iso,
-            provenance="manual", evidence_scope="manual_steps",
-            manifest_digest=str(existing_metrics.get("manifest_digest") or ""),
-            artifact_ids=artifact_ids,
-        )
-        amended = TestResult(
-            run_id=run.id, project_id=run.project_id, case_id=old.case_id, case_title=old.case_title,
-            status=body.status, actual_result=body.actual_result,
-            error_message=body.comment if body.status in {"failed", "blocked"} else "",
-            step_logs=step_logs, attempt_no=next_attempt, is_final=True, executed_by=auth.user_id,
-            metrics_json=attach_evidence_envelope(
-                {
-                    **existing_metrics, "recorded_at": now_iso, "comment": body.comment, "is_draft": False,
-                    "step_progress": progress, "attachment_artifact_ids": artifact_ids,
-                    "amended_from_result_id": old.id, "amendment_reason": body.amendment_reason.strip(),
-                },
-                envelope,
-            ),
-        )
-        db.add(amended)
-        db.flush()
-        ExecutionService.finalize_run(db, run, summary_extra={k: v for k, v in (run.summary_json or {}).items() if k != "status"})
-        record_audit(
-            db, action="case_run.manual_amend", resource_type="test_result", resource_id=amended.id,
-            summary=f"修订已完成运行 #{run.id} 的手工结果 #{old.id} -> #{amended.id}：{body.amendment_reason[:120]}",
-            actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id,
-        )
-        db.commit()
-        db.refresh(amended)
-        return TestResultOut.model_validate(amended)
+        return _amend_manual_result(db, auth, project_id, run_id, result_id, body)
 
     @staticmethod
     def upload_manual_attachment(
         db: Session, auth: AuthContext, project_id: int, run_id: int, result_id: int,
         *, filename: str, content: bytes, content_type: str,
     ) -> ArtifactOut:
-        """通过受控产物服务上传手工结果附件（绝不暴露原始存储路径）。"""
-        require_project_role(db, auth, project_id, min_role="tester")
-        run = _load_run(db, project_id, run_id)
-        if run.finished_at is not None:
-            raise AppError(409, "RUN_ALREADY_COMPLETED", "运行已完成，禁止上传新附件")
-        res = db.scalar(select(TestResult).where(TestResult.id == result_id, TestResult.run_id == run.id))
-        if res is None or (res.metrics_json or {}).get("mode") != "manual":
-            raise AppError(404, "MANUAL_RESULT_NOT_FOUND", "手工结果不存在")
-        art = ExecutionService.save_artifact(
-            db, project_id=project_id, run_id=run.id, result_id=res.id, kind="attachment",
-            filename=filename or "evidence.bin", content=content, content_type=content_type or "application/octet-stream",
+        return _upload_manual_attachment(
+            db, auth, project_id, run_id, result_id, filename=filename, content=content, content_type=content_type
         )
-        db.commit()
-        db.refresh(art)
-        return ArtifactOut.model_validate(art)
 
     @staticmethod
     def complete(db: Session, auth: AuthContext, project_id: int, run_id: int) -> TestRunOut:
@@ -355,5 +299,9 @@ class CaseRunService:
     def rerun_failed(
         db: Session, auth: AuthContext, project_id: int, run_id: int, body: CaseRunRerunRequest | None = None
     ) -> TestRunOut:
-        """从历史运行提取失败用例，按原不可变清单或当前最新版本发起新的直接运行（C6）。"""
         return rerun_failed_cases(db, auth, project_id, run_id, body)
+
+    @staticmethod
+    def inventory_legacy_manifests(db: Session, auth: AuthContext, project_id: int) -> dict[str, Any]:
+        require_project_role(db, auth, project_id, min_role="owner")
+        return inventory_legacy_manifests(db, project_id=project_id)

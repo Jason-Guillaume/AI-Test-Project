@@ -9,7 +9,12 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, require_project_role
 from app.modules.execution.models import TestResult
 from app.modules.system.service import record_audit
-from app.modules.test_management.asset_models import AutomationIngestion, AutomationTest, TestCaseExecutionLink
+from app.modules.test_management.asset_models import (
+    AutomationIngestion,
+    AutomationTest,
+    TestCaseEvidenceReview,
+    TestCaseExecutionLink,
+)
 from app.modules.test_management.models import TestCase
 
 _PIPELINES = table("pipelines", column("id"), column("project_id"), column("repository_id"), column("local_project_id"), column("name"))
@@ -162,9 +167,16 @@ class AutomationReconcileService:
 
     @staticmethod
     def bulk_review_label_links(
-        db: Session, auth: AuthContext, project_id: int, *, link_ids: list[int], coverage_role: str, is_required: bool | None
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        *,
+        link_ids: list[int],
+        coverage_role: str,
+        is_required: bool | None,
+        reason: str = "经人工审核确认代码自动化覆盖范围",
     ) -> dict[str, Any]:
-        """安全批量审核代码标签自动创建的绑定（显式提升为 full 或保持 partial）。"""
+        """安全批量审核代码标签自动创建的绑定，并对精确最新结果落盘版本化审核记录（绝不静默提升）。"""
         org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
         ids = list(dict.fromkeys(link_ids))[:200]
         rows = list(db.scalars(select(TestCaseExecutionLink).where(
@@ -172,19 +184,59 @@ class AutomationReconcileService:
             TestCaseExecutionLink.asset_type == "automation_test",
             TestCaseExecutionLink.id.in_(ids),
         )).all()) if ids else []
+        case_versions = {
+            c.id: c.version
+            for c in db.scalars(select(TestCase).where(TestCase.id.in_([lk.case_id for lk in rows]))).all()
+        } if rows else {}
+        asset_revs = {
+            a.id: a.last_git_sha[:12]
+            for a in db.scalars(select(AutomationTest).where(AutomationTest.id.in_([lk.asset_id for lk in rows]))).all()
+        } if rows else {}
+        reviewed_evidence_ids: list[int] = []
+        clean_reason = (reason or "经人工审核确认代码自动化覆盖范围").strip()[:500]
         for lk in rows:
             lk.coverage_role = coverage_role
             if is_required is not None:
                 lk.is_required = is_required
             lk.version = (lk.version or 1) + 1
             lk.note = f"经人工审核确认覆盖角色={coverage_role}"
+            latest_res = db.scalar(
+                select(TestResult)
+                .where(
+                    TestResult.project_id == project_id,
+                    TestResult.automation_test_id == lk.asset_id,
+                    TestResult.is_final.is_(True),
+                )
+                .order_by(TestResult.id.desc())
+                .limit(1)
+            )
+            if latest_res is not None:
+                db.add(
+                    TestCaseEvidenceReview(
+                        project_id=project_id,
+                        case_id=lk.case_id,
+                        link_id=lk.id,
+                        link_version=lk.version,
+                        result_id=latest_res.id,
+                        case_version=case_versions.get(lk.case_id, 1),
+                        asset_revision=asset_revs.get(lk.asset_id, lk.asset_revision or ""),
+                        approved_coverage_role=coverage_role,
+                        reason=clean_reason,
+                        reviewed_by=auth.user_id,
+                    )
+                )
+                reviewed_evidence_ids.append(latest_res.id)
         record_audit(
             db, action="automation.bulk_review_links", resource_type="project", resource_id=project_id,
-            summary=f"批量审核代码自动化绑定 {len(rows)} 条，覆盖角色={coverage_role}",
+            summary=f"批量审核代码自动化绑定 {len(rows)} 条，覆盖角色={coverage_role}（结果 {reviewed_evidence_ids[:10]}）",
             actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id,
         )
         db.commit()
-        return {"updated": len(rows), "coverage_role": coverage_role}
+        return {
+            "updated": len(rows),
+            "coverage_role": coverage_role,
+            "reviewed_evidence_ids": reviewed_evidence_ids,
+        }
 
     @staticmethod
     def list_ingestions(db: Session, auth: AuthContext, project_id: int, *, limit: int = 30) -> list[dict[str, Any]]:

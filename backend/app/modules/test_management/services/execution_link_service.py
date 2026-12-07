@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.core.redaction import redact_url
 from app.modules.api_testing.models import ApiDefinition
 from app.modules.test_management.asset_models import AutomationTest, TestCaseExecutionLink
 from app.modules.test_management.models import BusinessScenario, TestCase
@@ -41,7 +42,7 @@ class AssetTypeSpec:
 def _api(db: Session, pid: int, ids: list[int]) -> dict[int, AssetSummary]:
     rows = db.execute(select(ApiDefinition.id, ApiDefinition.method, ApiDefinition.path, ApiDefinition.version, ApiDefinition.deleted_at)
                       .where(ApiDefinition.project_id == pid, ApiDefinition.id.in_(ids))).all()
-    return {r.id: AssetSummary(r.id, f"{r.method} {r.path}", str(r.version), r.deleted_at is None) for r in rows}
+    return {r.id: AssetSummary(r.id, f"{r.method} {redact_url(r.path)}", str(r.version), r.deleted_at is None) for r in rows}
 
 
 def _scenario(db: Session, pid: int, ids: list[int]) -> dict[int, AssetSummary]:

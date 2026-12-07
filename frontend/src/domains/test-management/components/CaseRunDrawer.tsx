@@ -54,12 +54,18 @@ export function CaseRunDrawer({ projectId, runId, onClose, onRunChange }: CaseRu
     onError: (e) => message.error(getErrorMessage(e)),
   });
   const rerun = useMutation({
-    mutationFn: (mode: 'original_manifest' | 'current_version') =>
-      executionApi.rerunFailed(projectId, runId!, { mode }),
-    onSuccess: (r, mode) => {
-      message.success(`已按${mode === 'original_manifest' ? '原不可变清单' : '当前最新版本'}发起失败重跑 #${r.id}`);
-      onRunChange?.(r.id);
+    mutationFn: async (mode: 'original_manifest' | 'current_version') => {
+      if (mode === 'current_version') {
+        const failedIds = Array.from(new Set(rows.filter((r) => r.is_final && r.case_id && ['failed', 'error', 'blocked'].includes(r.status)).map((r) => r.case_id!)));
+        const fresh = await executionApi.previewRun(projectId, {
+          case_ids: failedIds, environment_id: run?.environment_id ?? null, link_ids: [],
+          execution_mode: 'serial', max_concurrency: 4, timeout_seconds: 15,
+        });
+        return executionApi.rerunFailed(projectId, runId!, { mode, environment_id: run?.environment_id ?? null, preview_digest: fresh.preview_digest });
+      }
+      return executionApi.rerunFailed(projectId, runId!, { mode });
     },
+    onSuccess: (r, mode) => { message.success(`已按${mode === 'original_manifest' ? '原不可变清单' : '当前最新版本'}发起失败重跑 #${r.id}`); onRunChange?.(r.id); },
     onError: (e) => message.error(getErrorMessage(e)),
   });
   const defect = useMutation({
@@ -138,7 +144,13 @@ export function CaseRunDrawer({ projectId, runId, onClose, onRunChange }: CaseRu
             />
           ) : null}
           {run.status === 'incomplete' ? <Alert type="warning" showIcon message="存在未执行或未登记目标，本次运行为 incomplete，绝不计为通过" /> : null}
-          {run.finished_at ? <Alert type="info" showIcon message={`该运行已于 ${formatDateTime(run.finished_at)} 锁定完结（版本 v${run.version ?? 1}），结果只读留存。`} /> : null}
+          {run.finished_at ? (
+            <Alert
+              type="info"
+              showIcon
+              message={`该运行已于 ${formatDateTime(run.finished_at)} 锁定完结（版本 v${run.version ?? 1}${run.amended_at ? `，最近修订于 ${formatDateTime(run.amended_at)}` : ''}）${run.current_report_id ? ` · 当前报告 #${run.current_report_id}` : ''}。`}
+            />
+          ) : null}
           <Descriptions size="small" column={3} bordered>
             <Descriptions.Item label="业务结论"><StatusTag value={run.status} /></Descriptions.Item>
             <Descriptions.Item label="通过 / 总数">{`${run.passed_count} / ${run.total_count}`}</Descriptions.Item>
@@ -183,7 +195,17 @@ export function CaseRunDrawer({ projectId, runId, onClose, onRunChange }: CaseRu
                   );
                 },
               },
-              { title: '结果', width: 90, render: (_, r) => <StatusTag value={r.status} /> },
+              {
+                title: '结果',
+                width: 145,
+                render: (_, r) => (
+                  <Space size={4} wrap>
+                    <StatusTag value={r.status} />
+                    {r.metrics_json?.fenced_blocked ? <Tag color="error">围栏阻断（未发请求）</Tag> : null}
+                    {r.metrics_json?.requires_reconciliation ? <Tag color="warning">外部结果未知待对账</Tag> : null}
+                  </Space>
+                ),
+              },
               { title: '耗时', width: 80, render: (_, r) => formatDuration(r.duration_ms) },
               { title: '实际结果 / 说明', ellipsis: true, render: (_, r) => r.error_message || r.actual_result || '—' },
               {

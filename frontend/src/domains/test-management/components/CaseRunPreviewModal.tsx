@@ -142,7 +142,15 @@ export function CaseRunPreviewModal({ projectId, selection, title, onClose, onSt
             </Form.Item>
           ) : null}
         </Form>
-        {staleNotice ? <Alert type="error" showIcon message="执行清单已变更" description={`${staleNotice}，已自动刷新最新预览，请重新核对后确认。`} /> : null}
+        {staleNotice ? (
+          <Alert
+            type="error"
+            showIcon
+            message="执行清单已变更"
+            description={`${staleNotice}，请核对最新预览后重新确认启动。`}
+            action={<a onClick={() => { setStaleNotice(null); void preview.refetch(); }}>刷新最新预览</a>}
+          />
+        ) : null}
         {preview.isError ? <Alert type="error" showIcon message={getErrorMessage(preview.error)} /> : null}
         {data ? (
           <>
@@ -152,6 +160,8 @@ export function CaseRunPreviewModal({ projectId, selection, title, onClose, onSt
               <Statistic title="手工登记" value={data.manual_count} />
               <Statistic title="不在此执行" value={data.not_runnable_count} />
               {data.preview_digest ? <Tag>清单摘要 {data.preview_digest.slice(0, 12)}</Tag> : null}
+              {data.effective_config_version ? <Tag color="geekblue">配置版本 {data.effective_config_version.slice(0, 12)}</Tag> : null}
+              {data.has_sensitive_material ? <Tag color="blue">敏感参数已脱敏隔离</Tag> : null}
             </Space>
             {(data.warnings ?? []).map((w) => <Alert key={w} type="warning" showIcon message={w} />)}
             {needsEnvConfirm ? (

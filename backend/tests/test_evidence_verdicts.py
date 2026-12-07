@@ -86,10 +86,21 @@ def _create_link(
 def _run_case_links(
     client: TestClient, h: dict[str, str], pid: int, case_id: int, env_id: int, link_ids: list[int]
 ) -> dict[str, Any]:
+    preview = client.post(
+        f"/api/v1/projects/{pid}/case-runs/preview",
+        headers=h,
+        json={"case_ids": [case_id], "environment_id": env_id, "link_ids": link_ids},
+    )
+    assert preview.status_code == 200, preview.text
     resp = client.post(
         f"/api/v1/projects/{pid}/case-runs",
         headers=h,
-        json={"case_ids": [case_id], "environment_id": env_id, "link_ids": link_ids},
+        json={
+            "case_ids": [case_id],
+            "environment_id": env_id,
+            "link_ids": link_ids,
+            "preview_digest": preview.json()["preview_digest"],
+        },
     )
     assert resp.status_code == 201, resp.text
     return wait_case_run(client, h, pid, resp.json()["id"])
@@ -120,8 +131,10 @@ def test_partial_direct_binding_never_passes_and_later_edit_not_retroactive(clie
         )
         assert upd.status_code == 200 and upd.json()["version"] == 2
         hist_after = client.get(f"/api/v1/projects/{pid}/test-cases/{cid}/execution-history", headers=h).json()
-        assert hist_after["derived_status"] == "partial_evidence"
+        assert hist_after["derived_status"] in {"needs_reverification", "partial_evidence"}
+        assert hist_after["current_version_verified"] is False
         assert hist_after["results"][0]["coverage_role"] == "partial"
+        assert hist_after["results"][0]["is_stale"] is True
 
         cov = client.get(f"/api/v1/projects/{pid}/test-coverage/execution", headers=h).json()
         assert cov["verified_pass_cases"] == 0 and cov["executed_cases"] == 1

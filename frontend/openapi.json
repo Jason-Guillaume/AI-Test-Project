@@ -3952,6 +3952,12 @@
             "minItems": 1,
             "title": "Link Ids",
             "type": "array"
+          },
+          "reason": {
+            "default": "经人工审核确认代码自动化覆盖范围",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
           }
         },
         "required": [
@@ -5746,6 +5752,11 @@
             "title": "Dedupe Groups",
             "type": "array"
           },
+          "effective_config_version": {
+            "default": "",
+            "title": "Effective Config Version",
+            "type": "string"
+          },
           "environment_fingerprint": {
             "default": "",
             "title": "Environment Fingerprint",
@@ -5772,6 +5783,11 @@
               }
             ],
             "title": "Execution Set Version"
+          },
+          "has_sensitive_material": {
+            "default": false,
+            "title": "Has Sensitive Material",
+            "type": "boolean"
           },
           "manual_count": {
             "title": "Manual Count",
@@ -5862,6 +5878,18 @@
             "maxLength": 200,
             "title": "Name",
             "type": "string"
+          },
+          "preview_digest": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Digest"
           }
         },
         "title": "CaseRunRerunRequest",
@@ -5937,6 +5965,18 @@
       },
       "CaseRunStart": {
         "properties": {
+          "approved_intent_digest": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved Intent Digest"
+          },
           "case_ids": {
             "items": {
               "type": "integer"
@@ -13282,6 +13322,17 @@
             "title": "Comment",
             "type": "string"
           },
+          "expected_run_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Run Version"
+          },
           "expected_version": {
             "anyOf": [
               {
@@ -19629,6 +19680,23 @@
             "title": "Allure Versions",
             "type": "array"
           },
+          "amended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amended At"
+          },
+          "amendment_reason": {
+            "default": "",
+            "title": "Amendment Reason",
+            "type": "string"
+          },
           "blocked_count": {
             "title": "Blocked Count",
             "type": "integer"
@@ -19636,6 +19704,17 @@
           "cancelled_count": {
             "title": "Cancelled Count",
             "type": "integer"
+          },
+          "current_report_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Report Id"
           },
           "duration_ms": {
             "title": "Duration Ms",
@@ -19664,6 +19743,23 @@
             "title": "Failure Reasons",
             "type": "array"
           },
+          "is_current": {
+            "default": true,
+            "title": "Is Current",
+            "type": "boolean"
+          },
+          "original_finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Finished At"
+          },
           "pass_rate": {
             "title": "Pass Rate",
             "type": "number"
@@ -19671,6 +19767,11 @@
           "passed_count": {
             "title": "Passed Count",
             "type": "integer"
+          },
+          "publication_status": {
+            "default": "published",
+            "title": "Publication Status",
+            "type": "string"
           },
           "report": {
             "$ref": "#/components/schemas/ReportOut"
@@ -19682,6 +19783,11 @@
             "title": "Results",
             "type": "array"
           },
+          "revision_no": {
+            "default": 1,
+            "title": "Revision No",
+            "type": "integer"
+          },
           "run_status": {
             "title": "Run Status",
             "type": "string"
@@ -19689,6 +19795,17 @@
           "skipped_count": {
             "title": "Skipped Count",
             "type": "integer"
+          },
+          "supersedes_report_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Report Id"
           },
           "total_count": {
             "title": "Total Count",
@@ -19776,6 +19893,23 @@
             ],
             "title": "Allure Artifact Id"
           },
+          "amended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amended At"
+          },
+          "amendment_reason": {
+            "default": "",
+            "title": "Amendment Reason",
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -19785,13 +19919,28 @@
             "title": "Id",
             "type": "integer"
           },
+          "is_current": {
+            "default": true,
+            "title": "Is Current",
+            "type": "boolean"
+          },
           "project_id": {
             "title": "Project Id",
             "type": "integer"
           },
+          "publication_status": {
+            "default": "published",
+            "title": "Publication Status",
+            "type": "string"
+          },
           "report_type": {
             "title": "Report Type",
             "type": "string"
+          },
+          "revision_no": {
+            "default": 1,
+            "title": "Revision No",
+            "type": "integer"
           },
           "run_id": {
             "anyOf": [
@@ -19808,6 +19957,17 @@
             "additionalProperties": true,
             "title": "Summary Json",
             "type": "object"
+          },
+          "supersedes_report_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Report Id"
           },
           "title": {
             "title": "Title",
@@ -23909,6 +24069,18 @@
       },
       "TestRunOut": {
         "properties": {
+          "amended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amended At"
+          },
           "blocked_count": {
             "default": 0,
             "title": "Blocked Count",
@@ -23923,6 +24095,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "current_report_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Report Id"
           },
           "duration_ms": {
             "title": "Duration Ms",
@@ -32190,6 +32373,57 @@
           }
         ],
         "summary": "Start Case Run",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/case-runs/legacy-manifest-inventory": {
+      "get": {
+        "description": "仅项目 Owner 可调用的旧清单干跑盘点（不展示敏感值，不自动修改历史数据）。",
+        "operationId": "legacy_manifest_inventory_api_v1_projects__project_id__case_runs_legacy_manifest_inventory_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Legacy Manifest Inventory Api V1 Projects  Project Id  Case Runs Legacy Manifest Inventory Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Legacy Manifest Inventory",
         "tags": [
           "test_management",
           "test_management"
@@ -43254,6 +43488,16 @@
               ],
               "title": "Report Type"
             }
+          },
+          {
+            "in": "query",
+            "name": "current_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Current Only",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -43575,6 +43819,62 @@
           }
         ],
         "summary": "Get Report Detail",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/reports/{report_id}/retry-publish": {
+      "post": {
+        "operationId": "retry_publish_report_api_v1_projects__project_id__reports__report_id__retry_publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "title": "Report Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Retry Publish Report",
         "tags": [
           "reports"
         ]

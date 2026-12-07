@@ -41,11 +41,26 @@ export interface CaseHistoryResult {
   historical_unverified?: boolean;
   reconciliation_conflict?: boolean;
   is_stale?: boolean;
+  stale_reason?: string;
   artifact_ids?: number[];
   executed_by: number | null;
   duration_ms: number;
   error_message: string;
   created_at: string;
+}
+
+export interface EnvironmentVerdictOut {
+  environment_id: number | null;
+  environment_name: string;
+  environment_key: string;
+  status: string;
+  reason: string;
+  current_version_verified: boolean;
+  has_contradiction: boolean;
+  needs_review: boolean;
+  executed: boolean;
+  latest_run_id: number | null;
+  evidence_count: number;
 }
 
 export interface CaseHistoryOut {
@@ -58,6 +73,7 @@ export interface CaseHistoryOut {
   needs_review?: boolean;
   current_version_verified?: boolean;
   coverage_policy: string;
+  environment_verdicts?: EnvironmentVerdictOut[];
   results: CaseHistoryResult[];
 }
 

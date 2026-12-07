@@ -168,10 +168,15 @@ paths:
         xls = client.get(f"/api/v1/projects/{pid}/test-cases/export-excel", headers=h)
         assert xls.status_code == 200 and len(xls.content) > 100
 
+        prev = client.post(
+            f"/api/v1/projects/{pid}/case-runs/preview",
+            headers=h,
+            json={"case_ids": [case_ok], "environment_id": env_id},
+        ).json()
         started = client.post(
             f"/api/v1/projects/{pid}/case-runs",
             headers=h,
-            json={"case_ids": [case_ok], "environment_id": env_id, "name": "V2 发布回归"},
+            json={"case_ids": [case_ok], "environment_id": env_id, "name": "V2 发布回归", "preview_digest": prev["preview_digest"]},
         )
         assert started.status_code == 201, started.text
         run_plan = wait_case_run(client, h, pid, started.json()["id"])

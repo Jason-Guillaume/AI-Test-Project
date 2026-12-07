@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.core.redaction import collect_potential_secrets, redact_sensitive_data, redact_sensitive_text, redact_url
 from app.modules.api_testing.models import ApiDefinition
 from app.modules.api_testing.service import (
     evaluate_assertions,
@@ -46,51 +47,38 @@ def resolve_env_context(
 
 
 def execute_api_step(
-    db: Session,
-    *,
-    project_id: int,
-    api: ApiDefinition,
-    base_url: str,
-    env_headers: dict[str, str],
-    context_vars: dict[str, Any],
-    assertions: list[dict[str, Any]],
-    extract_rules: list[dict[str, Any]],
-    body_override: Any = None,
-    headers_override: dict[str, Any] | None = None,
-    params_override: dict[str, Any] | None = None,
-    timeout_seconds: float = 15.0,
-    is_idempotent: bool = True,
-    max_retries: int = 0,
+    db: Session, *, project_id: int, api: ApiDefinition, base_url: str, env_headers: dict[str, str],
+    context_vars: dict[str, Any], assertions: list[dict[str, Any]], extract_rules: list[dict[str, Any]],
+    body_override: Any = None, headers_override: dict[str, Any] | None = None,
+    params_override: dict[str, Any] | None = None, timeout_seconds: float = 15.0,
+    is_idempotent: bool = True, max_retries: int = 0,
 ) -> tuple[bool, int, dict[str, Any], str]:
-    """复用 api_testing 唯一受控 HTTP 执行内核执行单步接口调用。"""
+    """复用 api_testing 唯一受控 HTTP 执行内核执行单步接口调用，并对返回日志与错误做全链路脱敏。"""
     resolved_path = str(render_template(api.path, context_vars))
     resolved_url = (
         resolved_path
         if resolved_path.startswith(("http://", "https://"))
         else f"{base_url.rstrip('/')}/{resolved_path.lstrip('/')}"
     )
-    merged_headers = {**env_headers, **(api.headers or {}), **(headers_override or {})}
-    merged_params = {**(api.query_params or {}), **(params_override or {})}
-    headers = render_template(merged_headers, context_vars)
-    params = render_template(merged_params, context_vars)
+    headers = render_template({**env_headers, **(api.headers or {}), **(headers_override or {})}, context_vars)
+    params = render_template({**(api.query_params or {}), **(params_override or {})}, context_vars)
+    path_params, cookies, auth_config = getattr(api, "path_params", None) or {}, getattr(api, "cookies", None) or {}, getattr(api, "auth_config", None) or {}
     body = render_template(body_override if body_override is not None else api.body_content, context_vars)
+    known_secrets = collect_potential_secrets(
+        [resolved_url, headers, params, cookies, auth_config, body, context_vars], strict_header_mode=True
+    )
+    safe_url = redact_sensitive_text(redact_url(resolved_url), known_secrets=known_secrets)
 
     try:
         status_code, _, resp_text, resp_json, elapsed = send_controlled_http_request(
-            db,
-            project_id=project_id,
-            method=api.method,
-            url=resolved_url,
-            headers=headers,
-            params=params,
-            body_type=api.body_type,
-            body_content=body,
-            timeout_seconds=timeout_seconds,
-            is_idempotent=is_idempotent,
-            max_retries=max_retries,
+            db, project_id=project_id, method=api.method, url=resolved_url, headers=headers, params=params,
+            body_type=api.body_type, body_content=body, timeout_seconds=timeout_seconds,
+            is_idempotent=is_idempotent, max_retries=max_retries, path_params=path_params,
+            cookies=cookies, auth_config=auth_config,
         )
     except AppError as exc:
-        return False, 0, {"api_id": api.id, "method": api.method, "url": resolved_url, "error": exc.message}, exc.message
+        safe_err = redact_sensitive_text(exc.message, known_secrets=known_secrets)
+        return False, 0, {"api_id": api.id, "method": api.method, "url": safe_url, "error": safe_err}, safe_err
 
     normalized_extract = [
         {"name": r.get("name"), "jsonpath": r.get("jsonpath") or r.get("path")}
@@ -99,28 +87,21 @@ def execute_api_step(
     ]
     extracted = extract_variables(resp_json, normalized_extract)
     context_vars.update(extracted)
-    effective_assertions = assertions or [{"type": "status_code", "expected": 200}]
     passed, assertion_details = evaluate_assertions(
-        status_code=status_code,
-        response_text=resp_text,
-        response_json=resp_json,
-        assertions=effective_assertions,
+        status_code=status_code, response_text=resp_text, response_json=resp_json,
+        assertions=assertions or [{"type": "status_code", "expected": 200}],
     )
+    safe_assertions = redact_sensitive_data(assertion_details, known_secrets=known_secrets)
+    safe_extracted = redact_sensitive_data(extracted, known_secrets=known_secrets, strict_header_mode=True)
     log = {
-        "api_id": api.id,
-        "method": api.method,
-        "url": resolved_url,
-        "status_code": status_code,
-        "duration_ms": elapsed,
-        "extracted": extracted,
-        "assertions": assertion_details,
+        "api_id": api.id, "method": api.method, "url": safe_url, "status_code": status_code,
+        "duration_ms": elapsed, "extracted": safe_extracted, "assertions": safe_assertions,
     }
     err_msg = "" if passed else "; ".join(
         f"{a['type']}({a['target']}): 期望 {a['expected']} 实际 {a['actual']}"
-        for a in assertion_details
-        if not a["passed"]
+        for a in safe_assertions if not a["passed"]
     )
-    return passed, elapsed, log, err_msg
+    return passed, elapsed, log, redact_sensitive_text(err_msg, known_secrets=known_secrets)
 
 
 def _lookup_var(context_vars: dict[str, Any], key: str) -> tuple[bool, Any]:

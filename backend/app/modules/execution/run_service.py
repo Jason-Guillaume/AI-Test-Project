@@ -113,6 +113,7 @@ class RunArtifactService:
         summary_extra: dict[str, Any] | None = None,
         override_status: str | None = None,
         override_duration_ms: int | None = None,
+        preserve_finished_at: bool = False,
     ) -> TestRun:
         # 仅统计每个逻辑测试的最终结论，重试尝试单独保留但不重复计数
         rows = db.scalars(select(TestResult).where(TestResult.run_id == run.id, TestResult.is_final.is_(True))).all()
@@ -133,7 +134,8 @@ class RunArtifactService:
             cancelled_count=run.cancelled_count,
             unexecuted_count=run.unexecuted_count,
         )
-        run.finished_at = datetime.now(UTC)
+        if not preserve_finished_at or run.finished_at is None:
+            run.finished_at = datetime.now(UTC)
         executed_count = run.passed_count + run.failed_count + run.blocked_count
         pass_rate = round((run.passed_count / run.total_count) * 100, 2) if run.total_count else 0.0
         run.summary_json = {

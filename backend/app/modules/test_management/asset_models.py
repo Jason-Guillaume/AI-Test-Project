@@ -142,3 +142,25 @@ class AutomationIngestion(Base):
     reconciliation_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class TestCaseEvidenceReview(Base):
+    """显式授权的覆盖范围人工审核记录（绑定精确结果 ID、绑定版本与资产修订，禁止静默提升历史证据）。"""
+
+    __tablename__ = "test_case_evidence_reviews"
+    __table_args__ = (
+        Index("ix_evidence_reviews_case_result", "project_id", "case_id", "result_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("test_cases.id", ondelete="CASCADE"), nullable=False, index=True)
+    link_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    link_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    result_id: Mapped[int] = mapped_column(ForeignKey("test_results.id", ondelete="CASCADE"), nullable=False, index=True)
+    case_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    asset_revision: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    approved_coverage_role: Mapped[str] = mapped_column(String(16), nullable=False, default="full")
+    reason: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

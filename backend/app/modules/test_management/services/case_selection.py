@@ -160,7 +160,7 @@ def _targets_for_case(case: TestCase, links: list[TestCaseExecutionLink], summar
 
 def build_preview_and_manifest(
     db: Session, project_id: int, sel: CaseRunSelection
-) -> tuple[CaseRunPreviewOut, dict[str, Any]]:
+) -> tuple[CaseRunPreviewOut, dict[str, Any], dict[str, Any]]:
     """同时生成执行预览与规范不可变执行清单（预览与启动共用单一算法）。"""
     cases, warnings, set_version = load_selected_cases(db, project_id, sel)
     case_ids = [c.id for c in cases]
@@ -177,7 +177,7 @@ def build_preview_and_manifest(
     for case in cases:
         targets.extend(_targets_for_case(case, by_case.get(case.id, []), summaries, chosen))
 
-    manifest, dedupe_groups = build_execution_manifest(
+    manifest, dedupe_groups, executable_snapshot = build_execution_manifest(
         db,
         project_id=project_id,
         cases=cases,
@@ -195,6 +195,10 @@ def build_preview_and_manifest(
         warnings.append("未选择环境：自动执行前需明确指定或确认目标环境")
     if auto and env_snap.get("is_production"):
         warnings.append(f"当前选择的是生产环境「{env_snap.get('name')}」，启动自动执行需显式确认")
+    if manifest.get("missing_credentials"):
+        warnings.append(
+            f"引用的项目凭据缺失或无权访问（{', '.join(manifest['missing_credentials'][:5])}），启动前需补齐"
+        )
 
     preview = CaseRunPreviewOut(
         case_count=len(cases),
@@ -205,15 +209,20 @@ def build_preview_and_manifest(
         ambiguous_count=sum(1 for t in targets if t.mode == "ambiguous"),
         environment_id=sel.environment_id,
         environment_fingerprint=str(env_snap.get("fingerprint") or ""),
+        effective_config_version=str(manifest.get("effective_config_version") or ""),
+        has_sensitive_material=bool(
+            env_snap.get("has_sensitive_material")
+            or any(t.get("has_sensitive_material") for t in manifest.get("targets", []))
+        ),
         execution_set_version=set_version,
         preview_digest=str(manifest["manifest_digest"]),
         dedupe_groups=dedupe_groups,
         targets=targets,
         warnings=warnings,
     )
-    return preview, manifest
+    return preview, manifest, executable_snapshot
 
 
 def build_preview(db: Session, project_id: int, sel: CaseRunSelection) -> CaseRunPreviewOut:
-    preview, _ = build_preview_and_manifest(db, project_id, sel)
+    preview, _, _ = build_preview_and_manifest(db, project_id, sel)
     return preview

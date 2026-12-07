@@ -72,6 +72,21 @@ export function CaseExecutionHistoryPanel({
           options={(envs.data ?? []).map((e) => ({ value: e.id, label: e.name }))}
         />
       </Space>
+      {data?.environment_verdicts && data.environment_verdicts.length > 0 ? (
+        <Space wrap size={6}>
+          <Typography.Text type="secondary">分环境独立裁决：</Typography.Text>
+          {data.environment_verdicts.map((ev) => {
+            const meta = DERIVED_STATUS_LABELS[ev.status];
+            return (
+              <Tooltip key={ev.environment_key} title={ev.reason}>
+                <Tag color={meta?.color}>
+                  {ev.environment_name}：{meta?.label ?? ev.status}（{ev.evidence_count}）
+                </Tag>
+              </Tooltip>
+            );
+          })}
+        </Space>
+      ) : null}
       {data?.verdict_reason ? (
         <Alert
           type={data.has_contradiction ? 'error' : data.needs_review ? 'warning' : 'info'}

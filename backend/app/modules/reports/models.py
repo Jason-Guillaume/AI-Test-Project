@@ -25,10 +25,18 @@ class Report(Base):
     __table_args__ = (
         Index("ix_reports_project_type_deleted", "project_id", "report_type", "deleted_at"),
         Index(
-            "uq_reports_case_run_active",
+            "uq_reports_case_run_current",
             "run_id",
             unique=True,
-            postgresql_where=text("deleted_at IS NULL AND run_id IS NOT NULL AND report_type = 'case_run'"),
+            postgresql_where=text("deleted_at IS NULL AND run_id IS NOT NULL AND report_type = 'case_run' AND is_current IS TRUE"),
+        ),
+        Index(
+            "uq_reports_run_revision",
+            "run_id",
+            "report_type",
+            "revision_no",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL AND run_id IS NOT NULL"),
         ),
     )
 
@@ -37,7 +45,14 @@ class Report(Base):
     run_id: Mapped[int | None] = mapped_column(ForeignKey("test_runs.id", ondelete="SET NULL"), nullable=True, index=True)
     report_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # manual/api/scenario/ui/local_pipeline/security/plan/ci
     title: Mapped[str] = mapped_column(String(255), nullable=False)
+    revision_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    supersedes_report_id: Mapped[int | None] = mapped_column(ForeignKey("reports.id", ondelete="SET NULL"), nullable=True)
+    publication_status: Mapped[str] = mapped_column(String(24), nullable=False, default="published")  # published / pending / failed
+    amendment_reason: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    amended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     summary_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    snapshot_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     allure_artifact_id: Mapped[int | None] = mapped_column(ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)

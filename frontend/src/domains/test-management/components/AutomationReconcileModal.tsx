@@ -47,7 +47,11 @@ export function AutomationReconcileModal({ projectId, open, onClose }: Props) {
 
   const bulkPromote = useMutation({
     mutationFn: () =>
-      executionApi.bulkReviewLinks(projectId, { link_ids: selectedLinkIds, coverage_role: 'full' }),
+      executionApi.bulkReviewLinks(projectId, {
+        link_ids: selectedLinkIds,
+        coverage_role: 'full',
+        reason: '人工对账弹窗批量审核提升为完整覆盖',
+      }),
     onSuccess: (res) => {
       message.success(`已审核提升 ${res.updated} 条绑定为完整覆盖（full）`);
       setSelectedLinkIds([]);

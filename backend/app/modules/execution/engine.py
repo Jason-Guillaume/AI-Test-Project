@@ -221,8 +221,10 @@ class ExecutionEngine:
 
     # ─── 心跳、恢复、调度与执行 ──────────────────────────────────────────────
 
-    def heartbeat_job(self, job_id: int, *, progress: int | None = None, pid: int | None = None) -> None:
-        heartbeat_job_record(job_id, progress=progress, pid=pid)
+    def heartbeat_job(
+        self, job_id: int, *, progress: int | None = None, pid: int | None = None, claim_token: str | None = None
+    ) -> None:
+        heartbeat_job_record(job_id, progress=progress, pid=pid, claim_token=claim_token)
 
     def recover_stale_jobs(
         self,
@@ -293,13 +295,25 @@ class ExecutionEngine:
             project_id = job.project_id
             timeout_seconds = job.timeout_seconds
             lease_seconds = job.lease_seconds
+            claim_token = job.claim_token
+            attempt_no = job.attempt_no
+            worker_id = job.worker_id
 
         with self._lock:
             handler = self._handlers.get(job_type)
         if handler is None:
             return "no_handler"
 
-        ctx = ExecutionContext(self, job_id, project_id, timeout_seconds, lease_seconds)
+        ctx = ExecutionContext(
+            self,
+            job_id,
+            project_id,
+            timeout_seconds,
+            lease_seconds,
+            claim_token=claim_token,
+            attempt_no=attempt_no,
+            worker_id=worker_id,
+        )
         with self._lock:
             self._active_contexts[job_id] = ctx
 
@@ -313,7 +327,7 @@ class ExecutionEngine:
             with self._lock:
                 self._active_contexts.pop(job_id, None)
 
-        final_status = finalize_job_outcome(job_id, outcome)
+        final_status = finalize_job_outcome(job_id, outcome, claim_token=claim_token, attempt_no=attempt_no)
         self.dispatch_pending_jobs()
         return final_status
 

@@ -2,7 +2,7 @@
  * 报告中心页面：历史通过率趋势图（ECharts）、报告列表、失败用例下钻、Allure 报告入口与公开分享。
  */
 import { LinkOutlined, ShareAltOutlined } from '@ant-design/icons';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Descriptions, Drawer, Select, Space, Table, Tag } from 'antd';
 import type * as echarts from 'echarts';
 import { useEffect, useMemo, useState } from 'react';
@@ -20,6 +20,7 @@ import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function ReportsPage() {
   const { message } = App.useApp();
+  const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
   const [activeReport, setActiveReport] = useState<ReportOut | null>(null);
   const [page, setPage] = useState(1);
@@ -45,37 +46,20 @@ export function ReportsPage() {
   const handleOpenAllureOnline = async (reportId: number) => {
     try {
       const share = await reportsApi.share(projectId!, reportId);
-      const versionsResp = await httpClient.get<{ id: number }[]>(
-        `/projects/${projectId}/allure-reports`,
-        { params: { report_id: reportId } },
-      );
+      const versionsResp = await httpClient.get<{ id: number }[]>(`/projects/${projectId}/allure-reports`, { params: { report_id: reportId } });
       const latest = versionsResp.data[0];
-      if (!latest) {
-        message.warning('该报告暂无可在线查看的 Allure 静态版本');
-        return;
-      }
-      const url = `${window.location.origin}/api/v1/public/reports/${share.share_token}/allure/${latest.id}/view/index.html`;
-      window.open(url, '_blank', 'noopener,noreferrer');
-    } catch (cause) {
-      message.error(getErrorMessage(cause, '打开在线 Allure 报告失败'));
-    }
+      if (!latest) { message.warning('该报告暂无可在线查看的 Allure 静态版本'); return; }
+      window.open(`${window.location.origin}/api/v1/public/reports/${share.share_token}/allure/${latest.id}/view/index.html`, '_blank', 'noopener,noreferrer');
+    } catch (cause) { message.error(getErrorMessage(cause, '打开在线 Allure 报告失败')); }
   };
 
   const handleDownloadAllure = async (artifactId: number, reportId: number) => {
     try {
-      const resp = await httpClient.get<Blob>(
-        `/projects/${projectId}/artifacts/${artifactId}/download`,
-        { responseType: 'blob' },
-      );
+      const resp = await httpClient.get<Blob>(`/projects/${projectId}/artifacts/${artifactId}/download`, { responseType: 'blob' });
       const url = URL.createObjectURL(resp.data);
       const a = document.createElement('a');
-      a.href = url;
-      a.download = `allure-report-${reportId}.zip`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch (cause) {
-      message.error(getErrorMessage(cause, '下载 Allure 归档失败'));
-    }
+      a.href = url; a.download = `allure-report-${reportId}.zip`; a.click(); URL.revokeObjectURL(url);
+    } catch (cause) { message.error(getErrorMessage(cause, '下载 Allure 归档失败')); }
   };
 
   const listQuery = useQuery({
@@ -90,10 +74,20 @@ export function ReportsPage() {
     enabled: Boolean(projectId),
   });
 
-  const resultsQuery = useQuery({
-    queryKey: queryKeys.testManagement.runResults(projectId ?? 0, activeReport?.run_id ?? 0),
-    queryFn: () => reportsApi.listRunResults(projectId!, activeReport!.run_id!),
-    enabled: Boolean(projectId && activeReport?.run_id),
+  const detailQuery = useQuery({
+    queryKey: ['project', projectId, 'report-detail', activeReport?.id ?? 0],
+    queryFn: () => reportsApi.getDetail(projectId!, activeReport!.id),
+    enabled: Boolean(projectId && activeReport?.id),
+  });
+
+  const retryPublish = useMutation({
+    mutationFn: (reportId: number) => reportsApi.retryPublish(projectId!, reportId),
+    onSuccess: () => {
+      message.success('报告发布重试成功');
+      void queryClient.invalidateQueries({ queryKey: queryKeys.reports.list(projectId ?? 0) });
+      void detailQuery.refetch();
+    },
+    onError: (e) => message.error(getErrorMessage(e)),
   });
 
   const shareMutation = useMutation({
@@ -197,45 +191,43 @@ export function ReportsPage() {
             },
           }}
           columns={[
-            { title: '报告标题', dataIndex: 'title', ellipsis: true },
+            {
+              title: '报告标题',
+              render: (_, r) => (
+                <Space size={6} wrap>
+                  <span>{r.title}</span>
+                  <Tag color={r.is_current ? 'blue' : 'default'}>
+                    {`v${r.revision_no ?? 1}${r.is_current ? ' 当前' : ' 历史修订'}`}
+                  </Tag>
+                  {r.publication_status && r.publication_status !== 'published' ? (
+                    <Tag color="error">发布失败</Tag>
+                  ) : null}
+                </Space>
+              ),
+            },
             { title: '类型', dataIndex: 'report_type', width: 110, render: (v: string) => <Tag>{v}</Tag> },
             { title: '关联运行 ID', dataIndex: 'run_id', width: 100, render: (v: number | null) => (v ? `#${v}` : '-') },
             { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
             {
               title: '操作',
-              width: 220,
+              width: 240,
               render: (_, r) => (
                 <Space size={4}>
                   <Button size="small" type="link" onClick={() => setActiveReport(r)}>
                     查看详情
                   </Button>
+                  {r.publication_status && r.publication_status !== 'published' ? (
+                    <Button size="small" type="link" loading={retryPublish.isPending} onClick={() => retryPublish.mutate(r.id)}>
+                      重试发布
+                    </Button>
+                  ) : null}
                   {r.allure_artifact_id ? (
                     <>
-                      <Button
-                        size="small"
-                        type="link"
-                        icon={<LinkOutlined />}
-                        onClick={() => void handleOpenAllureOnline(r.id)}
-                      >
-                        在线 Allure
-                      </Button>
-                      <Button
-                        size="small"
-                        type="link"
-                        onClick={() => void handleDownloadAllure(r.allure_artifact_id!, r.id)}
-                      >
-                        下载 ZIP
-                      </Button>
+                      <Button size="small" type="link" icon={<LinkOutlined />} onClick={() => void handleOpenAllureOnline(r.id)}>在线 Allure</Button>
+                      <Button size="small" type="link" onClick={() => void handleDownloadAllure(r.allure_artifact_id!, r.id)}>下载 ZIP</Button>
                     </>
                   ) : null}
-                  <Button
-                    size="small"
-                    type="link"
-                    icon={<ShareAltOutlined />}
-                    onClick={() => shareMutation.mutate(r.id)}
-                  >
-                    分享
-                  </Button>
+                  <Button size="small" type="link" icon={<ShareAltOutlined />} onClick={() => shareMutation.mutate(r.id)}>分享</Button>
                 </Space>
               ),
             },
@@ -253,7 +245,13 @@ export function ReportsPage() {
           <Space direction="vertical" style={{ width: '100%' }} size={16}>
             <Descriptions bordered size="small" column={2}>
               <Descriptions.Item label="报告类型">{activeReport.report_type}</Descriptions.Item>
+              <Descriptions.Item label="修订版本">
+                <Tag color={activeReport.is_current ? 'blue' : 'default'}>
+                  {`修订 v${activeReport.revision_no ?? 1}${activeReport.is_current ? '（当前）' : '（历史只读）'}`}
+                </Tag>
+              </Descriptions.Item>
               <Descriptions.Item label="生成时间">{formatDateTime(activeReport.created_at)}</Descriptions.Item>
+              <Descriptions.Item label="修订说明">{activeReport.amendment_reason || '原始发布'}</Descriptions.Item>
               <Descriptions.Item label="汇总指标" span={2}>
                 <pre style={{ margin: 0, fontSize: 12 }}>{safeJsonStringify(activeReport.summary_json)}</pre>
               </Descriptions.Item>
@@ -263,8 +261,8 @@ export function ReportsPage() {
               <Table
                 size="small"
                 rowKey="id"
-                loading={resultsQuery.isFetching}
-                dataSource={resultsQuery.data ?? []}
+                loading={detailQuery.isFetching}
+                dataSource={detailQuery.data?.results ?? []}
                 pagination={false}
                 columns={[
                   { title: '用例标题', dataIndex: 'case_title' },

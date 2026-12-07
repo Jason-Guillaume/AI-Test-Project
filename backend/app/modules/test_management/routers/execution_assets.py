@@ -163,7 +163,9 @@ def bulk_review_automation_links(
     auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     return AutomationReconcileService.bulk_review_label_links(
-        db, auth, project_id, link_ids=body.link_ids, coverage_role=body.coverage_role, is_required=body.is_required
+        db, auth, project_id,
+        link_ids=body.link_ids, coverage_role=body.coverage_role,
+        is_required=body.is_required, reason=body.reason,
     )
 
 

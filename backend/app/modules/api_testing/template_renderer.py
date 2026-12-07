@@ -8,7 +8,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.crypto import decrypt_secret, mask_secret
+from app.core.crypto import CryptoKeyError, decrypt_secret, mask_secret
+from app.core.errors import AppError
+from app.core.redaction import MASK_PLACEHOLDER, redact_sensitive_data, redact_sensitive_text
 from app.modules.projects.models import Credential
 
 # 支持 {{var}} 与 ${var} 两种占位符（含 cred.xxx / env.xxx / global.xxx）
@@ -49,16 +51,22 @@ def resolve_path_params(path: str, path_params: dict[str, Any], variables: dict[
     return PATH_PARAM_PATTERN.sub(_repl, path)
 
 
-def _collect_cred_names(obj: Any, out: set[str]) -> None:
+def collect_credential_names(obj: Any, out: set[str] | None = None) -> set[str]:
+    """递归提取对象中通过 {{cred.name}} / ${cred.name} 或 auth_config.credential_name 引用的凭据名。"""
+    names = out if out is not None else set()
     if isinstance(obj, str):
         for m in CRED_REF_PATTERN.finditer(obj):
-            out.add(m.group(1) or m.group(2))
+            names.add(m.group(1) or m.group(2))
     elif isinstance(obj, dict):
+        cred_name = obj.get("credential_name")
+        if isinstance(cred_name, str) and cred_name.strip():
+            names.add(cred_name.strip())
         for v in obj.values():
-            _collect_cred_names(v, out)
+            collect_credential_names(v, names)
     elif isinstance(obj, list):
         for v in obj:
-            _collect_cred_names(v, out)
+            collect_credential_names(v, names)
+    return names
 
 
 def load_project_credentials(
@@ -67,21 +75,34 @@ def load_project_credentials(
     *,
     referenced_objects: list[Any],
     explicit_names: set[str] | None = None,
+    fail_on_missing: bool = True,
 ) -> tuple[dict[str, str], list[str]]:
-    """按需加载并解密项目内被引用的加密凭据，返回变量映射与待脱敏明文列表。"""
+    """按需加载并解密项目内被引用的加密凭据；缺失、已吊销或跨项目引用立即阻断。"""
     names: set[str] = set(explicit_names or set())
     for obj in referenced_objects:
-        _collect_cred_names(obj, names)
+        collect_credential_names(obj, names)
     if not names:
         return {}, []
 
     rows = db.scalars(
         select(Credential).where(Credential.project_id == project_id, Credential.name.in_(list(names)))
     ).all()
+    found_by_name = {row.name: row for row in rows}
+    missing = sorted(names - set(found_by_name))
+    if missing and fail_on_missing:
+        raise AppError(
+            403,
+            "CREDENTIAL_UNAVAILABLE",
+            f"引用的项目凭据不存在、已吊销或无权跨项目访问：{', '.join(missing[:5])}",
+        )
+
     cred_vars: dict[str, str] = {}
     secrets_plain: list[str] = []
     for row in rows:
-        plain = decrypt_secret(row.encrypted_value)
+        try:
+            plain = decrypt_secret(row.encrypted_value)
+        except CryptoKeyError as exc:
+            raise AppError(500, "CREDENTIAL_DECRYPT_FAILED", f"凭据 {row.name} 解密失败：{exc}") from exc
         cred_vars[f"cred.{row.name}"] = plain
         if plain:
             secrets_plain.append(plain)
@@ -105,17 +126,25 @@ def apply_auth_config(
     if auth_type == "none":
         return
 
-    # 支持通过 credential_name 直接引用项目加密凭据
+    # 支持通过 credential_name 直接引用项目加密凭据（不存在/跨项目立即拦截）
     cred_secret: str | None = None
     cred_name = auth_config.get("credential_name")
     if cred_name and db is not None and project_id is not None:
         row = db.scalar(
             select(Credential).where(Credential.project_id == project_id, Credential.name == str(cred_name))
         )
-        if row is not None:
+        if row is None:
+            raise AppError(
+                403,
+                "CREDENTIAL_UNAVAILABLE",
+                f"鉴权引用的项目凭据「{cred_name}」不存在、已吊销或不属于当前项目",
+            )
+        try:
             cred_secret = decrypt_secret(row.encrypted_value)
-            if cred_secret:
-                secrets_plain.append(cred_secret)
+        except CryptoKeyError as exc:
+            raise AppError(500, "CREDENTIAL_DECRYPT_FAILED", f"凭据 {cred_name} 解密失败：{exc}") from exc
+        if cred_secret:
+            secrets_plain.append(cred_secret)
 
     if auth_type == "bearer":
         token = cred_secret or str(render_template(auth_config.get("token", ""), variables))
@@ -143,23 +172,17 @@ def apply_auth_config(
 
 
 def redact_secrets(value: Any, secrets_plain: list[str]) -> Any:
-    """递归对请求快照与执行日志中的凭据明文和 Authorization 头做不可逆脱敏。"""
+    """递归对请求快照与执行日志中的凭据明文、URL 凭据与敏感字段做不可逆脱敏。"""
     valid_secrets = [s for s in set(secrets_plain) if s]
     if isinstance(value, str):
-        masked = value
+        masked = redact_sensitive_text(value, known_secrets=valid_secrets)
         for s in valid_secrets:
             if s in masked:
                 masked = masked.replace(s, mask_secret(s))
         return masked
-    if isinstance(value, dict):
-        result: dict[str, Any] = {}
-        for k, v in value.items():
-            kl = str(k).lower()
-            if kl in {"authorization", "x-api-key", "api-key", "cookie", "x-auth-token"} and isinstance(v, str):
-                result[k] = mask_secret(v)
-            else:
-                result[k] = redact_secrets(v, valid_secrets)
-        return result
-    if isinstance(value, list):
-        return [redact_secrets(v, valid_secrets) for v in value]
-    return value
+    cleaned = redact_sensitive_data(value, known_secrets=valid_secrets, strict_header_mode=True)
+    if isinstance(cleaned, str) and MASK_PLACEHOLDER not in cleaned:
+        for s in valid_secrets:
+            if s in cleaned:
+                cleaned = cleaned.replace(s, mask_secret(s))
+    return cleaned

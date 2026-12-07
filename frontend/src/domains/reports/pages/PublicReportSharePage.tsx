@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Card, Space, Table, Typography } from 'antd';
+import { Card, Space, Table, Tag, Typography } from 'antd';
 import { useParams } from 'react-router-dom';
 import { reportsApi } from '@/domains/reports/api/reportsApi';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -22,7 +22,11 @@ export function PublicReportSharePage() {
   const report = reportQuery.data;
   return (
     <main className="atp-public-content atp-page-shell">
-      <PageHeader title={report.title} subtitle={`测试报告 · ${formatDateTime(report.created_at)}`} />
+      <PageHeader
+        title={report.title}
+        subtitle={`测试报告 · 修订 v${report.revision_no ?? 1}${report.is_current === false ? '（历史修订只读）' : ''} · ${formatDateTime(report.created_at)}`}
+        extra={report.is_current === false ? <Tag color="default">历史修订</Tag> : <Tag color="blue">当前修订 v{report.revision_no ?? 1}</Tag>}
+      />
       <Card size="small" title="测试结果" extra={
         <Space wrap>{report.allure_versions.map((item) => (
           <Typography.Link key={item.version_id} target="_blank" rel="noreferrer"

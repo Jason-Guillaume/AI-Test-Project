@@ -33,6 +33,15 @@ def preview_case_run(
     return CaseRunService.preview(db, auth, project_id, body)
 
 
+@router.get("/projects/{project_id}/case-runs/legacy-manifest-inventory")
+def legacy_manifest_inventory(
+    project_id: int,
+    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """仅项目 Owner 可调用的旧清单干跑盘点（不展示敏感值，不自动修改历史数据）。"""
+    return CaseRunService.inventory_legacy_manifests(db, auth, project_id)
+
+
 @router.post("/projects/{project_id}/case-runs", response_model=TestRunOut, status_code=201)
 def start_case_run(
     project_id: int, body: CaseRunStart,

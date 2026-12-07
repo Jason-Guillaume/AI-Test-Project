@@ -1,6 +1,7 @@
-"""任务心跳续期、租约过期恢复、队列抢占与执行终态结算。"""
+"""任务心跳续期、租约过期恢复、队列抢占、所有权围栏校验与执行终态结算。"""
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -8,17 +9,22 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
+from app.core.redaction import redact_sensitive_text
 from app.modules.execution.engine_context import JobExecutionOutcome
 from app.modules.execution.job_submission import get_or_default_quota, record_job_event
-from app.modules.execution.models import Job
+from app.modules.execution.models import ExecutionOperationClaim, Job, TestResult, TestRun
 from app.modules.execution.rq_dispatcher import is_rq_job_active
 
 
-def heartbeat_job_record(job_id: int, *, progress: int | None = None, pid: int | None = None) -> None:
-    """更新运行中任务的心跳时间与租约过期时间。"""
+def heartbeat_job_record(
+    job_id: int, *, progress: int | None = None, pid: int | None = None, claim_token: str | None = None
+) -> None:
+    """更新运行中任务的心跳时间与租约过期时间；过期 claim_token 不允许续租。"""
     with SessionLocal() as db:
-        job = db.get(Job, job_id)
+        job = db.scalar(select(Job).where(Job.id == job_id).with_for_update())
         if job is None or job.status != "running":
+            return
+        if claim_token and job.claim_token != claim_token:
             return
         now = datetime.now(UTC)
         job.heartbeat_at = now
@@ -30,6 +36,97 @@ def heartbeat_job_record(job_id: int, *, progress: int | None = None, pid: int |
         db.commit()
 
 
+def _reconcile_dispatched_claims_on_recovery(session: Session, job: Job) -> bool:
+    """租约恢复时扫描该任务的持久化派发记录，保护非幂等外部副作用免于盲目重放。"""
+    claims = list(
+        session.scalars(
+            select(ExecutionOperationClaim).where(
+                ExecutionOperationClaim.job_id == job.id,
+                ExecutionOperationClaim.state.in_(["claimed", "dispatched"]),
+            )
+        ).all()
+    )
+    has_ambiguous = False
+    for claim in claims:
+        if claim.state == "dispatched" and not claim.is_idempotent:
+            has_ambiguous = True
+            claim.state = "ambiguous_unknown"
+            claim.block_reason = "Worker 发出非幂等外部请求后失联，外部结果未知待人工对账（已阻断自动重放）"
+        elif claim.state == "claimed":
+            claim.state = "blocked"
+            claim.block_reason = "Worker 在派发外部请求前失联，未发起外部请求"
+
+    if job.job_type == "case_run" and isinstance(job.payload, dict) and job.payload.get("run_id"):
+        _record_recovery_run_outcome(session, job, claims, has_ambiguous=has_ambiguous)
+    return has_ambiguous
+
+
+def _record_recovery_run_outcome(
+    session: Session, job: Job, claims: list[ExecutionOperationClaim], *, has_ambiguous: bool
+) -> None:
+    run = session.scalar(select(TestRun).where(TestRun.id == int(job.payload["run_id"])).with_for_update())
+    if run is None or run.finished_at is not None:
+        return
+    existing_auto = set(
+        session.scalars(
+            select(TestResult.case_id).where(TestResult.run_id == run.id, TestResult.is_final.is_(True))
+        ).all()
+    )
+    targets = ((job.payload.get("execution_manifest") or {}).get("targets") or [])
+    ambiguous_ops = {c.operation_key for c in claims if c.state == "ambiguous_unknown"}
+    for t in targets:
+        if t.get("mode") != "auto" or t.get("case_id") in existing_auto:
+            continue
+        op_key = f"run:{run.id}:op:{t.get('group_id') or t.get('dedupe_key') or t.get('case_id')}"
+        is_amb = op_key in ambiguous_ops or (has_ambiguous and not bool(t.get("is_idempotent", False)))
+        session.add(
+            TestResult(
+                run_id=run.id,
+                project_id=run.project_id,
+                case_id=t.get("case_id"),
+                case_title=str(t.get("case_title") or ""),
+                status="error",
+                actual_result=(
+                    "Worker 派发外部请求后失联，结果未知待人工对账（未自动重放）"
+                    if is_amb
+                    else "Worker 在派发前失联，未发起外部请求"
+                ),
+                error_message="Worker 租约过期恢复中止",
+                metrics_json={
+                    "mode": "auto",
+                    "case_key": t.get("case_key", ""),
+                    "case_version": t.get("case_version"),
+                    "outcome_certainty": "unknown" if is_amb else "not_dispatched",
+                    "requires_reconciliation": is_amb,
+                    "recovered_from_stale_lease": True,
+                },
+            )
+        )
+    session.flush()
+    pending_manual = session.scalar(
+        select(TestResult.id)
+        .where(
+            TestResult.run_id == run.id,
+            TestResult.status == "unexecuted",
+            TestResult.metrics_json["mode"].astext == "manual",
+        )
+        .limit(1)
+    )
+    if pending_manual is None:
+        from app.modules.execution.run_service import RunArtifactService
+
+        RunArtifactService.finalize_run(
+            session,
+            run,
+            summary_extra={
+                **{k: v for k, v in (run.summary_json or {}).items() if k != "status"},
+                "recovered_from_stale_lease": True,
+                "requires_reconciliation": has_ambiguous,
+            },
+        )
+        run.version = (run.version or 1) + 1
+
+
 def _recover_single_stale_job(
     session: Session,
     job: Job,
@@ -37,55 +134,54 @@ def _recover_single_stale_job(
     now: datetime,
     check_rq: bool,
 ) -> str | None:
-    """处理单个租约过期任务，返回归类（cancelled / requeued / failed / None）。"""
+    """处理单个租约过期任务：立即失效旧 claim_token，并按派发状态与幂等策略安全恢复或标失败。"""
     if job.cancel_requested:
         job.status = "cancelled"
+        job.claim_token = ""
         job.finished_at = now
         job.error_message = "Worker 失联且任务已被请求取消"
         record_job_event(
-            session,
-            job_id=job.id,
-            project_id=job.project_id,
-            event_type="job.recovered_cancelled",
-            message=job.error_message,
+            session, job_id=job.id, project_id=job.project_id,
+            event_type="job.recovered_cancelled", message=job.error_message,
         )
         return "cancelled"
 
-    if job.is_idempotent and job.retry_count < job.max_retries:
-        # 重试前校验 Redis RQ 任务状态，防止仍在队列中活跃的任务被重复入队
+    has_ambiguous = _reconcile_dispatched_claims_on_recovery(session, job)
+    if job.is_idempotent and not has_ambiguous and job.retry_count < job.max_retries:
         if check_rq and is_rq_job_active(job.id):
             return None
         job.status = "queued"
         job.retry_count += 1
         job.worker_id = ""
+        job.claim_token = ""
         job.pid = None
         job.heartbeat_at = None
         job.lease_expires_at = None
         job.error_message = f"检测到执行租约过期，已自动恢复重入队（第 {job.retry_count} 次重试）"
         record_job_event(
-            session,
-            job_id=job.id,
-            project_id=job.project_id,
-            event_type="job.recovered_requeued",
-            message=job.error_message,
+            session, job_id=job.id, project_id=job.project_id,
+            event_type="job.recovered_requeued", message=job.error_message,
             data={"retry_count": job.retry_count},
         )
         return "requeued"
 
     reason = (
-        "任务非幂等，Worker 失联后禁止盲目自动重试"
-        if not job.is_idempotent
-        else f"Worker 失联且已达最大重试次数（{job.max_retries}）"
+        "检测到非幂等操作派发后 Worker 失联，外部结果未知待人工对账（已禁止盲目重试）"
+        if has_ambiguous
+        else (
+            "任务非幂等，Worker 失联后禁止盲目自动重试"
+            if not job.is_idempotent
+            else f"Worker 失联且已达最大重试次数（{job.max_retries}）"
+        )
     )
     job.status = "failed"
+    job.claim_token = ""
     job.finished_at = now
     job.error_message = reason
     record_job_event(
-        session,
-        job_id=job.id,
-        project_id=job.project_id,
-        event_type="job.recovered_failed",
-        message=reason,
+        session, job_id=job.id, project_id=job.project_id,
+        event_type="job.recovered_failed", message=reason,
+        data={"requires_reconciliation": has_ambiguous},
     )
     return "failed"
 
@@ -176,8 +272,11 @@ def _has_concurrency_slot(db: Session, job: Job) -> bool:
 
 def _claim_single_job(db: Session, job: Job, *, worker_id: str) -> None:
     now = datetime.now(UTC)
+    claim_token = uuid.uuid4().hex
     job.status = "running"
     job.worker_id = worker_id
+    job.claim_token = claim_token
+    job.attempt_no = max(1, (job.retry_count or 0) + 1)
     job.started_at = now
     job.heartbeat_at = now
     job.lease_expires_at = now + timedelta(seconds=job.lease_seconds)
@@ -186,9 +285,9 @@ def _claim_single_job(db: Session, job: Job, *, worker_id: str) -> None:
         job_id=job.id,
         project_id=job.project_id,
         event_type="job.started",
-        message=f"Worker {worker_id} 开始执行任务",
+        message=f"Worker {worker_id} 开始执行任务（尝试 #{job.attempt_no}）",
         progress=job.progress,
-        data={"worker_id": worker_id, "priority": job.priority},
+        data={"worker_id": worker_id, "priority": job.priority, "attempt_no": job.attempt_no},
     )
 
 
@@ -203,28 +302,18 @@ def claim_pending_jobs(
     with SessionLocal() as db:
         global_running = db.scalar(select(func.count()).select_from(Job).where(Job.status == "running")) or 0
         candidates = db.scalars(
-            select(Job)
-            .where(Job.status == "queued")
-            .order_by(Job.priority.desc(), Job.id.asc())
-            .limit(50)
-            .with_for_update(skip_locked=True)
+            select(Job).where(Job.status == "queued").order_by(Job.priority.desc(), Job.id.asc()).limit(50).with_for_update(skip_locked=True)
         ).all()
-
         for job in candidates:
             if not has_handler_fn(job.job_type):
                 continue
             dep_state = check_job_dependencies(db, job)
             if dep_state == "failed":
-                job.status = "failed"
-                job.finished_at = datetime.now(UTC)
+                job.status, job.finished_at = "failed", datetime.now(UTC)
                 job.error_message = "前置依赖任务失败、取消或超时，级联终止当前任务"
                 record_job_event(
-                    db,
-                    job_id=job.id,
-                    project_id=job.project_id,
-                    event_type="job.dependency_failed",
-                    message=job.error_message,
-                    data={"depends_on": job.depends_on_job_ids},
+                    db, job_id=job.id, project_id=job.project_id, event_type="job.dependency_failed",
+                    message=job.error_message, data={"depends_on": job.depends_on_job_ids},
                 )
                 continue
             if dep_state == "waiting":
@@ -233,23 +322,34 @@ def claim_pending_jobs(
                 break
             if not _has_concurrency_slot(db, job):
                 continue
-
             _claim_single_job(db, job, worker_id=worker_id)
             global_running += 1
             claimed_ids.append(job.id)
-
         db.commit()
     return claimed_ids
 
 
-def finalize_job_outcome(job_id: int, outcome: JobExecutionOutcome) -> str:
-    """持久化任务终态，或按幂等策略自动重入队。"""
+def finalize_job_outcome(
+    job_id: int,
+    outcome: JobExecutionOutcome,
+    *,
+    claim_token: str | None = None,
+    attempt_no: int | None = None,
+) -> str:
+    """持久化任务终态（强制校验 Worker 所有权围栏），或按幂等策略自动重入队。"""
     with SessionLocal() as db:
-        job = db.get(Job, job_id)
+        job = db.scalar(select(Job).where(Job.id == job_id).with_for_update())
         if job is None:
             return "missing"
+        if job.status != "running":
+            return "stale_rejected"
+        if claim_token and job.claim_token != claim_token:
+            return "stale_rejected"
+        if attempt_no is not None and job.attempt_no != attempt_no:
+            return "stale_rejected"
 
         now = datetime.now(UTC)
+        safe_err = redact_sensitive_text(outcome.error_message or "")
         status_val = "cancelled" if (job.cancel_requested and outcome.status != "succeeded") else outcome.status
 
         if (
@@ -261,37 +361,32 @@ def finalize_job_outcome(job_id: int, outcome: JobExecutionOutcome) -> str:
             job.retry_count += 1
             job.status = "queued"
             job.worker_id = ""
+            job.claim_token = ""
             job.pid = None
             job.heartbeat_at = None
             job.lease_expires_at = None
-            job.error_message = f"第 {job.retry_count} 次自动重试（上次原因：{outcome.error_message}）"
+            job.error_message = f"第 {job.retry_count} 次自动重试（上次原因：{safe_err}）"
             record_job_event(
-                db,
-                job_id=job.id,
-                project_id=job.project_id,
-                event_type="job.retrying",
-                message=job.error_message,
-                progress=0,
-                data={"retry_count": job.retry_count, "last_status": status_val},
+                db, job_id=job.id, project_id=job.project_id,
+                event_type="job.retrying", message=job.error_message,
+                progress=0, data={"retry_count": job.retry_count, "last_status": status_val},
             )
             db.commit()
             return "queued"
 
         job.status = status_val
-        job.error_message = outcome.error_message
+        job.claim_token = ""
+        job.error_message = safe_err
         if outcome.result_summary is not None:
             job.result_summary = outcome.result_summary
         job.progress = 100 if status_val == "succeeded" else job.progress
         job.finished_at = now
         job.lease_expires_at = None
         record_job_event(
-            db,
-            job_id=job.id,
-            project_id=job.project_id,
+            db, job_id=job.id, project_id=job.project_id,
             event_type=f"job.{status_val}",
-            message=outcome.error_message or f"任务执行结束：{status_val}",
-            progress=job.progress,
-            data={"status": status_val, "result_summary": job.result_summary},
+            message=safe_err or f"任务执行结束：{status_val}",
+            progress=job.progress, data={"status": status_val, "result_summary": job.result_summary},
         )
         db.commit()
         return status_val

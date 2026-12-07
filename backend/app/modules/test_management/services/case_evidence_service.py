@@ -1,4 +1,4 @@
-"""用例执行证据与覆盖口径对外门面服务（C0 / C3 / C6 唯一聚合入口）。"""
+"""用例执行证据与覆盖口径对外门面服务（D2 / C0 / C3 / C6 唯一聚合入口）。"""
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -15,6 +15,7 @@ from app.modules.projects.models import Environment
 from app.modules.test_management.asset_models import TestCaseExecutionLink
 from app.modules.test_management.models import TestCase
 from app.modules.test_management.services.evidence_collector import evaluate_cases_verdicts
+from app.modules.test_management.services.evidence_policy import NormalizedEvidence
 
 
 def _rate(num: int, den: int) -> float | None:
@@ -34,8 +35,7 @@ def _format_history_row(
     *,
     project_id: int,
     case: TestCase,
-    links: list[TestCaseExecutionLink],
-    link_by_id: dict[int, TestCaseExecutionLink],
+    ev_by_result: dict[int, NormalizedEvidence],
     env_names: dict[int, str],
 ) -> dict[str, Any]:
     env = extract_evidence_envelope(
@@ -43,30 +43,30 @@ def _format_history_row(
         environment_id=env_id, attempt_no=r.attempt_no, is_final=r.is_final,
         executed_at=r.created_at.isoformat(), automation_test_id=r.automation_test_id,
     )
-    lk = link_by_id.get(env.get("binding_id")) if isinstance(env.get("binding_id"), int) else None
-    if lk is None and r.automation_test_id is not None:
-        lk = next((item for item in links if item.asset_type == "automation_test" and item.asset_id == r.automation_test_id), None)
-    role = env.get("coverage_role")
-    if (not role or role == "unknown") and lk is not None and not isinstance((r.metrics_json or {}).get("evidence"), dict):
-        role = lk.coverage_role
-    case_ver = env.get("case_version")
+    norm = ev_by_result.get(r.id)
+    case_ver = norm.case_version if norm is not None else env.get("case_version")
+    role = norm.coverage_role if norm is not None else str(env.get("coverage_role") or "unknown")
+    binding_id = norm.binding_id if norm is not None else env.get("binding_id")
+    binding_ver = norm.binding_version if norm is not None else env.get("binding_version")
+    is_required = norm.is_required if norm is not None else bool(env.get("is_required", False))
+    is_stale = norm.is_stale if norm is not None else (isinstance(case_ver, int) and case_ver != case.version)
+    stale_reason = norm.stale_reason if norm is not None else ""
+    hist_unverified = norm.historical_unverified if norm is not None else bool(env.get("historical_unverified", False))
     return {
         "result_id": r.id, "run_id": r.run_id, "run_name": name, "run_type": run_type,
         "environment_id": env_id, "environment_name": env_names.get(env_id, "") if env_id is not None else "",
         "status": r.status, "is_final": r.is_final, "attempt_no": r.attempt_no,
         "automation_test_id": r.automation_test_id,
-        "case_version": case_ver, "binding_id": env.get("binding_id") or (lk.id if lk else None),
-        "binding_version": env.get("binding_version") or (lk.version if lk else None),
-        "asset_type": env.get("asset_type") or (lk.asset_type if lk else None),
-        "asset_id": env.get("asset_id") or (lk.asset_id if lk else None),
-        "asset_revision": env.get("asset_revision") or (lk.asset_revision if lk else ""),
-        "coverage_role": role or "unknown",
-        "is_required": bool(env.get("is_required")) or bool(lk.is_required if lk else False),
-        "provenance": env.get("provenance") or "direct",
-        "evidence_scope": env.get("evidence_scope") or "historical",
-        "historical_unverified": bool(env.get("historical_unverified", False)),
+        "case_version": case_ver, "binding_id": binding_id, "binding_version": binding_ver,
+        "asset_type": norm.asset_type if norm is not None else env.get("asset_type"),
+        "asset_id": norm.asset_id if norm is not None else env.get("asset_id"),
+        "asset_revision": norm.asset_revision if norm is not None else str(env.get("asset_revision") or ""),
+        "coverage_role": role or "unknown", "is_required": is_required,
+        "provenance": norm.provenance if norm is not None else (env.get("provenance") or "direct"),
+        "evidence_scope": norm.evidence_scope if norm is not None else (env.get("evidence_scope") or "historical"),
+        "historical_unverified": hist_unverified,
         "reconciliation_conflict": bool(env.get("reconciliation_conflict", False)),
-        "is_stale": isinstance(case_ver, int) and case_ver != case.version,
+        "is_stale": is_stale, "stale_reason": stale_reason,
         "artifact_ids": env.get("artifact_ids") or [],
         "executed_by": r.executed_by, "duration_ms": r.duration_ms,
         "error_message": r.error_message[:500], "created_at": r.created_at.isoformat(),
@@ -89,7 +89,6 @@ class CaseEvidenceService:
         if case is None:
             raise AppError(404, "TEST_CASE_NOT_FOUND", "测试用例不存在")
         links = list(db.scalars(select(TestCaseExecutionLink).where(TestCaseExecutionLink.case_id == case_id)).all())
-        link_by_id = {lk.id: lk for lk in links}
         auto_ids = [lk.asset_id for lk in links if lk.asset_type == "automation_test"]
         web_ids = [lk.asset_id for lk in links if lk.asset_type == "web_case"]
         sec_ids = [str(lk.asset_id) for lk in links if lk.asset_type == "security_scan"]
@@ -125,12 +124,23 @@ class CaseEvidenceService:
         verdict = evaluate_cases_verdicts(
             db, project_id, [case], since=datetime.min.replace(tzinfo=UTC), env_id=environment_id
         )[case_id]
+        ev_by_result = {ev.result_id: ev for ev in verdict.evidence_items}
         results_out = [
             _format_history_row(
                 r, name, run_type, env_id, project_id=project_id, case=case,
-                links=links, link_by_id=link_by_id, env_names=env_names,
+                ev_by_result=ev_by_result, env_names=env_names,
             )
             for r, name, run_type, env_id in rows
+        ]
+        env_verdicts_out = [
+            {
+                "environment_id": ev.environment_id, "environment_key": ev.environment_key,
+                "environment_name": env_names.get(ev.environment_id, "") if ev.environment_id is not None else "未指定环境",
+                "status": ev.status, "reason": ev.reason, "current_version_verified": ev.current_version_verified,
+                "has_contradiction": ev.has_contradiction, "needs_review": ev.needs_review,
+                "executed": ev.executed, "latest_run_id": ev.latest_run_id, "evidence_count": ev.evidence_count,
+            }
+            for ev in verdict.environment_verdicts
         ]
         return {
             "case_id": case_id, "case_version": case.version, "environment_id": environment_id,
@@ -138,6 +148,7 @@ class CaseEvidenceService:
             "has_contradiction": verdict.has_contradiction, "needs_review": verdict.needs_review,
             "current_version_verified": verdict.current_version_verified,
             "coverage_policy": verdict.policy_summary,
+            "environment_verdicts": env_verdicts_out,
             "results": results_out,
         }
 
@@ -167,7 +178,7 @@ class CaseEvidenceService:
         }
         return {
             "window_days": days, "since": since.isoformat(), "environment_id": environment_id,
-            "denominator": "未删除且未归档的活跃用例（仅当前版本完整覆盖通过计入 verified_pass）",
+            "denominator": "未删除且未归档的活跃用例（仅分环境独立完整覆盖通过计入 verified_pass）",
             "total_cases": total,
             "design_linked_cases": linked, "design_linked_rate": _rate(linked, total),
             "approved_cases": approved, "approved_rate": _rate(approved, total),
@@ -204,6 +215,7 @@ class CaseEvidenceService:
                 "verdict_reason": verdicts[cid].reason if cid in verdicts else "暂无执行证据",
                 "needs_review": verdicts[cid].needs_review if cid in verdicts else False,
                 "has_contradiction": verdicts[cid].has_contradiction if cid in verdicts else False,
+                "environment_verdict_count": len(verdicts[cid].environment_verdicts) if cid in verdicts else 0,
             }
             for cid in ids
         }

@@ -1,38 +1,43 @@
-"""统一结构化日志与 X-Request-ID 上下文传递。"""
+"""统一结构化日志、X-Request-ID 上下文传递与全链路敏感信息脱敏过滤。"""
 from __future__ import annotations
 
 import contextvars
 import logging
 import sys
+from typing import Any
 
-from app.core.redaction import redact_request_path
+from app.core.redaction import redact_sensitive_text
 
 request_id_ctx: contextvars.ContextVar[str] = contextvars.ContextVar("request_id", default="-")
 
 
+def _sanitize_log_arg(arg: Any) -> Any:
+    if isinstance(arg, str):
+        return redact_sensitive_text(arg)
+    # httpx.URL 等对象在格式化时会被转成字符串，提前转并脱敏以防敏感 query/userinfo 入日志
+    type_name = type(arg).__name__
+    if type_name in {"URL", "Request"}:
+        return redact_sensitive_text(str(arg))
+    return arg
+
+
 class RequestIdFilter(logging.Filter):
-    """将当前请求 request_id 注入日志记录，并自动脱敏公开报告/缺陷分享令牌路径。"""
+    """将当前请求 request_id 注入日志记录，并自动脱敏分享令牌、URL 凭据与敏感查询参数。"""
 
     def filter(self, record: logging.LogRecord) -> bool:
         record.request_id = request_id_ctx.get()
-        if isinstance(record.msg, str) and "/public/" in record.msg:
-            record.msg = redact_request_path(record.msg)
+        if isinstance(record.msg, str):
+            record.msg = redact_sensitive_text(record.msg)
         if record.args:
             if isinstance(record.args, tuple):
-                record.args = tuple(
-                    redact_request_path(arg) if isinstance(arg, str) and "/public/" in arg else arg
-                    for arg in record.args
-                )
+                record.args = tuple(_sanitize_log_arg(arg) for arg in record.args)
             elif isinstance(record.args, dict):
-                record.args = {
-                    k: redact_request_path(v) if isinstance(v, str) and "/public/" in v else v
-                    for k, v in record.args.items()
-                }
+                record.args = {k: _sanitize_log_arg(v) for k, v in record.args.items()}
         return True
 
 
 def configure_logging() -> None:
-    """初始化全局结构化文本日志格式，并同步为 uvicorn.access 安装公开令牌脱敏过滤器。"""
+    """初始化全局结构化文本日志格式，并为 root、httpx 与 uvicorn.access 安装脱敏过滤器。"""
     redaction_filter = RequestIdFilter()
     handler = logging.StreamHandler(sys.stdout)
     handler.addFilter(redaction_filter)
@@ -45,6 +50,7 @@ def configure_logging() -> None:
     root.handlers.clear()
     root.addHandler(handler)
     root.setLevel(logging.INFO)
-    uvicorn_access = logging.getLogger("uvicorn.access")
-    if not any(isinstance(f, RequestIdFilter) for f in uvicorn_access.filters):
-        uvicorn_access.addFilter(redaction_filter)
+    for logger_name in ("uvicorn.access", "httpx", "httpcore"):
+        target = logging.getLogger(logger_name)
+        if not any(isinstance(f, RequestIdFilter) for f in target.filters):
+            target.addFilter(redaction_filter)

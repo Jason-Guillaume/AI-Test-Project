@@ -182,8 +182,12 @@ def test_worker_executes_frozen_snapshot_and_fences_env_drift(client: TestClient
         ).json()["id"]
 
         # 暂停派发模拟排队延迟：排队后修改接口路径为 /v2-new-path，Worker 必须仍执行快照中的 /v1-path
+        p1 = client.post(f"/api/v1/projects/{pid}/case-runs/preview", headers=h, json={"case_ids": [cid], "environment_id": env_id}).json()
         execution_engine.dispatch_pending_jobs = lambda: []  # type: ignore[assignment]
-        run_id = client.post(f"/api/v1/projects/{pid}/case-runs", headers=h, json={"case_ids": [cid], "environment_id": env_id}).json()["id"]
+        run_id = client.post(
+            f"/api/v1/projects/{pid}/case-runs", headers=h,
+            json={"case_ids": [cid], "environment_id": env_id, "preview_digest": p1["preview_digest"]},
+        ).json()["id"]
         client.patch(f"/api/v1/projects/{pid}/apis/{api_id}", headers=h, json={"path": "/v2-new-path"})
 
         execution_engine.dispatch_pending_jobs = orig_dispatch  # type: ignore[assignment]
@@ -194,8 +198,12 @@ def test_worker_executes_frozen_snapshot_and_fences_env_drift(client: TestClient
 
         # 排队后篡改环境 base_url → Worker 围栏拦截，零外部请求
         _CaptureTarget.requests = []
+        p2 = client.post(f"/api/v1/projects/{pid}/case-runs/preview", headers=h, json={"case_ids": [cid], "environment_id": env_id}).json()
         execution_engine.dispatch_pending_jobs = lambda: []  # type: ignore[assignment]
-        run2_id = client.post(f"/api/v1/projects/{pid}/case-runs", headers=h, json={"case_ids": [cid], "environment_id": env_id}).json()["id"]
+        run2_id = client.post(
+            f"/api/v1/projects/{pid}/case-runs", headers=h,
+            json={"case_ids": [cid], "environment_id": env_id, "preview_digest": p2["preview_digest"]},
+        ).json()["id"]
         client.patch(f"/api/v1/projects/{pid}/environments/{env_id}", headers=h, json={"base_url": f"http://127.0.0.1:{srv.server_address[1]}/hijacked"})
         execution_engine.dispatch_pending_jobs = orig_dispatch  # type: ignore[assignment]
         execution_engine.dispatch_pending_jobs()
@@ -241,7 +249,10 @@ def test_side_effectful_post_and_distinct_data_are_not_deduped(client: TestClien
 
         run = wait_case_run(
             client, h, pid,
-            client.post(f"/api/v1/projects/{pid}/case-runs", headers=h, json={"case_ids": [p1, p2, g1, g2], "environment_id": env_id}).json()["id"],
+            client.post(
+                f"/api/v1/projects/{pid}/case-runs", headers=h,
+                json={"case_ids": [p1, p2, g1, g2], "environment_id": env_id, "preview_digest": preview["preview_digest"]},
+            ).json()["id"],
         )
         assert run["status"] == "passed" and len(_CaptureTarget.requests) == 4
         with SessionLocal() as db:

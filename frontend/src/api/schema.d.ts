@@ -1416,6 +1416,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/case-runs/legacy-manifest-inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Legacy Manifest Inventory
+         * @description 仅项目 Owner 可调用的旧清单干跑盘点（不展示敏感值，不自动修改历史数据）。
+         */
+        get: operations["legacy_manifest_inventory_api_v1_projects__project_id__case_runs_legacy_manifest_inventory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/case-runs/preview": {
         parameters: {
             query?: never;
@@ -3859,6 +3879,23 @@ export interface paths {
         post?: never;
         /** Delete Report */
         delete: operations["delete_report_api_v1_projects__project_id__reports__report_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/reports/{report_id}/retry-publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Publish Report */
+        post: operations["retry_publish_report_api_v1_projects__project_id__reports__report_id__retry_publish_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7645,6 +7682,11 @@ export interface components {
             is_required?: boolean | null;
             /** Link Ids */
             link_ids: number[];
+            /**
+             * Reason
+             * @default 经人工审核确认代码自动化覆盖范围
+             */
+            reason: string;
         };
         /** AutomationIngestOut */
         AutomationIngestOut: {
@@ -8319,6 +8361,11 @@ export interface components {
                 [key: string]: unknown;
             }[];
             /**
+             * Effective Config Version
+             * @default
+             */
+            effective_config_version: string;
+            /**
              * Environment Fingerprint
              * @default
              */
@@ -8327,6 +8374,11 @@ export interface components {
             environment_id: number | null;
             /** Execution Set Version */
             execution_set_version?: number | null;
+            /**
+             * Has Sensitive Material
+             * @default false
+             */
+            has_sensitive_material: boolean;
             /** Manual Count */
             manual_count: number;
             /** Not Runnable Count */
@@ -8365,6 +8417,8 @@ export interface components {
              * @default
              */
             name: string;
+            /** Preview Digest */
+            preview_digest?: string | null;
         };
         /**
          * CaseRunSelection
@@ -8398,6 +8452,8 @@ export interface components {
         };
         /** CaseRunStart */
         CaseRunStart: {
+            /** Approved Intent Digest */
+            approved_intent_digest?: string | null;
             /** Case Ids */
             case_ids?: number[];
             /**
@@ -11351,6 +11407,8 @@ export interface components {
              * @default
              */
             comment: string;
+            /** Expected Run Version */
+            expected_run_version?: number | null;
             /** Expected Version */
             expected_version?: number | null;
             /**
@@ -13814,10 +13872,19 @@ export interface components {
         ReportDetailOut: {
             /** Allure Versions */
             allure_versions?: components["schemas"]["AllureVersionOut"][];
+            /** Amended At */
+            amended_at?: string | null;
+            /**
+             * Amendment Reason
+             * @default
+             */
+            amendment_reason: string;
             /** Blocked Count */
             blocked_count: number;
             /** Cancelled Count */
             cancelled_count: number;
+            /** Current Report Id */
+            current_report_id?: number | null;
             /** Duration Ms */
             duration_ms: number;
             /** Evidences */
@@ -13830,17 +13897,36 @@ export interface components {
             failure_reasons: {
                 [key: string]: unknown;
             }[];
+            /**
+             * Is Current
+             * @default true
+             */
+            is_current: boolean;
+            /** Original Finished At */
+            original_finished_at?: string | null;
             /** Pass Rate */
             pass_rate: number;
             /** Passed Count */
             passed_count: number;
+            /**
+             * Publication Status
+             * @default published
+             */
+            publication_status: string;
             report: components["schemas"]["ReportOut"];
             /** Results */
             results: components["schemas"]["ReportResultItem"][];
+            /**
+             * Revision No
+             * @default 1
+             */
+            revision_no: number;
             /** Run Status */
             run_status: string;
             /** Skipped Count */
             skipped_count: number;
+            /** Supersedes Report Id */
+            supersedes_report_id?: number | null;
             /** Total Count */
             total_count: number;
             /** Unexecuted Count */
@@ -13865,6 +13951,13 @@ export interface components {
         ReportOut: {
             /** Allure Artifact Id */
             allure_artifact_id?: number | null;
+            /** Amended At */
+            amended_at?: string | null;
+            /**
+             * Amendment Reason
+             * @default
+             */
+            amendment_reason: string;
             /**
              * Created At
              * Format: date-time
@@ -13872,16 +13965,33 @@ export interface components {
             created_at: string;
             /** Id */
             id: number;
+            /**
+             * Is Current
+             * @default true
+             */
+            is_current: boolean;
             /** Project Id */
             project_id: number;
+            /**
+             * Publication Status
+             * @default published
+             */
+            publication_status: string;
             /** Report Type */
             report_type: string;
+            /**
+             * Revision No
+             * @default 1
+             */
+            revision_no: number;
             /** Run Id */
             run_id?: number | null;
             /** Summary Json */
             summary_json: {
                 [key: string]: unknown;
             };
+            /** Supersedes Report Id */
+            supersedes_report_id?: number | null;
             /** Title */
             title: string;
         };
@@ -15508,6 +15618,8 @@ export interface components {
         };
         /** TestRunOut */
         TestRunOut: {
+            /** Amended At */
+            amended_at?: string | null;
             /**
              * Blocked Count
              * @default 0
@@ -15523,6 +15635,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Current Report Id */
+            current_report_id?: number | null;
             /** Duration Ms */
             duration_ms: number;
             /** Environment Id */
@@ -19748,6 +19862,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TestRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    legacy_manifest_inventory_api_v1_projects__project_id__case_runs_legacy_manifest_inventory_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -25585,6 +25732,7 @@ export interface operations {
                 page?: number;
                 page_size?: number;
                 report_type?: string | null;
+                current_only?: boolean;
             };
             header?: never;
             path: {
@@ -25769,6 +25917,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_publish_report_api_v1_projects__project_id__reports__report_id__retry_publish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                report_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportOut"];
+                };
             };
             /** @description Validation Error */
             422: {

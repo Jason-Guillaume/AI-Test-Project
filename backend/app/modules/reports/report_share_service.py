@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.core.redaction import redact_sensitive_data, redact_sensitive_text
 from app.modules.execution.models import TestResult
 from app.modules.recycle_bin.registry import (
     PurgeCheckResult,
@@ -132,20 +133,40 @@ class ReportShareMixin:
 
         pub.access_count += 1
         pub.last_accessed_at = datetime.now(UTC)
-        results = []
-        if rep.run_id:
+        snap = rep.snapshot_json if isinstance(rep.snapshot_json, dict) else {}
+        if isinstance(snap.get("results"), list):
+            results = [
+                {
+                    "case_title": str(row.get("case_title") or ""),
+                    "status": str(row.get("status") or ""),
+                    "duration_ms": int(row.get("duration_ms") or 0),
+                    "error_message": redact_sensitive_text(str(row.get("error_message") or "")),
+                }
+                for row in snap["results"]
+            ]
+        elif rep.run_id:
             rows = db.scalars(
-                select(TestResult).where(TestResult.run_id == rep.run_id).order_by(TestResult.id.asc())
+                select(TestResult)
+                .where(TestResult.run_id == rep.run_id, TestResult.is_final.is_(True))
+                .order_by(TestResult.id.asc())
             ).all()
             results = [
                 {
                     "case_title": row.case_title,
                     "status": row.status,
                     "duration_ms": row.duration_ms,
-                    "error_message": row.error_message,
+                    "error_message": redact_sensitive_text(row.error_message),
                 }
                 for row in rows
             ]
+        else:
+            results = []
+
+        raw_summary = dict(rep.summary_json or {})
+        for forbidden_key in ("execution_manifest", "fencing_token", "ciphertext", "executable_snapshot"):
+            raw_summary.pop(forbidden_key, None)
+        safe_summary = redact_sensitive_data(raw_summary, strict_header_mode=True)
+
         allure_versions = db.scalars(
             select(AllureReportVersion)
             .where(AllureReportVersion.report_id == rep.id, AllureReportVersion.is_cleaned.is_(False))
@@ -155,7 +176,12 @@ class ReportShareMixin:
         return {
             "title": rep.title,
             "report_type": rep.report_type,
-            "summary": rep.summary_json,
+            "revision_no": rep.revision_no,
+            "is_current": rep.is_current,
+            "publication_status": rep.publication_status,
+            "amendment_reason": rep.amendment_reason,
+            "amended_at": rep.amended_at,
+            "summary": safe_summary,
             "created_at": rep.created_at,
             "results": results,
             "allure_versions": [
@@ -163,7 +189,7 @@ class ReportShareMixin:
                     "version_id": version.id,
                     "version_no": version.version_no,
                     "source_type": version.source_type,
-                    "summary": version.summary_json,
+                    "summary": redact_sensitive_data(version.summary_json, strict_header_mode=True),
                 }
                 for version in allure_versions
             ],

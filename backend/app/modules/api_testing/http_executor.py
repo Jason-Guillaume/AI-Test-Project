@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.outbound_http import BlockedDestinationError, GuardedTransport
+from app.core.redaction import collect_potential_secrets, redact_sensitive_text, redact_url
 from app.modules.api_testing.template_renderer import (
     apply_auth_config,
     load_project_credentials,
@@ -191,17 +192,18 @@ def _decode_upload_bytes(spec: dict[str, Any]) -> bytes:
     return content if isinstance(content, bytes) else str(content).encode()
 
 
-def _normalize_http_error(exc: Exception) -> AppError:
-    """将底层传输异常归一化为统一平台错误码。"""
+def _normalize_http_error(exc: Exception, *, secrets_plain: list[str] | None = None) -> AppError:
+    """将底层传输异常归一化为统一平台错误码，并彻底脱敏异常中的 URL 凭据与敏感参数。"""
+    detail = redact_sensitive_text(str(exc), known_secrets=secrets_plain)
     if isinstance(exc, BlockedDestinationError):
-        return AppError(403, "SSRF_BLOCKED", str(exc))
+        return AppError(403, "SSRF_BLOCKED", detail)
     if isinstance(exc, httpx.TimeoutException):
-        return AppError(504, "HTTP_TIMEOUT", f"目标接口响应超时：{exc}")
+        return AppError(504, "HTTP_TIMEOUT", f"目标接口响应超时：{detail}")
     if isinstance(exc, httpx.ConnectError):
-        return AppError(502, "HTTP_CONNECT_ERROR", f"无法连接目标主机：{exc}")
+        return AppError(502, "HTTP_CONNECT_ERROR", f"无法连接目标主机：{detail}")
     if isinstance(exc, httpx.RemoteProtocolError):
-        return AppError(502, "HTTP_PROTOCOL_ERROR", f"目标接口协议异常：{exc}")
-    return AppError(502, "OUTBOUND_HTTP_ERROR", f"请求执行失败：{exc}")
+        return AppError(502, "HTTP_PROTOCOL_ERROR", f"目标接口协议异常：{detail}")
+    return AppError(502, "OUTBOUND_HTTP_ERROR", f"请求执行失败：{detail}")
 
 
 def _prepare_execution_context(
@@ -232,6 +234,12 @@ def _prepare_execution_context(
         secrets_plain=secrets_plain,
         db=db,
         project_id=req.project_id,
+    )
+    secrets_plain.extend(
+        collect_potential_secrets(
+            [resolved_url, resolved_headers, resolved_query, resolved_cookies, resolved_body],
+            strict_header_mode=True,
+        )
     )
 
     authorized = is_url_authorized(db, req.project_id, resolved_url)
@@ -319,7 +327,7 @@ class HttpExecutionKernel:
                     {
                         "attempt": attempt,
                         "method": method,
-                        "url": redact_secrets(resolved_url, secrets_plain),
+                        "url": redact_secrets(redact_url(resolved_url), secrets_plain),
                         "status_code": resp.status_code,
                         "duration_ms": elapsed_ms,
                         "authorized_target": authorized,
@@ -342,55 +350,36 @@ class HttpExecutionKernel:
                     execution_logs=execution_logs,
                 )
             except BlockedDestinationError as exc:
-                execution_logs.append({"attempt": attempt, "error_code": "SSRF_BLOCKED", "message": str(exc)})
-                raise _normalize_http_error(exc) from exc
+                err = _normalize_http_error(exc, secrets_plain=secrets_plain)
+                execution_logs.append({"attempt": attempt, "error_code": "SSRF_BLOCKED", "message": err.message})
+                raise err from exc
             except httpx.HTTPError as exc:
                 elapsed_ms = int((time.perf_counter() - start) * 1000)
                 last_exc = exc
-                err = _normalize_http_error(exc)
+                err = _normalize_http_error(exc, secrets_plain=secrets_plain)
                 execution_logs.append(
                     {"attempt": attempt, "error_code": err.code, "message": err.message, "duration_ms": elapsed_ms}
                 )
                 if attempt > safe_retries:
                     raise err from exc
 
-        raise _normalize_http_error(last_exc or RuntimeError("未知 HTTP 执行异常"))
+        raise _normalize_http_error(last_exc or RuntimeError("未知 HTTP 执行异常"), secrets_plain=secrets_plain)
 
 
 def send_controlled_http_request(
-    db: Session,
-    *,
-    project_id: int,
-    method: str,
-    url: str,
-    headers: dict[str, str],
-    params: dict[str, Any],
-    body_type: str,
-    body_content: Any,
-    timeout_seconds: float = 15.0,
-    is_idempotent: bool = True,
-    max_retries: int = 0,
-    cookies: dict[str, str] | None = None,
-    auth_config: dict[str, Any] | None = None,
-    files: list[dict[str, Any]] | None = None,
+    db: Session, *, project_id: int, method: str, url: str, headers: dict[str, str], params: dict[str, Any],
+    body_type: str, body_content: Any, timeout_seconds: float = 15.0, is_idempotent: bool = True,
+    max_retries: int = 0, path_params: dict[str, Any] | None = None, cookies: dict[str, str] | None = None,
+    auth_config: dict[str, Any] | None = None, files: list[dict[str, Any]] | None = None,
 ) -> tuple[int, dict[str, str], str, Any, int]:
     """向后兼容的统一 HTTP 执行便捷入口（供 test_management 等上游模块无感复用）。"""
     result = HttpExecutionKernel.execute(
         db,
         HttpExecutionRequest(
-            project_id=project_id,
-            method=method,
-            url=url,
-            headers=headers,
-            query_params=params,
-            cookies=cookies or {},
-            auth_config=auth_config or {},
-            body_type=body_type,
-            body_content=body_content,
-            files=files or [],
-            timeout_seconds=timeout_seconds,
-            is_idempotent=is_idempotent,
-            max_retries=max_retries,
+            project_id=project_id, method=method, url=url, headers=headers, query_params=params,
+            path_params=path_params or {}, cookies=cookies or {}, auth_config=auth_config or {},
+            body_type=body_type, body_content=body_content, files=files or [],
+            timeout_seconds=timeout_seconds, is_idempotent=is_idempotent, max_retries=max_retries,
         ),
     )
     return result.status_code, result.headers, result.text, result.json_body, result.duration_ms

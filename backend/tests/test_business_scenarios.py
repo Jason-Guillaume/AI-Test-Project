@@ -319,24 +319,38 @@ def test_inventory_business_scenario_and_plan_rerun_failed(client: TestClient) -
         assert exec_set["case_count"] == 2
         preview = client.post(
             f"/api/v1/projects/{pid}/case-runs/preview", headers=h,
-            json={"execution_set_id": exec_set["id"], "environment_id": env_id},
+            json={"execution_set_id": exec_set["id"], "environment_id": env_id, "execution_mode": "parallel", "max_concurrency": 2},
         ).json()
         assert preview["auto_count"] == 2 and preview["manual_count"] == 0
         started = client.post(
             f"/api/v1/projects/{pid}/case-runs",
             headers=h,
-            json={"execution_set_id": exec_set["id"], "environment_id": env_id, "execution_mode": "parallel", "max_concurrency": 2},
+            json={
+                "execution_set_id": exec_set["id"],
+                "environment_id": env_id,
+                "execution_mode": "parallel",
+                "max_concurrency": 2,
+                "preview_digest": preview["preview_digest"],
+            },
         )
         assert started.status_code == 201, started.text
         p_run1 = wait_case_run(client, h, pid, started.json()["id"])
         assert p_run1["total_count"] == 2 and p_run1["passed_count"] == 1 and p_run1["failed_count"] == 1
-        # 修复失败用例断言后重跑失败用例
+        # 修复失败用例断言后重跑失败用例（D4：按最新版本重跑前先预览确认）
         client.patch(
             f"/api/v1/projects/{pid}/test-cases/{c_fail}",
             headers=h,
             json={"assertions": [{"type": "status_code", "expected": 200}], "change_note": "修正状态码断言"},
         )
-        p_rerun = client.post(f"/api/v1/projects/{pid}/test-runs/{p_run1['id']}/rerun-failed", headers=h)
+        rerun_prev = client.post(
+            f"/api/v1/projects/{pid}/case-runs/preview", headers=h,
+            json={"case_ids": [c_fail], "environment_id": env_id},
+        ).json()
+        p_rerun = client.post(
+            f"/api/v1/projects/{pid}/test-runs/{p_run1['id']}/rerun-failed",
+            headers=h,
+            json={"manifest_mode": "current_version", "preview_digest": rerun_prev["preview_digest"]},
+        )
         assert p_rerun.status_code == 201, p_rerun.text
         rerun = wait_case_run(client, h, pid, p_rerun.json()["id"])
         assert rerun["total_count"] == 1 and rerun["passed_count"] == 1

@@ -33,6 +33,12 @@ class ReportOut(BaseModel):
     run_id: int | None = None
     report_type: str
     title: str
+    revision_no: int = 1
+    is_current: bool = True
+    supersedes_report_id: int | None = None
+    publication_status: str = "published"
+    amendment_reason: str = ""
+    amended_at: datetime | None = None
     summary_json: dict[str, Any]
     allure_artifact_id: int | None = None
     created_at: datetime
@@ -62,6 +68,14 @@ class ReportResultItem(BaseModel):
 class ReportDetailOut(BaseModel):
     report: ReportOut
     run_status: str
+    revision_no: int = 1
+    is_current: bool = True
+    supersedes_report_id: int | None = None
+    current_report_id: int | None = None
+    publication_status: str = "published"
+    amendment_reason: str = ""
+    original_finished_at: datetime | None = None
+    amended_at: datetime | None = None
     total_count: int
     executed_count: int
     passed_count: int

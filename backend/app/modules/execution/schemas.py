@@ -129,6 +129,8 @@ class TestRunOut(BaseModel):
     unexecuted_count: int = 0
     duration_ms: int
     version: int = 1
+    current_report_id: int | None = None
+    amended_at: datetime | None = None
     summary_json: dict
     started_at: datetime
     finished_at: datetime | None = None

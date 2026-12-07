@@ -1,6 +1,7 @@
 """可编排业务场景步骤执行器与独立运行服务。"""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.core.redaction import collect_potential_secrets, redact_sensitive_data, redact_sensitive_text
 from app.modules.api_testing.models import ApiDefinition
 from app.modules.api_testing.service import render_template
 from app.modules.execution.models import Job, TestRun
@@ -34,6 +36,8 @@ class _StepRuntime:
     timeout_seconds: float
     max_retries: int
     api_snapshots: dict[int, Any] | None = None
+    step_fence_fn: Callable[[str, dict[str, Any]], tuple[bool, str]] | None = None
+    strict_snapshots: bool = False
 
 
 def _check_step_prerequisites(
@@ -87,8 +91,16 @@ def _execute_api_step_item(
     step_name: str,
 ) -> tuple[bool, int, dict[str, Any], str]:
     api_id = step.get("api_definition_id")
+    if rt.step_fence_fn is not None:
+        ok_fence, fence_err = rt.step_fence_fn(stage, step)
+        if not ok_fence:
+            log = {
+                "phase": stage, "step_id": step_id, "step": step_name,
+                "type": "api", "status": "blocked", "fenced_blocked": True, "error": fence_err,
+            }
+            return False, 0, log, fence_err
     api: Any = rt.api_snapshots.get(int(api_id)) if (rt.api_snapshots and api_id is not None) else None
-    if api is None:
+    if api is None and not rt.strict_snapshots:
         api = db.scalar(
             select(ApiDefinition).where(
                 ApiDefinition.id == api_id,
@@ -97,7 +109,7 @@ def _execute_api_step_item(
             )
         )
     if api is None:
-        err = f"接口 #{api_id} 不存在"
+        err = f"接口 #{api_id} 缺少已授权快照或已不存在，未发起外部请求"
         log = {"phase": stage, "step_id": step_id, "step": step_name, "type": "api", "status": "failed", "error": err}
         return False, 0, log, err
     ok, elapsed, log, err = execute_api_step(
@@ -218,9 +230,14 @@ class ScenarioRunner:
         timeout_seconds: float,
         max_retries: int,
         api_snapshots: dict[int, Any] | None = None,
+        step_fence_fn: Callable[[str, dict[str, Any]], tuple[bool, str]] | None = None,
+        strict_snapshots: bool = False,
     ) -> tuple[bool, int, list[dict[str, Any]], str]:
         """按阶段执行步骤列表（支持步骤依赖、条件分支、变量设置/提取、接口调用与业务断言）。"""
-        rt = _StepRuntime(project_id, base_url, env_headers, ctx_vars, timeout_seconds, max_retries, api_snapshots)
+        rt = _StepRuntime(
+            project_id, base_url, env_headers, ctx_vars, timeout_seconds, max_retries,
+            api_snapshots, step_fence_fn, strict_snapshots,
+        )
         logs: list[dict[str, Any]] = []
         stage_ms, stage_ok, first_err = 0, True, ""
 
@@ -252,31 +269,22 @@ class ScenarioRunner:
 
     @staticmethod
     def run_scenario_into_run(
-        db: Session,
-        *,
-        project_id: int,
-        sc: BusinessScenario,
-        run: TestRun,
-        base_url: str,
-        env_headers: dict[str, str],
-        initial_vars: dict[str, Any],
-        timeout_seconds: float = 15.0,
-        max_retries: int = 0,
-        case_id: int | None = None,
-        case_title: str | None = None,
-        metrics_extra: dict[str, Any] | None = None,
-        api_snapshots: dict[int, Any] | None = None,
+        db: Session, *, project_id: int, sc: BusinessScenario, run: TestRun, base_url: str,
+        env_headers: dict[str, str], initial_vars: dict[str, Any], timeout_seconds: float = 15.0,
+        max_retries: int = 0, case_id: int | None = None, case_title: str | None = None,
+        metrics_extra: dict[str, Any] | None = None, api_snapshots: dict[int, Any] | None = None,
+        step_fence_fn: Callable[[str, dict[str, Any]], tuple[bool, str]] | None = None,
+        strict_snapshots: bool = False,
     ) -> tuple[bool, int, str]:
-        """在指定 TestRun 中执行业务场景（供独立场景执行与用例直接运行复用，可把结果归属到业务用例）。"""
+        """在指定 TestRun 中执行业务场景（供独立场景执行与用例直接运行复用，结果全链路脱敏）。"""
         ctx_vars = {**(sc.input_params or {}), **initial_vars}
         step_status_map: dict[str, str] = {}
         all_logs: list[dict[str, Any]] = []
         total_ms, all_ok, first_err = 0, True, ""
-
         base_kw: dict[str, Any] = {
             "project_id": project_id, "base_url": base_url, "env_headers": env_headers,
             "ctx_vars": ctx_vars, "step_status_map": step_status_map, "timeout_seconds": timeout_seconds,
-            "api_snapshots": api_snapshots,
+            "api_snapshots": api_snapshots, "step_fence_fn": step_fence_fn, "strict_snapshots": strict_snapshots,
         }
         if sc.setup_steps:
             ok, ms, logs, err = ScenarioRunner.run_step_list(
@@ -286,23 +294,19 @@ class ScenarioRunner:
             all_logs.extend(logs)
             if not ok:
                 all_ok, first_err = False, err
-
         if all_ok:
             ok, ms, logs, err = ScenarioRunner.run_step_list(
-                db, phase="main", steps=sc.steps or [], stop_on_failure=sc.stop_on_failure,
-                max_retries=max_retries, **base_kw,
+                db, phase="main", steps=sc.steps or [], stop_on_failure=sc.stop_on_failure, max_retries=max_retries, **base_kw
             )
             total_ms += ms
             all_logs.extend(logs)
             if not ok:
                 all_ok, first_err = False, first_err or err
-
         if all_ok and sc.assertions:
             a_ok, a_logs, a_err = _run_global_assertions(sc.assertions, ctx_vars, stop_on_failure=sc.stop_on_failure)
             all_logs.extend(a_logs)
             if not a_ok:
                 all_ok, first_err = False, first_err or a_err
-
         if sc.teardown_steps:
             t_ok, t_ms, t_logs, t_err = ScenarioRunner.run_step_list(
                 db, phase="teardown", steps=sc.teardown_steps, stop_on_failure=False, max_retries=0, **base_kw
@@ -312,51 +316,42 @@ class ScenarioRunner:
             if not t_ok and not first_err:
                 first_err = f"数据清理警告：{t_err}"
 
+        known_secrets = collect_potential_secrets(
+            [env_headers, ctx_vars, sc.setup_steps, sc.steps, sc.teardown_steps, sc.assertions], strict_header_mode=True
+        )
+        safe_logs = redact_sensitive_data(all_logs, known_secrets=known_secrets, strict_header_mode=True)
+        safe_err = redact_sensitive_text(first_err, known_secrets=known_secrets)
+        safe_output_vars = redact_sensitive_data(ctx_vars, known_secrets=known_secrets, strict_header_mode=True)
         ExecutionService.add_result(
-            db,
-            run=run,
-            case_id=case_id,
-            case_title=case_title or sc.name,
-            status="passed" if all_ok else "failed",
-            duration_ms=total_ms,
-            actual_result=f"共记录 {len(all_logs)} 步（含准备/主流程/断言/清理）",
-            error_message=first_err,
-            step_logs=all_logs,
+            db, run=run, case_id=case_id, case_title=case_title or sc.name, status="passed" if all_ok else "failed",
+            duration_ms=total_ms, actual_result=f"共记录 {len(safe_logs)} 步（含准备/主流程/断言/清理）",
+            error_message=safe_err, step_logs=safe_logs,
             metrics_json={
-                "scenario_id": sc.id,
-                "scenario_version": sc.version,
-                "output_vars": {k: str(v) for k, v in ctx_vars.items()},
-                **(metrics_extra or {}),
+                "scenario_id": sc.id, "scenario_version": sc.version,
+                "output_vars": {k: str(v) for k, v in (safe_output_vars or {}).items()}, **(metrics_extra or {}),
             },
         )
-        return all_ok, total_ms, first_err
+        return all_ok, total_ms, safe_err
 
     @staticmethod
     def execute_scenario(
         db: Session, auth: AuthContext, project_id: int, scenario_id: int, body: ExecuteRequest
     ) -> TestRunOut:
-        """独立执行可编排业务场景，接入统一 ExecutionService 并记录版本快照。"""
+        """独立执行可编排业务场景，接入统一 ExecutionService 并记录脱敏版本快照。"""
         org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
         sc = db.scalar(
             select(BusinessScenario).where(
-                BusinessScenario.id == scenario_id,
-                BusinessScenario.project_id == project_id,
-                BusinessScenario.deleted_at.is_(None),
+                BusinessScenario.id == scenario_id, BusinessScenario.project_id == project_id, BusinessScenario.deleted_at.is_(None)
             )
         )
         if sc is None:
             raise AppError(404, "SCENARIO_NOT_FOUND", "业务场景不存在")
-
-        job, existing_run = _resolve_scenario_job(
-            db, org_id=org_id, project_id=project_id, user_id=auth.user_id, sc=sc, body=body
-        )
+        job, existing_run = _resolve_scenario_job(db, org_id=org_id, project_id=project_id, user_id=auth.user_id, sc=sc, body=body)
         if existing_run is not None:
             return TestRunOut.model_validate(existing_run)
-
         run = ExecutionService.create_run(
             db, org_id=org_id, project_id=project_id, run_type="scenario",
-            name=f"场景执行：{sc.name} (v{sc.version})", user_id=auth.user_id,
-            job_id=job.id, environment_id=body.environment_id,
+            name=f"场景执行：{sc.name} (v{sc.version})", user_id=auth.user_id, job_id=job.id, environment_id=body.environment_id,
         )
         base_url, env_headers, ctx_vars = resolve_env_context(db, project_id, body.environment_id, body.variables)
         all_ok, _, first_err = ScenarioRunner.run_scenario_into_run(
@@ -365,17 +360,16 @@ class ScenarioRunner:
         )
         ExecutionService.finalize_run(
             db, run, summary_extra={
-                "scenario_id": sc.id, "scenario_version": sc.version, "scenario_snapshot": build_scenario_snapshot(sc)
+                "scenario_id": sc.id, "scenario_version": sc.version,
+                "scenario_snapshot": redact_sensitive_data(build_scenario_snapshot(sc), strict_header_mode=True),
             },
         )
         ExecutionService.finish_job(db, job, status="succeeded" if all_ok else "failed", error_message=first_err)
         if body.generate_report:
-            db.add(
-                Report(
-                    project_id=project_id, run_id=run.id, report_type="api",
-                    title=run.name, summary_json=run.summary_json, created_by=auth.user_id,
-                )
-            )
+            db.add(Report(
+                project_id=project_id, run_id=run.id, report_type="api", title=run.name,
+                summary_json=redact_sensitive_data(run.summary_json, strict_header_mode=True), created_by=auth.user_id,
+            ))
         db.commit()
         db.refresh(run)
         return TestRunOut.model_validate(run)

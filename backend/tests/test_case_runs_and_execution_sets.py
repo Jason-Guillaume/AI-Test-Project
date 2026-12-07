@@ -142,14 +142,21 @@ def test_bindings_dedupe_parallelism_and_unsupported_types(client: TestClient) -
         body = {"case_ids": [*twins, *others], "environment_id": env_id, "execution_mode": "parallel", "max_concurrency": 3}
         preview = client.post(f"/api/v1/projects/{pid}/case-runs/preview", headers=h, json=body).json()
         assert preview["auto_count"] == 4 and preview["unique_auto_target_count"] == 3
-        run = wait_case_run(client, h, pid, client.post(f"/api/v1/projects/{pid}/case-runs", headers=h, json=body).json()["id"])
+        run = wait_case_run(
+            client, h, pid,
+            client.post(f"/api/v1/projects/{pid}/case-runs", headers=h, json={**body, "preview_digest": preview["preview_digest"]}).json()["id"],
+        )
         assert run["status"] == "passed" and run["total_count"] == 4 and len(_SlowTarget.hits) == 3
         windows = [(datetime.fromisoformat(r["metrics_json"]["started_at"]), datetime.fromisoformat(r["metrics_json"]["finished_at"]))
                    for r in client.get(f"/api/v1/projects/{pid}/test-runs/{run['id']}/results", headers=h).json()]
         assert max(s for s, _ in windows) < min(e for _, e in windows), "并行模式下各目标执行窗口应重叠"
         _SlowTarget.hits = []
-        serial = wait_case_run(client, h, pid, client.post(f"/api/v1/projects/{pid}/case-runs", headers=h,
-                                                           json={**body, "execution_mode": "serial"}).json()["id"])
+        serial_body = {**body, "execution_mode": "serial"}
+        serial_preview = client.post(f"/api/v1/projects/{pid}/case-runs/preview", headers=h, json=serial_body).json()
+        serial = wait_case_run(
+            client, h, pid,
+            client.post(f"/api/v1/projects/{pid}/case-runs", headers=h, json={**serial_body, "preview_digest": serial_preview["preview_digest"]}).json()["id"],
+        )
         rows = client.get(f"/api/v1/projects/{pid}/test-runs/{serial['id']}/results", headers=h).json()
         spans = sorted((r["metrics_json"]["started_at"], r["metrics_json"]["finished_at"]) for r in rows if not r["metrics_json"].get("shared_execution"))
         assert all(spans[i][1] <= spans[i + 1][0] for i in range(len(spans) - 1)), "串行模式不得重叠"

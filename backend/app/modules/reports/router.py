@@ -47,10 +47,13 @@ def list_reports(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     report_type: str | None = Query(default=None),
+    current_only: bool = Query(default=False),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> PaginatedResponse[ReportOut]:
-    return ReportService.list_reports(db, auth, project_id, page=page, page_size=page_size, report_type=report_type)
+    return ReportService.list_reports(
+        db, auth, project_id, page=page, page_size=page_size, report_type=report_type, current_only=current_only
+    )
 
 
 @router.post("/projects/{project_id}/reports/from-run", response_model=ReportOut, status_code=status.HTTP_201_CREATED)
@@ -81,6 +84,16 @@ def get_report_detail(
     db: Session = Depends(get_db),
 ) -> ReportDetailOut:
     return ReportService.get_report_detail(db, auth, project_id, report_id)
+
+
+@router.post("/projects/{project_id}/reports/{report_id}/retry-publish", response_model=ReportOut)
+def retry_publish_report(
+    project_id: int,
+    report_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ReportOut:
+    return ReportService.retry_publish_report(db, auth, project_id, report_id)
 
 
 @router.delete("/projects/{project_id}/reports/{report_id}", status_code=status.HTTP_204_NO_CONTENT)
