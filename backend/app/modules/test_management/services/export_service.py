@@ -15,7 +15,7 @@ from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.execution.schemas import TestRunOut
 from app.modules.execution.service import ExecutionService
-from app.modules.test_management.models import TestCase, TestSuite
+from app.modules.test_management.models import TestCase, TestPoint, TestRequirement, TestSuite
 from app.modules.test_management.services.import_parser_service import (
     DEFAULT_SUITE_NAME,
     SUITE_PATH_SEPARATOR,
@@ -268,7 +268,17 @@ class ExportService:
         suite_paths = build_suite_path_map(db, project_id)
         scope_desc = f"selected:{len(case_ids)}" if case_ids else (f"suite:{suite_id}" if suite_id else "filtered")
         if fmt == "xlsx":
-            raw = build_native_xlsx(project_id, cases, suite_paths, scope_summary=scope_desc)
+            req_rows = db.scalars(
+                select(TestRequirement).where(TestRequirement.project_id == project_id, TestRequirement.deleted_at.is_(None))
+            ).all()
+            point_rows = db.scalars(
+                select(TestPoint).where(TestPoint.project_id == project_id, TestPoint.deleted_at.is_(None))
+            ).all()
+            req_keys = {r.id: (r.code.strip() if r.code and r.code.strip() else r.title) for r in req_rows}
+            point_titles = {p.id: p.title for p in point_rows}
+            raw = build_native_xlsx(
+                project_id, cases, suite_paths, scope_summary=scope_desc, requirement_keys=req_keys, point_titles=point_titles
+            )
             return raw, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", f"project_{project_id}_cases.xlsx"
         if fmt == "csv":
             return _export_csv(project_id, cases, suite_paths)

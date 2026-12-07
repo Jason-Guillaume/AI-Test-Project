@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.system.service import record_audit
-from app.modules.test_management.models import TestCase, TestCaseRevision, TestSuite
+from app.modules.test_management.models import TestCase, TestCaseRevision, TestPoint, TestRequirement, TestSuite
 from app.modules.test_management.schemas.cases import (
     ImportConfirmOut,
     ImportPreviewOut,
@@ -52,6 +52,10 @@ def _overwrite_existing_case(
     suite = resolver.resolve(item.suite_path)
     if suite is not None:
         existing.suite_id = suite.id
+    if item.mapped_requirement_id is not None:
+        existing.requirement_id = item.mapped_requirement_id
+    if item.mapped_test_point_id is not None:
+        existing.test_point_id = item.mapped_test_point_id
     existing.case_type = item.case_type
     existing.priority = item.priority
     existing.category = item.category
@@ -89,6 +93,8 @@ def _create_imported_case(
     case = TestCase(
         project_id=project_id,
         suite_id=suite.id if suite else default_suite_id,
+        requirement_id=item.mapped_requirement_id,
+        test_point_id=item.mapped_test_point_id,
         external_id=item.external_id,
         title=item.title,
         category=item.category,
@@ -167,6 +173,33 @@ def _apply_import_items(
     return created, updated, skipped, resolver.suites_created, created_ids, errors
 
 
+def _load_association_maps(
+    db: Session, project_id: int
+) -> tuple[dict[str, int], dict[tuple[int, str], int], dict[str, list[tuple[int, int]]]]:
+    """加载当前项目活跃需求与测试点便携键索引（仅限同项目，绝不跨项目匹配）。"""
+    reqs = db.scalars(
+        select(TestRequirement).where(TestRequirement.project_id == project_id, TestRequirement.deleted_at.is_(None))
+    ).all()
+    req_by_key: dict[str, int] = {}
+    for req in reqs:
+        if req.code and req.code.strip():
+            req_by_key[req.code.strip().lower()] = req.id
+        if req.title and req.title.strip():
+            req_by_key.setdefault(req.title.strip().lower(), req.id)
+    pts = db.scalars(
+        select(TestPoint).where(TestPoint.project_id == project_id, TestPoint.deleted_at.is_(None))
+    ).all()
+    points_by_req_title: dict[tuple[int, str], int] = {}
+    points_by_title: dict[str, list[tuple[int, int]]] = {}
+    for pt in pts:
+        if pt.title and pt.title.strip():
+            key = pt.title.strip().lower()
+            if pt.requirement_id is not None:
+                points_by_req_title[(pt.requirement_id, key)] = pt.id
+            points_by_title.setdefault(key, []).append((pt.id, pt.requirement_id))
+    return req_by_key, points_by_req_title, points_by_title
+
+
 class ImportConfirmService:
     """多格式测试用例导入预览与确认入库服务。"""
 
@@ -208,6 +241,7 @@ class ImportConfirmService:
         ).all()
         by_title = {c.title.strip().lower(): c.id for c in existing_cases}
         by_ext = {c.external_id.strip().lower(): c.id for c in existing_cases if c.external_id}
+        req_by_key, points_by_req_title, points_by_title = _load_association_maps(db, project_id)
         seen_in_file: set[str] = set()
         seen_ext_in_file: set[str] = set()
 
@@ -217,6 +251,9 @@ class ImportConfirmService:
                 by_title=by_title, by_ext=by_ext,
                 seen_in_file=seen_in_file, seen_ext_in_file=seen_ext_in_file,
                 native_steps_by_key=native_steps,
+                req_by_key=req_by_key,
+                points_by_req_title=points_by_req_title,
+                points_by_title=points_by_title,
             )
             for row_num, raw in raw_rows
         ]

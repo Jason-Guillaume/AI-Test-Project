@@ -166,8 +166,8 @@ def test_concurrent_budget_admits_only_one_reservation(client: TestClient) -> No
     detail = _wait_task_settled(client, tester, project, created.json()["task"]["id"])
     summary = [(item["node_key"], item["phase"], item["status_reason"], detail["task"]["phase"]) for item in detail["workers"]]
     succeeded = [item for item in detail["workers"] if item["phase"] == "completed"]
-    denied = [item for item in detail["workers"] if "剩余预算不足" in item["status_reason"]]
-    assert len(succeeded) == 1 and len(denied) == 2, summary
+    # 平台已移除 Token 配额拦截机制，仅保留用量统计：并发节点均应正常完成并落账
+    assert len(succeeded) == 3 and detail["task"]["phase"] == "completed", summary
 
 
 def test_stale_plan_change_is_rejected(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -243,20 +243,20 @@ def test_task_pause_resume_cancel_budget_and_event_redaction(client: TestClient)
         },
     )
 
-    # 1. 预算超限熔断（第 1 节点执行后费用超出 cost_budget_usd=0.0001，阻止下游节点派发）
+    # 1. 已剔除成本配额熔断机制：任务正常跑完上下游节点，但敏感密钥绝不明文出现在持久化事件中
     secret_tok = "sk-proj-supersecret1234567890abcdef"
     b_resp = client.post(
         f"/api/v1/projects/{pid}/superagent/tasks",
         headers=h_tst,
         json={
-            "title": "预算熔断与脱敏验证",
-            "goal": f"测试预算保护 api_key={secret_tok}",
+            "title": "用量记账与脱敏验证",
+            "goal": f"测试敏感凭据脱敏 api_key={secret_tok}",
             "mode": "execute",
             "token_budget": 1024,
             "cost_budget_usd": 0.0001,
             "nodes": [
                 {"node_key": "step1", "title": "第一波", "role_template": "rag_researcher", "depends_on": []},
-                {"node_key": "step2", "title": "第二波应熔断", "role_template": "case_designer", "depends_on": ["step1"]},
+                {"node_key": "step2", "title": "第二波正常推进", "role_template": "case_designer", "depends_on": ["step1"]},
             ],
         },
     )
@@ -264,10 +264,9 @@ def test_task_pause_resume_cancel_budget_and_event_redaction(client: TestClient)
     b_tid = b_resp.json()["task"]["id"]
     TaskOrchestrator.wait_all_idle(timeout=10.0)
     b_detail = client.get(f"/api/v1/projects/{pid}/superagent/tasks/{b_tid}", headers=h_tst).json()
-    assert b_detail["task"]["phase"] == "failed"
-    assert "BUDGET_EXCEEDED" in b_detail["task"]["status_reason"]
+    assert b_detail["task"]["phase"] == "completed"
     step2 = next(w for w in b_detail["workers"] if w["node_key"] == "step2")
-    assert step2["phase"] == "queued"
+    assert step2["phase"] == "completed"
 
     # 敏感密钥绝不明文出现在持久化事件中
     evs = client.get(f"/api/v1/projects/{pid}/superagent/tasks/{b_tid}/events?after_id=0", headers=h_tst).json()

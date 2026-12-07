@@ -59,6 +59,17 @@ export function TestCaseImportPreviewStep({ preview }: { preview: Schemas['Impor
                   </Space>
                 );
               }
+              const rowWarnings = (row as { warnings?: string[] }).warnings ?? [];
+              if (rowWarnings.length > 0) {
+                return (
+                  <Space direction="vertical" size={2}>
+                    <Tag color="processing">可导入（含关联提示）</Tag>
+                    <Typography.Text type="warning" style={{ fontSize: 12 }}>
+                      {rowWarnings.join('；')}
+                    </Typography.Text>
+                  </Space>
+                );
+              }
               return <Tag color="success">可导入</Tag>;
             },
           },

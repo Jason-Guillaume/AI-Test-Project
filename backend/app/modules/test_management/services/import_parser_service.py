@@ -75,6 +75,12 @@ COLUMN_ALIASES: dict[str, str] = {
     "external_id": "external_id",
     "外部编号": "external_id",
     "用例编号": "external_id",
+    "requirement_key": "requirement_key",
+    "需求编号": "requirement_key",
+    "关联需求": "requirement_key",
+    "test_point_title": "test_point_title",
+    "测试点": "test_point_title",
+    "关联测试点": "test_point_title",
     "test_data_json": "test_data_json",
     "assertions_json": "assertions_json",
 }

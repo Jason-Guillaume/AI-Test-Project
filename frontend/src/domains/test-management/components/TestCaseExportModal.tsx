@@ -16,6 +16,7 @@ interface TestCaseExportModalProps {
   open: boolean;
   selectedIds: number[];
   selectedSuiteId?: number;
+  includeDescendants?: boolean;
   keyword: string;
   reviewFilter?: string;
   priorityFilter?: string;
@@ -28,6 +29,7 @@ export function TestCaseExportModal({
   open,
   selectedIds,
   selectedSuiteId,
+  includeDescendants = true,
   keyword,
   reviewFilter,
   priorityFilter,
@@ -52,11 +54,11 @@ export function TestCaseExportModal({
 
   const buildParams = () => {
     if (scope === 'selected') return { case_ids: selectedIds.join(',') };
-    if (scope === 'suite') return { suite_id: selectedSuiteId, include_descendants: true };
+    if (scope === 'suite') return { suite_id: selectedSuiteId, include_descendants: includeDescendants };
     if (scope === 'filtered') {
       return {
         suite_id: selectedSuiteId,
-        include_descendants: true,
+        include_descendants: includeDescendants,
         keyword: keyword || undefined,
         review_status: reviewFilter,
         priority: priorityFilter,
@@ -67,7 +69,7 @@ export function TestCaseExportModal({
   };
 
   const countQuery = useQuery({
-    queryKey: ['project', projectId, 'test-cases-export-count', scope, selectedIds, selectedSuiteId, keyword, reviewFilter, priorityFilter, caseTypeFilter],
+    queryKey: ['project', projectId, 'test-cases-export-count', scope, selectedIds, selectedSuiteId, includeDescendants, keyword, reviewFilter, priorityFilter, caseTypeFilter],
     queryFn: () => testManagementApi.countExportCases(projectId, buildParams()),
     enabled: open && (scope !== 'selected' || selectedIds.length > 0),
   });

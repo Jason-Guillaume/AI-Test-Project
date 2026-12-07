@@ -37,6 +37,8 @@ NATIVE_CASE_HEADERS = [
     "expected_result",
     "tags",
     "external_id",
+    "requirement_key",
+    "test_point_title",
     "review_status",
     "version",
     "test_data_json",
@@ -101,12 +103,55 @@ def _write_text_row(ws: Any, row_idx: int, values: list[Any]) -> None:
         cell.number_format = "@"
 
 
+def _append_case_and_steps(
+    ws_cases: Any,
+    ws_steps: Any,
+    case: TestCase,
+    *,
+    case_row: int,
+    step_row: int,
+    suite_path: str,
+    req_key: str,
+    point_title: str,
+) -> int:
+    import_key = case.external_id.strip() if case.external_id and case.external_id.strip() else f"CASE-{case.id}"
+    _write_text_row(
+        ws_cases,
+        case_row,
+        [
+            import_key, suite_path, case.title, case.case_type, case.category, case.priority,
+            case.preconditions or "", case.expected_result or "", ",".join(case.tags or []),
+            case.external_id or "", req_key, point_title, case.review_status, str(case.version),
+            json.dumps(case.test_data or {}, ensure_ascii=False) if case.test_data else "",
+            json.dumps(case.assertions or [], ensure_ascii=False) if case.assertions else "",
+        ],
+    )
+    for idx, st in enumerate(case.steps or [], start=1):
+        if not isinstance(st, dict):
+            continue
+        _write_text_row(
+            ws_steps,
+            step_row,
+            [
+                import_key,
+                str(st.get("order") or idx),
+                str(st.get("action") or st.get("name") or ""),
+                str(st.get("expected") or ""),
+                str(st.get("data_ref") or ""),
+            ],
+        )
+        step_row += 1
+    return step_row
+
+
 def build_native_xlsx(
     project_id: int,
     cases: list[TestCase],
     suite_paths: dict[int, str],
     *,
     scope_summary: str = "all",
+    requirement_keys: dict[int, str] | None = None,
+    point_titles: dict[int, str] | None = None,
 ) -> bytes:
     """生成版本化双表原生 XLSX（Cases + Steps + Meta），所有文本单元强制纯文本防公式注入。"""
     wb = openpyxl.Workbook()
@@ -119,47 +164,21 @@ def build_native_xlsx(
     _write_text_row(ws_steps, 1, NATIVE_STEP_HEADERS)
     _write_text_row(ws_meta, 1, ["key", "value"])
 
-    case_row = 2
-    step_row = 2
+    req_map = requirement_keys or {}
+    point_map = point_titles or {}
+    case_row, step_row = 2, 2
     for case in cases:
-        import_key = case.external_id.strip() if case.external_id and case.external_id.strip() else f"CASE-{case.id}"
-        suite_path = suite_paths.get(case.suite_id, "") if case.suite_id else ""
-        _write_text_row(
+        step_row = _append_case_and_steps(
             ws_cases,
-            case_row,
-            [
-                import_key,
-                suite_path,
-                case.title,
-                case.case_type,
-                case.category,
-                case.priority,
-                case.preconditions or "",
-                case.expected_result or "",
-                ",".join(case.tags or []),
-                case.external_id or "",
-                case.review_status,
-                str(case.version),
-                json.dumps(case.test_data or {}, ensure_ascii=False) if case.test_data else "",
-                json.dumps(case.assertions or [], ensure_ascii=False) if case.assertions else "",
-            ],
+            ws_steps,
+            case,
+            case_row=case_row,
+            step_row=step_row,
+            suite_path=suite_paths.get(case.suite_id, "") if case.suite_id else "",
+            req_key=req_map.get(case.requirement_id, "") if case.requirement_id else "",
+            point_title=point_map.get(case.test_point_id, "") if case.test_point_id else "",
         )
         case_row += 1
-        for idx, st in enumerate(case.steps or [], start=1):
-            if not isinstance(st, dict):
-                continue
-            _write_text_row(
-                ws_steps,
-                step_row,
-                [
-                    import_key,
-                    str(st.get("order") or idx),
-                    str(st.get("action") or st.get("name") or ""),
-                    str(st.get("expected") or ""),
-                    str(st.get("data_ref") or ""),
-                ],
-            )
-            step_row += 1
 
     meta_rows = [
         ("format_version", NATIVE_FORMAT_VERSION),
@@ -199,6 +218,8 @@ def build_template_xlsx() -> bytes:
             "订单创建成功并返回订单号，库存准确扣减",
             "smoke,order",
             "TC-DEMO-001",
+            "",
+            "",
             "draft",
             "1",
             "",

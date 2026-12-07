@@ -10,7 +10,7 @@ import {
   UploadOutlined,
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Button, Space } from 'antd';
+import { Alert, Button, Space, Switch } from 'antd';
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
@@ -45,6 +45,7 @@ export function TestAssetsPage() {
   const { setPanelOpen } = usePageContext();
 
   const [selectedSuiteId, setSelectedSuiteId] = useState<number | undefined>(undefined);
+  const [includeDescendants, setIncludeDescendants] = useState(true);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [sortBy, setSortBy] = useState('sort_order');
@@ -107,6 +108,7 @@ export function TestAssetsPage() {
       sortBy,
       sortOrder,
       suite_id: selectedSuiteId,
+      include_descendants: includeDescendants,
       keyword,
       review_status: reviewFilter,
       priority: priorityFilter,
@@ -117,7 +119,7 @@ export function TestAssetsPage() {
         page,
         page_size: pageSize,
         suite_id: selectedSuiteId,
-        include_descendants: true,
+        include_descendants: includeDescendants,
         keyword: keyword || undefined,
         review_status: reviewFilter,
         priority: priorityFilter,
@@ -146,6 +148,16 @@ export function TestAssetsPage() {
         subtitle="目录归类用例，执行集复用选择；可直接运行所选用例或执行集并登记手工结果，无需测试计划。"
         extra={
           <Space size={8} wrap>
+            {selectedSuiteId ? (
+              <Space size={4}>
+                <span className="atp-muted">含子目录</span>
+                <Switch
+                  size="small"
+                  checked={includeDescendants}
+                  onChange={(checked) => { setIncludeDescendants(checked); setPage(1); }}
+                />
+              </Space>
+            ) : null}
             <Button icon={<LinkOutlined />} onClick={() => navigate('/workspace/requirements')}>
               需求与测试点
             </Button>
@@ -259,6 +271,7 @@ export function TestAssetsPage() {
         open={exportOpen}
         selectedIds={selectedIds}
         selectedSuiteId={selectedSuiteId}
+        includeDescendants={includeDescendants}
         keyword={keyword}
         reviewFilter={reviewFilter}
         priorityFilter={priorityFilter}

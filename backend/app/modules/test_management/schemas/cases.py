@@ -163,8 +163,13 @@ class ImportRowPreview(BaseModel):
     expected_result: str = ""
     tags: list[str] = Field(default_factory=list)
     external_id: str | None = None
+    requirement_key: str = ""
+    test_point_title: str = ""
+    mapped_requirement_id: int | None = None
+    mapped_test_point_id: int | None = None
     valid: bool = True
     errors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
     duplicate_case_id: int | None = None
     duplicate_reason: str = ""
 

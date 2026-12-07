@@ -121,6 +121,39 @@ def detect_row_duplicate(
     return None, ""
 
 
+def resolve_association_links(
+    requirement_key: str,
+    test_point_title: str,
+    *,
+    req_by_key: dict[str, int],
+    points_by_req_title: dict[tuple[int, str], int],
+    points_by_title: dict[str, list[tuple[int, int]]],
+) -> tuple[int | None, int | None, list[str]]:
+    """按便携业务键解析同项目需求与测试点；缺失或冲突时显式记入警告，绝不静默丢弃。"""
+    warnings: list[str] = []
+    req_id: int | None = None
+    point_id: int | None = None
+    if requirement_key:
+        req_id = req_by_key.get(requirement_key.lower())
+        if req_id is None:
+            warnings.append(f"未在当前项目找到需求「{requirement_key}」，导入后将不关联需求")
+    if test_point_title:
+        pt_key = test_point_title.lower()
+        if req_id is not None:
+            point_id = points_by_req_title.get((req_id, pt_key))
+            if point_id is None:
+                warnings.append(f"所选需求下未找到测试点「{test_point_title}」，导入后将不关联测试点")
+        else:
+            matches = points_by_title.get(pt_key, [])
+            if len(matches) == 1:
+                point_id, req_id = matches[0]
+            elif len(matches) > 1:
+                warnings.append(f"测试点「{test_point_title}」存在多个同名项且未指定需求键，导入后将不自动关联")
+            else:
+                warnings.append(f"未在当前项目找到测试点「{test_point_title}」，导入后将不关联测试点")
+    return req_id, point_id, warnings
+
+
 def build_preview_item(
     row_num: int,
     raw: dict[str, str],
@@ -131,6 +164,9 @@ def build_preview_item(
     seen_in_file: set[str],
     seen_ext_in_file: set[str],
     native_steps_by_key: dict[str, list[dict[str, Any]]],
+    req_by_key: dict[str, int] | None = None,
+    points_by_req_title: dict[tuple[int, str], int] | None = None,
+    points_by_title: dict[str, list[tuple[int, int]]] | None = None,
 ) -> ImportRowPreview:
     norm = normalize_import_row(raw, applied)
     title = norm.get("title", "").strip()
@@ -139,6 +175,8 @@ def build_preview_item(
     expected_result = norm.get("expected_result", "")
     external_id = norm.get("external_id", "").strip() or None
     import_key = norm.get("import_key", "").strip()
+    req_key = norm.get("requirement_key", "").strip()
+    point_title = norm.get("test_point_title", "").strip()
 
     errors = validate_row_fields(title, raw_type, raw_priority)
     dup_case_id, dup_reason = detect_row_duplicate(
@@ -148,6 +186,14 @@ def build_preview_item(
         seen_in_file.add(title.lower())
     if external_id:
         seen_ext_in_file.add(external_id.lower())
+
+    mapped_req_id, mapped_point_id, warnings = resolve_association_links(
+        req_key,
+        point_title,
+        req_by_key=req_by_key or {},
+        points_by_req_title=points_by_req_title or {},
+        points_by_title=points_by_title or {},
+    )
 
     if import_key and import_key in native_steps_by_key:
         steps = native_steps_by_key[import_key]
@@ -168,8 +214,13 @@ def build_preview_item(
         expected_result=expected_result,
         tags=parse_tags(norm.get("tags", "")),
         external_id=external_id,
+        requirement_key=req_key,
+        test_point_title=point_title,
+        mapped_requirement_id=mapped_req_id,
+        mapped_test_point_id=mapped_point_id,
         valid=len(errors) == 0,
         errors=errors,
+        warnings=warnings,
         duplicate_case_id=dup_case_id,
         duplicate_reason=dup_reason,
     )
