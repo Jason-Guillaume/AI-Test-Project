@@ -5,6 +5,7 @@ import { BugOutlined, DeleteOutlined, PlayCircleOutlined, PlusOutlined } from '@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { defectsApi } from '@/domains/defects/api/defectsApi';
 import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { securityTestingApi } from '@/domains/security-testing/api/securityTestingApi';
@@ -21,6 +22,9 @@ export function SecurityTestingPage() {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const returnTo = searchParams.get('returnTo');
   const [modalOpen, setModalOpen] = useState(false);
   const [activeFinding, setActiveFinding] = useState<SecurityFindingOut | null>(null);
   const [form] = Form.useForm();
@@ -111,9 +115,12 @@ export function SecurityTestingPage() {
         title="安全测试"
         subtitle="严格校验项目授权目标白名单，支持被动与受控安全扫描及漏洞研判闭环"
         extra={
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
-            新建扫描配置
-          </Button>
+          <Space>
+            {returnTo ? <Button onClick={() => navigate(returnTo)}>返回用例</Button> : null}
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
+              新建扫描配置
+            </Button>
+          </Space>
         }
       />
 

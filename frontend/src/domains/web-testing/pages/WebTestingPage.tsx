@@ -5,6 +5,7 @@ import { PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from 'antd';
 import { useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { WebStepsEditor } from '../components/WebStepsEditor';
 import { webTestingApi } from '@/domains/web-testing/api/webTestingApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
@@ -20,6 +21,9 @@ export function WebTestingPage() {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const returnTo = searchParams.get('returnTo');
   const [modalMode, setModalMode] = useState<'page' | 'auth' | null>(null);
   const [authFiles, setAuthFiles] = useState<QueuedFileItem[]>([]);
   const [stepsJson, setStepsJson] = useState('[]');
@@ -100,6 +104,7 @@ export function WebTestingPage() {
         subtitle="基于 Playwright 的受控结构化浏览器自动化：页面对象、加密登录态档案与白名单目标执行"
         extra={
           <Space>
+            {returnTo ? <Button onClick={() => navigate(returnTo)}>返回用例</Button> : null}
             <Button icon={<PlusOutlined />} onClick={() => setModalMode('auth')}>
               导入认证态
             </Button>

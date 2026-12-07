@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.crypto import decrypt_secret
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.modules.execution.evidence_adapter import attach_evidence_envelope, build_evidence_envelope
 from app.modules.execution.models import Job, TestRun
 from app.modules.execution.schemas import TestRunOut
 from app.modules.execution.service import ExecutionService
@@ -102,9 +103,22 @@ def _record_check_result(
 ) -> None:
     ctx.all_candidates.extend(candidates)
     ctx.engines_used[engine_key] = engine_name
-    metrics: dict[str, Any] = {"findings": len(candidates)}
+    metrics: dict[str, Any] = {"findings": len(candidates), "check_id": engine_key}
     if include_engine_metric:
         metrics["engine"] = engine_name
+    envelope = build_evidence_envelope(
+        project_id=ctx.project_id,
+        run_id=ctx.run.id,
+        asset_type="security_scan",
+        asset_id=ctx.cfg.id,
+        asset_revision=ctx.cfg.scan_mode,
+        coverage_role="partial",  # 扫描完成或 0 发现本身不等于业务用例全量通过
+        environment_id=ctx.run.environment_id,
+        test_identity=f"security_scan:{ctx.cfg.id}:{engine_key}",
+        provenance="security_scan",
+        evidence_scope="security_scan_check",
+        extra={"check_id": engine_key, "engine": engine_name, "findings_count": len(candidates)},
+    )
     ExecutionService.add_result(
         ctx.db,
         run=ctx.run,
@@ -112,7 +126,7 @@ def _record_check_result(
         status="passed" if not candidates else "failed",
         duration_ms=int((time.perf_counter() - started_at) * 1000),
         actual_result=actual_tpl.format(count=len(candidates)),
-        metrics_json=metrics,
+        metrics_json=attach_evidence_envelope(metrics, envelope),
     )
 
 

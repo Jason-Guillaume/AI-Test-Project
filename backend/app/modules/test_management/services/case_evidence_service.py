@@ -92,11 +92,25 @@ class CaseEvidenceService:
         link_by_id = {lk.id: lk for lk in links}
         auto_ids = [lk.asset_id for lk in links if lk.asset_type == "automation_test"]
         web_ids = [lk.asset_id for lk in links if lk.asset_type == "web_case"]
+        sec_ids = [str(lk.asset_id) for lk in links if lk.asset_type == "security_scan"]
+        pipe_ids = [str(lk.asset_id) for lk in links if lk.asset_type == "pipeline"]
         cond = TestResult.case_id == case_id
         if auto_ids:
             cond = cond | TestResult.automation_test_id.in_(auto_ids)
         if web_ids:
             cond = cond | ((TestRun.run_type == "web") & TestResult.case_id.in_(web_ids))
+        if sec_ids:
+            cond = cond | (
+                (TestRun.run_type == "security")
+                & (TestResult.metrics_json["asset_type"].astext == "security_scan")
+                & TestResult.metrics_json["asset_id"].astext.in_(sec_ids)
+            )
+        if pipe_ids:
+            cond = cond | (
+                (TestRun.run_type.in_(["local_pipeline", "pipeline"]))
+                & (TestResult.metrics_json["asset_type"].astext == "pipeline")
+                & TestResult.metrics_json["asset_id"].astext.in_(pipe_ids)
+            )
         stmt = (
             select(TestResult, TestRun.name, TestRun.run_type, TestRun.environment_id)
             .join(TestRun, TestRun.id == TestResult.run_id)

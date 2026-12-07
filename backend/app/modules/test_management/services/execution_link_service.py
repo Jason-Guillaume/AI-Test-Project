@@ -51,9 +51,9 @@ def _scenario(db: Session, pid: int, ids: list[int]) -> dict[int, AssetSummary]:
 
 
 def _web_case(db: Session, pid: int, ids: list[int]) -> dict[int, AssetSummary]:
-    rows = db.execute(select(TestCase.id, TestCase.title, TestCase.version, TestCase.deleted_at)
+    rows = db.execute(select(TestCase.id, TestCase.title, TestCase.version, TestCase.deleted_at, TestCase.archived_at)
                       .where(TestCase.project_id == pid, TestCase.id.in_(ids), TestCase.case_type == "web")).all()
-    return {r.id: AssetSummary(r.id, r.title, str(r.version), r.deleted_at is None) for r in rows}
+    return {r.id: AssetSummary(r.id, r.title, str(r.version), r.deleted_at is None and r.archived_at is None) for r in rows}
 
 
 def _pipeline(db: Session, pid: int, ids: list[int]) -> dict[int, AssetSummary]:
@@ -69,7 +69,7 @@ def _security(db: Session, pid: int, ids: list[int]) -> dict[int, AssetSummary]:
 def _automation(db: Session, pid: int, ids: list[int]) -> dict[int, AssetSummary]:
     rows = db.scalars(select(AutomationTest).where(AutomationTest.project_id == pid, AutomationTest.id.in_(ids))).all()
     return {
-        r.id: AssetSummary(r.id, r.display_name or r.canonical_key, r.last_git_sha[:12], r.status != "retired")
+        r.id: AssetSummary(r.id, r.display_name or r.canonical_key, r.last_git_sha[:12], r.status == "active")
         for r in rows
     }
 

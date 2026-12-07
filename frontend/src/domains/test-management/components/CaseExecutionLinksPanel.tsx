@@ -54,7 +54,7 @@ function resolveAssetRoute(link: ExecutionLinkOut, returnTo: string): string | n
   if (link.asset_type === 'scenario') return `/workspace/scenarios?${q}`;
   if (link.asset_type === 'web_case') return `/workspace/web-testing?${q}`;
   if (link.asset_type === 'pipeline') return `/workspace/pipelines/${link.asset_id}?returnTo=${encodeURIComponent(returnTo)}`;
-  if (link.asset_type === 'security_scan') return `/workspace/security?${q}`;
+  if (link.asset_type === 'security_scan') return `/workspace/security-testing?${q}`;
   if (link.asset_type === 'automation_test') return `/workspace/execution-records?tab=automation-assets&${q}`;
   return null;
 }

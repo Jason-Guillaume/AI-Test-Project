@@ -137,10 +137,9 @@ def _fetch_linked_asset_rows(
     auto_ids = list({lk.asset_id for lk in links if lk.asset_type == "automation_test"})
     web_ids = list({lk.asset_id for lk in links if lk.asset_type == "web_case"})
     sec_ids = list({lk.asset_id for lk in links if lk.asset_type == "security_scan"})
+    pipe_ids = list({lk.asset_id for lk in links if lk.asset_type == "pipeline"})
     out: dict[str, dict[tuple[int, int | None], tuple[TestResult, str, int | None]]] = {
-        "automation_test": {},
-        "web_case": {},
-        "security_scan": {},
+        "automation_test": {}, "web_case": {}, "security_scan": {}, "pipeline": {},
     }
     if auto_ids:
         stmt = (
@@ -170,25 +169,49 @@ def _fetch_linked_asset_rows(
             stmt = stmt.where(TestRun.environment_id == env_id)
         for res, rt, r_env in db.execute(stmt).all():
             out["web_case"].setdefault((int(res.case_id), r_env), (res, rt, r_env))
-    if sec_ids:
-        stmt = (
-            select(TestResult, TestRun.run_type, TestRun.environment_id)
-            .join(TestRun, TestRun.id == TestResult.run_id)
-            .where(
-                TestResult.project_id == project_id, TestResult.is_final.is_(True),
-                TestRun.run_type == "security", TestResult.created_at >= since,
-            )
-            .order_by(TestResult.id.desc())
-        )
-        if env_id is not None:
-            stmt = stmt.where(TestRun.environment_id == env_id)
-        sec_set = set(sec_ids)
-        for res, rt, r_env in db.execute(stmt).all():
-            env = extract_evidence_envelope(res.metrics_json, project_id=project_id, run_id=res.run_id, run_type=rt, environment_id=r_env)
-            aid = env.get("asset_id")
-            if isinstance(aid, int) and aid in sec_set:
-                out["security_scan"].setdefault((aid, r_env), (res, rt, r_env))
+    if sec_ids or pipe_ids:
+        _collect_scoped_envelope_rows(db, project_id, sec_ids, pipe_ids, since, env_id, out)
     return out
+
+
+def _collect_scoped_envelope_rows(
+    db: Session,
+    project_id: int,
+    sec_ids: list[int],
+    pipe_ids: list[int],
+    since: datetime,
+    env_id: int | None,
+    out: dict[str, dict[tuple[int, int | None], tuple[TestResult, str, int | None]]],
+) -> None:
+    run_types = []
+    if sec_ids:
+        run_types.append("security")
+    if pipe_ids:
+        run_types.extend(["local_pipeline", "pipeline"])
+    stmt = (
+        select(TestResult, TestRun.run_type, TestRun.environment_id)
+        .join(TestRun, TestRun.id == TestResult.run_id)
+        .where(
+            TestResult.project_id == project_id, TestResult.is_final.is_(True),
+            TestRun.run_type.in_(run_types), TestResult.created_at >= since,
+        )
+        .order_by(TestResult.id.desc())
+    )
+    if env_id is not None:
+        stmt = stmt.where(TestRun.environment_id == env_id)
+    sec_set, pipe_set = set(sec_ids), set(pipe_ids)
+    for res, rt, r_env in db.execute(stmt).all():
+        env = extract_evidence_envelope(res.metrics_json, project_id=project_id, run_id=res.run_id, run_type=rt, environment_id=r_env)
+        aid = env.get("asset_id")
+        atype = env.get("asset_type")
+        if atype == "security_scan" and isinstance(aid, int) and aid in sec_set:
+            # 同一安全扫描运行包含多项检查，若有任意检查失败则优先保留失败证据
+            key = (aid, r_env)
+            prev = out["security_scan"].get(key)
+            if prev is None or (prev[0].run_id == res.run_id and prev[0].status == "passed" and res.status in {"failed", "error"}):
+                out["security_scan"][key] = (res, rt, r_env)
+        elif atype == "pipeline" and isinstance(aid, int) and aid in pipe_set:
+            out["pipeline"].setdefault((aid, r_env), (res, rt, r_env))
 
 
 def _build_linked_evidence(
@@ -204,7 +227,13 @@ def _build_linked_evidence(
     is_stale = lk.status == "stale" or bool(asset_rev and cur_rev and asset_rev != cur_rev)
     stale_reason = f"绑定 #{lk.id} 资产修订已更新（{asset_rev} != {cur_rev}）" if is_stale else ""
     scope = str(env.get("evidence_scope") or ("code_test" if lk.asset_type == "automation_test" else "web_ui_case"))
-    role = "partial" if (lk.asset_type == "security_scan" and scope == "security_scan_check") else lk.coverage_role
+    if lk.asset_type == "pipeline":
+        scope = "infrastructure_pipeline"
+        role = "partial"
+    elif lk.asset_type == "security_scan" and scope == "security_scan_check":
+        role = "partial"
+    else:
+        role = lk.coverage_role
     return NormalizedEvidence(
         result_id=res.id, run_id=res.run_id, source_slot=f"link:{lk.id}:env:{r_env}",
         status=res.status, coverage_role=role, is_required=lk.is_required,

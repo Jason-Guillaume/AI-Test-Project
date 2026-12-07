@@ -25,6 +25,7 @@ from app.modules.automation.pipeline_delivery import (
 )
 from app.modules.automation.reporters import ParsedTestCaseResult
 from app.modules.automation.runner import collect_workspace_artifacts
+from app.modules.execution.evidence_adapter import attach_evidence_envelope, build_evidence_envelope
 from app.modules.execution.models import TestRun
 from app.modules.execution.service import ExecutionService
 from app.modules.reports.models import AllureReportVersion, Report
@@ -114,14 +115,16 @@ def _persist_test_results(
     ).all()
     for srow in step_rows:
         mapped = "passed" if srow.status == "succeeded" else "skipped" if srow.status == "skipped" else "failed"
+        env = build_evidence_envelope(
+            project_id=t_run.project_id, run_id=t_run.id, asset_type="pipeline", asset_id=pipeline_id,
+            coverage_role="partial", environment_id=t_run.environment_id,
+            test_identity=f"pipeline:{pipeline_id or 0}:step:{srow.step_key}",
+            provenance="pipeline", evidence_scope="infrastructure_pipeline",
+        )
         ExecutionService.add_result(
-            db,
-            run=t_run,
-            case_title=f"步骤: {srow.name} ({srow.step_key})",
-            status=mapped,
-            duration_ms=srow.duration_ms,
-            error_message=srow.error_message,
-            metrics_json={"exit_code": srow.exit_code, "step_status": srow.status},
+            db, run=t_run, case_title=f"步骤: {srow.name} ({srow.step_key})", status=mapped,
+            duration_ms=srow.duration_ms, error_message=srow.error_message,
+            metrics_json=attach_evidence_envelope({"exit_code": srow.exit_code, "step_status": srow.status}, env),
         )
 
 
