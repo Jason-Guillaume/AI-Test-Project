@@ -25,6 +25,8 @@ export const queryKeys = {
   },
   apiTesting: {
     collections: (projectId: number) => ['project', projectId, 'api-collections'] as const,
+    collectionTree: (projectId: number) => ['project', projectId, 'api-collections-tree'] as const,
+    uncategorizedCount: (projectId: number) => ['project', projectId, 'apis', 'uncategorized-count'] as const,
     apis: (projectId: number, params?: Record<string, unknown>) =>
       ['project', projectId, 'apis', params ?? {}] as const,
     debugHistories: (projectId: number) => ['project', projectId, 'api-debug-histories'] as const,

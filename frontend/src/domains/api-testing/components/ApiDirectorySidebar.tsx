@@ -3,16 +3,16 @@
  */
 import { CopyOutlined, DeleteOutlined } from '@ant-design/icons';
 import { Button, Card, Input, List, Pagination, Popconfirm, Select, Space, Typography } from 'antd';
-import type { ApiCollectionTreeItem, CollectionSelection } from '@/domains/api-testing/api/apiTestingApi';
+import type { CollectionSelection } from '@/domains/api-testing/api/apiTestingApi';
 import { ApiCollectionTree } from '@/domains/api-testing/components/ApiCollectionTree';
-import type { ApiDefinitionOut } from '@/shared/api/types';
+import type { ApiDefinitionOut, Schemas } from '@/shared/api/types';
 import { EmptyState } from '@/shared/components/StateViews';
 import { MethodTag } from '@/shared/components/StatusTag';
 
 interface ApiDirectorySidebarProps {
-  collectionTree: ApiCollectionTreeItem[];
+  collectionTree: Schemas['ApiCollectionTreeNode'][];
   selection: CollectionSelection;
-  totalAllApis: number;
+  totalAllApis?: number;
   uncategorizedCount: number;
   treeLoading?: boolean;
   treeError?: unknown;
@@ -59,7 +59,7 @@ export function ApiDirectorySidebar({
   return (
     <Card
       size="small"
-      title={`接口目录 (${totalAllApis})`}
+      title={totalAllApis !== undefined ? `接口目录 (${totalAllApis})` : '接口目录 (...)'}
       extra={<Typography.Text type="secondary" style={{ fontSize: 12 }}>当前 {total} 项</Typography.Text>}
     >
       <Space direction="vertical" size={8} style={{ width: '100%' }}>

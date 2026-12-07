@@ -16,10 +16,6 @@ export type CollectionSelection =
   | { kind: 'uncategorized' }
   | { kind: 'collection'; id: number };
 
-export type ApiCollectionTreeItem = Schemas['ApiCollectionTreeNode'] & {
-  direct_api_count?: number;
-};
-
 export function selectionToQueryParams(selection: CollectionSelection): {
   collection_id?: number;
   uncategorized?: boolean;
@@ -29,11 +25,11 @@ export function selectionToQueryParams(selection: CollectionSelection): {
   return {};
 }
 
-export function calcTotalAllApis(treeNodes: ApiCollectionTreeItem[], uncategorizedCount: number): number {
+export function calcTotalAllApis(treeNodes: Schemas['ApiCollectionTreeNode'][], uncategorizedCount: number): number {
   return treeNodes.reduce((sum, node) => sum + (node.api_count ?? 0), 0) + uncategorizedCount;
 }
 
-export function collectCollectionParentKeys(nodes: ApiCollectionTreeItem[]): string[] {
+export function collectCollectionParentKeys(nodes: Schemas['ApiCollectionTreeNode'][]): string[] {
   const keys: string[] = [];
   for (const node of nodes) {
     if ((node.children?.length ?? 0) > 0) {
@@ -44,12 +40,12 @@ export function collectCollectionParentKeys(nodes: ApiCollectionTreeItem[]): str
 }
 
 export function filterCollectionTree(
-  nodes: ApiCollectionTreeItem[],
+  nodes: Schemas['ApiCollectionTreeNode'][],
   keyword: string,
-): { items: ApiCollectionTreeItem[]; expandKeys: string[] } {
+): { items: Schemas['ApiCollectionTreeNode'][]; expandKeys: string[] } {
   const q = keyword.trim().toLowerCase();
   if (!q) return { items: nodes, expandKeys: [] };
-  const items: ApiCollectionTreeItem[] = [];
+  const items: Schemas['ApiCollectionTreeNode'][] = [];
   const expandKeys: string[] = [];
   for (const node of nodes) {
     const childResult = filterCollectionTree(node.children ?? [], keyword);
@@ -67,7 +63,7 @@ export const apiTestingApi = {
   listCollections: (projectId: number) =>
     httpClient.get<ApiCollectionOut[]>(`/projects/${projectId}/api-collections`).then((r) => r.data),
   getCollectionTree: (projectId: number) =>
-    httpClient.get<ApiCollectionTreeItem[]>(`/projects/${projectId}/api-collections/tree`).then((r) => r.data),
+    httpClient.get<Schemas['ApiCollectionTreeNode'][]>(`/projects/${projectId}/api-collections/tree`).then((r) => r.data),
   createCollection: (projectId: number, body: Schemas['ApiCollectionCreate']) =>
     httpClient.post<ApiCollectionOut>(`/projects/${projectId}/api-collections`, body).then((r) => r.data),
   updateCollection: (projectId: number, collectionId: number, body: Schemas['ApiCollectionUpdate']) =>

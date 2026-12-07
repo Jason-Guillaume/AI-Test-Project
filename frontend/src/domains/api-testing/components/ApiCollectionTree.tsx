@@ -8,18 +8,22 @@ import {
 } from '@ant-design/icons';
 import { Button, Input, Popconfirm, Skeleton, Tooltip, Tree } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { type Key, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type Key, type ReactNode, useMemo, useState } from 'react';
 import {
-  type ApiCollectionTreeItem, type CollectionSelection,
-  collectCollectionParentKeys, filterCollectionTree,
+  type CollectionSelection,
+  collectCollectionParentKeys,
+  filterCollectionTree,
 } from '@/domains/api-testing/api/apiTestingApi';
+import type { Schemas } from '@/shared/api/types';
 import { EmptyState, ErrorState } from '@/shared/components/StateViews';
+
+type CollectionTreeNode = Schemas['ApiCollectionTreeNode'];
 
 export interface ApiCollectionTreeProps {
   mode: 'manage' | 'compact';
-  treeNodes: ApiCollectionTreeItem[];
+  treeNodes: CollectionTreeNode[];
   selection: CollectionSelection;
-  totalAllApis: number;
+  totalAllApis?: number;
   uncategorizedCount: number;
   loading?: boolean;
   error?: unknown;
@@ -41,13 +45,12 @@ function highlightText(text: string, keyword: string): ReactNode {
   );
 }
 
-function renderNodeTooltip(node: ApiCollectionTreeItem): ReactNode {
+function renderNodeTooltip(node: CollectionTreeNode): ReactNode {
   const total = node.api_count ?? 0;
   const hasChildren = (node.children?.length ?? 0) > 0;
-  const countText =
-    node.direct_api_count !== undefined && hasChildren
-      ? `共 ${total} 个接口（直属 ${node.direct_api_count}，子目录 ${Math.max(0, total - node.direct_api_count)}）`
-      : `共 ${total} 个接口`;
+  const countText = hasChildren
+    ? `共 ${total} 个接口（直属 ${node.direct_api_count}，子目录 ${Math.max(0, total - node.direct_api_count)}）`
+    : `共 ${total} 个接口`;
   return (
     <div>
       <div>{node.name}</div>
@@ -63,26 +66,14 @@ export function ApiCollectionTree({
   onCreateCollection, onEditCollection, onDeleteCollection,
 }: ApiCollectionTreeProps) {
   const [filterKeyword, setFilterKeyword] = useState('');
-  const [expandedKeys, setExpandedKeys] = useState<Key[]>([]);
+  const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(() => new Set());
   const [openDeleteId, setOpenDeleteId] = useState<number | null>(null);
-  const knownParentKeysRef = useRef<Set<string>>(new Set());
 
   const allParentKeys = useMemo(() => collectCollectionParentKeys(treeNodes), [treeNodes]);
-
-  useEffect(() => {
-    const currentSet = new Set(allParentKeys);
-    const newlyAdded = allParentKeys.filter((k) => !knownParentKeysRef.current.has(k));
-    for (const k of Array.from(knownParentKeysRef.current)) {
-      if (!currentSet.has(k)) knownParentKeysRef.current.delete(k);
-    }
-    for (const k of newlyAdded) knownParentKeysRef.current.add(k);
-    setExpandedKeys((prev) =>
-      newlyAdded.length > 0
-        ? Array.from(new Set([...prev.map(String), ...newlyAdded]))
-        : prev.filter((k) => currentSet.has(String(k))),
-    );
-  }, [allParentKeys]);
-
+  const expandedKeys = useMemo<Key[]>(
+    () => allParentKeys.filter((k) => !collapsedKeys.has(k)),
+    [allParentKeys, collapsedKeys],
+  );
   const filtered = useMemo(() => filterCollectionTree(treeNodes, filterKeyword), [treeNodes, filterKeyword]);
   const isFiltering = filterKeyword.trim().length > 0;
   const effectiveExpandedKeys = isFiltering ? filtered.expandKeys : expandedKeys;
@@ -91,7 +82,7 @@ export function ApiCollectionTree({
   const selectedId = selection.kind === 'collection' ? selection.id : undefined;
 
   const treeData = useMemo<DataNode[]>(() => {
-    const mapNodes = (nodes: ApiCollectionTreeItem[]): DataNode[] =>
+    const mapNodes = (nodes: CollectionTreeNode[]): DataNode[] =>
       nodes.map((node) => {
         const keyStr = String(node.id);
         const hasChildren = (node.children?.length ?? 0) > 0;
@@ -151,7 +142,7 @@ export function ApiCollectionTree({
             size="small"
             icon={allExpanded ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
             disabled={allParentKeys.length === 0 || isFiltering}
-            onClick={() => setExpandedKeys(allExpanded ? [] : allParentKeys)}
+            onClick={() => setCollapsedKeys(allExpanded ? new Set(allParentKeys) : new Set())}
           />
         </Tooltip>
         {mode === 'manage' && onCreateCollection ? (
@@ -164,7 +155,9 @@ export function ApiCollectionTree({
       <div className="atp-col-tree-fixed">
         <button type="button" className="atp-col-tree-entry" data-active={selection.kind === 'all'} onClick={() => onSelect({ kind: 'all' })}>
           <span className="atp-col-tree-entry-label"><AppstoreOutlined className="atp-col-tree-icon" /><span>全部接口</span></span>
-          <span className="atp-col-tree-badge" data-zero={totalAllApis === 0} data-active={selection.kind === 'all'}>{totalAllApis}</span>
+          <span className="atp-col-tree-badge" data-zero={totalAllApis === 0} data-active={selection.kind === 'all'}>
+            {totalAllApis ?? '...'}
+          </span>
         </button>
         {showUncategorized ? (
           <button type="button" className="atp-col-tree-entry" data-active={selection.kind === 'uncategorized'} onClick={() => onSelect({ kind: 'uncategorized' })}>
@@ -197,7 +190,11 @@ export function ApiCollectionTree({
             treeData={treeData}
             expandedKeys={effectiveExpandedKeys}
             selectedKeys={selectedId !== undefined ? [String(selectedId)] : []}
-            onExpand={(keys) => { if (!isFiltering) setExpandedKeys(keys); }}
+            onExpand={(keys) => {
+              if (isFiltering) return;
+              const openSet = new Set(keys.map(String));
+              setCollapsedKeys(new Set(allParentKeys.filter((k) => !openSet.has(k))));
+            }}
             onSelect={(keys) => {
               const raw = keys[0];
               if (raw === undefined) return;

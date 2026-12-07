@@ -2,17 +2,18 @@
  * 接口测试主页面：左侧共享目录树与服务端分页目录 + 右侧请求响应调试工作台 + 导入与调试历史。
  */
 import { DownloadOutlined, FolderAddOutlined, HistoryOutlined, ImportOutlined, PlusOutlined } from '@ant-design/icons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { App, Button, Card, Drawer, Form, Input, Modal, Select, Space, Table, Tag } from 'antd';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  apiTestingApi, calcTotalAllApis, type CollectionSelection, selectionToQueryParams,
+  apiTestingApi, type CollectionSelection, selectionToQueryParams,
 } from '@/domains/api-testing/api/apiTestingApi';
 import { ApiCollectionModal } from '@/domains/api-testing/components/ApiCollectionModal';
 import { ApiDirectorySidebar } from '@/domains/api-testing/components/ApiDirectorySidebar';
 import { ApiImportModal } from '@/domains/api-testing/components/ApiImportModal';
 import { ApiRequestWorkbench } from '@/domains/api-testing/components/ApiRequestWorkbench';
+import { useApiCollectionTreeData } from '@/domains/api-testing/hooks/useApiCollectionTreeData';
 import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -26,7 +27,6 @@ import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function ApiTestingPage() {
   const { message } = App.useApp();
-  const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
   const [searchParams] = useSearchParams();
 
@@ -51,21 +51,10 @@ export function ApiTestingPage() {
     setSelectedApiId(undefined);
   }, [projectId]);
 
-  const collectionsQuery = useQuery({
-    queryKey: queryKeys.apiTesting.collections(projectId ?? 0),
-    queryFn: () => apiTestingApi.listCollections(projectId!),
-    enabled: Boolean(projectId),
-  });
-  const treeQuery = useQuery({
-    queryKey: ['project', projectId ?? 0, 'api-collections-tree'],
-    queryFn: () => apiTestingApi.getCollectionTree(projectId!),
-    enabled: Boolean(projectId),
-  });
-  const uncategorizedQuery = useQuery({
-    queryKey: queryKeys.apiTesting.apis(projectId ?? 0, { scope: 'uncategorized-count' }),
-    queryFn: () => apiTestingApi.listApis(projectId!, { page: 1, page_size: 1, uncategorized: true }),
-    enabled: Boolean(projectId),
-  });
+  const {
+    collections, treeNodes, treeLoading, treeError, refetchTree,
+    uncategorizedCount, totalAllApis, invalidateApiAssets,
+  } = useApiCollectionTreeData(projectId);
 
   const scopeParams = selectionToQueryParams(selection);
   const apisQuery = useQuery({
@@ -92,12 +81,6 @@ export function ApiTestingPage() {
     enabled: Boolean(projectId && historyOpen),
   });
 
-  const invalidateApis = () => {
-    void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'apis'] });
-    void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'api-collections-tree'] });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.apiTesting.collections(projectId!) });
-  };
-
   const createApiMutation = useMutation({
     mutationFn: (v: { name: string; method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; collection_id?: number }) =>
       apiTestingApi.createApi(projectId!, {
@@ -108,7 +91,7 @@ export function ApiTestingPage() {
       setApiModalOpen(false);
       form.resetFields();
       setSelectedApiId(created.id);
-      invalidateApis();
+      invalidateApiAssets();
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
@@ -119,7 +102,7 @@ export function ApiTestingPage() {
     onSuccess: () => {
       message.success('接口目录已创建');
       setColModalOpen(false);
-      invalidateApis();
+      invalidateApiAssets();
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
@@ -129,7 +112,7 @@ export function ApiTestingPage() {
     onSuccess: (cloned) => {
       message.success(`已复制接口：${cloned.name}`);
       setSelectedApiId(cloned.id);
-      invalidateApis();
+      invalidateApiAssets();
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
@@ -139,13 +122,10 @@ export function ApiTestingPage() {
     onSuccess: (_, deletedId) => {
       message.success('接口已软删除至回收站');
       if (selectedApiId === deletedId) setSelectedApiId(undefined);
-      invalidateApis();
+      invalidateApiAssets();
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
-
-  const uncategorizedCount = uncategorizedQuery.data?.total ?? 0;
-  const totalAllApis = useMemo(() => calcTotalAllApis(treeQuery.data ?? [], uncategorizedCount), [treeQuery.data, uncategorizedCount]);
 
   const handleExportOpenapi = async () => {
     try {
@@ -190,13 +170,14 @@ export function ApiTestingPage() {
 
       <SplitWorkspace sizes={[26, 74]} minimums={[18, 55]} label="调整接口目录宽度">
         <ApiDirectorySidebar
-          collectionTree={treeQuery.data ?? []}
+          key={projectId}
+          collectionTree={treeNodes}
           selection={selection}
           totalAllApis={totalAllApis}
           uncategorizedCount={uncategorizedCount}
-          treeLoading={treeQuery.isLoading}
-          treeError={treeQuery.error}
-          onRetryTree={() => void treeQuery.refetch()}
+          treeLoading={treeLoading}
+          treeError={treeError}
+          onRetryTree={refetchTree}
           apis={apis}
           total={apisQuery.data?.total ?? 0}
           page={page}
@@ -239,7 +220,7 @@ export function ApiTestingPage() {
             <Input placeholder="/api/v1/orders/{id}" />
           </Form.Item>
           <Form.Item name="collection_id" label="所属目录" initialValue={selectedCollectionId}>
-            <Select allowClear placeholder="不选则放入未分类接口" options={(collectionsQuery.data ?? []).map((c) => ({ value: c.id, label: c.name }))} />
+            <Select allowClear placeholder="不选则放入未分类接口" options={collections.map((c) => ({ value: c.id, label: c.name }))} />
           </Form.Item>
         </Form>
       </Modal>
@@ -247,12 +228,12 @@ export function ApiTestingPage() {
       <ApiCollectionModal
         open={colModalOpen}
         mode="create"
-        collections={collectionsQuery.data ?? []}
+        collections={collections}
         loading={createCollectionMutation.isPending}
         onCancel={() => setColModalOpen(false)}
         onSubmit={(v) => createCollectionMutation.mutate(v)}
       />
-      <ApiImportModal key={selectedCollectionId ?? 'root'} projectId={projectId} open={importOpen} collections={collectionsQuery.data ?? []} defaultCollectionId={selectedCollectionId} onClose={() => setImportOpen(false)} />
+      <ApiImportModal key={selectedCollectionId ?? 'root'} projectId={projectId} open={importOpen} collections={collections} defaultCollectionId={selectedCollectionId} onClose={() => setImportOpen(false)} />
 
       <Drawer title="接口调试历史" open={historyOpen} onClose={() => setHistoryOpen(false)} width={720} destroyOnHidden>
         <Table
@@ -263,7 +244,12 @@ export function ApiTestingPage() {
           columns={[
             { title: '方法', dataIndex: 'method', width: 75, render: (v: string) => <MethodTag method={v} /> },
             { title: '请求 URL', dataIndex: 'resolved_url', ellipsis: true },
-            { title: '状态码', dataIndex: 'response_status', width: 85, render: (v: number | null) => <Tag color={v && v < 400 ? 'success' : 'error'}>{v ?? 'ERR'}</Tag> },
+            {
+              title: '状态码',
+              dataIndex: 'response_status',
+              width: 85,
+              render: (v: number | null) => <Tag color={v && v < 400 ? 'success' : 'error'}>{v ?? 'ERR'}</Tag>,
+            },
             { title: '耗时', dataIndex: 'duration_ms', width: 85, render: (v: number) => formatDuration(v) },
             { title: '时间', dataIndex: 'created_at', width: 155, render: (v: string) => formatDateTime(v) },
           ]}
