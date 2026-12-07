@@ -93,6 +93,7 @@ def list_apis(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     collection_id: int | None = Query(default=None),
+    uncategorized: bool = Query(default=False),
     method: str | None = Query(default=None),
     keyword: str | None = Query(default=None),
     tag: str | None = Query(default=None),
@@ -108,6 +109,7 @@ def list_apis(
         page=page,
         page_size=page_size,
         collection_id=collection_id,
+        uncategorized=uncategorized,
         method=method,
         keyword=keyword,
         tag=tag,
@@ -150,13 +152,19 @@ def create_api(
 def export_apis(
     project_id: int,
     collection_id: int | None = Query(default=None),
+    uncategorized: bool = Query(default=False),
     api_ids: str | None = Query(default=None),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> Response:
     parsed_ids = [int(x) for x in api_ids.split(",") if x.strip().isdigit()] if api_ids else None
     data, media_type, filename = ApiTestingService.export_definitions_openapi(
-        db, auth, project_id, collection_id=collection_id, api_ids=parsed_ids
+        db,
+        auth,
+        project_id,
+        collection_id=collection_id,
+        uncategorized=uncategorized,
+        api_ids=parsed_ids,
     )
     return Response(
         content=data,

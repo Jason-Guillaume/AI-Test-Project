@@ -42,6 +42,7 @@ class ApiCollectionTreeNode(BaseModel):
     parent_id: int | None = None
     name: str
     description: str = ""
+    direct_api_count: int = 0
     api_count: int = 0
     children: list[ApiCollectionTreeNode] = Field(default_factory=list)
 

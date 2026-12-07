@@ -48,8 +48,30 @@ def validate_collection_parent(db: Session, project_id: int, collection_id: int,
         cur = parent_map.get(cur)
 
 
+def _would_create_cycle(attached_parent: dict[int, int | None], child_id: int, parent_id: int) -> bool:
+    """判断将 child_id 挂载到 parent_id 下是否会在内存树中形成闭环。"""
+    cur: int | None = parent_id
+    visited: set[int] = set()
+    while cur is not None and cur not in visited:
+        if cur == child_id:
+            return True
+        visited.add(cur)
+        cur = attached_parent.get(cur)
+    return False
+
+
+def _aggregate_tree_counts(node: ApiCollectionTreeNode, visited: set[int]) -> int:
+    """后序遍历目录树汇总直属与子孙接口数量，含防环守卫。"""
+    if node.id in visited:
+        return 0
+    visited.add(node.id)
+    children_total = sum(_aggregate_tree_counts(child, visited) for child in node.children)
+    node.api_count = node.direct_api_count + children_total
+    return node.api_count
+
+
 def get_collection_tree(db: Session, auth: AuthContext, project_id: int) -> list[ApiCollectionTreeNode]:
-    """返回含接口计数的嵌套接口目录树（单次 GROUP BY 聚合，零 N+1 查询）。"""
+    """返回含递归接口计数的嵌套接口目录树（单次 GROUP BY 聚合，零 N+1 查询，含防环保护）。"""
     require_project_role(db, auth, project_id, min_role="viewer")
     collections = list(
         db.scalars(select(ApiCollection).where(ApiCollection.project_id == project_id).order_by(ApiCollection.id.asc())).all()
@@ -68,18 +90,27 @@ def get_collection_tree(db: Session, auth: AuthContext, project_id: int) -> list
             parent_id=c.parent_id,
             name=c.name,
             description=c.description,
+            direct_api_count=counts.get(c.id, 0),
             api_count=counts.get(c.id, 0),
             children=[],
         )
         for c in collections
     }
     roots: list[ApiCollectionTreeNode] = []
+    attached_parent: dict[int, int | None] = {}
     for c in collections:
         node = nodes[c.id]
-        if c.parent_id and c.parent_id in nodes and c.parent_id != c.id:
-            nodes[c.parent_id].children.append(node)
+        pid = c.parent_id
+        if pid and pid in nodes and pid != c.id and not _would_create_cycle(attached_parent, c.id, pid):
+            nodes[pid].children.append(node)
+            attached_parent[c.id] = pid
         else:
             roots.append(node)
+            attached_parent[c.id] = None
+
+    visited: set[int] = set()
+    for root in roots:
+        _aggregate_tree_counts(root, visited)
     return roots
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import deque
 from typing import Any
 
 from sqlalchemy import select
@@ -159,19 +160,46 @@ class ApiCollectionResolver:
         return cur_parent
 
 
+def collect_descendant_collection_ids(db: Session, project_id: int, collection_id: int) -> list[int]:
+    """单次查询目录父子关系并基于 BFS（含防环）收集当前目录及其全部子孙目录 ID。"""
+    rows = db.execute(
+        select(ApiCollection.id, ApiCollection.parent_id).where(ApiCollection.project_id == project_id)
+    ).all()
+    children_map: dict[int, list[int]] = {}
+    for cid, pid in rows:
+        if pid is not None:
+            children_map.setdefault(pid, []).append(cid)
+
+    result: list[int] = []
+    visited: set[int] = {collection_id}
+    queue: deque[int] = deque([collection_id])
+    while queue:
+        current = queue.popleft()
+        result.append(current)
+        for child_id in children_map.get(current, ()):
+            if child_id not in visited:
+                visited.add(child_id)
+                queue.append(child_id)
+    return result
+
+
 def export_definitions_openapi(
     db: Session,
     auth: AuthContext,
     project_id: int,
     *,
     collection_id: int | None = None,
+    uncategorized: bool = False,
     api_ids: list[int] | None = None,
 ) -> tuple[bytes, str, str]:
-    """将项目/目录/选中接口导出为标准 OpenAPI 3.0.3 JSON 集合（保留目录结构且不导出明文凭据）。"""
+    """将项目/目录/未分类/选中接口导出为标准 OpenAPI 3.0.3 JSON 集合（保留目录结构且不导出明文凭据）。"""
     require_project_role(db, auth, project_id, min_role="viewer")
     stmt = select(ApiDefinition).where(ApiDefinition.project_id == project_id, ApiDefinition.deleted_at.is_(None))
-    if collection_id is not None:
-        stmt = stmt.where(ApiDefinition.collection_id == collection_id)
+    if uncategorized:
+        stmt = stmt.where(ApiDefinition.collection_id.is_(None))
+    elif collection_id is not None:
+        descendant_ids = collect_descendant_collection_ids(db, project_id, collection_id)
+        stmt = stmt.where(ApiDefinition.collection_id.in_(descendant_ids))
     if api_ids:
         stmt = stmt.where(ApiDefinition.id.in_(api_ids))
     apis = list(db.scalars(stmt.order_by(ApiDefinition.id.asc())).all())

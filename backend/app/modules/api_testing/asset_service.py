@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.core.pagination import PaginatedResponse
+from app.modules.api_testing.collection_resolver import collect_descendant_collection_ids
 from app.modules.api_testing.models import ApiCollection, ApiDefinition
 from app.modules.api_testing.parsers import compute_definition_hash
 from app.modules.api_testing.schemas import (
@@ -191,6 +192,7 @@ def list_definitions(
     page: int,
     page_size: int,
     collection_id: int | None = None,
+    uncategorized: bool = False,
     method: str | None = None,
     keyword: str | None = None,
     tag: str | None = None,
@@ -199,8 +201,11 @@ def list_definitions(
 ) -> PaginatedResponse[ApiDefinitionOut]:
     require_project_role(db, auth, project_id, min_role="viewer")
     stmt = select(ApiDefinition).where(ApiDefinition.project_id == project_id, ApiDefinition.deleted_at.is_(None))
-    if collection_id is not None:
-        stmt = stmt.where(ApiDefinition.collection_id == collection_id)
+    if uncategorized:
+        stmt = stmt.where(ApiDefinition.collection_id.is_(None))
+    elif collection_id is not None:
+        descendant_ids = collect_descendant_collection_ids(db, project_id, collection_id)
+        stmt = stmt.where(ApiDefinition.collection_id.in_(descendant_ids))
     if method:
         stmt = stmt.where(ApiDefinition.method == method.strip().upper())
     if keyword and keyword.strip():
