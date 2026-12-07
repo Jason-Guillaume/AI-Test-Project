@@ -8,11 +8,13 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context
-from app.modules.execution.schemas import TestResultOut, TestRunOut
+from app.core.errors import AppError
+from app.modules.execution.schemas import ArtifactOut, TestResultOut, TestRunOut
 from app.modules.test_management.schemas.execution import (
     CaseRunPreviewOut,
     CaseRunSelection,
     CaseRunStart,
+    ManualResultAmendRequest,
     ManualResultUpdate,
 )
 from app.modules.test_management.services.case_evidence_service import CaseEvidenceService
@@ -44,6 +46,28 @@ def record_manual_result(
     auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
 ) -> TestResultOut:
     return CaseRunService.record_manual_result(db, auth, project_id, run_id, result_id, body)
+
+
+@router.post("/projects/{project_id}/case-runs/{run_id}/results/{result_id}/amend", response_model=TestResultOut, status_code=201)
+def amend_manual_result(
+    project_id: int, run_id: int, result_id: int, body: ManualResultAmendRequest,
+    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
+) -> TestResultOut:
+    return CaseRunService.amend_manual_result(db, auth, project_id, run_id, result_id, body)
+
+
+@router.post("/projects/{project_id}/case-runs/{run_id}/results/{result_id}/attachments", response_model=ArtifactOut, status_code=201)
+async def upload_manual_attachment(
+    project_id: int, run_id: int, result_id: int, file: UploadFile = File(...),
+    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
+) -> ArtifactOut:
+    raw = await file.read(10 * 1024 * 1024 + 1)
+    if len(raw) > 10 * 1024 * 1024:
+        raise AppError(413, "ATTACHMENT_TOO_LARGE", "手工证据附件大小不能超过 10MB")
+    return CaseRunService.upload_manual_attachment(
+        db, auth, project_id, run_id, result_id,
+        filename=file.filename or "evidence.bin", content=raw, content_type=file.content_type or "application/octet-stream",
+    )
 
 
 @router.post("/projects/{project_id}/case-runs/{run_id}/complete", response_model=TestRunOut)

@@ -2,7 +2,7 @@
  * 用例执行侧 API：执行集、用例执行绑定、无计划直接运行（预览/启动/手工登记/完成/失败重跑）、执行证据与代码优先自动化资产。
  */
 import { httpClient } from '@/shared/api/httpClient';
-import type { Paginated, Schemas, TestResultOut, TestRunOut } from '@/shared/api/types';
+import type { ArtifactOut, Paginated, Schemas, TestResultOut, TestRunOut } from '@/shared/api/types';
 
 export type ExecutionSetOut = Schemas['ExecutionSetOut'];
 export type ExecutionSetDetailOut = Schemas['ExecutionSetDetailOut'];
@@ -104,6 +104,17 @@ export const executionApi = {
     httpClient.post<TestRunOut>(`${base(projectId)}/case-runs`, body).then((r) => r.data),
   recordManual: (projectId: number, runId: number, resultId: number, body: ManualResultUpdate) =>
     httpClient.patch<TestResultOut>(`${base(projectId)}/case-runs/${runId}/results/${resultId}`, body).then((r) => r.data),
+  amendManual: (projectId: number, runId: number, resultId: number, body: Schemas['ManualResultAmendRequest']) =>
+    httpClient.post<TestResultOut>(`${base(projectId)}/case-runs/${runId}/results/${resultId}/amend`, body).then((r) => r.data),
+  uploadManualAttachment: (projectId: number, runId: number, resultId: number, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return httpClient
+      .post<ArtifactOut>(`${base(projectId)}/case-runs/${runId}/results/${resultId}/attachments`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => r.data);
+  },
   completeRun: (projectId: number, runId: number) =>
     httpClient.post<TestRunOut>(`${base(projectId)}/case-runs/${runId}/complete`).then((r) => r.data),
   rerunFailed: (projectId: number, runId: number) =>

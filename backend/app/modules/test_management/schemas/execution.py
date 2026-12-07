@@ -162,8 +162,9 @@ class CaseRunPreviewOut(BaseModel):
 
 class ManualStepResult(BaseModel):
     index: int = Field(ge=0)
-    status: Literal["passed", "failed", "blocked", "not_run"]
+    status: Literal["passed", "failed", "blocked", "skipped", "not_run"]
     actual: str = Field(default="", max_length=4000)
+    skip_reason: str = Field(default="", max_length=1000)
 
 
 class ManualResultUpdate(BaseModel):
@@ -171,6 +172,13 @@ class ManualResultUpdate(BaseModel):
     actual_result: str = Field(default="", max_length=8000)
     comment: str = Field(default="", max_length=2000)
     step_results: list[ManualStepResult] = Field(default_factory=list, max_length=200)
+    submission_mode: Literal["draft", "final"] = "final"
+    expected_version: int | None = None
+    attachment_artifact_ids: list[int] = Field(default_factory=list, max_length=20)
+
+
+class ManualResultAmendRequest(ManualResultUpdate):
+    amendment_reason: str = Field(..., min_length=1, max_length=1000)
 
 
 class AutomationTestOut(BaseModel):

@@ -1399,6 +1399,40 @@ export interface paths {
         patch: operations["record_manual_result_api_v1_projects__project_id__case_runs__run_id__results__result_id__patch"];
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/case-runs/{run_id}/results/{result_id}/amend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Amend Manual Result */
+        post: operations["amend_manual_result_api_v1_projects__project_id__case_runs__run_id__results__result_id__amend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/case-runs/{run_id}/results/{result_id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Manual Attachment */
+        post: operations["upload_manual_attachment_api_v1_projects__project_id__case_runs__run_id__results__result_id__attachments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/credentials": {
         parameters: {
             query?: never;
@@ -7774,6 +7808,11 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /** Body_upload_manual_attachment_api_v1_projects__project_id__case_runs__run_id__results__result_id__attachments_post */
+        Body_upload_manual_attachment_api_v1_projects__project_id__case_runs__run_id__results__result_id__attachments_post: {
+            /** File */
+            file: string;
+        };
         /** BranchCheckoutRequest */
         BranchCheckoutRequest: {
             /** Branch */
@@ -11171,18 +11210,24 @@ export interface components {
             /** Username */
             username: string;
         };
-        /** ManualResultUpdate */
-        ManualResultUpdate: {
+        /** ManualResultAmendRequest */
+        ManualResultAmendRequest: {
             /**
              * Actual Result
              * @default
              */
             actual_result: string;
+            /** Amendment Reason */
+            amendment_reason: string;
+            /** Attachment Artifact Ids */
+            attachment_artifact_ids?: number[];
             /**
              * Comment
              * @default
              */
             comment: string;
+            /** Expected Version */
+            expected_version?: number | null;
             /**
              * Status
              * @enum {string}
@@ -11190,6 +11235,42 @@ export interface components {
             status: "passed" | "failed" | "blocked" | "skipped" | "unexecuted";
             /** Step Results */
             step_results?: components["schemas"]["ManualStepResult"][];
+            /**
+             * Submission Mode
+             * @default final
+             * @enum {string}
+             */
+            submission_mode: "draft" | "final";
+        };
+        /** ManualResultUpdate */
+        ManualResultUpdate: {
+            /**
+             * Actual Result
+             * @default
+             */
+            actual_result: string;
+            /** Attachment Artifact Ids */
+            attachment_artifact_ids?: number[];
+            /**
+             * Comment
+             * @default
+             */
+            comment: string;
+            /** Expected Version */
+            expected_version?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "passed" | "failed" | "blocked" | "skipped" | "unexecuted";
+            /** Step Results */
+            step_results?: components["schemas"]["ManualStepResult"][];
+            /**
+             * Submission Mode
+             * @default final
+             * @enum {string}
+             */
+            submission_mode: "draft" | "final";
         };
         /** ManualStepResult */
         ManualStepResult: {
@@ -11201,10 +11282,15 @@ export interface components {
             /** Index */
             index: number;
             /**
+             * Skip Reason
+             * @default
+             */
+            skip_reason: string;
+            /**
              * Status
              * @enum {string}
              */
-            status: "passed" | "failed" | "blocked" | "not_run";
+            status: "passed" | "failed" | "blocked" | "skipped" | "not_run";
         };
         /** McpServerCreate */
         McpServerCreate: {
@@ -19432,6 +19518,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TestResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    amend_manual_result_api_v1_projects__project_id__case_runs__run_id__results__result_id__amend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                run_id: number;
+                result_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualResultAmendRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_manual_attachment_api_v1_projects__project_id__case_runs__run_id__results__result_id__attachments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                run_id: number;
+                result_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_manual_attachment_api_v1_projects__project_id__case_runs__run_id__results__result_id__attachments_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
                 };
             };
             /** @description Validation Error */

@@ -13,13 +13,15 @@ from app.core.errors import AppError
 from app.modules.execution.engine import execution_engine
 from app.modules.execution.evidence_adapter import attach_evidence_envelope, build_evidence_envelope
 from app.modules.execution.models import TERMINAL_JOB_STATUSES, Job, TestResult, TestRun
-from app.modules.execution.schemas import TestResultOut, TestRunOut
+from app.modules.execution.schemas import ArtifactOut, TestResultOut, TestRunOut
 from app.modules.execution.service import ExecutionService
+from app.modules.system.service import record_audit
 from app.modules.test_management.models import TestCase
 from app.modules.test_management.schemas.execution import (
     CaseRunPreviewOut,
     CaseRunSelection,
     CaseRunStart,
+    ManualResultAmendRequest,
     ManualResultUpdate,
 )
 from app.modules.test_management.services.case_run_executor import (
@@ -27,7 +29,8 @@ from app.modules.test_management.services.case_run_executor import (
     finalize_case_run_atomic,
 )
 from app.modules.test_management.services.case_selection import build_preview_and_manifest
-from app.modules.test_management.services.execution_manifest import canonical_digest
+from app.modules.test_management.services.execution_manifest import canonical_digest, normalize_step_snapshot
+from app.modules.test_management.services.manual_result_validator import validate_manual_submission
 
 RUN_TYPE = "case_run"
 
@@ -203,23 +206,28 @@ class CaseRunService:
         require_project_role(db, auth, project_id, min_role="tester")
         run = _load_run(db, project_id, run_id, for_update=True)
         if run.finished_at is not None:
-            raise AppError(409, "RUN_ALREADY_COMPLETED", "运行已完成，结果不可再修改")
+            raise AppError(409, "RUN_ALREADY_COMPLETED", "运行已完成，结果不可再修改；如需更正请发起授权修订或重跑")
         res = db.scalar(select(TestResult).where(TestResult.id == result_id, TestResult.run_id == run.id).with_for_update())
         if res is None or (res.metrics_json or {}).get("mode") != "manual":
             raise AppError(404, "MANUAL_RESULT_NOT_FOUND", "该结果不是待登记的手工结果")
+        if body.expected_version is not None and (res.version or 1) != body.expected_version:
+            raise AppError(
+                409,
+                "MANUAL_RESULT_VERSION_CONFLICT",
+                f"该手工结果已被他人更新至版本 v{res.version}，请刷新后合并提交",
+            )
         existing_metrics = dict(res.metrics_json or {})
-        steps = existing_metrics.get("step_snapshot")
-        if steps is None:
+        step_snapshot = existing_metrics.get("step_snapshot")
+        if step_snapshot is None:
             case = db.get(TestCase, res.case_id) if res.case_id else None
-            steps = (case.steps if case else []) or []
-        step_logs = []
-        for sr in body.step_results:
-            spec = steps[sr.index] if sr.index < len(steps) and isinstance(steps[sr.index], dict) else {}
-            step_logs.append({"index": sr.index, "action": spec.get("action") or spec.get("step") or "",
-                              "expected": spec.get("expected") or "", "status": sr.status, "actual": sr.actual})
-        res.status = body.status
+            step_snapshot = normalize_step_snapshot(case.steps if case else [])
+        step_logs, artifact_ids, progress = validate_manual_submission(
+            db, project_id=project_id, run_id=run.id, step_snapshot=step_snapshot, body=body
+        )
+        is_draft = body.submission_mode == "draft"
+        res.status = "unexecuted" if is_draft else body.status
         res.actual_result = body.actual_result
-        res.error_message = body.comment if body.status in {"failed", "blocked"} else ""
+        res.error_message = body.comment if (not is_draft and body.status in {"failed", "blocked"}) else ""
         res.step_logs = step_logs
         res.executed_by = auth.user_id
         res.version = (res.version or 1) + 1
@@ -233,13 +241,98 @@ class CaseRunService:
             attempt_no=res.attempt_no, is_final=res.is_final, executed_at=now_iso,
             provenance="manual", evidence_scope="manual_steps",
             manifest_digest=str(existing_metrics.get("manifest_digest") or ""),
+            artifact_ids=artifact_ids,
         )
         res.metrics_json = attach_evidence_envelope(
-            {**existing_metrics, "recorded_at": now_iso, "comment": body.comment}, envelope
+            {
+                **existing_metrics, "step_snapshot": step_snapshot, "recorded_at": now_iso,
+                "comment": body.comment, "is_draft": is_draft, "draft_status": body.status if is_draft else "",
+                "step_progress": progress, "attachment_artifact_ids": artifact_ids,
+            },
+            envelope,
         )
         db.commit()
         db.refresh(res)
         return TestResultOut.model_validate(res)
+
+    @staticmethod
+    def amend_manual_result(
+        db: Session, auth: AuthContext, project_id: int, run_id: int, result_id: int, body: ManualResultAmendRequest
+    ) -> TestResultOut:
+        """已完成运行的授权修订：保留原结果行不可变，新增下一尝试记录并重算运行汇总。"""
+        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
+        run = _load_run(db, project_id, run_id, for_update=True)
+        if run.finished_at is None:
+            raise AppError(409, "RUN_NOT_COMPLETED", "运行尚未完成，请直接编辑手工结果")
+        old = db.scalar(select(TestResult).where(TestResult.id == result_id, TestResult.run_id == run.id).with_for_update())
+        if old is None or (old.metrics_json or {}).get("mode") != "manual" or not old.is_final:
+            raise AppError(404, "MANUAL_RESULT_NOT_FOUND", "待修订的最终手工结果不存在")
+        existing_metrics = dict(old.metrics_json or {})
+        step_snapshot = existing_metrics.get("step_snapshot") or []
+        final_body = body.model_copy(update={"submission_mode": "final"})
+        step_logs, artifact_ids, progress = validate_manual_submission(
+            db, project_id=project_id, run_id=run.id, step_snapshot=step_snapshot, body=final_body
+        )
+        old.is_final = False
+        now_iso = datetime.now(UTC).isoformat()
+        next_attempt = (old.attempt_no or 1) + 1
+        envelope = build_evidence_envelope(
+            project_id=run.project_id, run_id=run.id,
+            case_key=str(existing_metrics.get("case_key") or ""),
+            case_version=existing_metrics.get("case_version"),
+            coverage_role="full", is_required=bool(existing_metrics.get("is_required", False)),
+            environment_id=run.environment_id, test_identity=f"{existing_metrics.get('case_key') or old.case_id}:manual",
+            attempt_no=next_attempt, is_final=True, executed_at=now_iso,
+            provenance="manual", evidence_scope="manual_steps",
+            manifest_digest=str(existing_metrics.get("manifest_digest") or ""),
+            artifact_ids=artifact_ids,
+        )
+        amended = TestResult(
+            run_id=run.id, project_id=run.project_id, case_id=old.case_id, case_title=old.case_title,
+            status=body.status, actual_result=body.actual_result,
+            error_message=body.comment if body.status in {"failed", "blocked"} else "",
+            step_logs=step_logs, attempt_no=next_attempt, is_final=True, executed_by=auth.user_id,
+            metrics_json=attach_evidence_envelope(
+                {
+                    **existing_metrics, "recorded_at": now_iso, "comment": body.comment, "is_draft": False,
+                    "step_progress": progress, "attachment_artifact_ids": artifact_ids,
+                    "amended_from_result_id": old.id, "amendment_reason": body.amendment_reason.strip(),
+                },
+                envelope,
+            ),
+        )
+        db.add(amended)
+        db.flush()
+        ExecutionService.finalize_run(db, run, summary_extra={k: v for k, v in (run.summary_json or {}).items() if k != "status"})
+        record_audit(
+            db, action="case_run.manual_amend", resource_type="test_result", resource_id=amended.id,
+            summary=f"修订已完成运行 #{run.id} 的手工结果 #{old.id} -> #{amended.id}：{body.amendment_reason[:120]}",
+            actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id,
+        )
+        db.commit()
+        db.refresh(amended)
+        return TestResultOut.model_validate(amended)
+
+    @staticmethod
+    def upload_manual_attachment(
+        db: Session, auth: AuthContext, project_id: int, run_id: int, result_id: int,
+        *, filename: str, content: bytes, content_type: str,
+    ) -> ArtifactOut:
+        """通过受控产物服务上传手工结果附件（绝不暴露原始存储路径）。"""
+        require_project_role(db, auth, project_id, min_role="tester")
+        run = _load_run(db, project_id, run_id)
+        if run.finished_at is not None:
+            raise AppError(409, "RUN_ALREADY_COMPLETED", "运行已完成，禁止上传新附件")
+        res = db.scalar(select(TestResult).where(TestResult.id == result_id, TestResult.run_id == run.id))
+        if res is None or (res.metrics_json or {}).get("mode") != "manual":
+            raise AppError(404, "MANUAL_RESULT_NOT_FOUND", "手工结果不存在")
+        art = ExecutionService.save_artifact(
+            db, project_id=project_id, run_id=run.id, result_id=res.id, kind="attachment",
+            filename=filename or "evidence.bin", content=content, content_type=content_type or "application/octet-stream",
+        )
+        db.commit()
+        db.refresh(art)
+        return ArtifactOut.model_validate(art)
 
     @staticmethod
     def complete(db: Session, auth: AuthContext, project_id: int, run_id: int) -> TestRunOut:
