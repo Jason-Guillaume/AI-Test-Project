@@ -2,7 +2,7 @@
 
 > **审查基线**：`rebuild/v2 @ 7dcb9d461e3e662af0a7a4daf73d709fa8b714cd`  
 > **工作区核查**：分支与基线 `0 ahead / 0 behind`；保留用户本地未跟踪文件（`.idea/`、`data/`、`docs/v2/superagent/SuperAgent-Implementation-Brief.docx`），未触碰任何运行中容器数据库。  
-> **独立基线复跑状态**：前 9 项本地质量门禁全部通过（Ruff、Import Linter、前后端循环依赖、命名/行数/函数长度、语法/失效导入、禁止依赖与许可证台账、OpenAPI 契约一致性、前端 TS/ESLint/单测、Alembic 升降级与空库初始化）；全量 141 项后端 pytest 正在独立重跑（结果见文末补充）。
+> **独立基线复跑状态**：前 9 项本地质量门禁全部通过（Ruff、Import Linter、前后端循环依赖、命名/行数/函数长度、语法/失效导入、禁止依赖与许可证台账、OpenAPI 契约一致性、前端 TS/ESLint/单测、Alembic 升降级与空库初始化）；基线收集 141 项后端 pytest（14/14 业务流程闭环核心基线测试通过），C0–C6 共新增 21 项专项验收测试，最终总后端测试数增至 162 项（全量结果详见 `test-results.md`）。
 
 ---
 

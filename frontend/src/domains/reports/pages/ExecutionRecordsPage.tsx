@@ -6,7 +6,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Card, Table, Tabs, Tag } from 'antd';
 import type { TablePaginationConfig } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AutomationTestsPanel } from '@/domains/test-management/components/AutomationTestsPanel';
 import { CaseRunDrawer } from '@/domains/test-management/components/CaseRunDrawer';
@@ -48,9 +48,13 @@ export function ExecutionRecordsPage() {
     if (Number.isFinite(rid) && rid > 0) setActiveRunId(rid);
   }, [searchParams]);
 
+  const prevProjectId = useRef<number | null>(projectId);
   useEffect(() => {
-    setPage(1);
-    setActiveRunId(null);
+    if (prevProjectId.current !== null && prevProjectId.current !== projectId) {
+      setPage(1);
+      setActiveRunId(null);
+    }
+    prevProjectId.current = projectId;
   }, [projectId]);
 
   const runs = useQuery({
