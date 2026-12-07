@@ -243,6 +243,7 @@ class ScenarioService:
         case_id: int | None = None,
         case_title: str | None = None,
         metrics_extra: dict[str, Any] | None = None,
+        api_snapshots: dict[int, Any] | None = None,
     ) -> tuple[bool, int, str]:
         return ScenarioRunner.run_scenario_into_run(
             db,
@@ -257,6 +258,7 @@ class ScenarioService:
             case_id=case_id,
             case_title=case_title,
             metrics_extra=metrics_extra,
+            api_snapshots=api_snapshots,
         )
 
     @staticmethod

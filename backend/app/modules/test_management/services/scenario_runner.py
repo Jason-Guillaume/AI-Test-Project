@@ -33,6 +33,7 @@ class _StepRuntime:
     ctx_vars: dict[str, Any]
     timeout_seconds: float
     max_retries: int
+    api_snapshots: dict[int, Any] | None = None
 
 
 def _check_step_prerequisites(
@@ -86,13 +87,15 @@ def _execute_api_step_item(
     step_name: str,
 ) -> tuple[bool, int, dict[str, Any], str]:
     api_id = step.get("api_definition_id")
-    api = db.scalar(
-        select(ApiDefinition).where(
-            ApiDefinition.id == api_id,
-            ApiDefinition.project_id == rt.project_id,
-            ApiDefinition.deleted_at.is_(None),
+    api: Any = rt.api_snapshots.get(int(api_id)) if (rt.api_snapshots and api_id is not None) else None
+    if api is None:
+        api = db.scalar(
+            select(ApiDefinition).where(
+                ApiDefinition.id == api_id,
+                ApiDefinition.project_id == rt.project_id,
+                ApiDefinition.deleted_at.is_(None),
+            )
         )
-    )
     if api is None:
         err = f"接口 #{api_id} 不存在"
         log = {"phase": stage, "step_id": step_id, "step": step_name, "type": "api", "status": "failed", "error": err}
@@ -214,9 +217,10 @@ class ScenarioRunner:
         stop_on_failure: bool,
         timeout_seconds: float,
         max_retries: int,
+        api_snapshots: dict[int, Any] | None = None,
     ) -> tuple[bool, int, list[dict[str, Any]], str]:
         """按阶段执行步骤列表（支持步骤依赖、条件分支、变量设置/提取、接口调用与业务断言）。"""
-        rt = _StepRuntime(project_id, base_url, env_headers, ctx_vars, timeout_seconds, max_retries)
+        rt = _StepRuntime(project_id, base_url, env_headers, ctx_vars, timeout_seconds, max_retries, api_snapshots)
         logs: list[dict[str, Any]] = []
         stage_ms, stage_ok, first_err = 0, True, ""
 
@@ -261,6 +265,7 @@ class ScenarioRunner:
         case_id: int | None = None,
         case_title: str | None = None,
         metrics_extra: dict[str, Any] | None = None,
+        api_snapshots: dict[int, Any] | None = None,
     ) -> tuple[bool, int, str]:
         """在指定 TestRun 中执行业务场景（供独立场景执行与用例直接运行复用，可把结果归属到业务用例）。"""
         ctx_vars = {**(sc.input_params or {}), **initial_vars}
@@ -271,6 +276,7 @@ class ScenarioRunner:
         base_kw: dict[str, Any] = {
             "project_id": project_id, "base_url": base_url, "env_headers": env_headers,
             "ctx_vars": ctx_vars, "step_status_map": step_status_map, "timeout_seconds": timeout_seconds,
+            "api_snapshots": api_snapshots,
         }
         if sc.setup_steps:
             ok, ms, logs, err = ScenarioRunner.run_step_list(

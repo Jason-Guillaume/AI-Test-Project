@@ -24,18 +24,26 @@ class ErrorEnvelope(BaseModel):
 class AppError(Exception):
     """业务层统一异常。"""
 
-    def __init__(self, status_code: int, code: str, message: str) -> None:
+    def __init__(
+        self, status_code: int, code: str, message: str, *, details: dict[str, object] | None = None
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
+        self.details = details
 
 
-def _envelope(status_code: int, code: str, message: str) -> JSONResponse:
+def _envelope(
+    status_code: int, code: str, message: str, *, details: dict[str, object] | None = None
+) -> JSONResponse:
     rid = request_id_ctx.get()
+    payload: dict[str, object] = {"code": code, "message": message, "request_id": rid}
+    if details is not None:
+        payload["details"] = details
     return JSONResponse(
         status_code=status_code,
-        content={"code": code, "message": message, "request_id": rid},
+        content=payload,
         headers={"X-Request-ID": rid},
     )
 
@@ -45,7 +53,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AppError)
     async def handle_app_error(_: Request, exc: AppError) -> JSONResponse:
-        return _envelope(exc.status_code, exc.code, exc.message)
+        return _envelope(exc.status_code, exc.code, exc.message, details=exc.details)
 
     @app.exception_handler(HTTPException)
     async def handle_http_error(_: Request, exc: HTTPException) -> JSONResponse:

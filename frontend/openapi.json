@@ -5638,6 +5638,19 @@
             "title": "Case Count",
             "type": "integer"
           },
+          "dedupe_groups": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Dedupe Groups",
+            "type": "array"
+          },
+          "environment_fingerprint": {
+            "default": "",
+            "title": "Environment Fingerprint",
+            "type": "string"
+          },
           "environment_id": {
             "anyOf": [
               {
@@ -5649,6 +5662,17 @@
             ],
             "title": "Environment Id"
           },
+          "execution_set_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Set Version"
+          },
           "manual_count": {
             "title": "Manual Count",
             "type": "integer"
@@ -5656,6 +5680,11 @@
           "not_runnable_count": {
             "title": "Not Runnable Count",
             "type": "integer"
+          },
+          "preview_digest": {
+            "default": "",
+            "title": "Preview Digest",
+            "type": "string"
           },
           "targets": {
             "items": {
@@ -5711,6 +5740,15 @@
             ],
             "title": "Environment Id"
           },
+          "execution_mode": {
+            "default": "serial",
+            "enum": [
+              "serial",
+              "parallel"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
           "execution_set_id": {
             "anyOf": [
               {
@@ -5729,6 +5767,20 @@
             "maxItems": 4000,
             "title": "Link Ids",
             "type": "array"
+          },
+          "max_concurrency": {
+            "default": 4,
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Max Concurrency",
+            "type": "integer"
+          },
+          "timeout_seconds": {
+            "default": 15.0,
+            "maximum": 120.0,
+            "minimum": 1.0,
+            "title": "Timeout Seconds",
+            "type": "number"
           }
         },
         "title": "CaseRunSelection",
@@ -5743,6 +5795,11 @@
             "maxItems": 2000,
             "title": "Case Ids",
             "type": "array"
+          },
+          "confirm_environment": {
+            "default": false,
+            "title": "Confirm Environment",
+            "type": "boolean"
           },
           "environment_id": {
             "anyOf": [
@@ -5807,6 +5864,18 @@
             "maxLength": 200,
             "title": "Name",
             "type": "string"
+          },
+          "preview_digest": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Digest"
           },
           "timeout_seconds": {
             "default": 15.0,
@@ -5904,6 +5973,11 @@
             "title": "Dedupe Key",
             "type": "string"
           },
+          "group_id": {
+            "default": "",
+            "title": "Group Id",
+            "type": "string"
+          },
           "is_required": {
             "default": false,
             "title": "Is Required",
@@ -5934,6 +6008,11 @@
           "reason": {
             "default": "",
             "title": "Reason",
+            "type": "string"
+          },
+          "shared_execution_policy": {
+            "default": "isolated",
+            "title": "Shared Execution Policy",
             "type": "string"
           }
         },

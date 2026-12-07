@@ -1,17 +1,21 @@
-"""用例直接运行的后台执行器：注册为统一执行引擎的 case_run 任务处理器（RQ 或本地工作线程执行）。
+"""用例直接运行的后台执行器：基于不可变执行清单运行、版本围栏防漂移、单调进度与崩溃隔离。
 
-- 多条用例引用同一可执行资产时只执行一次，结果按用例分别记录并标注共享执行，避免重复外部副作用；
-- 串行严格逐个执行；并行使用有界线程池，每个目标使用独立数据库会话，并记录开始/结束时间作为并行证据；
-- 每个目标执行前检查取消请求，已取消的目标记录为 cancelled，绝不记为通过。
+- 严格按照启动时冻结的 execution_manifest 快照执行，不读取运行期被篡改的可变用例/接口/场景行；
+- 执行外部请求前校验目标未被删除/归档且环境基础地址未被篡改，否则 fail-closed 拦截且不发出 HTTP 请求；
+- 仅当 shared_execution_policy == 'allow' 时共享一次物理执行，副作用操作绝不跨用例去重；
+- 有界并行使用独立会话与线程安全单调完成计数器；副作用组发生未明崩溃时记录 unknown 待对账，绝不自动重放。
 """
 from __future__ import annotations
 
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.core.database import SessionLocal
 from app.modules.api_testing.models import ApiDefinition
@@ -19,6 +23,7 @@ from app.modules.execution.engine import ExecutionContext, JobExecutionOutcome, 
 from app.modules.execution.evidence_adapter import attach_evidence_envelope, build_evidence_envelope
 from app.modules.execution.models import Job, TestResult, TestRun
 from app.modules.execution.service import ExecutionService
+from app.modules.projects.models import Environment
 from app.modules.reports.models import Report
 from app.modules.test_management.models import BusinessScenario, TestCase
 from app.modules.test_management.services.common import execute_api_step, resolve_env_context
@@ -52,61 +57,201 @@ def _target_metrics(
     return attach_evidence_envelope(
         {
             "mode": "auto", "case_key": t["case_key"], "case_version": t["case_version"], "link_id": t["link_id"],
-            "asset_type": t["asset_type"], "asset_id": t["asset_id"], "asset_revision": t["asset_revision"], **extra,
+            "asset_type": t["asset_type"], "asset_id": t["asset_id"], "asset_revision": t["asset_revision"],
+            "group_id": t.get("group_id", ""), "shared_execution_policy": t.get("shared_execution_policy", "isolated"),
+            **extra,
         },
         envelope,
     )
 
 
-def _run_api(db: Any, project_id: int, t: dict[str, Any], env: tuple, timeout: float) -> tuple[str, int, str, str, list]:
+def _api_obj_from_snapshot(db: Any, project_id: int, snap: dict[str, Any]) -> Any:
+    """从不可变清单快照构造只读接口对象，仅当快照含脱敏头时回查经授权的原始头（绝不把密钥写入载荷）。"""
+    headers = dict(snap.get("headers") or {})
+    if snap.get("has_redacted_headers"):
+        live = db.scalar(select(ApiDefinition).where(
+            ApiDefinition.id == int(snap["api_id"]), ApiDefinition.project_id == project_id, ApiDefinition.deleted_at.is_(None)
+        ))
+        if live is None:
+            return None
+        headers = dict(live.headers or {})
+    return SimpleNamespace(
+        id=int(snap["api_id"]),
+        method=str(snap["method"]),
+        path=str(snap["path"]),
+        headers=headers,
+        query_params=dict(snap.get("query_params") or {}),
+        body_type=str(snap.get("body_type") or "none"),
+        body_content=snap.get("body_content"),
+        version=int(snap.get("version") or 1),
+    )
+
+
+def _fence_before_execution(
+    db: Any, project_id: int, group: list[dict[str, Any]], manifest_env: dict[str, Any]
+) -> tuple[bool, str, dict[str, Any]]:
+    """执行前版本与授权围栏：校验环境未漂移、用例未归档/删除、资产仍有效；失败即 fail-closed 拦截。"""
+    env_id = manifest_env.get("environment_id")
+    if env_id is not None:
+        live_env = db.scalar(select(Environment).where(Environment.id == int(env_id), Environment.project_id == project_id))
+        if live_env is None:
+            return False, "执行围栏拦截：目标环境已被删除，未发起外部请求", {}
+        if live_env.base_url != manifest_env.get("base_url"):
+            return False, "执行围栏拦截：目标环境地址在排队期间发生变更，未发起外部请求", {}
+
+    case_ids = [int(t["case_id"]) for t in group]
+    live_cases = {
+        c.id: c
+        for c in db.scalars(
+            select(TestCase).where(
+                TestCase.project_id == project_id, TestCase.id.in_(case_ids),
+                TestCase.deleted_at.is_(None), TestCase.archived_at.is_(None),
+            )
+        ).all()
+    }
+    if len(live_cases) != len(set(case_ids)):
+        return False, "执行围栏拦截：关联用例在排队期间已被归档或删除，未发起外部请求", {}
+
+    first = group[0]
+    if first["asset_type"] == "api_definition":
+        live_api = db.scalar(select(ApiDefinition).where(
+            ApiDefinition.id == int(first["asset_id"]), ApiDefinition.project_id == project_id, ApiDefinition.deleted_at.is_(None)
+        ))
+        if live_api is None:
+            return False, "执行围栏拦截：关联接口已被删除，未发起外部请求", {}
+        return True, "", {"observed_asset_revision": str(live_api.version), "observed_case_versions": {cid: c.version for cid, c in live_cases.items()}}
+    if first["asset_type"] == "scenario":
+        live_sc = db.scalar(select(BusinessScenario).where(
+            BusinessScenario.id == int(first["asset_id"]), BusinessScenario.project_id == project_id, BusinessScenario.deleted_at.is_(None)
+        ))
+        if live_sc is None:
+            return False, "执行围栏拦截：关联业务场景已被删除，未发起外部请求", {}
+        return True, "", {"observed_asset_revision": str(live_sc.version), "observed_case_versions": {cid: c.version for cid, c in live_cases.items()}}
+    return True, "", {}
+
+
+def _run_api_from_manifest(
+    db: Any, project_id: int, t: dict[str, Any], env: tuple, timeout: float
+) -> tuple[str, int, str, str, list]:
     base_url, headers, base_vars = env
-    api = db.scalar(select(ApiDefinition).where(
-        ApiDefinition.id == t["asset_id"], ApiDefinition.project_id == project_id, ApiDefinition.deleted_at.is_(None)
-    ))
-    case = db.get(TestCase, t["case_id"])
-    if api is None or case is None:
-        return "error", 0, "", "关联接口或用例已不存在，未执行", []
-    data = case.test_data if isinstance(case.test_data, dict) else {}
+    snap = t.get("asset_snapshot")
+    if isinstance(snap, dict):
+        api_obj = _api_obj_from_snapshot(db, project_id, snap)
+        data = t.get("case_test_data") if isinstance(t.get("case_test_data"), dict) else {}
+        assertions = list(t.get("case_assertions") or [])
+        is_idempotent = bool(t.get("is_idempotent", False))
+    else:
+        api_obj = db.scalar(select(ApiDefinition).where(
+            ApiDefinition.id == t["asset_id"], ApiDefinition.project_id == project_id, ApiDefinition.deleted_at.is_(None)
+        ))
+        case = db.get(TestCase, t["case_id"])
+        if case is None:
+            return "error", 0, "", "关联用例已不存在，未执行", []
+        data = case.test_data if isinstance(case.test_data, dict) else {}
+        assertions = case.assertions or []
+        is_idempotent = bool(case.is_idempotent)
+    if api_obj is None:
+        return "error", 0, "", "关联接口已不存在，未执行", []
     ok, elapsed, log, err = execute_api_step(
-        db, project_id=project_id, api=api, base_url=base_url, env_headers=headers,
-        context_vars={**base_vars, **data}, assertions=case.assertions or [], extract_rules=[],
-        body_override=data.get("body"), timeout_seconds=timeout, is_idempotent=case.is_idempotent, max_retries=0,
+        db, project_id=project_id, api=api_obj, base_url=base_url, env_headers=headers,
+        context_vars={**base_vars, **data}, assertions=assertions, extract_rules=[],
+        body_override=data.get("body"), timeout_seconds=timeout, is_idempotent=is_idempotent, max_retries=0,
     )
     return ("passed" if ok else "failed"), elapsed, f"HTTP {log.get('status_code', '-')}", err, [log]
 
 
-def _execute_group(job_id: int, run_id: int, project_id: int, group: list[dict[str, Any]], env: tuple, timeout: float) -> None:
-    """在独立会话中执行一个唯一目标，并为引用它的每条用例写入结果。"""
+def _run_scenario_from_manifest(
+    db: Any, project_id: int, run: TestRun, first: dict[str, Any], env: tuple, timeout: float,
+    *, started: str, shared: list[int], manifest_digest: str, observed: dict[str, Any],
+) -> tuple[bool, int, str]:
+    snap = first.get("asset_snapshot")
+    if isinstance(snap, dict):
+        sc_obj: Any = SimpleNamespace(
+            id=int(snap["scenario_id"]), version=int(snap["version"]), name=str(snap["name"]),
+            input_params=dict(snap.get("input_params") or {}),
+            setup_steps=list(snap.get("setup_steps") or []),
+            steps=list(snap.get("steps") or []),
+            teardown_steps=list(snap.get("teardown_steps") or []),
+            assertions=list(snap.get("assertions") or []),
+            stop_on_failure=bool(snap.get("stop_on_failure", True)),
+        )
+        api_snaps = {
+            int(k): _api_obj_from_snapshot(db, project_id, v)
+            for k, v in (snap.get("step_api_snapshots") or {}).items()
+            if isinstance(v, dict)
+        }
+    else:
+        sc_obj = db.scalar(select(BusinessScenario).where(
+            BusinessScenario.id == first["asset_id"], BusinessScenario.project_id == project_id, BusinessScenario.deleted_at.is_(None)
+        ))
+        api_snaps = None
+    if sc_obj is None:
+        return False, 0, "关联业务场景已不存在，未执行"
+    extra_vars = {**env[2], **(first.get("case_test_data") if isinstance(first.get("case_test_data"), dict) else {})}
+    return ScenarioService.run_scenario_into_run(
+        db, project_id=project_id, sc=sc_obj, run=run, base_url=env[0], env_headers=env[1], initial_vars=extra_vars,
+        timeout_seconds=timeout, case_id=first["case_id"], case_title=first["case_title"],
+        api_snapshots=api_snaps,
+        metrics_extra=_target_metrics(
+            first, project_id=project_id, run_id=run.id, environment_id=run.environment_id,
+            started_at=started, finished_at=_now(), shared_with_case_ids=shared,
+            manifest_digest=manifest_digest, **observed,
+        ),
+    )
+
+
+def _execute_group(
+    job_id: int, run_id: int, project_id: int, group: list[dict[str, Any]],
+    env: tuple, timeout: float, *, manifest_env: dict[str, Any], manifest_digest: str,
+) -> None:
+    """在独立会话中校验围栏并执行一个唯一目标组，副作用组发生未明崩溃时落库 unknown 待对账。"""
     first = group[0]
     started = _now()
     with SessionLocal() as db:
         run = db.get(TestRun, run_id)
         if run is None:
             return
-        shared = [t["case_id"] for t in group[1:]]
-        if first["asset_type"] == "scenario":
-            sc = db.scalar(select(BusinessScenario).where(
-                BusinessScenario.id == first["asset_id"], BusinessScenario.project_id == project_id,
-                BusinessScenario.deleted_at.is_(None),
-            ))
-            if sc is None:
-                status, ms, actual, err, logs = "error", 0, "", "关联业务场景已不存在，未执行", []
-            else:
-                ok, ms, err = ScenarioService.run_scenario_into_run(
-                    db, project_id=project_id, sc=sc, run=run, base_url=env[0], env_headers=env[1], initial_vars=env[2],
-                    timeout_seconds=timeout, case_id=first["case_id"], case_title=first["case_title"],
-                    metrics_extra=_target_metrics(
-                        first, project_id=project_id, run_id=run_id, environment_id=run.environment_id,
-                        started_at=started, finished_at=_now(), shared_with_case_ids=shared,
+        ok_fence, fence_err, observed = _fence_before_execution(db, project_id, group, manifest_env)
+        if not ok_fence:
+            finished = _now()
+            for t in group:
+                ExecutionService.add_result(
+                    db, run=run, case_id=t["case_id"], case_title=t["case_title"], status="error",
+                    actual_result="未发起外部请求", error_message=fence_err,
+                    metrics_json=_target_metrics(
+                        t, project_id=project_id, run_id=run_id, environment_id=run.environment_id,
+                        started_at=started, finished_at=finished, fenced_blocked=True,
+                        manifest_digest=manifest_digest, job_id=job_id,
                     ),
+                )
+            db.commit()
+            return
+
+        shared = [t["case_id"] for t in group[1:]]
+        try:
+            if first["asset_type"] == "scenario":
+                ok, ms, err = _run_scenario_from_manifest(
+                    db, project_id, run, first, env, timeout,
+                    started=started, shared=shared, manifest_digest=manifest_digest, observed=observed,
                 )
                 status, actual, logs = ("passed" if ok else "failed"), "", []
                 db.commit()
                 if not shared:
                     return
                 group = group[1:]
-        else:
-            status, ms, actual, err, logs = _run_api(db, project_id, first, env, timeout)
+            else:
+                status, ms, actual, err, logs = _run_api_from_manifest(db, project_id, first, env, timeout)
+            extra_outcome: dict[str, Any] = {}
+        except Exception as exc:  # noqa: BLE001
+            is_side_effect = first.get("shared_execution_policy") != "allow" and not bool(first.get("is_idempotent", False))
+            status, ms, logs = "error", 0, []
+            actual = "执行过程发生未明中断，状态未知待人工对账（未自动重放）" if is_side_effect else "执行异常"
+            err = str(exc)[:500]
+            extra_outcome = {
+                "outcome_certainty": "unknown" if is_side_effect else "failed",
+                "requires_reconciliation": is_side_effect,
+            }
+
         finished = _now()
         for t in group:
             ExecutionService.add_result(
@@ -116,20 +261,24 @@ def _execute_group(job_id: int, run_id: int, project_id: int, group: list[dict[s
                     t, project_id=project_id, run_id=run_id, environment_id=run.environment_id,
                     started_at=started, finished_at=finished,
                     shared_execution=len(group) > 1 or t is not first, job_id=job_id,
+                    manifest_digest=manifest_digest, **observed, **extra_outcome,
                 ),
             )
         db.commit()
 
 
-def _record_cancelled(run_id: int, group: list[dict[str, Any]]) -> None:
+def _record_cancelled(run_id: int, group: list[dict[str, Any]], manifest_digest: str) -> None:
     with SessionLocal() as db:
         run = db.get(TestRun, run_id)
+        if run is None:
+            return
         for t in group:
             ExecutionService.add_result(
                 db, run=run, case_id=t["case_id"], case_title=t["case_title"], status="cancelled",
                 actual_result="运行已取消，未执行",
                 metrics_json=_target_metrics(
-                    t, project_id=run.project_id, run_id=run_id, environment_id=run.environment_id
+                    t, project_id=run.project_id, run_id=run_id, environment_id=run.environment_id,
+                    manifest_digest=manifest_digest,
                 ),
             )
         db.commit()
@@ -142,23 +291,57 @@ def _groups(targets: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     return list(grouped.values())
 
 
+def finalize_case_run_atomic(db: Any, run_id: int, summary_extra: dict[str, Any]) -> TestRun:
+    """行锁串行化 + 幂等终态收尾（Worker 与手工完成共用唯一例程，保障最多生成一份终态报告）。"""
+    run = db.scalar(select(TestRun).where(TestRun.id == run_id).with_for_update())
+    if run is None:
+        raise ValueError(f"TestRun #{run_id} 不存在")
+    if run.finished_at is not None:
+        return run
+    preserved = {
+        k: v for k, v in (run.summary_json or {}).items()
+        if k in {"execution_manifest", "manifest_digest", "intent_digest", "fencing_token", "rerun_mode", "source_run_id"}
+    }
+    ExecutionService.finalize_run(db, run, summary_extra={**preserved, **summary_extra})
+    run.version = (run.version or 1) + 1
+    existing_rep = db.scalar(
+        select(Report.id).where(
+            Report.run_id == run.id, Report.report_type == "case_run", Report.deleted_at.is_(None)
+        )
+    )
+    if existing_rep is None:
+        try:
+            with db.begin_nested():
+                db.add(Report(
+                    project_id=run.project_id, run_id=run.id, report_type="case_run",
+                    title=f"测试报告：{run.name}",
+                    summary_json={**run.summary_json, "total": run.total_count, "passed": run.passed_count, "failed": run.failed_count},
+                    created_by=run.triggered_by,
+                ))
+                db.flush()
+        except IntegrityError:
+            pass
+    return run
+
+
 def finalize_case_run(db: Any, run: TestRun, summary_extra: dict[str, Any]) -> None:
-    """收尾运行并生成测试报告（与目录执行一致，报告汇总只统计最终结论）。"""
-    ExecutionService.finalize_run(db, run, summary_extra=summary_extra)
-    db.add(Report(project_id=run.project_id, run_id=run.id, report_type="case_run", title=f"测试报告：{run.name}",
-                  summary_json={**run.summary_json, "total": run.total_count, "passed": run.passed_count, "failed": run.failed_count},
-                  created_by=run.triggered_by))
+    """向后兼容入口：统一委托至原子幂等收尾例程。"""
+    finalize_case_run_atomic(db, run.id, summary_extra)
 
 
 def _finish_if_complete(run_id: int, summary_extra: dict[str, Any]) -> str:
-    """自动部分完成后：没有待登记的手工结果才收尾运行，否则保持 running 等待手工登记。"""
+    """自动部分完成后：加行锁检查是否仍有待登记手工结果，仅当无待登记项时原子收尾。"""
     with SessionLocal() as db:
-        run = db.get(TestRun, run_id)
+        run = db.scalar(select(TestRun).where(TestRun.id == run_id).with_for_update())
+        if run is None:
+            return "failed"
+        if run.finished_at is not None:
+            return run.status
         pending = db.scalar(select(TestResult.id).where(
             TestResult.run_id == run_id, TestResult.status == "unexecuted", TestResult.metrics_json["mode"].astext == "manual"
         ).limit(1))
         if pending is None:
-            finalize_case_run(db, run, summary_extra)
+            finalize_case_run_atomic(db, run_id, summary_extra)
         db.commit()
         return run.status
 
@@ -170,34 +353,44 @@ def execute_case_run_job(job_id: int, ctx: ExecutionContext) -> JobExecutionOutc
         project_id = job.project_id
         env = resolve_env_context(db, project_id, payload.get("environment_id"), {})
     run_id = int(payload["run_id"])
-    groups = _groups(payload.get("targets") or [])
+    manifest = payload.get("execution_manifest") or {}
+    manifest_digest = str(manifest.get("manifest_digest") or payload.get("manifest_digest") or "")
+    manifest_env = manifest.get("environment") or {"environment_id": payload.get("environment_id"), "base_url": env[0]}
+    raw_targets = [t for t in (manifest.get("targets") or payload.get("targets") or []) if t.get("mode") == "auto"]
+    groups = _groups(raw_targets)
     timeout = float(payload.get("timeout_seconds") or 15.0)
     parallel = payload.get("execution_mode") == "parallel"
     workers = max(1, min(int(payload.get("max_concurrency") or 1), len(groups) or 1)) if parallel else 1
     cancelled = False
+    completed = 0
+    progress_lock = threading.Lock()
     begin = time.monotonic()
 
-    def _one(index_group: tuple[int, list[dict[str, Any]]]) -> None:
-        nonlocal cancelled
-        index, group = index_group
+    def _one(group: list[dict[str, Any]]) -> None:
+        nonlocal cancelled, completed
         if cancelled or ctx.is_cancel_requested():
             cancelled = True
-            _record_cancelled(run_id, group)
-            return
-        _execute_group(job_id, run_id, project_id, group, env, timeout)
-        ctx.heartbeat(progress=int((index + 1) * 100 / max(len(groups), 1)))
+            _record_cancelled(run_id, group, manifest_digest)
+        else:
+            _execute_group(
+                job_id, run_id, project_id, group, env, timeout,
+                manifest_env=manifest_env, manifest_digest=manifest_digest,
+            )
+        with progress_lock:
+            completed += 1
+            pct = int(completed * 100 / max(len(groups), 1))
+        ctx.heartbeat(progress=pct)
 
     if workers == 1:
-        for item in enumerate(groups):
-            _one(item)
+        for grp in groups:
+            _one(grp)
     else:
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=f"case-run-{run_id}") as pool:
-            list(pool.map(_one, enumerate(groups)))
+            list(pool.map(_one, groups))
     status = _finish_if_complete(run_id, {
         **(payload.get("summary") or {}), "execution_mode": "parallel" if parallel else "serial",
         "max_concurrency": workers, "wall_clock_ms": int((time.monotonic() - begin) * 1000),
     })
-    # 任务生命周期只反映执行基础设施状态；用例失败是测试结论，记录在 TestRun 而不是让任务失败重试
     if cancelled:
         return JobExecutionOutcome(status="cancelled", error_message="用户取消运行")
     return JobExecutionOutcome(status="succeeded", result_summary={"run_id": run_id, "run_status": status})

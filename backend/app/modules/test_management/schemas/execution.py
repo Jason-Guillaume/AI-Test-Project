@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -109,14 +109,16 @@ class CaseRunSelection(BaseModel):
     environment_id: int | None = None
     # 显式选择的绑定 ID；为空时每条用例使用其唯一可执行绑定，存在多个时需要用户选择
     link_ids: list[int] = Field(default_factory=list, max_length=4000)
+    execution_mode: Literal["serial", "parallel"] = "serial"
+    max_concurrency: int = Field(default=4, ge=1, le=16)
+    timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
 
 
 class CaseRunStart(CaseRunSelection):
     name: str = Field(default="", max_length=200)
-    execution_mode: Literal["serial", "parallel"] = "serial"
-    max_concurrency: int = Field(default=4, ge=1, le=16)
-    timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
     idempotency_key: str | None = Field(default=None, max_length=120)
+    preview_digest: str | None = Field(default=None, max_length=128)
+    confirm_environment: bool = False
 
 
 class CaseRunTargetOut(BaseModel):
@@ -136,8 +138,10 @@ class CaseRunTargetOut(BaseModel):
     candidate_link_ids: list[int] = Field(default_factory=list)
     candidate_labels: list[str] = Field(default_factory=list)
     reason: str = ""
-    # 去重键：同一资产且请求数据与断言完全一致的目标只执行一次
+    # 去重键：同一资产、幂等允许共享且请求数据/断言/环境完全一致的目标只执行一次
     dedupe_key: str = ""
+    group_id: str = ""
+    shared_execution_policy: str = "isolated"
 
 
 class CaseRunPreviewOut(BaseModel):
@@ -148,6 +152,10 @@ class CaseRunPreviewOut(BaseModel):
     not_runnable_count: int
     ambiguous_count: int
     environment_id: int | None
+    environment_fingerprint: str = ""
+    execution_set_version: int | None = None
+    preview_digest: str = ""
+    dedupe_groups: list[dict[str, Any]] = Field(default_factory=list)
     targets: list[CaseRunTargetOut]
     warnings: list[str] = Field(default_factory=list)
 

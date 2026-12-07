@@ -8173,12 +8173,28 @@ export interface components {
             auto_count: number;
             /** Case Count */
             case_count: number;
+            /** Dedupe Groups */
+            dedupe_groups?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Environment Fingerprint
+             * @default
+             */
+            environment_fingerprint: string;
             /** Environment Id */
             environment_id: number | null;
+            /** Execution Set Version */
+            execution_set_version?: number | null;
             /** Manual Count */
             manual_count: number;
             /** Not Runnable Count */
             not_runnable_count: number;
+            /**
+             * Preview Digest
+             * @default
+             */
+            preview_digest: string;
             /** Targets */
             targets: components["schemas"]["CaseRunTargetOut"][];
             /** Unique Auto Target Count */
@@ -8195,15 +8211,36 @@ export interface components {
             case_ids?: number[];
             /** Environment Id */
             environment_id?: number | null;
+            /**
+             * Execution Mode
+             * @default serial
+             * @enum {string}
+             */
+            execution_mode: "serial" | "parallel";
             /** Execution Set Id */
             execution_set_id?: number | null;
             /** Link Ids */
             link_ids?: number[];
+            /**
+             * Max Concurrency
+             * @default 4
+             */
+            max_concurrency: number;
+            /**
+             * Timeout Seconds
+             * @default 15
+             */
+            timeout_seconds: number;
         };
         /** CaseRunStart */
         CaseRunStart: {
             /** Case Ids */
             case_ids?: number[];
+            /**
+             * Confirm Environment
+             * @default false
+             */
+            confirm_environment: boolean;
             /** Environment Id */
             environment_id?: number | null;
             /**
@@ -8228,6 +8265,8 @@ export interface components {
              * @default
              */
             name: string;
+            /** Preview Digest */
+            preview_digest?: string | null;
             /**
              * Timeout Seconds
              * @default 15
@@ -8275,6 +8314,11 @@ export interface components {
              */
             dedupe_key: string;
             /**
+             * Group Id
+             * @default
+             */
+            group_id: string;
+            /**
              * Is Required
              * @default false
              */
@@ -8291,6 +8335,11 @@ export interface components {
              * @default
              */
             reason: string;
+            /**
+             * Shared Execution Policy
+             * @default isolated
+             */
+            shared_execution_policy: string;
         };
         /** ChangePasswordRequest */
         ChangePasswordRequest: {
