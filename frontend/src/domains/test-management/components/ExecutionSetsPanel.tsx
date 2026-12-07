@@ -62,17 +62,24 @@ export function ExecutionSetsPanel({ projectId, suites, selectedCaseIds, onRun }
         新建执行集{selectedCaseIds.length ? `（含所选 ${selectedCaseIds.length} 条）` : ''}
       </Button>
       <List<ExecutionSetOut>
+        itemLayout="vertical"
         size="small" loading={sets.isFetching} dataSource={sets.data ?? []}
         locale={{ emptyText: <Empty description="暂无执行集" image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
         renderItem={(s) => (
-          <List.Item actions={[
-            <Button key="run" size="small" type="link" onClick={() => onRun(s)} disabled={!s.case_count}>运行</Button>,
-            <Button key="edit" size="small" type="link" onClick={() => setEditingId(s.id)}>成员</Button>,
-            <Popconfirm key="archive" title="归档该执行集？用例不受影响。" onConfirm={() => archive.mutate(s.id)}>
-              <Button size="small" type="link" danger>归档</Button>
-            </Popconfirm>,
-          ]}>
-            <List.Item.Meta title={s.name} description={<Space size={4}><Tag>{s.case_count} 条用例</Tag><Tag>v{s.version}</Tag></Space>} />
+          <List.Item
+            style={{ paddingInline: 4 }}
+            actions={[
+              <Button key="run" size="small" type="link" style={{ padding: 0 }} onClick={() => onRun(s)} disabled={!s.case_count}>运行</Button>,
+              <Button key="edit" size="small" type="link" style={{ padding: 0 }} onClick={() => setEditingId(s.id)}>成员</Button>,
+              <Popconfirm key="archive" title="归档该执行集？用例不受影响。" onConfirm={() => archive.mutate(s.id)}>
+                <Button size="small" type="link" danger style={{ padding: 0 }}>归档</Button>
+              </Popconfirm>,
+            ]}
+          >
+            <Space direction="vertical" size={4} style={{ width: '100%' }}>
+              <Typography.Text strong>{s.name}</Typography.Text>
+              <Space size={4} wrap><Tag>{s.case_count} 条用例</Tag><Tag>v{s.version}</Tag></Space>
+            </Space>
           </List.Item>
         )}
       />
