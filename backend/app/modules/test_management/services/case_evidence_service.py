@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.modules.api_testing.models import ApiDefinition
 from app.modules.execution.evidence_adapter import extract_evidence_envelope
 from app.modules.execution.models import TestResult, TestRun
 from app.modules.projects.models import Environment
@@ -20,6 +21,39 @@ from app.modules.test_management.services.evidence_policy import NormalizedEvide
 
 def _rate(num: int, den: int) -> float | None:
     return round(num * 100 / den, 2) if den else None
+
+
+def _resolve_linked_apis(db: Session, project_id: int, cases: list[TestCase]) -> dict[int, dict[str, Any]]:
+    """批量解析当前页用例关联的主接口（优先直连 api_definition_id，其次首条活跃接口绑定），固定 2 条 SQL。"""
+    case_ids = [c.id for c in cases]
+    if not case_ids:
+        return {}
+    case_to_api: dict[int, int] = {c.id: c.api_definition_id for c in cases if c.api_definition_id is not None}
+    missing = [cid for cid in case_ids if cid not in case_to_api]
+    if missing:
+        link_rows = db.execute(
+            select(TestCaseExecutionLink.case_id, TestCaseExecutionLink.asset_id)
+            .where(
+                TestCaseExecutionLink.project_id == project_id,
+                TestCaseExecutionLink.case_id.in_(missing),
+                TestCaseExecutionLink.asset_type == "api_definition",
+                TestCaseExecutionLink.status == "active",
+            )
+            .order_by(TestCaseExecutionLink.id.asc())
+        ).all()
+        for cid, aid in link_rows:
+            case_to_api.setdefault(cid, aid)
+    if not case_to_api:
+        return {}
+    api_rows = db.execute(
+        select(ApiDefinition.id, ApiDefinition.method, ApiDefinition.path, ApiDefinition.name).where(
+            ApiDefinition.project_id == project_id,
+            ApiDefinition.id.in_(list(set(case_to_api.values()))),
+            ApiDefinition.deleted_at.is_(None),
+        )
+    ).all()
+    api_map = {r[0]: {"id": r[0], "method": r[1], "path": r[2], "name": r[3]} for r in api_rows}
+    return {cid: api_map[aid] for cid, aid in case_to_api.items() if aid in api_map}
 
 
 def _env_names(db: Session, project_id: int) -> dict[int, str]:
@@ -207,10 +241,12 @@ class CaseEvidenceService:
                 .group_by(TestCaseExecutionLink.case_id)
             ).all()
         )
+        linked_apis = _resolve_linked_apis(db, project_id, cases)
         verdicts = evaluate_cases_verdicts(db, project_id, cases, since=datetime.min.replace(tzinfo=UTC), env_id=None)
         return {
             str(cid): {
                 "link_count": counts.get(cid, 0),
+                "linked_api": linked_apis.get(cid),
                 "derived_status": verdicts[cid].status if cid in verdicts else "no_evidence",
                 "verdict_reason": verdicts[cid].reason if cid in verdicts else "暂无执行证据",
                 "needs_review": verdicts[cid].needs_review if cid in verdicts else False,

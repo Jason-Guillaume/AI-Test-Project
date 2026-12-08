@@ -2,14 +2,15 @@
  * 测试用例服务端分页列表与筛选面板：支持多条件筛选、稳定排序、跨页选择、批量移动/改类型/审批/归档与复制。
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Input, Popconfirm, Select, Space, Table, Tag } from 'antd';
+import { App, Button, Card, Input, Popconfirm, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { DERIVED_STATUS_LABELS } from '@/domains/test-management/api/executionApi';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
 import { useCaseExecutionSummary } from '@/domains/test-management/hooks/useCaseExecutionSummary';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import type { Schemas, TestCaseOut, TestSuiteOut } from '@/shared/api/types';
-import { StatusTag } from '@/shared/components/StatusTag';
+import { MethodTag, StatusTag } from '@/shared/components/StatusTag';
 import { formatDateTime } from '@/shared/lib/formatters';
 
 const CASE_TYPES: Array<NonNullable<Schemas['TestCaseBatchUpdate']['case_type']>> = ['manual', 'api', 'web', 'script', 'scenario'];
@@ -46,6 +47,7 @@ export function TestCaseTablePanel({
   onSelectedIdsChange, onEditCase, onRunSelected,
 }: TestCaseTablePanelProps) {
   const { message } = App.useApp();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [moveSuiteId, setMoveSuiteId] = useState<number | undefined>(undefined);
   const [batchType, setBatchType] = useState<string | undefined>(undefined);
@@ -146,7 +148,7 @@ export function TestCaseTablePanel({
         rowKey="id"
         loading={loading}
         dataSource={items}
-        scroll={{ x: 1120 }}
+        scroll={{ x: 1260 }}
         pagination={{
           current: page, pageSize, total, showSizeChanger: true,
           pageSizeOptions: [10, 20, 50, 100],
@@ -167,7 +169,28 @@ export function TestCaseTablePanel({
           { title: '编号', dataIndex: 'external_id', width: 145, ellipsis: true, sorter: true, sortOrder: dirOf('external_id'), render: (_, r) => r.external_id || `TC-${r.id}` },
           { title: '用例标题', dataIndex: 'title', ellipsis: true, sorter: true, sortOrder: dirOf('title') },
           { title: '类别', dataIndex: 'case_type', width: 80, render: (v: string) => <Tag>{v}</Tag> },
-          { title: '绑定', width: 60, render: (_, r) => summary[r.id]?.link_count ?? '—' },
+          {
+            title: '关联接口', width: 220, ellipsis: true,
+            render: (_, r) => {
+              const s = summary[r.id];
+              const api = s?.linked_api;
+              if (api) {
+                const extra = (s?.link_count ?? 1) > 1 ? ` +${(s?.link_count ?? 1) - 1}` : '';
+                return (
+                  <Tooltip title={`${api.method} ${api.path}${api.name ? ` — ${api.name}` : ''}`}>
+                    <Space size={4} style={{ maxWidth: 205 }}>
+                      <MethodTag method={api.method} />
+                      <Typography.Link ellipsis style={{ maxWidth: 135 }} onClick={() => navigate(`/workspace/api-testing?apiId=${api.id}`)}>
+                        {api.path}
+                      </Typography.Link>
+                      {extra ? <Tag style={{ margin: 0 }}>{extra}</Tag> : null}
+                    </Space>
+                  </Tooltip>
+                );
+              }
+              return (s?.link_count ?? 0) > 0 ? <Tag color="blue">已绑 {s?.link_count} 项</Tag> : <Typography.Text type="secondary">未关联</Typography.Text>;
+            },
+          },
           {
             title: '最新结论', width: 120,
             render: (_, r) => {

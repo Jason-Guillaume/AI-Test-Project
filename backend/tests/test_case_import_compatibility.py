@@ -435,6 +435,34 @@ def test_api_matcher_edge_cases_overwrite_dedup_sort_and_unlink(client: TestClie
     dup_linked = client.get(f"/api/v1/projects/{pid}/test-cases", headers=h, params={"api_definition_id": api_users_get["id"]}).json()
     assert dup_linked["total"] == 1 and dup_linked["items"][0]["external_id"] == "DUP-1"
 
+    # 3b. 执行摘要返回具体 linked_api；显式 [方法与路径] 主接口行不被后续辅助接口或前置条件干扰
+    dup_case_id = dup_linked["items"][0]["id"]
+    summary = client.get(
+        f"/api/v1/projects/{pid}/case-execution-summary",
+        headers=h,
+        params={"case_ids": [dup_case_id]},
+    ).json()
+    assert summary[str(dup_case_id)]["linked_api"]["id"] == api_users_get["id"]
+    assert summary[str(dup_case_id)]["linked_api"]["path"] == "/api/v1/users/list"
+
+    c_explicit_primary = client.post(
+        f"/api/v1/projects/{pid}/test-cases", headers=h,
+        json={
+            "title": "正常请求含辅助校验步骤",
+            "preconditions": "先调用 POST /api/v1/other 准备数据",
+            "steps": [
+                {"order": 1, "action": "[方法与路径] GET /api/v1/users/list"},
+                {"order": 2, "action": "[执行步骤] 校验完成后再调 GET /api/v1/orders/1 核对"},
+            ],
+        },
+    ).json()
+    r_primary = client.post(
+        f"/api/v1/projects/{pid}/test-cases/auto-bind-apis", headers=h,
+        json={"case_ids": [c_explicit_primary["id"]], "set_case_type_api": True},
+    )
+    assert r_primary.status_code == 200 and r_primary.json()["matched"] == 1
+    assert client.get(f"/api/v1/projects/{pid}/test-cases/{c_explicit_primary['id']}", headers=h).json()["api_definition_id"] == api_users_get["id"]
+
     # 4. 解除接口执行绑定后，同步清空 api_definition_id，不再滞留关联用例列表
     links = client.get(f"/api/v1/projects/{pid}/test-cases/{c_param['id']}/execution-links", headers=h).json()
     api_link = next(lk for lk in links if lk["asset_type"] == "api_definition" and lk["asset_id"] == api_order_get["id"])

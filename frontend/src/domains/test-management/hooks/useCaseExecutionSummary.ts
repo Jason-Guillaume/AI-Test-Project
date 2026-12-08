@@ -4,8 +4,16 @@
 import { useQuery } from '@tanstack/react-query';
 import { httpClient } from '@/shared/api/httpClient';
 
+export interface LinkedApiBrief {
+  id: number;
+  method: string;
+  path: string;
+  name: string;
+}
+
 export interface CaseExecutionSummary {
   link_count: number;
+  linked_api?: LinkedApiBrief | null;
   derived_status: string;
 }
 

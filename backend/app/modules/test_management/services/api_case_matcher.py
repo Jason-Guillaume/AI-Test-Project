@@ -27,6 +27,7 @@ _FULL_URL_RE = re.compile(r"https?://[^\s'\"`<>，。；）\]]+", re.IGNORECASE)
 _BARE_PATH_RE = re.compile(r"(?<![A-Za-z0-9_:/])(/[^\s'\"`<>，。；）\]]+)")
 _PARAM_SEG_RE = re.compile(r"^(\{[^}]+\}|:[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]+\}|[0-9]+|[0-9a-fA-F-]{24,})$")
 _TRAILING_PUNCT = "`'\",;)]。；，"
+_EXPLICIT_ENDPOINT_PREFIX_RE = re.compile(r"^\[[^\]]*(?:路径|接口|url|endpoint|api)[^\]]*\]", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -171,6 +172,21 @@ class ApiDefinitionMatcher:
             return next(iter(matched_by_id.values())), False
         return None, False
 
+    def match_case(
+        self, *, title: str = "", preconditions: str = "", steps: Iterable[dict] = ()
+    ) -> tuple[ApiRef | None, bool]:
+        """按语义优先级分层匹配：显式路径标记行 -> 全部步骤 -> 前置条件 -> 标题，防辅助接口干扰主接口。"""
+        step_actions = [str(st.get("action") or "").strip() for st in steps if isinstance(st, dict) and st.get("action")]
+        explicit_lines = [line for line in step_actions if _EXPLICIT_ENDPOINT_PREFIX_RE.match(line)]
+        tiers = [explicit_lines, step_actions, [preconditions] if preconditions else [], [title] if title else []]
+        for tier in tiers:
+            if not tier:
+                continue
+            ref, ambiguous = self.match_texts(tier)
+            if ref is not None or ambiguous:
+                return ref, ambiguous
+        return None, False
+
 
 def _bump_case_version(db: Session, case: TestCase, user_id: int, note: str) -> None:
     case.version += 1
@@ -277,8 +293,9 @@ def auto_bind_api_cases(
                 _bump_case_version(db, case, auth.user_id, "批量归类为接口用例")
                 updated += 1
             continue
-        texts = collect_case_match_texts(title=case.title, preconditions=case.preconditions, steps=case.steps or [])
-        ref, is_ambiguous = matcher.match_texts(texts)
+        ref, is_ambiguous = matcher.match_case(
+            title=case.title, preconditions=case.preconditions, steps=case.steps or []
+        )
         if ref is None:
             ambiguous += int(is_ambiguous)
             unmatched += int(not is_ambiguous)

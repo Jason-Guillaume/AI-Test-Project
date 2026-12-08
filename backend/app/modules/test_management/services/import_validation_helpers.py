@@ -9,10 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.test_management.models import TestPoint, TestRequirement, TestSuite
 from app.modules.test_management.schemas.cases import ImportRowPreview
-from app.modules.test_management.services.api_case_matcher import (
-    ApiDefinitionMatcher,
-    collect_case_match_texts,
-)
+from app.modules.test_management.services.api_case_matcher import ApiDefinitionMatcher
 from app.modules.test_management.services.import_parser_service import (
     MAX_TITLE_LENGTH,
     SUITE_PATH_SEPARATOR,
@@ -248,8 +245,7 @@ def _match_import_row_api(
 ) -> tuple[int | None, str]:
     if api_matcher is None:
         return None, ""
-    texts = collect_case_match_texts(title=title, preconditions=preconditions, steps=steps)
-    api_ref, api_ambiguous = api_matcher.match_texts(texts)
+    api_ref, api_ambiguous = api_matcher.match_case(title=title, preconditions=preconditions, steps=steps)
     if api_ref is not None:
         return api_ref.id, api_ref.label
     if api_ambiguous:
