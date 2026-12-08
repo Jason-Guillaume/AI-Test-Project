@@ -4,10 +4,11 @@
 import {
   ApiOutlined, DownloadOutlined, FolderAddOutlined, LinkOutlined, PlusOutlined, RobotOutlined, UploadOutlined,
 } from '@ant-design/icons';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, App, Button, Popconfirm, Space, Switch } from 'antd';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Alert, Button, Space, Switch } from 'antd';
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { ApiAutoBindPreviewModal } from '@/domains/api-testing/components/ApiAutoBindPreviewModal';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
 import { CaseLibrarySidebar } from '@/domains/test-management/components/CaseLibrarySidebar';
 import { CaseRunDrawer } from '@/domains/test-management/components/CaseRunDrawer';
@@ -17,7 +18,6 @@ import { TestCaseDetailDrawer, type CaseCreateDefaults } from '@/domains/test-ma
 import { TestCaseExportModal } from '@/domains/test-management/components/TestCaseExportModal';
 import { TestCaseImportModal } from '@/domains/test-management/components/TestCaseImportModal';
 import { TestCaseTablePanel } from '@/domains/test-management/components/TestCaseTablePanel';
-import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { TestCaseOut } from '@/shared/api/types';
 import { PageHeader } from '@/shared/components/PageHeader';
@@ -27,7 +27,6 @@ import { usePageContext, useRegisterPageContext } from '@/shared/context/PageCon
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function TestAssetsPage() {
-  const { message } = App.useApp();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
@@ -54,6 +53,7 @@ export function TestAssetsPage() {
   const [createModal, setCreateModal] = useState<TestAssetCreateMode>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [autoBindOpen, setAutoBindOpen] = useState(false);
 
   // 来自需求/测试点页的“新建用例”或端到端追溯深链（?case_id=）
   useEffect(() => {
@@ -126,23 +126,10 @@ export function TestAssetsPage() {
     placeholderData: keepPreviousData,
   });
 
-  const autoBindMutation = useMutation({
-    mutationFn: () =>
-      testManagementApi.autoBindApis(projectId!, {
-        case_ids: selectedIds.length > 0 ? selectedIds : undefined,
-        suite_id: selectedIds.length === 0 ? selectedSuiteId : undefined,
-        include_descendants: includeDescendants,
-        set_case_type_api: true,
-        overwrite_existing: false,
-      }),
-    onSuccess: (res) => {
-      message.success(
-        `自动匹配接口完成：扫描 ${res.scanned} 条，命中 ${res.matched} 条，更新 ${res.updated} 条（已绑定 ${res.already_bound} / 未命中 ${res.unmatched}）`,
-      );
-      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-cases'] });
-    },
-    onError: (e) => message.error(getErrorMessage(e, '自动匹配接口失败')),
-  });
+  const aiAnalyzeUrl =
+    selectedIds.length > 0
+      ? `/workspace/ai/workbench?context_type=test_case&context_ids=${selectedIds.join(',')}&recursive=0`
+      : `/workspace/ai/workbench?context_type=test_case&recursive=${includeDescendants ? 1 : 0}`;
 
   // 仅当真实数据就绪且删减导致当前页超出总页数时才回退，避免翻页加载中误弹回第 1 页
   useEffect(() => {
@@ -178,13 +165,11 @@ export function TestAssetsPage() {
             <Button icon={<RobotOutlined />} onClick={() => setPanelOpen(true)}>
               AI 协作{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
             </Button>
+            <Button icon={<RobotOutlined />} onClick={() => navigate(aiAnalyzeUrl)}>
+              用 AI 分析{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
+            </Button>
             <Button onClick={() => setCreateModal('ai')}>AI 生成草稿</Button>
-            <Popconfirm
-              title={`将按步骤/前置中的接口路径自动匹配并绑定「${bindScopeLabel}」到接口目录，同时归类为 api 类型，是否继续？`}
-              onConfirm={() => autoBindMutation.mutate()}
-            >
-              <Button icon={<ApiOutlined />} loading={autoBindMutation.isPending}>自动匹配接口</Button>
-            </Popconfirm>
+            <Button icon={<ApiOutlined />} onClick={() => setAutoBindOpen(true)}>自动匹配接口</Button>
             <Button icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>导入用例</Button>
             <Button icon={<DownloadOutlined />} onClick={() => setExportOpen(true)}>导出用例</Button>
             <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateDefaults({ suite_id: selectedSuiteId })}>新建用例</Button>
@@ -244,6 +229,18 @@ export function TestAssetsPage() {
         projectId={projectId} open={exportOpen} selectedIds={selectedIds} selectedSuiteId={selectedSuiteId}
         includeDescendants={includeDescendants} keyword={keyword} reviewFilter={reviewFilter}
         priorityFilter={priorityFilter} caseTypeFilter={caseTypeFilter} onClose={() => setExportOpen(false)}
+      />
+      <ApiAutoBindPreviewModal
+        projectId={projectId}
+        open={autoBindOpen}
+        scope={{
+          case_ids: selectedIds.length > 0 ? selectedIds : undefined,
+          suite_id: selectedIds.length === 0 ? selectedSuiteId : undefined,
+          include_descendants: includeDescendants,
+          titleLabel: bindScopeLabel,
+        }}
+        onClose={() => setAutoBindOpen(false)}
+        onApplied={() => void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-cases'] })}
       />
     </div>
   );

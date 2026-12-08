@@ -1,14 +1,15 @@
 /**
- * 测试用例范围与格式导出弹窗：支持选中项/套件子树/当前筛选/全项目导出、服务端实时计数与有损格式显式提醒。
+ * 测试用例范围与格式导出弹窗：支持已选/当前筛选（含所选目录）/全部授权用例范围导出，保留便携接口标识（api_method / api_path）。
  */
 import { useQuery } from '@tanstack/react-query';
 import { Alert, App, Form, Modal, Radio, Space, Spin, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
+import { ErrorState } from '@/shared/components/StateViews';
 import { downloadBlob } from '@/shared/lib/fileDownload';
 
-type ExportScope = 'selected' | 'suite' | 'filtered' | 'all';
+type ExportScope = 'selected' | 'filtered' | 'all';
 type ExportFormat = 'xlsx' | 'csv' | 'xmind';
 
 interface TestCaseExportModalProps {
@@ -38,9 +39,7 @@ export function TestCaseExportModal({
 }: TestCaseExportModalProps) {
   const { message } = App.useApp();
   const hasFilters = Boolean(selectedSuiteId || keyword || reviewFilter || priorityFilter || caseTypeFilter);
-
-  const defaultScope: ExportScope =
-    selectedIds.length > 0 ? 'selected' : selectedSuiteId ? 'suite' : hasFilters ? 'filtered' : 'all';
+  const defaultScope: ExportScope = selectedIds.length > 0 ? 'selected' : hasFilters ? 'filtered' : 'all';
 
   const [scope, setScope] = useState<ExportScope>(defaultScope);
   const [format, setFormat] = useState<ExportFormat>('xlsx');
@@ -48,15 +47,15 @@ export function TestCaseExportModal({
 
   useEffect(() => {
     if (open) {
-      setScope(selectedIds.length > 0 ? 'selected' : selectedSuiteId ? 'suite' : hasFilters ? 'filtered' : 'all');
+      setScope(selectedIds.length > 0 ? 'selected' : hasFilters ? 'filtered' : 'all');
     }
-  }, [open, selectedIds.length, selectedSuiteId, hasFilters]);
+  }, [open, selectedIds.length, hasFilters]);
 
   const buildParams = () => {
-    if (scope === 'selected') return { case_ids: selectedIds.join(',') };
-    if (scope === 'suite') return { suite_id: selectedSuiteId, include_descendants: includeDescendants };
+    if (scope === 'selected') return { scope: 'selected' as const, case_ids: selectedIds.join(',') };
     if (scope === 'filtered') {
       return {
+        scope: 'filtered' as const,
         suite_id: selectedSuiteId,
         include_descendants: includeDescendants,
         keyword: keyword || undefined,
@@ -65,7 +64,7 @@ export function TestCaseExportModal({
         case_type: caseTypeFilter,
       };
     }
-    return {};
+    return { scope: 'all' as const };
   };
 
   const countQuery = useQuery({
@@ -99,23 +98,22 @@ export function TestCaseExportModal({
       onOk={() => void handleConfirm()}
       okText="开始导出"
       confirmLoading={exporting}
-      okButtonProps={{ disabled: countQuery.isPending || resolvedCount === 0 }}
+      okButtonProps={{ disabled: countQuery.isPending || countQuery.isError || resolvedCount === 0 }}
       destroyOnHidden
     >
       <Form layout="vertical">
-        <Form.Item label="导出范围">
+        <Form.Item label="导出范围（支持超出当前可见分页的全量范围）">
           <Radio.Group value={scope} onChange={(e) => setScope(e.target.value)}>
             <Space direction="vertical">
               <Radio value="selected" disabled={selectedIds.length === 0}>
-                当前已选中的用例（{selectedIds.length} 条）
-              </Radio>
-              <Radio value="suite" disabled={!selectedSuiteId}>
-                当前测试套件及其子套件
+                已选中的用例（selected · {selectedIds.length} 条）
               </Radio>
               <Radio value="filtered" disabled={!hasFilters}>
-                匹配当前筛选条件的全部用例
+                当前筛选结果（filtered{selectedSuiteId ? ' · 含所选目录' : ''}）
               </Radio>
-              <Radio value="all">项目内全部活跃用例（不含已归档）</Radio>
+              <Radio value="all">
+                全部授权用例（all · 项目内全部活跃用例）
+              </Radio>
             </Space>
           </Radio.Group>
         </Form.Item>
@@ -123,8 +121,8 @@ export function TestCaseExportModal({
         <Form.Item label="导出格式">
           <Radio.Group value={format} onChange={(e) => setFormat(e.target.value)}>
             <Space direction="vertical">
-              <Radio value="xlsx">原生双表 XLSX（推荐：完整保留步骤、单步预期、数据引用与嵌套套件，支持无损往返）</Radio>
-              <Radio value="csv">CSV 表格（展示交换格式：带公式注入转义，复导入时单步数据引用可能简化）</Radio>
+              <Radio value="xlsx">原生双表 XLSX（推荐：完整保留步骤、单步预期、数据引用与便携接口列 api_method / api_path，支持跨项目无损往返）</Radio>
+              <Radio value="csv">CSV 表格（展示交换格式：保留接口方法/路径列与公式注入转义，复导入时单步数据引用可能简化）</Radio>
               <Radio value="xmind">XMind 脑图（展示评审格式：嵌套套件结构，适合评审浏览）</Radio>
             </Space>
           </Radio.Group>
@@ -139,10 +137,14 @@ export function TestCaseExportModal({
           />
         )}
 
-        <Typography.Text type="secondary">
-          服务端实际可导出数量：
-          {countQuery.isPending ? <Spin size="small" /> : <Typography.Text strong> {resolvedCount} 条</Typography.Text>}
-        </Typography.Text>
+        {countQuery.isError ? (
+          <ErrorState error={countQuery.error} onRetry={countQuery.refetch} title="导出数量统计失败" />
+        ) : (
+          <Typography.Text type="secondary">
+            服务端实际可导出数量：
+            {countQuery.isPending ? <Spin size="small" /> : <Typography.Text strong> {resolvedCount} 条</Typography.Text>}
+          </Typography.Text>
+        )}
       </Form>
     </Modal>
   );

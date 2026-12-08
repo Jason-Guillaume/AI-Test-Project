@@ -1,7 +1,7 @@
 /**
  * 接口管理页面（/workspace/api-management）：专注接口资产目录治理、批量移动/软删、导入导出与一键跳转调试。
  */
-import { CopyOutlined, DownloadOutlined, FolderAddOutlined, ImportOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { CopyOutlined, DownloadOutlined, FolderAddOutlined, ImportOutlined, RobotOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { App, Button, Card, Drawer, Input, Popconfirm, Select, Space, Table, Tag } from 'antd';
 import { useEffect, useState } from 'react';
@@ -115,6 +115,12 @@ export function ApiManagementPage() {
   if (apisQuery.isError) return <ErrorState error={apisQuery.error} onRetry={apisQuery.refetch} />;
 
   const selectedCollectionId = selection.kind === 'collection' ? selection.id : undefined;
+  const aiAnalyzeUrl =
+    selectedIds.length > 0
+      ? `/workspace/ai/workbench?context_type=api_definition&context_ids=${selectedIds.join(',')}&recursive=0`
+      : selection.kind === 'collection'
+        ? `/workspace/ai/workbench?context_type=api_collection&context_ids=${selection.id}&recursive=1`
+        : '/workspace/ai/workbench';
 
   const handleExport = async () => {
     try {
@@ -138,6 +144,9 @@ export function ApiManagementPage() {
             <Button icon={<ImportOutlined />} onClick={() => setImportOpen(true)}>导入接口</Button>
             <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>
               {selectedIds.length > 0 ? `导出选中 (${selectedIds.length})` : '导出 OpenAPI'}
+            </Button>
+            <Button icon={<RobotOutlined />} onClick={() => navigate(aiAnalyzeUrl)}>
+              {selectedIds.length > 0 ? `用 AI 分析 (${selectedIds.length})` : selection.kind === 'collection' ? '用 AI 分析目录' : '用 AI 分析'}
             </Button>
             <Button type="primary" icon={<ThunderboltOutlined />} onClick={() => navigate('/workspace/api-testing')}>进入接口调试台</Button>
           </Space>

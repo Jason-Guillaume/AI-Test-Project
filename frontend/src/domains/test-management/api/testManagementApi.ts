@@ -11,6 +11,53 @@ import type {
   TestSuiteOut,
 } from '@/shared/api/types';
 
+interface ImportFormOpts {
+  file_format?: string;
+  field_mapping?: Record<string, string>;
+  duplicate_strategy?: 'skip' | 'overwrite' | 'create_new';
+  partial_success?: boolean;
+  default_suite_id?: number | null;
+  sheet_name?: string;
+  sheet_names?: string[];
+  header_row?: number | null;
+  sheet_header_rows?: Record<string, number>;
+  sheet_field_mappings?: Record<string, Record<string, string>>;
+  use_sheet_as_suite?: boolean;
+  default_case_type?: string;
+  auto_bind_api?: boolean;
+  preview_digest?: string;
+}
+
+function buildImportFormData(file: File, opts?: ImportFormOpts): FormData {
+  const form = new FormData();
+  form.append('file', file);
+  if (!opts) return form;
+  if (opts.file_format) form.append('file_format', opts.file_format);
+  if (opts.field_mapping && Object.keys(opts.field_mapping).length > 0) {
+    form.append('field_mapping', JSON.stringify(opts.field_mapping));
+  }
+  if (opts.duplicate_strategy) form.append('duplicate_strategy', opts.duplicate_strategy);
+  if (opts.partial_success !== undefined) form.append('partial_success', String(opts.partial_success));
+  if (opts.default_suite_id != null) form.append('default_suite_id', String(opts.default_suite_id));
+  if (opts.sheet_names && opts.sheet_names.length > 0) {
+    form.append('sheet_names', JSON.stringify(opts.sheet_names));
+  } else if (opts.sheet_name) {
+    form.append('sheet_name', opts.sheet_name);
+  }
+  if (opts.header_row != null) form.append('header_row', String(opts.header_row));
+  if (opts.sheet_header_rows && Object.keys(opts.sheet_header_rows).length > 0) {
+    form.append('sheet_header_rows', JSON.stringify(opts.sheet_header_rows));
+  }
+  if (opts.sheet_field_mappings && Object.keys(opts.sheet_field_mappings).length > 0) {
+    form.append('sheet_field_mappings', JSON.stringify(opts.sheet_field_mappings));
+  }
+  if (opts.use_sheet_as_suite !== undefined) form.append('use_sheet_as_suite', String(opts.use_sheet_as_suite));
+  if (opts.default_case_type) form.append('default_case_type', opts.default_case_type);
+  if (opts.auto_bind_api !== undefined) form.append('auto_bind_api', String(opts.auto_bind_api));
+  if (opts.preview_digest) form.append('preview_digest', opts.preview_digest);
+  return form;
+}
+
 export const testManagementApi = {
   listCases: (
     projectId: number,
@@ -78,6 +125,7 @@ export const testManagementApi = {
   countExportCases: (
     projectId: number,
     params: {
+      scope?: 'selected' | 'filtered' | 'all';
       case_ids?: string;
       suite_id?: number;
       include_descendants?: boolean;
@@ -95,6 +143,7 @@ export const testManagementApi = {
     projectId: number,
     params: {
       format: 'xlsx' | 'csv' | 'xmind';
+      scope?: 'selected' | 'filtered' | 'all';
       case_ids?: string;
       suite_id?: number;
       include_descendants?: boolean;
@@ -124,28 +173,15 @@ export const testManagementApi = {
       sheet_name?: string;
       sheet_names?: string[];
       header_row?: number | null;
+      sheet_header_rows?: Record<string, number>;
+      sheet_field_mappings?: Record<string, Record<string, string>>;
       use_sheet_as_suite?: boolean;
       default_case_type?: string;
       auto_bind_api?: boolean;
+      duplicate_strategy?: 'skip' | 'overwrite' | 'create_new';
     },
   ) => {
-    const form = new FormData();
-    form.append('file', file);
-    if (opts?.file_format) form.append('file_format', opts.file_format);
-    if (opts?.field_mapping && Object.keys(opts.field_mapping).length > 0) {
-      form.append('field_mapping', JSON.stringify(opts.field_mapping));
-    }
-    if (opts?.sheet_names && opts.sheet_names.length > 0) {
-      form.append('sheet_names', JSON.stringify(opts.sheet_names));
-    } else if (opts?.sheet_name) {
-      form.append('sheet_name', opts.sheet_name);
-    }
-    if (opts?.header_row != null) form.append('header_row', String(opts.header_row));
-    if (opts?.use_sheet_as_suite !== undefined) {
-      form.append('use_sheet_as_suite', String(opts.use_sheet_as_suite));
-    }
-    if (opts?.default_case_type) form.append('default_case_type', opts.default_case_type);
-    if (opts?.auto_bind_api !== undefined) form.append('auto_bind_api', String(opts.auto_bind_api));
+    const form = buildImportFormData(file, opts);
     return httpClient
       .post<Schemas['ImportPreviewOut']>(`/projects/${projectId}/test-cases/import/preview`, form, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -164,31 +200,15 @@ export const testManagementApi = {
       sheet_name?: string;
       sheet_names?: string[];
       header_row?: number | null;
+      sheet_header_rows?: Record<string, number>;
+      sheet_field_mappings?: Record<string, Record<string, string>>;
       use_sheet_as_suite?: boolean;
       default_case_type?: string;
       auto_bind_api?: boolean;
+      preview_digest?: string;
     },
   ) => {
-    const form = new FormData();
-    form.append('file', file);
-    if (opts.file_format) form.append('file_format', opts.file_format);
-    if (opts.field_mapping && Object.keys(opts.field_mapping).length > 0) {
-      form.append('field_mapping', JSON.stringify(opts.field_mapping));
-    }
-    form.append('duplicate_strategy', opts.duplicate_strategy);
-    form.append('partial_success', String(opts.partial_success));
-    if (opts.default_suite_id != null) form.append('default_suite_id', String(opts.default_suite_id));
-    if (opts.sheet_names && opts.sheet_names.length > 0) {
-      form.append('sheet_names', JSON.stringify(opts.sheet_names));
-    } else if (opts.sheet_name) {
-      form.append('sheet_name', opts.sheet_name);
-    }
-    if (opts.header_row != null) form.append('header_row', String(opts.header_row));
-    if (opts.use_sheet_as_suite !== undefined) {
-      form.append('use_sheet_as_suite', String(opts.use_sheet_as_suite));
-    }
-    if (opts.default_case_type) form.append('default_case_type', opts.default_case_type);
-    if (opts.auto_bind_api !== undefined) form.append('auto_bind_api', String(opts.auto_bind_api));
+    const form = buildImportFormData(file, opts);
     return httpClient
       .post<Schemas['ImportConfirmOut']>(`/projects/${projectId}/test-cases/import/confirm`, form, {
         headers: { 'Content-Type': 'multipart/form-data' },
