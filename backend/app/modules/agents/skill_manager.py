@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,12 @@ from sqlalchemy.orm import Session
 from app.core.deps import PROJECT_ROLE_RANK, AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.agents.models import AgentSkill
+from app.modules.agents.skill_budget_loader import (
+    DEFAULT_SKILL_TOKEN_BUDGET,
+    load_skill_with_budget,
+    load_skills_within_budget,
+    sanitize_skill_resources,
+)
 from app.modules.system.service import record_audit
 
 SCRIPT_EXTENSIONS = {".py", ".sh", ".bash", ".zsh", ".js", ".ts", ".ps1", ".bat", ".rb"}
@@ -90,16 +97,7 @@ def scan_skill_directory_resources(skill_dir: Path) -> dict[str, Any]:
 
 def _sanitize_resources(raw: dict[str, Any] | None) -> dict[str, Any]:
     """确保任何导入/更新的 Skill 资源均强制关闭脚本执行权限。"""
-    data = dict(raw or {})
-    files = []
-    for item in data.get("files") or []:
-        if isinstance(item, dict):
-            files.append({**item, "executable": False})
-    return {
-        "references": dict(data.get("references") or {}),
-        "files": files,
-        "scripts_executable": False,
-    }
+    return sanitize_skill_resources(raw)
 
 
 class SkillManagerService:
@@ -294,8 +292,10 @@ class SkillManagerService:
         slug: str,
         *,
         resource_path: str | None = None,
+        max_tokens: int | None = None,
+        on_event: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
-        """按需加载单个 Skill 正文或指定参考文档（绝不执行附带脚本）。"""
+        """按 Token 预算按需加载单个 Skill 正文或指定参考文档（绝不执行附带脚本，输出裁剪诊断）。"""
         _, role = require_project_role(db, auth, project_id, min_role="viewer")
         sk = db.scalar(
             select(AgentSkill).where(
@@ -306,18 +306,61 @@ class SkillManagerService:
             return {"error": f"当前项目下未找到已启用的 Skill: {slug}"}
         if not SkillManagerService.check_skill_permission(sk, role):
             return {"error": f"当前角色 ({role}) 无权加载 Skill: {slug}"}
-        resources = _sanitize_resources(sk.resources_json)
-        if resource_path:
-            ref_content = resources["references"].get(resource_path)
-            if ref_content is None:
-                return {"error": f"Skill {slug} 中未找到可读参考文档: {resource_path}"}
-            return {"slug": sk.slug, "resource_path": resource_path, "content": ref_content}
-        return {
-            "slug": sk.slug,
-            "name": sk.name,
-            "version": sk.version,
-            "description": sk.description,
-            "markdown_content": sk.markdown_content,
-            "available_references": list(resources["references"].keys()),
-            "scripts_executable": False,
-        }
+        budget = DEFAULT_SKILL_TOKEN_BUDGET if max_tokens is None else max(64, int(max_tokens))
+        doc, _ = load_skill_with_budget(
+            sk,
+            token_budget=budget,
+            resource_path=resource_path,
+            source="on_demand",
+            on_event=on_event,
+        )
+        return doc
+
+    @staticmethod
+    def load_authorized_skills_for_agent(
+        db: Session,
+        project_id: int,
+        *,
+        user_role: str,
+        agent_slug: str,
+        requested_slugs: set[str] | list[str],
+        allowed_skills: list[str] | None = None,
+        token_budget: int = DEFAULT_SKILL_TOKEN_BUDGET,
+        on_event: Callable[[str, dict[str, Any]], None] | None = None,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """按角色/Agent 授权与显式 Token 预算加载 Skill 集合，取代静默字符截断。"""
+        slugs = set(requested_slugs or [])
+        if allowed_skills is not None:
+            slugs = slugs.intersection(set(allowed_skills))
+        if not slugs:
+            if on_event is not None:
+                on_event("skill.index.loaded", {"available_count": 0, "slugs": []})
+            return [], {
+                "total_budget": max(0, int(token_budget)),
+                "tokens_used": 0,
+                "budget_remaining": max(0, int(token_budget)),
+                "available_count": 0,
+                "loaded_slugs": [],
+                "trimmed_slugs": [],
+                "skipped_slugs": [],
+            }
+        rows = db.scalars(
+            select(AgentSkill).where(
+                AgentSkill.project_id == project_id,
+                AgentSkill.slug.in_(slugs),
+                AgentSkill.enabled.is_(True),
+            )
+        ).all()
+        authorized = [
+            skill
+            for skill in rows
+            if SkillManagerService.check_skill_permission(skill, user_role)
+            and (not skill.applicable_agents or agent_slug in skill.applicable_agents)
+        ]
+        loaded, _, summary = load_skills_within_budget(
+            authorized,
+            total_token_budget=token_budget,
+            source="pinned",
+            on_event=on_event,
+        )
+        return loaded, summary

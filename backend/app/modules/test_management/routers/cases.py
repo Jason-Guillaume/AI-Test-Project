@@ -10,9 +10,8 @@ from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context
 from app.core.errors import AppError
 from app.core.pagination import PaginatedResponse
+from app.modules.test_management.routers.api_matching import router as api_matching_router
 from app.modules.test_management.schemas.cases import (
-    AutoBindApisOut,
-    AutoBindApisRequest,
     ExportCountOut,
     ImportConfirmOut,
     ImportPreviewOut,
@@ -26,12 +25,16 @@ from app.modules.test_management.schemas.cases import (
     TestCaseRevisionOut,
     TestCaseUpdate,
 )
-from app.modules.test_management.services.api_case_matcher import auto_bind_api_cases
 from app.modules.test_management.services.case_service import CaseService
 from app.modules.test_management.services.import_export_service import ImportExportService
-from app.modules.test_management.services.import_parser_service import parse_sheet_names_json
+from app.modules.test_management.services.import_sheet_mapper import (
+    parse_sheet_field_mappings_json,
+    parse_sheet_header_rows_json,
+    parse_sheet_names_json,
+)
 
 router = APIRouter(tags=["test_management"])
+router.include_router(api_matching_router)
 
 
 def _parse_mapping_json(raw: str | None) -> dict[str, str] | None:
@@ -115,6 +118,7 @@ def _parse_int_csv(raw: str | None) -> list[int] | None:
 @router.get("/projects/{project_id}/test-cases/export/count", response_model=ExportCountOut)
 def count_export_cases(
     project_id: int,
+    scope: str | None = Query(default=None),
     case_ids: str | None = Query(default=None),
     suite_id: int | None = Query(default=None),
     include_descendants: bool = Query(default=True),
@@ -122,14 +126,18 @@ def count_export_cases(
     case_type: str | None = Query(default=None),
     priority: str | None = Query(default=None),
     review_status: str | None = Query(default=None),
+    requirement_id: int | None = Query(default=None),
+    api_definition_id: int | None = Query(default=None),
+    category: str | None = Query(default=None),
     include_archived: bool = Query(default=False),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> ExportCountOut:
     count = ImportExportService.count_export_cases(
-        db, auth, project_id,
+        db, auth, project_id, scope=scope,
         case_ids=_parse_int_csv(case_ids), suite_id=suite_id, include_descendants=include_descendants,
         keyword=keyword, case_type=case_type, priority=priority, review_status=review_status,
+        requirement_id=requirement_id, api_definition_id=api_definition_id, category=category,
         include_archived=include_archived,
     )
     return ExportCountOut(count=count)
@@ -139,6 +147,7 @@ def count_export_cases(
 def export_cases(
     project_id: int,
     file_format: str = Query("xlsx", alias="format"),
+    scope: str | None = Query(default=None),
     case_ids: str | None = Query(default=None),
     suite_id: int | None = Query(default=None),
     include_descendants: bool = Query(default=True),
@@ -146,14 +155,18 @@ def export_cases(
     case_type: str | None = Query(default=None),
     priority: str | None = Query(default=None),
     review_status: str | None = Query(default=None),
+    requirement_id: int | None = Query(default=None),
+    api_definition_id: int | None = Query(default=None),
+    category: str | None = Query(default=None),
     include_archived: bool = Query(default=False),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> Response:
     data, media_type, filename = ImportExportService.export_cases(
-        db, auth, project_id, file_format=file_format,
+        db, auth, project_id, file_format=file_format, scope=scope,
         case_ids=_parse_int_csv(case_ids), suite_id=suite_id, include_descendants=include_descendants,
         keyword=keyword, case_type=case_type, priority=priority, review_status=review_status,
+        requirement_id=requirement_id, api_definition_id=api_definition_id, category=category,
         include_archived=include_archived,
     )
     return Response(
@@ -219,9 +232,12 @@ async def preview_import_cases(
     sheet_name: str | None = Form(default=None),
     sheet_names: str | None = Form(default=None),
     header_row: int | None = Form(default=None, ge=1, le=50),
+    sheet_header_rows: str | None = Form(default=None),
+    sheet_field_mappings: str | None = Form(default=None),
     use_sheet_as_suite: bool = Form(default=True),
     default_case_type: str = Form(default="manual"),
     auto_bind_api: bool = Form(default=False),
+    duplicate_strategy: str = Form(default="skip"),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> ImportPreviewOut:
@@ -229,7 +245,10 @@ async def preview_import_cases(
         db, auth, project_id, filename=file.filename or "cases.csv", payload=await file.read(),
         file_format=file_format, field_mapping=_parse_mapping_json(field_mapping), sheet_name=sheet_name,
         sheet_names=parse_sheet_names_json(sheet_names), header_row=header_row,
-        use_sheet_as_suite=use_sheet_as_suite, default_case_type=default_case_type, auto_bind_api=auto_bind_api,
+        sheet_header_rows=parse_sheet_header_rows_json(sheet_header_rows),
+        sheet_field_mappings=parse_sheet_field_mappings_json(sheet_field_mappings),
+        use_sheet_as_suite=use_sheet_as_suite, default_case_type=default_case_type,
+        auto_bind_api=auto_bind_api, duplicate_strategy=duplicate_strategy,
     )
 
 
@@ -245,9 +264,12 @@ async def confirm_import_cases(
     sheet_name: str | None = Form(default=None),
     sheet_names: str | None = Form(default=None),
     header_row: int | None = Form(default=None, ge=1, le=50),
+    sheet_header_rows: str | None = Form(default=None),
+    sheet_field_mappings: str | None = Form(default=None),
     use_sheet_as_suite: bool = Form(default=True),
     default_case_type: str = Form(default="manual"),
     auto_bind_api: bool = Form(default=False),
+    preview_digest: str | None = Form(default=None),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> ImportConfirmOut:
@@ -256,15 +278,11 @@ async def confirm_import_cases(
         file_format=file_format, field_mapping=_parse_mapping_json(field_mapping),
         duplicate_strategy=duplicate_strategy, partial_success=partial_success, default_suite_id=default_suite_id,
         sheet_name=sheet_name, sheet_names=parse_sheet_names_json(sheet_names), header_row=header_row,
-        use_sheet_as_suite=use_sheet_as_suite, default_case_type=default_case_type, auto_bind_api=auto_bind_api,
+        sheet_header_rows=parse_sheet_header_rows_json(sheet_header_rows),
+        sheet_field_mappings=parse_sheet_field_mappings_json(sheet_field_mappings),
+        use_sheet_as_suite=use_sheet_as_suite, default_case_type=default_case_type,
+        auto_bind_api=auto_bind_api, preview_digest=preview_digest,
     )
-
-
-@router.post("/projects/{project_id}/test-cases/auto-bind-apis", response_model=AutoBindApisOut)
-def auto_bind_cases_to_apis(
-    project_id: int, body: AutoBindApisRequest, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
-) -> AutoBindApisOut:
-    return auto_bind_api_cases(db, auth, project_id, body)
 
 
 @router.post("/projects/{project_id}/test-cases/batch-update")

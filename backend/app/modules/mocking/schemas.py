@@ -133,3 +133,16 @@ class MockRuleTestOut(BaseModel):
     body: Any = None
     delay_ms: int = 0
     match_detail: MockMatchDetail
+
+
+class MockRuleOverlapCheckRequest(BaseModel):
+    """Mock 规则路径重叠与优先级冲突检查请求。"""
+
+    rule_id: int | None = None
+    method: MockHttpMethod = "GET"
+    path_pattern: str = Field(..., min_length=1, max_length=500)
+    environment_id: int | None = None
+    scenario_name: str | None = None
+    required_state: str | None = None
+    match_headers: dict[str, str] = Field(default_factory=dict)
+    match_query: dict[str, str] = Field(default_factory=dict)

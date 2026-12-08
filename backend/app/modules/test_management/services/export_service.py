@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.modules.api_testing.models import ApiDefinition
 from app.modules.execution.schemas import TestRunOut
 from app.modules.execution.service import ExecutionService
 from app.modules.test_management.models import TestCase, TestPoint, TestRequirement, TestSuite
@@ -38,10 +39,14 @@ EXPORT_HEADERS = [
     "步骤",
     "步骤预期",
     "预期结果",
+    "测试数据",
     "标签",
     "外部编号",
+    "接口方法",
+    "接口路径",
     "评审状态",
 ]
+VALID_EXPORT_SCOPES = frozenset({"selected", "filtered", "all"})
 PRIORITY_TO_MARKER = {"P0": 1, "P1": 2, "P2": 3, "P3": 4}
 
 
@@ -91,6 +96,7 @@ def _build_export_filter_conditions(
     db: Session,
     project_id: int,
     *,
+    scope: str | None = None,
     case_ids: list[int] | None = None,
     suite_id: int | None = None,
     include_descendants: bool = True,
@@ -98,11 +104,23 @@ def _build_export_filter_conditions(
     case_type: str | None = None,
     priority: str | None = None,
     review_status: str | None = None,
+    requirement_id: int | None = None,
+    api_definition_id: int | None = None,
+    category: str | None = None,
     include_archived: bool = False,
 ) -> list[Any]:
+    if scope is not None and scope not in VALID_EXPORT_SCOPES:
+        raise AppError(400, "INVALID_EXPORT_SCOPE", "导出范围 scope 仅支持 selected、filtered 或 all")
     conds: list[Any] = [TestCase.project_id == project_id, TestCase.deleted_at.is_(None)]
     if not include_archived:
         conds.append(TestCase.archived_at.is_(None))
+    if scope == "selected":
+        if not case_ids:
+            raise AppError(400, "EXPORT_SELECTION_REQUIRED", "按已选范围（selected）导出时必须提供至少一条用例 ID")
+        conds.append(TestCase.id.in_(case_ids))
+        return conds
+    if scope == "all":
+        return conds
     if case_ids:
         conds.append(TestCase.id.in_(case_ids))
     if suite_id is not None:
@@ -116,15 +134,41 @@ def _build_export_filter_conditions(
         conds.append(TestCase.priority == priority)
     if review_status:
         conds.append(TestCase.review_status == review_status)
+    if requirement_id is not None:
+        conds.append(TestCase.requirement_id == requirement_id)
+    if api_definition_id is not None:
+        conds.append(TestCase.api_definition_id == api_definition_id)
+    if category:
+        conds.append(TestCase.category == category)
     return conds
 
 
-def _build_csv_rows(cases: list[TestCase], suite_paths: dict[int, str]) -> list[list[str]]:
+def _load_portable_api_links(
+    db: Session, project_id: int, cases: list[TestCase]
+) -> dict[int, tuple[str, str]]:
+    api_ids = {c.api_definition_id for c in cases if c.api_definition_id is not None}
+    if not api_ids:
+        return {}
+    rows = db.execute(
+        select(ApiDefinition.id, ApiDefinition.method, ApiDefinition.path).where(
+            ApiDefinition.project_id == project_id,
+            ApiDefinition.id.in_(api_ids),
+            ApiDefinition.deleted_at.is_(None),
+        )
+    ).all()
+    return {r[0]: (str(r[1] or ""), str(r[2] or "")) for r in rows}
+
+
+def _build_csv_rows(
+    cases: list[TestCase], suite_paths: dict[int, str], api_links: dict[int, tuple[str, str]]
+) -> list[list[str]]:
     rows: list[list[str]] = []
     for c in cases:
         steps = [s for s in (c.steps or []) if isinstance(s, dict)]
         step_actions = "\n".join(str(s.get("action") or s.get("name") or "") for s in steps)
         step_expected = "\n".join(str(s.get("expected") or "") for s in steps)
+        test_data_text = json.dumps(c.test_data or {}, ensure_ascii=False) if c.test_data else ""
+        api_method, api_path = api_links.get(c.api_definition_id, ("", "")) if c.api_definition_id else ("", "")
         rows.append(
             [
                 sanitize_csv_cell(c.id),
@@ -137,19 +181,24 @@ def _build_csv_rows(cases: list[TestCase], suite_paths: dict[int, str]) -> list[
                 sanitize_csv_cell(step_actions),
                 sanitize_csv_cell(step_expected),
                 sanitize_csv_cell(c.expected_result),
+                sanitize_csv_cell(test_data_text),
                 sanitize_csv_cell(",".join(c.tags or [])),
                 sanitize_csv_cell(c.external_id or ""),
+                sanitize_csv_cell(api_method),
+                sanitize_csv_cell(api_path),
                 sanitize_csv_cell(c.review_status),
             ]
         )
     return rows
 
 
-def _export_csv(project_id: int, cases: list[TestCase], suite_paths: dict[int, str]) -> tuple[bytes, str, str]:
+def _export_csv(
+    project_id: int, cases: list[TestCase], suite_paths: dict[int, str], api_links: dict[int, tuple[str, str]]
+) -> tuple[bytes, str, str]:
     sio = io.StringIO()
     writer = csv.writer(sio)
     writer.writerow(EXPORT_HEADERS)
-    writer.writerows(_build_csv_rows(cases, suite_paths))
+    writer.writerows(_build_csv_rows(cases, suite_paths, api_links))
     return sio.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8", f"project_{project_id}_cases.csv"
 
 
@@ -221,6 +270,7 @@ class ExportService:
         auth: AuthContext,
         project_id: int,
         *,
+        scope: str | None = None,
         case_ids: list[int] | None = None,
         suite_id: int | None = None,
         include_descendants: bool = True,
@@ -228,13 +278,17 @@ class ExportService:
         case_type: str | None = None,
         priority: str | None = None,
         review_status: str | None = None,
+        requirement_id: int | None = None,
+        api_definition_id: int | None = None,
+        category: str | None = None,
         include_archived: bool = False,
     ) -> int:
         require_project_role(db, auth, project_id, min_role="viewer")
         conds = _build_export_filter_conditions(
-            db, project_id, case_ids=case_ids, suite_id=suite_id, include_descendants=include_descendants,
-            keyword=keyword, case_type=case_type, priority=priority, review_status=review_status,
-            include_archived=include_archived,
+            db, project_id, scope=scope, case_ids=case_ids, suite_id=suite_id,
+            include_descendants=include_descendants, keyword=keyword, case_type=case_type,
+            priority=priority, review_status=review_status, requirement_id=requirement_id,
+            api_definition_id=api_definition_id, category=category, include_archived=include_archived,
         )
         return int(db.scalar(select(func.count()).select_from(TestCase).where(*conds)) or 0)
 
@@ -245,6 +299,7 @@ class ExportService:
         project_id: int,
         *,
         file_format: str = "xlsx",
+        scope: str | None = None,
         case_ids: list[int] | None = None,
         suite_id: int | None = None,
         include_descendants: bool = True,
@@ -252,21 +307,30 @@ class ExportService:
         case_type: str | None = None,
         priority: str | None = None,
         review_status: str | None = None,
+        requirement_id: int | None = None,
+        api_definition_id: int | None = None,
+        category: str | None = None,
         include_archived: bool = False,
     ) -> tuple[bytes, str, str]:
-        """按授权范围导出测试用例为原生双表 XLSX、公式安全 CSV 或 XMind。"""
+        """按授权范围（selected / filtered / all）导出全量测试用例并附便携接口关联列。"""
         require_project_role(db, auth, project_id, min_role="viewer")
         fmt = file_format.lower()
         if fmt not in {"xlsx", "csv", "xmind"}:
             raise AppError(400, "UNSUPPORTED_EXPORT_FORMAT", "导出格式仅支持 xlsx、csv 或 xmind")
         conds = _build_export_filter_conditions(
-            db, project_id, case_ids=case_ids, suite_id=suite_id, include_descendants=include_descendants,
-            keyword=keyword, case_type=case_type, priority=priority, review_status=review_status,
-            include_archived=include_archived,
+            db, project_id, scope=scope, case_ids=case_ids, suite_id=suite_id,
+            include_descendants=include_descendants, keyword=keyword, case_type=case_type,
+            priority=priority, review_status=review_status, requirement_id=requirement_id,
+            api_definition_id=api_definition_id, category=category, include_archived=include_archived,
         )
         cases = list(db.scalars(select(TestCase).where(*conds).order_by(TestCase.id.asc())).all())
         suite_paths = build_suite_path_map(db, project_id)
-        scope_desc = f"selected:{len(case_ids)}" if case_ids else (f"suite:{suite_id}" if suite_id else "filtered")
+        api_links = _load_portable_api_links(db, project_id, cases)
+        scope_desc = (
+            "all"
+            if scope == "all"
+            else (f"selected:{len(case_ids)}" if (scope == "selected" or case_ids) else (f"suite:{suite_id}" if suite_id else "filtered"))
+        )
         if fmt == "xlsx":
             req_rows = db.scalars(
                 select(TestRequirement).where(TestRequirement.project_id == project_id, TestRequirement.deleted_at.is_(None))
@@ -277,11 +341,12 @@ class ExportService:
             req_keys = {r.id: (r.code.strip() if r.code and r.code.strip() else r.title) for r in req_rows}
             point_titles = {p.id: p.title for p in point_rows}
             raw = build_native_xlsx(
-                project_id, cases, suite_paths, scope_summary=scope_desc, requirement_keys=req_keys, point_titles=point_titles
+                project_id, cases, suite_paths, scope_summary=scope_desc,
+                requirement_keys=req_keys, point_titles=point_titles, api_links=api_links,
             )
             return raw, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", f"project_{project_id}_cases.xlsx"
         if fmt == "csv":
-            return _export_csv(project_id, cases, suite_paths)
+            return _export_csv(project_id, cases, suite_paths, api_links)
         return _export_xmind(project_id, cases, suite_paths)
 
     @staticmethod

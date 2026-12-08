@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 from pydantic_ai import Agent, DeferredToolRequests, ModelRetry
@@ -23,16 +24,23 @@ from app.modules.agents.generated_artifact import (
     WorkerAnalysis,
     validate_script_body,
 )
-from app.modules.agents.models import AgentConfig, AgentSession, AgentSkill
+from app.modules.agents.models import AgentConfig, AgentSession
 from app.modules.agents.plan_validator import ROLE_TEMPLATES, PlanNodeSpec
 from app.modules.agents.role_runtime import render_context, run_role
 from app.modules.agents.skill_manager import SkillManagerService
-from app.modules.agents.task_context import allowed_knowledge_bases, task_knowledge
+from app.modules.agents.task_context import allowed_knowledge_bases, task_knowledge_with_diagnostics
 from app.modules.agents.tool_permission import load_approved_mcp_servers, resolve_platform_tools
 from app.modules.agents.tool_registry import PLATFORM_TOOLS
 from app.modules.agents.toolset_builder import AgentRunDeps, build_agent_toolset
 from app.modules.agents.worker_continuation import prepare_worker_continuation, suspend_worker_for_approval
 from app.modules.agents.workspace_models import SuperAgentPlanRevision, SuperAgentTask, SuperAgentWorkerRun
+
+_WORKER_LIVE_PERSISTED_EVENTS = frozenset({
+    "context.resolved", "rag.retrieval.started", "rag.retrieval.completed", "rag.retrieval.degraded",
+    "skill.index.loaded", "skill.loaded", "skill.budget.trimmed",
+    "tool.started", "tool.completed", "tool.failed", "tool.timeout",
+    "worker.progress",
+})
 
 
 def _resolve_node(
@@ -62,10 +70,59 @@ def _resolve_node(
     return node, agent_cfg
 
 
+def _make_worker_event_sink(
+    db: Session,
+    task: SuperAgentTask,
+    worker: SuperAgentWorkerRun,
+    *,
+    trace_id: str,
+    attempt_id: str,
+    external_on_event: Callable[[str, dict[str, Any]], None] | None = None,
+) -> Callable[[str, dict[str, Any]], None]:
+    """创建实时事件回调：先推送内存回调，再落库里程碑事件确保在工具完成前实时可见。"""
+    project_id = task.project_id
+    task_id = task.id
+    session_id = task.session_id
+    worker_id = worker.id
+    job_id = worker.job_id
+    node_key = worker.node_key
+    attempt_no = worker.attempt_no
+    plan_version = worker.plan_version
+
+    def _sink(event_type: str, payload: dict[str, Any]) -> None:
+        enriched = {
+            "worker_run_id": worker_id,
+            "node_key": node_key,
+            "attempt_id": attempt_id,
+            "attempt_no": attempt_no,
+            **dict(payload or {}),
+        }
+        if external_on_event is not None:
+            external_on_event(event_type, enriched)
+        if task_id and task_id > 0 and event_type in _WORKER_LIVE_PERSISTED_EVENTS:
+            emit_event(
+                db,
+                project_id=project_id,
+                task_id=task_id,
+                session_id=session_id,
+                worker_run_id=worker_id,
+                job_id=job_id,
+                trace_id=trace_id,
+                attempt_no=attempt_no,
+                plan_version=plan_version,
+                event_family=event_type,
+                payload=enriched,
+            )
+            db.flush()
+
+    return _sink
+
+
 def _load_project_data(
     db: Session, auth: AuthContext, task: SuperAgentTask, worker: SuperAgentWorkerRun,
-    agent_cfg: AgentConfig, upstream: dict[str, Any],
-) -> dict[str, Any]:
+    agent_cfg: AgentConfig, upstream: dict[str, Any], *,
+    on_event: Callable[[str, dict[str, Any]], None] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     refs = [
         {"resource_type": ref["resource_type"], "resource_id": ref["id"]}
         for ref in task.context_refs_json or []
@@ -75,19 +132,22 @@ def _load_project_data(
             for resource_type, field in (("api_definition", "api_definition_id"), ("requirement", "requirement_id")):
                 if case.get(field):
                     refs.append({"resource_type": resource_type, "resource_id": case[field]})
-    current = resolve_page_context(db, auth, task.project_id, {"extra_refs": refs})
+    current = resolve_page_context(db, auth, task.project_id, {"extra_refs": refs}, on_event=on_event)
     versions = (task.page_context_json or {}).get("resolved_revisions", {})
     if any(current["resolved_revisions"].get(key) != version for key, version in versions.items()):
         raise AppError(409, "WORKER_CONTEXT_STALE", "任务选择的资产已变更或删除，请重新确认上下文")
     inputs = worker.input_json or {}
     query = str(inputs.get("query") or task.goal).strip()
-    knowledge = task_knowledge(db, auth, task, query, agent_base_ids=agent_cfg.knowledge_base_ids)
-    return render_context({
+    knowledge, rag_diag = task_knowledge_with_diagnostics(
+        db, auth, task, query, agent_base_ids=agent_cfg.knowledge_base_ids, on_event=on_event,
+    )
+    rendered = render_context({
         "selected": current["resolved_resources"], "knowledge": knowledge,
         "upstream": [{"node": key, "output": value.get("structured_output") or value.get("summary")} for key, value in upstream.items()],
         "human_input": inputs.get("human_input_response") or {},
         "review_feedback": inputs.get("review_feedback") or {},
     }, max(0, min(worker.token_budget, agent_cfg.token_budget, task.token_budget) - agent_cfg.output_reserve_tokens - 2400))
+    return rendered, rag_diag
 
 
 def _allowed_tools(node: PlanNodeSpec, cfg: AgentConfig, deps: AgentRunDeps) -> list[str]:
@@ -96,30 +156,40 @@ def _allowed_tools(node: PlanNodeSpec, cfg: AgentConfig, deps: AgentRunDeps) -> 
 
 def _build_deps(
     db: Session, auth: AuthContext, task: SuperAgentTask, worker: SuperAgentWorkerRun,
-    node: PlanNodeSpec, cfg: AgentConfig, role: str,
-) -> tuple[AgentRunDeps, list[dict[str, Any]]]:
+    node: PlanNodeSpec, cfg: AgentConfig, role: str, *,
+    attempt_id: str,
+    on_event: Callable[[str, dict[str, Any]], None] | None = None,
+) -> tuple[AgentRunDeps, list[dict[str, Any]], dict[str, Any]]:
     session = db.get(AgentSession, task.session_id)
     if session is None:
         raise AppError(409, "SESSION_NOT_FOUND", "Worker 的项目会话不存在")
     trace = TraceRecorder(name=f"agent.{node.role_template}", user_id=auth.user_id, project_id=task.project_id,
                           session_id=session.id, agent_id=cfg.id, job_id=worker.job_id)
-    requested = set(node.skill_slugs).intersection(cfg.allowed_skills)
-    skills = db.scalars(select(AgentSkill).where(
-        AgentSkill.project_id == task.project_id, AgentSkill.slug.in_(requested), AgentSkill.enabled.is_(True),
-    )).all()
-    loaded = [
-        {"slug": skill.slug, "version": skill.version, "content": skill.markdown_content[:3000]}
-        for skill in skills if SkillManagerService.check_skill_permission(skill, role)
-        and (not skill.applicable_agents or cfg.slug in skill.applicable_agents)
-    ]
+    live_sink = _make_worker_event_sink(
+        db, task, worker, trace_id=trace.trace_id, attempt_id=attempt_id, external_on_event=on_event
+    )
+    effective_budget = min(worker.token_budget, cfg.token_budget, task.token_budget)
+    skill_token_budget = min(3200, max(512, effective_budget // 8))
+    loaded, skill_diag = SkillManagerService.load_authorized_skills_for_agent(
+        db,
+        task.project_id,
+        user_role=role,
+        agent_slug=cfg.slug,
+        requested_slugs=set(node.skill_slugs),
+        allowed_skills=list(cfg.allowed_skills or []),
+        token_budget=skill_token_budget,
+        on_event=live_sink,
+    )
     deps = AgentRunDeps(
         db=db, auth=auth, project_id=task.project_id, organization_id=task.organization_id,
         user_project_role=role, session=session, agent_cfg=cfg, trace=trace, tool_events=[], pending_approvals=[],
         knowledge_base_ids=tuple(allowed_knowledge_bases(task, None, cfg.knowledge_base_ids)),
         skill_scope=frozenset(item["slug"] for item in loaded),
         check_session_cancellation=False,
+        on_event=live_sink,
+        attempt_id=attempt_id,
     )
-    return deps, loaded
+    return deps, loaded, skill_diag
 
 
 def _validate_drafts(output: WorkerAnalysis, selected: list[dict[str, Any]]) -> WorkerAnalysis:
@@ -143,21 +213,38 @@ def _validate_drafts(output: WorkerAnalysis, selected: list[dict[str, Any]]) -> 
 
 def _build_worker_output_payload(
     db: Session, task: SuperAgentTask, worker: SuperAgentWorkerRun, deps: AgentRunDeps,
-    project_data: dict[str, Any], result: Any, model: Any,
+    project_data: dict[str, Any], result: Any, model: Any, *,
+    attempt_id: str, rag_diagnostics: dict[str, Any], skill_diagnostics: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     structured = redact_sensitive_data(result.model_dump(mode="json", exclude_none=True), max_depth=20)
     worker.tool_calls_count += deps.tool_call_count
+    # 立即 flush 确保后续 worker_executor._check_control_signal 中的 db.expire_all() 不会丢弃计数更新
+    db.flush()
+    # 已通过实时 on_event 发射的工具事件不再重复落库，仅兜底补发未实时发射的事件
     for event in deps.tool_events:
-        emit_event(db, project_id=task.project_id, task_id=task.id, session_id=task.session_id,
-                   worker_run_id=worker.id, job_id=worker.job_id, trace_id=deps.trace.trace_id,
-                   event_family="tool.completed" if event["status"] == "succeeded" else "tool.failed",
-                   payload={"tool_name": event["tool"], "status": event["status"], "args_summary": event["args"]})
+        if event.get("live_emitted"):
+            continue
+        ev_name = "tool.completed" if event["status"] == "succeeded" else ("tool.timeout" if event["status"] == "timeout" else "tool.failed")
+        emit_event(
+            db, project_id=task.project_id, task_id=task.id, session_id=task.session_id,
+            worker_run_id=worker.id, job_id=worker.job_id, trace_id=deps.trace.trace_id,
+            attempt_no=worker.attempt_no, plan_version=worker.plan_version, event_family=ev_name,
+            payload={
+                "call_id": event.get("call_id", ""), "tool_name": event["tool"],
+                "tool_source": event.get("tool_source", "platform"), "status": event["status"],
+                "duration_ms": event.get("duration_ms", 0), "args_summary": event["args"],
+                "attempt_id": attempt_id,
+            },
+        )
     knowledge = project_data["knowledge"]
+    model_meta = model.metadata()
     return {
         "text": structured["summary"], "structured_output": structured,
+        "attempt_id": attempt_id, "attempt_no": worker.attempt_no,
         "model_config_id": model.model.id if model.model else None,
-        "actual_model_name": model.metadata()["model_id"], "actual_provider": model.metadata()["provider"],
+        "actual_model_name": model_meta["model_id"], "actual_provider": model_meta["provider"],
         "fallback_used": model.fallback_used, "retry_history": [],
+        "rag_diagnostics": rag_diagnostics, "skill_diagnostics": skill_diagnostics,
         "usage": {
             "input_tokens": model.input_tokens, "output_tokens": model.output_tokens,
             "cached_tokens": model.cached_tokens, "reasoning_tokens": model.reasoning_tokens,
@@ -172,6 +259,8 @@ def _build_worker_output_payload(
         },
     }, {
         "rag_hits": knowledge,
+        "rag_diagnostics": rag_diagnostics,
+        "skill_diagnostics": skill_diagnostics,
         "source_refs": [
             {"ref_type": row["resource_type"], "id": row["id"], "version": row["version"]}
             for row in project_data["selected"]
@@ -181,13 +270,15 @@ def _build_worker_output_payload(
 
 def execute_model_worker(
     db: Session, auth: AuthContext, task: SuperAgentTask, worker: SuperAgentWorkerRun,
-    upstream: dict[str, Any], artifact_type: str,
+    upstream: dict[str, Any], artifact_type: str, *,
+    on_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     ctx = resolve_project_context(db, auth, task.project_id, min_role="tester")
     node, cfg = _resolve_node(db, task, worker)
-    project_data = _load_project_data(db, auth, task, worker, cfg, upstream)
+    attempt_id = f"worker-{worker.id}-att-{max(1, int(worker.attempt_no or 1))}"
+    deps, skills, skill_diag = _build_deps(db, auth, task, worker, node, cfg, ctx.effective_role, attempt_id=attempt_id, on_event=on_event)
+    project_data, rag_diag = _load_project_data(db, auth, task, worker, cfg, upstream, on_event=deps.on_event)
     output_schema = ARTIFACT_OUTPUTS.get(artifact_type, WorkerAnalysis)
-    deps, skills = _build_deps(db, auth, task, worker, node, cfg, ctx.effective_role)
     tools = _allowed_tools(node, cfg, deps)
     servers = load_approved_mcp_servers(db, task.project_id, cfg, node)
     mcp_access = str((worker.input_json or {}).get("mcp_access") or "read_only")
@@ -219,7 +310,10 @@ def execute_model_worker(
         prompt: str | None = json.dumps({
             "goal": task.goal, "node": worker.title, "output_type": artifact_type or "analysis",
             "instruction": (worker.input_json or {}).get("instruction"), "untrusted_project_data": project_data,
-            "skill_documents": render_context({"items": skills}, 1600)["items"],
+            "skill_documents": [
+                {"slug": s["slug"], "version": s["version"], "content": s["content"], "truncated": s["truncated"], "available_references": s["available_references"]}
+                for s in skills
+            ],
         }, ensure_ascii=False)
         if resuming is not None:
             cont_row, message_history, deferred_results, loop_state = resuming
@@ -234,19 +328,17 @@ def execute_model_worker(
         )
     except UncertainToolOutcomeError as exc:
         suspended = suspend_for_uncertain_outcome(
-            db,
-            task=task,
-            worker=worker,
-            cont=cont_row,
-            approval_id=exc.approval_id,
-            operation_id=exc.operation_id,
-            diagnostics=exc.diagnostics,
+            db, task=task, worker=worker, cont=cont_row,
+            approval_id=exc.approval_id, operation_id=exc.operation_id, diagnostics=exc.diagnostics,
         )
-        return suspended, {"rag_hits": project_data["knowledge"], "source_refs": []}
+        return suspended, {"rag_hits": project_data["knowledge"], "rag_diagnostics": rag_diag, "skill_diagnostics": skill_diag, "source_refs": []}
     if isinstance(result, DeferredToolRequests):
         if cont_row is not None:
             cont_row.status = "completed"
-        return suspend_worker_for_approval(db, task, worker, result, deps, model, prior_loop_state=loop_state), {"rag_hits": project_data["knowledge"], "source_refs": []}
+        return suspend_worker_for_approval(db, task, worker, result, deps, model, prior_loop_state=loop_state), {"rag_hits": project_data["knowledge"], "rag_diagnostics": rag_diag, "skill_diagnostics": skill_diag, "source_refs": []}
     if cont_row is not None:
         cont_row.status = "completed"
-    return _build_worker_output_payload(db, task, worker, deps, project_data, result, model)
+    return _build_worker_output_payload(
+        db, task, worker, deps, project_data, result, model,
+        attempt_id=attempt_id, rag_diagnostics=rag_diag, skill_diagnostics=skill_diag,
+    )

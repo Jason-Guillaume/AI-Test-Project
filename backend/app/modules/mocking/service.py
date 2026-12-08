@@ -154,17 +154,7 @@ class MockingService:
         rule.wiremock_stub_id = sync_wiremock_stub(rule, match_headers=clean_headers, match_body=m_body)
         db.add(rule)
         db.flush()
-        record_audit(
-            db,
-            action="mock.rule.create",
-            resource_type="mock_rule",
-            resource_id=rule.id,
-            summary=f"创建 Mock 规则：{rule.method} {rule.path_pattern}",
-            actor_user_id=auth.user_id,
-            actor_username=auth.username,
-            organization_id=org_id,
-            project_id=project_id,
-        )
+        record_audit(db, action="mock.rule.create", resource_type="mock_rule", resource_id=rule.id, summary=f"创建 Mock 规则：{rule.method} {rule.path_pattern}", actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id)
         db.commit()
         db.refresh(rule)
         return to_rule_out(rule)
@@ -188,17 +178,7 @@ class MockingService:
             setattr(rule, k, v)
 
         rule.wiremock_stub_id = sync_wiremock_stub(rule, match_headers=new_headers, match_body=new_body)
-        record_audit(
-            db,
-            action="mock.rule.update",
-            resource_type="mock_rule",
-            resource_id=rule.id,
-            summary=f"更新 Mock 规则：{rule.method} {rule.path_pattern}",
-            actor_user_id=auth.user_id,
-            actor_username=auth.username,
-            organization_id=org_id,
-            project_id=project_id,
-        )
+        record_audit(db, action="mock.rule.update", resource_type="mock_rule", resource_id=rule.id, summary=f"更新 Mock 规则：{rule.method} {rule.path_pattern}", actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id)
         db.commit()
         db.refresh(rule)
         return to_rule_out(rule)
@@ -212,17 +192,7 @@ class MockingService:
         delete_wiremock_stub(rule.wiremock_stub_id)
         summary = f"删除 Mock 规则：{rule.method} {rule.path_pattern}"
         db.delete(rule)
-        record_audit(
-            db,
-            action="mock.rule.delete",
-            resource_type="mock_rule",
-            resource_id=rule_id,
-            summary=summary,
-            actor_user_id=auth.user_id,
-            actor_username=auth.username,
-            organization_id=org_id,
-            project_id=project_id,
-        )
+        record_audit(db, action="mock.rule.delete", resource_type="mock_rule", resource_id=rule_id, summary=summary, actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id)
         db.commit()
 
     @staticmethod
@@ -238,18 +208,7 @@ class MockingService:
         else:
             delete_wiremock_stub(rule.wiremock_stub_id)
             rule.wiremock_stub_id = None
-        record_audit(
-            db,
-            action="mock.rule.toggle",
-            resource_type="mock_rule",
-            resource_id=rule.id,
-            summary=f"{'启用' if enabled else '停用'} Mock 规则：{rule.method} {rule.path_pattern}",
-            detail={"enabled": enabled},
-            actor_user_id=auth.user_id,
-            actor_username=auth.username,
-            organization_id=org_id,
-            project_id=project_id,
-        )
+        record_audit(db, action="mock.rule.toggle", resource_type="mock_rule", resource_id=rule.id, summary=f"{'启用' if enabled else '停用'} Mock 规则：{rule.method} {rule.path_pattern}", detail={"enabled": enabled}, actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id)
         db.commit()
         db.refresh(rule)
         return to_rule_out(rule)

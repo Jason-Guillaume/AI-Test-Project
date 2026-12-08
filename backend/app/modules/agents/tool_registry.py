@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import time
@@ -13,10 +14,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+import jsonschema
 from sqlalchemy.orm import Session
 
 from app.core.deps import PROJECT_ROLE_RANK, AuthContext, require_project_role
 from app.core.errors import AppError
+from app.core.redaction import redact_sensitive_data, redact_sensitive_text
 from app.modules.agents.models import ToolExecutionLog
 from app.modules.agents.platform_tool_handlers import (
     handle_analyze_project_build,
@@ -63,6 +66,100 @@ class ToolSpec:
     handler: Callable[[Session, AuthContext, int, dict[str, Any]], dict[str, Any]]
 
 
+# 实时工具事件摘要体积上限（契约要求 args_summary / result_summary 脱敏且 <= 2 KB）
+MAX_TOOL_SUMMARY_BYTES = 2048
+
+
+def summarize_tool_payload(value: Any, *, max_bytes: int = MAX_TOOL_SUMMARY_BYTES) -> dict[str, Any]:
+    """将工具入参或返回结果脱敏并裁剪至字节上限内的字典摘要，避免事件载荷过大或泄露凭据。"""
+    safe = redact_sensitive_data(value, max_depth=12)
+    payload: dict[str, Any] = safe if isinstance(safe, dict) else {"value": safe}
+    encoded = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return payload
+
+    # 超出体积上限时返回结构化截断摘要，严格保证序列化后 UTF-8 字节数 <= max_bytes
+    raw_text = encoded.decode("utf-8", errors="ignore")
+    envelope_overhead = 128
+    budget_bytes = max(64, max_bytes - envelope_overhead)
+    preview = raw_text[:budget_bytes]
+    while len(preview.encode("utf-8")) > budget_bytes and preview:
+        preview = preview[: max(1, len(preview) * 3 // 4)]
+    result = {
+        "_truncated": True,
+        "_original_bytes": len(encoded),
+        "preview": preview,
+    }
+    while len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > max_bytes and len(result["preview"]) > 16:
+        result["preview"] = result["preview"][: len(result["preview"]) // 2]
+    return result
+
+
+def classify_tool_error(exc: Exception) -> tuple[str, str, str]:
+    """区分工具超时与普通失败，返回 (event_type, error_code, redacted_message)。"""
+    raw_msg = exc.message if isinstance(exc, AppError) else str(exc)
+    safe_msg = redact_sensitive_text(raw_msg or type(exc).__name__)[:1000]
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return "tool.timeout", "TOOL_TIMEOUT", safe_msg or "工具执行超时"
+    if isinstance(exc, AppError):
+        if exc.status_code == 504 or "TIMEOUT" in (exc.code or "").upper():
+            return "tool.timeout", exc.code or "TOOL_TIMEOUT", safe_msg
+        return "tool.failed", exc.code or "TOOL_EXECUTION_FAILED", safe_msg
+    if isinstance(exc, jsonschema.ValidationError):
+        return "tool.failed", "TOOL_ARGS_INVALID", safe_msg
+    return "tool.failed", type(exc).__name__.upper(), safe_msg
+
+
+def emit_live_tool_event(
+    on_event: Callable[[str, dict[str, Any]], None] | None,
+    event_type: str,
+    payload: dict[str, Any],
+) -> None:
+    """触发实时事件回调（无回调时静默跳过）。"""
+    if on_event is not None:
+        on_event(event_type, payload)
+
+
+def build_tool_event_meta(
+    *,
+    call_id: str,
+    tool_name: str,
+    tool_source: str,
+    approval_state: str,
+    operation_id: str = "",
+    mcp_server_id: int | None = None,
+    attempt_id: str | None = None,
+) -> dict[str, Any]:
+    """构建统一工具事件公共元数据字段。"""
+    base: dict[str, Any] = {
+        "call_id": call_id,
+        "tool_name": tool_name,
+        "tool_source": tool_source,
+        "approval_state": approval_state,
+        "operation_id": operation_id,
+    }
+    if mcp_server_id is not None:
+        base["mcp_server_id"] = mcp_server_id
+    if attempt_id:
+        base["attempt_id"] = attempt_id
+    return base
+
+
+def emit_terminal_tool_event(
+    on_event: Callable[[str, dict[str, Any]], None] | None,
+    emitted_ids: set[str],
+    call_id: str,
+    event_type: str,
+    payload: dict[str, Any],
+) -> bool:
+    """每个 call_id 仅发射一次终态工具事件（completed / failed / timeout），杜绝重复事件。"""
+    if call_id in emitted_ids:
+        return False
+    emitted_ids.add(call_id)
+    emit_live_tool_event(on_event, event_type, payload)
+    return on_event is not None
+
+
 def compute_args_hash(tool_name: str, args: dict[str, Any]) -> str:
     canonical = json.dumps({"tool": tool_name, "args": args}, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -85,11 +182,8 @@ def record_tool_execution_log(
     operation_id: str = "",
     trace_id: str = "",
 ) -> ToolExecutionLog:
-    """持久化工具执行审计日志（对敏感字段做键名脱敏）。"""
-    safe_args = {
-        k: ("***" if any(s in k.lower() for s in ("secret", "password", "token", "key")) else v)
-        for k, v in (args or {}).items()
-    }
+    """持久化工具执行审计日志（对嵌套敏感字段做完整脱敏）。"""
+    safe_args = summarize_tool_payload(args or {}, max_bytes=MAX_TOOL_SUMMARY_BYTES)
     log = ToolExecutionLog(
         project_id=project_id,
         session_id=session_id,
@@ -100,7 +194,7 @@ def record_tool_execution_log(
         args_summary=safe_args,
         status=status,
         duration_ms=duration_ms,
-        error_message=error_message[:1000],
+        error_message=redact_sensitive_text(error_message)[:1000],
         approval_id=approval_id,
         operation_id=operation_id[:64],
         trace_id=trace_id,
@@ -133,7 +227,7 @@ def execute_platform_tool(
     start = time.perf_counter()
     try:
         result = spec.handler(db, auth, project_id, args)
-        elapsed_ms = int((time.perf_counter() - start) * 1000)
+        elapsed_ms = max(0, round((time.perf_counter() - start) * 1000))
         record_tool_execution_log(
             db,
             project_id=project_id,
@@ -149,16 +243,17 @@ def execute_platform_tool(
         )
         return result
     except Exception as exc:  # noqa: BLE001
-        elapsed_ms = int((time.perf_counter() - start) * 1000)
+        elapsed_ms = max(0, round((time.perf_counter() - start) * 1000))
+        ev_type, _, safe_err = classify_tool_error(exc)
         record_tool_execution_log(
             db,
             project_id=project_id,
             user_id=auth.user_id,
             tool_name=tool_name,
             args=args,
-            status="failed",
+            status="timeout" if ev_type == "tool.timeout" else "failed",
             duration_ms=elapsed_ms,
-            error_message=str(exc),
+            error_message=safe_err,
             session_id=session_id,
             approval_id=approval_id,
             operation_id=operation_id,
@@ -186,7 +281,7 @@ PLATFORM_TOOLS: dict[str, ToolSpec] = {
         ToolSpec("generate_test_data", "data_factory", "调用数据工厂白名单工具生成测试数据", {"type": "object", "properties": {"tool_name": {"type": "string", "default": "faker_batch"}, "payload": {"type": "object"}}}, {"type": "object"}, "viewer", "low", False, False, 10, handle_generate_test_data),
         ToolSpec("search_knowledge", "knowledge", "检索当前项目知识库并返回引用来源（标记为不可信数据）", {"type": "object", "properties": {"query": {"type": "string"}, "top_k": {"type": "integer", "default": 3}}, "required": ["query"]}, {"type": "object", "properties": {"hits": {"type": "array"}, "citations": {"type": "array"}}}, "viewer", "low", False, False, 10, handle_search_knowledge),
         ToolSpec("list_jobs", "execution", "查询当前项目统一异步任务状态", {"type": "object", "properties": {"limit": {"type": "integer", "default": 10}}}, {"type": "object"}, "viewer", "low", False, False, 10, handle_list_jobs),
-        ToolSpec("load_skill_content", "skills", "按需加载指定 Skill 正文或参考文档（不执行附带脚本）", {"type": "object", "properties": {"slug": {"type": "string"}, "resource_path": {"type": "string"}}, "required": ["slug"]}, {"type": "object"}, "viewer", "low", False, False, 10, handle_load_skill_content),
+        ToolSpec("load_skill_content", "skills", "按需加载指定 Skill 正文或参考文档（受 Token 预算约束且不执行附带脚本）", {"type": "object", "properties": {"slug": {"type": "string"}, "resource_path": {"type": "string"}, "max_tokens": {"type": "integer", "minimum": 128, "maximum": 16000}}, "required": ["slug"]}, {"type": "object"}, "viewer", "low", False, False, 10, handle_load_skill_content),
         ToolSpec("inspect_workspace", "local_pipeline", "检查授权工作区目录结构（只读，防路径穿越）", {"type": "object", "properties": {"workspace_path": {"type": "string", "default": "."}}}, {"type": "object"}, "viewer", "low", False, False, 10, handle_inspect_workspace),
         ToolSpec("analyze_project_build", "local_pipeline", "分析授权工作区构建配置并推荐受控阶段（只读）", {"type": "object", "properties": {"workspace_path": {"type": "string", "default": "."}}}, {"type": "object"}, "viewer", "low", False, False, 15, handle_analyze_project_build),
         ToolSpec("create_local_pipeline_draft", "local_pipeline", "生成本地流水线草稿（严禁绑定外部 CI）", {"type": "object", "properties": {"name": {"type": "string"}, "stages": {"type": "array"}, "workspace_path": {"type": "string", "default": "."}}, "required": ["name", "stages"]}, {"type": "object"}, "tester", "medium", True, True, 15, handle_create_local_pipeline_draft),

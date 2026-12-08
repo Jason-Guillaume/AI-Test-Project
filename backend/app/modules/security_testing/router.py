@@ -16,6 +16,7 @@ from app.modules.security_testing.schemas import (
     SecurityEnginesStatusOut,
     SecurityExecuteRequest,
     SecurityFindingOut,
+    SecurityScanConfigCloneRequest,
     SecurityScanConfigCreate,
     SecurityScanConfigOut,
     SecurityScanConfigUpdate,
@@ -77,6 +78,19 @@ def delete_scan_config(
 ) -> Response:
     SecurityTestingService.delete_config(db, auth, project_id, config_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/projects/{project_id}/security-scans/{config_id}/clone", response_model=SecurityScanConfigOut, status_code=status.HTTP_201_CREATED)
+def clone_scan_config(
+    project_id: int,
+    config_id: int,
+    body: SecurityScanConfigCloneRequest | None = Body(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> SecurityScanConfigOut:
+    return SecurityScanConfigOut.model_validate(
+        SecurityTestingService.clone_config(db, auth, project_id, config_id, new_name=body.name if body else None)
+    )
 
 
 @router.post("/projects/{project_id}/security-scans/{config_id}/approve-active", response_model=SecurityScanConfigOut)

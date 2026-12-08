@@ -7,12 +7,18 @@
 """
 from __future__ import annotations
 
+import copy
+import json
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.crypto import encrypt_secret
 from app.core.deps import AuthContext, require_project_role
+from app.core.errors import AppError
 from app.modules.execution.schemas import TestRunOut
+from app.modules.system.service import record_audit
 from app.modules.web_testing import asset_service, execution_service, explore_service
 from app.modules.web_testing.asset_service import (
     build_variables as _build_variables,
@@ -39,6 +45,7 @@ from app.modules.web_testing.browser_runtime import (
 )
 from app.modules.web_testing.models import WebAuthProfile, WebPageObject
 from app.modules.web_testing.schemas import (
+    WebAuthProfileUpdate,
     WebBrowserStatusOut,
     WebDraftReviewRequest,
     WebExploreDraftOut,
@@ -103,6 +110,38 @@ class WebTestingService:
         asset_service.delete_page_object(db, auth, project_id, page_id)
 
     @staticmethod
+    def clone_page_object(
+        db: Session, auth: AuthContext, project_id: int, page_id: int, new_name: str | None = None
+    ) -> WebPageObject:
+        require_project_role(db, auth, project_id, min_role="tester")
+        src = db.scalar(select(WebPageObject).where(WebPageObject.id == page_id, WebPageObject.project_id == project_id))
+        if src is None:
+            raise AppError(404, "WEB_PAGE_NOT_FOUND", "页面对象不存在")
+        if new_name is not None:
+            candidate = new_name.strip()
+            dup = db.scalar(select(WebPageObject.id).where(WebPageObject.project_id == project_id, WebPageObject.name == candidate))
+            if dup is not None:
+                raise AppError(409, "WEB_PAGE_NAME_EXISTS", f"页面对象名称「{candidate}」已存在")
+        else:
+            existing_names = set(db.scalars(select(WebPageObject.name).where(WebPageObject.project_id == project_id)).all())
+            candidate = f"{src.name} 副本"[:160]
+            idx = 2
+            while candidate in existing_names:
+                candidate = f"{src.name[:140]} 副本 ({idx})"
+                idx += 1
+        cloned = WebPageObject(
+            project_id=project_id,
+            name=candidate,
+            url_path=src.url_path,
+            locators=copy.deepcopy(src.locators or {}),
+            description=src.description,
+        )
+        db.add(cloned)
+        db.commit()
+        db.refresh(cloned)
+        return cloned
+
+    @staticmethod
     def list_auth_profiles(db: Session, auth: AuthContext, project_id: int) -> list[WebAuthProfile]:
         return asset_service.list_auth_profiles(db, auth, project_id)
 
@@ -111,6 +150,34 @@ class WebTestingService:
         db: Session, auth: AuthContext, project_id: int, *, name: str, storage_state: dict[str, Any]
     ) -> WebAuthProfile:
         return asset_service.create_auth_profile(db, auth, project_id, name=name, storage_state=storage_state)
+
+    @staticmethod
+    def update_auth_profile(
+        db: Session, auth: AuthContext, project_id: int, profile_id: int, body: WebAuthProfileUpdate
+    ) -> WebAuthProfile:
+        """安全更新加密 Web 登录态配置（留空 storage_state 保留原密文，绝不回显或写入明文日志）。"""
+        org_id, _ = require_project_role(db, auth, project_id, min_role="owner")
+        prof = db.scalar(select(WebAuthProfile).where(WebAuthProfile.id == profile_id, WebAuthProfile.project_id == project_id))
+        if prof is None:
+            raise AppError(404, "AUTH_PROFILE_NOT_FOUND", "Web 登录态配置不存在")
+        if body.name is not None:
+            clean_name = body.name.strip()
+            dup = db.scalar(select(WebAuthProfile.id).where(WebAuthProfile.project_id == project_id, WebAuthProfile.name == clean_name, WebAuthProfile.id != prof.id))
+            if dup is not None:
+                raise AppError(409, "AUTH_PROFILE_NAME_EXISTS", f"Web 登录态名称「{clean_name}」已存在")
+            prof.name = clean_name
+        if body.storage_state is not None:
+            raw = json.dumps(body.storage_state, ensure_ascii=False)
+            prof.encrypted_storage_state = encrypt_secret(raw)
+            prof.masked_summary = _mask_storage_state(body.storage_state)
+        record_audit(
+            db, action="web_auth_profile.update", resource_type="web_auth_profile", resource_id=prof.id,
+            summary=f"更新加密 Web 登录态：{prof.name}（{prof.masked_summary}）",
+            actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id,
+        )
+        db.commit()
+        db.refresh(prof)
+        return prof
 
     @staticmethod
     def delete_auth_profile(db: Session, auth: AuthContext, project_id: int, profile_id: int) -> None:

@@ -6,20 +6,29 @@ import io
 import json
 import re
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import defusedxml.ElementTree as DefusedET
 
 from app.core.errors import AppError
+from app.modules.test_management.services.import_sheet_mapper import (
+    COLUMN_ALIASES as COLUMN_ALIASES,
+)
+from app.modules.test_management.services.import_sheet_mapper import (
+    SCALAR_TARGETS as SCALAR_TARGETS,
+)
+from app.modules.test_management.services.import_sheet_mapper import (
+    parse_sheet_names_json as parse_sheet_names_json,
+)
 from app.modules.test_management.services.native_workbook import (
     MAX_IMPORT_ROWS,
     parse_xlsx_workbook,
     validate_upload_limits,
     validate_zip_archive,
 )
-from app.modules.test_management.services.xlsx_sheet_reader import deduplicate_headers, extract_sample_values
+from app.modules.test_management.services.xlsx_sheet_reader import SheetData, deduplicate_headers, extract_sample_values
 
 DEFAULT_SUITE_NAME = "Imported"
 SUITE_PATH_SEPARATOR = "/"
@@ -39,74 +48,10 @@ XMIND_PRIORITY_MARKERS = {
     "priority-4": "P3",
 }
 
-COLUMN_ALIASES: dict[str, str] = {
-    "name": "title",
-    "title": "title",
-    "标题": "title",
-    "用例标题": "title",
-    "用例名称": "title",
-    "suite": "suite_path",
-    "suite_path": "suite_path",
-    "section": "suite_path",
-    "module": "suite_path",
-    "套件": "suite_path",
-    "所属模块": "suite_path",
-    "模块": "suite_path",
-    "功能模块": "suite_path",
-    "目录": "suite_path",
-    "import_key": "import_key",
-    "case_type": "case_type",
-    "type": "case_type",
-    "类型": "case_type",
-    "用例类型": "case_type",
-    "priority": "priority",
-    "优先级": "priority",
-    "category": "category",
-    "分类": "category",
-    "测试类别": "category",
-    "用例分类": "category",
-    "preconditions": "preconditions",
-    "前置条件": "preconditions",
-    "前置": "preconditions",
-    "steps": "steps",
-    "步骤": "steps",
-    "测试步骤": "steps",
-    "执行步骤": "steps",
-    "操作步骤": "steps",
-    "step_expected": "step_expected",
-    "步骤预期": "step_expected",
-    "单步预期": "step_expected",
-    "expected": "expected_result",
-    "expected_result": "expected_result",
-    "expected_results": "expected_result",
-    "预期结果": "expected_result",
-    "期望结果": "expected_result",
-    "预期": "expected_result",
-    "tags": "tags",
-    "标签": "tags",
-    "external_id": "external_id",
-    "外部编号": "external_id",
-    "用例编号": "external_id",
-    "requirement_key": "requirement_key",
-    "需求编号": "requirement_key",
-    "关联需求": "requirement_key",
-    "test_point_title": "test_point_title",
-    "测试点": "test_point_title",
-    "关联测试点": "test_point_title",
-    "test_data_json": "test_data_json",
-    "assertions_json": "assertions_json",
-}
-
-# 多列映射到同一标量字段时，用户显式映射的列优先于自动别名命中的列
-SCALAR_TARGETS = frozenset({
-    "import_key", "priority", "case_type", "category", "external_id",
-    "requirement_key", "test_point_title", "test_data_json", "assertions_json",
-})
-
 
 @dataclass
 class ImportSource:
-    """统一的导入源数据：rows 为 (工作表名, 1-based 行号, 原始行) 三元组。"""
+    """统一的导入源数据：保留逐工作表结构，同时提供合并后的兼容视图。"""
 
     headers: list[str]
     rows: list[tuple[str, int, dict[str, str]]]
@@ -116,6 +61,7 @@ class ImportSource:
     is_native: bool = False
     native_steps: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     sample_values: dict[str, str] = field(default_factory=dict)
+    sheets: list[SheetData] = field(default_factory=list)
 
 
 def decode_csv(payload: bytes) -> str:
@@ -185,20 +131,6 @@ def build_field_mapping(headers: list[str], custom_mapping: dict[str, str] | Non
     return {h: t for h, t in mapping.items() if not (h in auto_cols and t in explicit_scalars)}
 
 
-def parse_sheet_names_json(raw: str | None) -> list[str] | None:
-    """解析表单中的工作表名 JSON 数组；空值返回 None 以兼容单表 sheet_name 参数。"""
-    if not raw or not raw.strip():
-        return None
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise AppError(400, "INVALID_SHEET_NAMES", f"sheet_names 不是合法 JSON：{exc}") from exc
-    if not isinstance(parsed, list) or not all(isinstance(x, str) for x in parsed):
-        raise AppError(400, "INVALID_SHEET_NAMES", "sheet_names 必须是字符串数组")
-    names = [x for x in parsed if x.strip()]
-    return names or None
-
-
 def extract_import_source(
     fmt: str,
     payload: bytes,
@@ -206,12 +138,17 @@ def extract_import_source(
     sheet_name: str | None = None,
     sheet_names: Sequence[str] | None = None,
     header_row: int | None = None,
+    sheet_header_rows: Mapping[str, int] | None = None,
 ) -> ImportSource:
-    """按格式提取统一导入源（XLSX 支持多工作表与表头行探测）。"""
+    """按格式提取统一导入源（XLSX 支持多工作表、逐表独立表头行与合并单元格）。"""
     if fmt == "xlsx":
         parsed = parse_xlsx_workbook(
-            payload, sheet_name=sheet_name, sheet_names=sheet_names,
-            header_row=header_row, header_aliases=COLUMN_ALIASES.keys(),
+            payload,
+            sheet_name=sheet_name,
+            sheet_names=sheet_names,
+            header_row=header_row,
+            sheet_header_rows=sheet_header_rows,
+            header_aliases=COLUMN_ALIASES.keys(),
         )
         return ImportSource(
             headers=parsed.headers,
@@ -222,12 +159,15 @@ def extract_import_source(
             is_native=parsed.is_native,
             native_steps=parsed.native_steps_by_key,
             sample_values=parsed.sample_values,
+            sheets=list(parsed.sheets),
         )
     headers, rows = extract_raw_rows_csv(payload) if fmt == "csv" else extract_raw_rows_xmind(payload)
+    samples = extract_sample_values(headers, rows)
     return ImportSource(
         headers=headers,
         rows=[("", num, raw) for num, raw in rows],
-        sample_values=extract_sample_values(headers, rows),
+        sample_values=samples,
+        sheets=[SheetData(sheet_name="", header_row=1, headers=headers, rows=rows, sample_values=samples)],
     )
 
 
