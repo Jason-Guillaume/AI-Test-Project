@@ -1,24 +1,26 @@
 /**
  * 系统管理后台 - Tool 治理页：
- * 展示只读内置工具声明、入参/出参 Schema、风险等级、受控工具调试弹窗与真实工具调用审计日志表。
+ * 展示只读内置工具声明、入参/出参 Schema、风险等级、受控工具调试弹窗与服务端分页工具调用审计日志表。
  */
-import { BugOutlined, ReloadOutlined } from '@ant-design/icons';
+import { BugOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Card, Descriptions, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
+import { Button, Descriptions, Select, Space, Tabs, Tag } from 'antd';
 import { useMemo, useState } from 'react';
-import { adminAiApi, type PlatformToolItem, type ToolExecutionLogOut } from '../api/adminAiApi';
+import { adminAiApi, type PlatformToolItem } from '../api/adminAiApi';
 import { AiAssetCatalogView, type AiCatalogItem } from '../components/AiAssetCatalogView';
 import { AiResourceDetail, useAiResourceSelection } from '../components/AiResourceDetail';
 import { ToolDebugModal } from '../components/ToolDebugModal';
+import { ToolLogsPanel } from '../components/ToolLogsPanel';
 import { queryKeys } from '@/shared/api/queryKeys';
 import { CodeEditor } from '@/shared/components/CodeEditor';
 import { PageHeader } from '@/shared/components/PageHeader';
-import { EmptyState, ErrorState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
-import { formatDateTime, formatDuration, safeJsonStringify } from '@/shared/lib/formatters';
+import { safeJsonStringify } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
-type ToolRow = PlatformToolItem & AiCatalogItem;
+interface ToolCatalogRow extends AiCatalogItem {
+  tool: PlatformToolItem;
+}
 
 export function ToolsManagementPage() {
   const queryClient = useQueryClient();
@@ -26,6 +28,7 @@ export function ToolsManagementPage() {
   const activePid = projectId ?? projects[0]?.id ?? 0;
 
   const [debugTool, setDebugTool] = useState<PlatformToolItem | null>(null);
+  const [logsTotal, setLogsTotal] = useState<number | null>(null);
 
   const toolsQuery = useQuery({
     queryKey: queryKeys.admin.tools(activePid),
@@ -33,16 +36,9 @@ export function ToolsManagementPage() {
     enabled: Boolean(activePid),
   });
 
-  const logsQuery = useQuery({
-    queryKey: ['admin', 'tool-logs', activePid],
-    queryFn: () => adminAiApi.listToolLogs(activePid, 80),
-    enabled: Boolean(activePid),
-  });
-
-  const catalogItems = useMemo<ToolRow[]>(
+  const catalogItems = useMemo<ToolCatalogRow[]>(
     () =>
       (toolsQuery.data ?? []).map((t) => ({
-        ...t,
         id: t.name,
         title: t.name,
         subtitle: t.category || t.source || 'platform_builtin',
@@ -54,11 +50,13 @@ export function ToolsManagementPage() {
           ...(t.requires_approval ? ['需审批'] : []),
         ],
         meta: `权限：${t.permission || 'viewer'} · 超时 ${t.timeout_seconds ?? 30}s`,
+        tool: t,
       })),
     [toolsQuery.data],
   );
 
-  const { open, resource: inspectTool, select: setInspectTool } = useAiResourceSelection(catalogItems);
+  const { open, resource: inspectRow, select: setInspectRow } = useAiResourceSelection(catalogItems);
+  const inspectTool = inspectRow?.tool;
 
   return (
     <>
@@ -66,7 +64,7 @@ export function ToolsManagementPage() {
         <AiResourceDetail
           title={inspectTool ? `Tool 详情 · ${inspectTool.name}` : 'Tool 详情'}
           loading={toolsQuery.isFetching}
-          onBack={() => setInspectTool(null)}
+          onBack={() => setInspectRow(null)}
         >
           {inspectTool ? (
             <Space direction="vertical" className="atp-full-width" size={12}>
@@ -137,7 +135,7 @@ export function ToolsManagementPage() {
         <div className="atp-page-shell">
           <PageHeader
             title="Tool 管理"
-            subtitle="审计平台只读内置工具声明、入参/出参 Schema、受控工具调试与真实工具调用审计日志"
+            subtitle="审计平台只读内置工具声明、入参/出参 Schema、受控工具调试与服务端分页审计日志"
             extra={
               <Select
                 size="small"
@@ -159,34 +157,34 @@ export function ToolsManagementPage() {
                     loading={toolsQuery.isFetching}
                     error={toolsQuery.error}
                     onRetry={toolsQuery.refetch}
-                    onInspect={setInspectTool}
-                    renderCardActions={(item) => (
-                      <Button size="small" type="link" icon={<BugOutlined />} onClick={() => setDebugTool(item)}>
+                    onInspect={setInspectRow}
+                    renderCardActions={(row) => (
+                      <Button size="small" type="link" icon={<BugOutlined />} onClick={() => setDebugTool(row.tool)}>
                         调试
                       </Button>
                     )}
                     columns={[
-                      { title: '工具名称', dataIndex: 'name' },
+                      { title: '工具名称', dataIndex: 'title' },
                       { title: '分类', dataIndex: 'subtitle', width: 130 },
-                      { title: '风险等级', width: 95, render: (_, r) => <StatusTag value={r.risk_level || 'low'} /> },
+                      { title: '风险等级', width: 95, render: (_, r) => <StatusTag value={r.tool.risk_level || 'low'} /> },
                       {
                         title: '副作用 / 审批',
                         width: 150,
                         render: (_, r) => (
                           <Space size={4}>
-                            {r.has_side_effects ? <Tag color="volcano">写操作</Tag> : <Tag color="green">只读</Tag>}
-                            {r.requires_approval ? <Tag color="warning">需审批</Tag> : null}
+                            {r.tool.has_side_effects ? <Tag color="volcano">写操作</Tag> : <Tag color="green">只读</Tag>}
+                            {r.tool.requires_approval ? <Tag color="warning">需审批</Tag> : null}
                           </Space>
                         ),
                       },
-                      { title: '最低角色', width: 90, render: (_, r) => <Tag>{r.permission || 'viewer'}</Tag> },
+                      { title: '最低角色', width: 90, render: (_, r) => <Tag>{r.tool.permission || 'viewer'}</Tag> },
                       {
                         title: '操作',
                         width: 160,
                         render: (_, r) => (
                           <Space size={4}>
-                            <Button size="small" type="link" onClick={() => setInspectTool(r)}>Schema</Button>
-                            <Button size="small" type="link" icon={<BugOutlined />} onClick={() => setDebugTool(r)}>调试</Button>
+                            <Button size="small" type="link" onClick={() => setInspectRow(r)}>Schema</Button>
+                            <Button size="small" type="link" icon={<BugOutlined />} onClick={() => setDebugTool(r.tool)}>调试</Button>
                           </Space>
                         ),
                       },
@@ -196,57 +194,8 @@ export function ToolsManagementPage() {
               },
               {
                 key: 'logs',
-                label: `工具调用审计日志 (${logsQuery.data?.length ?? 0})`,
-                children: (
-                  <Card
-                    size="small"
-                    extra={
-                      <Button size="small" icon={<ReloadOutlined />} loading={logsQuery.isFetching} onClick={() => void logsQuery.refetch()}>
-                        刷新日志
-                      </Button>
-                    }
-                  >
-                    {logsQuery.isError ? (
-                      <ErrorState error={logsQuery.error} onRetry={logsQuery.refetch} />
-                    ) : (logsQuery.data ?? []).length === 0 ? (
-                      <EmptyState description="当前项目暂无工具调用审计日志" />
-                    ) : (
-                      <Table<ToolExecutionLogOut>
-                        size="small"
-                        rowKey="id"
-                        loading={logsQuery.isFetching}
-                        pagination={{ pageSize: 12, showSizeChanger: false }}
-                        dataSource={logsQuery.data ?? []}
-                        columns={[
-                          { title: '工具名称', dataIndex: 'tool_name' },
-                          { title: '来源', dataIndex: 'tool_source', width: 90, render: (v: string) => <Tag>{v}</Tag> },
-                          { title: '状态', dataIndex: 'status', width: 95, render: (v: string) => <StatusTag value={v} /> },
-                          { title: '耗时', dataIndex: 'duration_ms', width: 90, render: (v: number) => formatDuration(v) },
-                          {
-                            title: '参数摘要 / 错误',
-                            ellipsis: true,
-                            render: (_, r) =>
-                              r.error_message ? (
-                                <Typography.Text type="danger">{r.error_message}</Typography.Text>
-                              ) : (
-                                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                                  {safeJsonStringify(r.args_summary, 0).slice(0, 120)}
-                                </Typography.Text>
-                              ),
-                          },
-                          {
-                            title: 'Trace ID',
-                            dataIndex: 'trace_id',
-                            width: 120,
-                            ellipsis: true,
-                            render: (v: string) => <Typography.Text code>{v || '-'}</Typography.Text>,
-                          },
-                          { title: '调用时间', dataIndex: 'created_at', width: 160, render: (v: string) => formatDateTime(v) },
-                        ]}
-                      />
-                    )}
-                  </Card>
-                ),
+                label: `工具调用审计日志${logsTotal !== null ? ` (${logsTotal})` : ''}`,
+                children: <ToolLogsPanel projectId={activePid} onTotalChange={setLogsTotal} />,
               },
             ]}
           />
@@ -257,7 +206,7 @@ export function ToolsManagementPage() {
         projectId={activePid}
         tool={debugTool}
         onClose={() => setDebugTool(null)}
-        onExecuted={() => void queryClient.invalidateQueries({ queryKey: ['admin', 'tool-logs', activePid] })}
+        onExecuted={() => void queryClient.invalidateQueries({ queryKey: ['admin', 'tool-logs-paged', activePid] })}
       />
     </>
   );
