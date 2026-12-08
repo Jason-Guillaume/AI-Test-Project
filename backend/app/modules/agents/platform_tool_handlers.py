@@ -28,10 +28,17 @@ def handle_get_project(db: Session, auth: AuthContext, pid: int, args: dict[str,
 
 
 def handle_list_apis(db: Session, auth: AuthContext, pid: int, args: dict[str, Any]) -> dict[str, Any]:
+    page = max(1, int(args.get("page", 1)))
+    limit = min(max(1, int(args.get("limit", 10))), 50)
     res = ApiTestingService.list_definitions(
-        db, auth, pid, page=1, page_size=int(args.get("limit", 10)), keyword=args.get("keyword")
+        db, auth, pid, page=page, page_size=limit, keyword=args.get("keyword")
     )
-    return {"total": res.total, "items": [{"id": a.id, "method": a.method, "path": a.path, "name": a.name} for a in res.items]}
+    return {
+        "total": res.total,
+        "page": page,
+        "page_size": limit,
+        "items": [{"id": a.id, "method": a.method, "path": a.path, "name": a.name} for a in res.items],
+    }
 
 
 def handle_get_api_definition(db: Session, auth: AuthContext, pid: int, args: dict[str, Any]) -> dict[str, Any]:
@@ -83,11 +90,15 @@ def handle_generate_test_points(db: Session, auth: AuthContext, pid: int, args: 
 
 
 def handle_list_test_cases(db: Session, auth: AuthContext, pid: int, args: dict[str, Any]) -> dict[str, Any]:
+    page = max(1, int(args.get("page", 1)))
+    limit = min(max(1, int(args.get("limit", 10))), 50)
     res = TestManagementService.list_cases(
-        db, auth, pid, page=1, page_size=int(args.get("limit", 10)), keyword=args.get("keyword")
+        db, auth, pid, page=page, page_size=limit, keyword=args.get("keyword")
     )
     return {
         "total": res.total,
+        "page": page,
+        "page_size": limit,
         "items": [
             {"id": c.id, "title": c.title, "case_type": c.case_type, "priority": c.priority, "review_status": c.review_status}
             for c in res.items
@@ -150,8 +161,10 @@ def handle_get_run_results(db: Session, auth: AuthContext, pid: int, args: dict[
 
 
 def handle_list_reports(db: Session, auth: AuthContext, pid: int, args: dict[str, Any]) -> dict[str, Any]:
-    res = ReportService.list_reports(db, auth, pid, page=1, page_size=int(args.get("limit", 10)))
-    return {"total": res.total, "items": [r.model_dump(mode="json") for r in res.items]}
+    page = max(1, int(args.get("page", 1)))
+    limit = min(max(1, int(args.get("limit", 10))), 50)
+    res = ReportService.list_reports(db, auth, pid, page=page, page_size=limit)
+    return {"total": res.total, "page": page, "page_size": limit, "items": [r.model_dump(mode="json") for r in res.items]}
 
 
 def handle_create_defect_draft(db: Session, auth: AuthContext, pid: int, args: dict[str, Any]) -> dict[str, Any]:
@@ -210,13 +223,17 @@ def handle_search_knowledge(db: Session, auth: AuthContext, pid: int, args: dict
 
 
 def handle_list_jobs(db: Session, auth: AuthContext, pid: int, args: dict[str, Any]) -> dict[str, Any]:
-    res = ExecutionService.list_jobs(db, auth, pid, page=1, page_size=int(args.get("limit", 10)))
-    return {"total": res.total, "items": [j.model_dump(mode="json") for j in res.items]}
+    page = max(1, int(args.get("page", 1)))
+    limit = min(max(1, int(args.get("limit", 10))), 50)
+    res = ExecutionService.list_jobs(db, auth, pid, page=page, page_size=limit)
+    return {"total": res.total, "page": page, "page_size": limit, "items": [j.model_dump(mode="json") for j in res.items]}
 
 
 def handle_load_skill_content(db: Session, auth: AuthContext, pid: int, args: dict[str, Any]) -> dict[str, Any]:
+    raw_max_tokens = args.get("max_tokens")
+    max_tokens = int(raw_max_tokens) if raw_max_tokens is not None else None
     return SkillManagerService.load_skill_on_demand(
-        db, auth, pid, str(args["slug"]), resource_path=args.get("resource_path")
+        db, auth, pid, str(args["slug"]), resource_path=args.get("resource_path"), max_tokens=max_tokens
     )
 
 

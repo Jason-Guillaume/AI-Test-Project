@@ -1,12 +1,14 @@
 """为协作角色装配授权研究上下文和 Token 预算感知的知识库可追溯引用片段。"""
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext
 from app.core.errors import AppError
+from app.core.redaction import redact_sensitive_text
 from app.modules.agents.workspace_models import SuperAgentTask
 from app.modules.knowledge.docling_adapter import count_text_tokens
 from app.modules.knowledge.schemas import KnowledgeSearchRequest
@@ -82,6 +84,78 @@ def _assemble_token_bounded_hits(
     return assembled
 
 
+def _is_rag_degraded(diag: dict[str, Any]) -> bool:
+    """判定本次 RAG 检索是否发生降级（如向量不可用回退词法、Embedding/Rerank 异常等）。"""
+    if diag.get("degraded_reason"):
+        return True
+    vec_status = str(diag.get("vector_status") or "").lower()
+    rerank_status = str(diag.get("rerank_status") or "").lower()
+    if vec_status in {"degraded", "failed", "unavailable", "error"}:
+        return True
+    if rerank_status in {"degraded", "failed", "error"}:
+        return True
+    return False
+
+
+def emit_rag_diagnostics_events(
+    on_event: Callable[[str, dict[str, Any]], None] | None,
+    diag: dict[str, Any],
+) -> None:
+    """将 RAG 检索诊断结果发射为标准事件（rag.retrieval.completed 及必要时的 rag.retrieval.degraded）。"""
+    if on_event is None:
+        return
+    mode = str(diag.get("retrieval_mode") or "")
+    if mode in {"skipped", "denied"}:
+        return
+    on_event(
+        "rag.retrieval.completed",
+        {
+            "retrieval_mode": mode,
+            "embedding_model": str(diag.get("embedding_model") or ""),
+            "rerank_model": str(diag.get("rerank_model") or ""),
+            "vector_available": bool(diag.get("vector_available")),
+            "raw_hit_count": int(diag.get("raw_hit_count") or 0),
+            "assembled_hit_count": int(diag.get("assembled_hit_count") or 0),
+            "stage_timings_ms": dict(diag.get("stage_timings_ms") or {}),
+            "knowledge_base_ids": list(diag.get("knowledge_base_ids") or []),
+            "vector_coverage_ratio": diag.get("vector_coverage_ratio"),
+        },
+    )
+    if diag.get("is_degraded") or _is_rag_degraded(diag):
+        on_event(
+            "rag.retrieval.degraded",
+            {
+                "retrieval_mode": mode,
+                "degraded_reason": str(diag.get("degraded_reason") or "vector_or_rerank_degraded"),
+                "vector_status": str(diag.get("vector_status") or ""),
+                "rerank_status": str(diag.get("rerank_status") or ""),
+                "knowledge_base_ids": list(diag.get("knowledge_base_ids") or []),
+            },
+        )
+
+
+def _format_raw_hits(response: Any) -> list[dict[str, Any]]:
+    return [
+        {
+            "document_id": hit.document_id,
+            "document_version": hit.document_version,
+            "chunk_id": hit.chunk_id,
+            "knowledge_base_id": hit.knowledge_base_id,
+            "title": hit.title,
+            "section_path": hit.section_path,
+            "page_number": hit.page_number,
+            "score": hit.score,
+            "rrf_score": hit.rrf_score,
+            "rerank_score": hit.rerank_score,
+            "content": hit.content,
+            "citation_label": hit.citation.citation_label if hit.citation else f"doc#{hit.document_id}",
+            "untrusted_data": True,
+            "trust_level": "UNTRUSTED_KNOWLEDGE",
+        }
+        for hit in response.hits
+    ]
+
+
 def task_knowledge_with_diagnostics(
     db: Session,
     auth: AuthContext,
@@ -91,44 +165,36 @@ def task_knowledge_with_diagnostics(
     page_context: dict[str, Any] | None = None,
     agent_base_ids: list[int] | None = None,
     max_context_tokens: int = DEFAULT_RAG_CONTEXT_TOKEN_BUDGET,
+    on_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """按知识库配置的检索策略执行授权检索，返回 Token 预算装配后的引用片段及诊断元数据。"""
     clean_query = " ".join(query.strip().split())[:MAX_AGENT_QUERY_CHARS]
     if not needs_knowledge_retrieval(clean_query):
-        return [], {"retrieval_mode": "skipped", "hit_count": 0, "skip_reason": "no_retrieval_intent"}
+        return [], {
+            "retrieval_mode": "skipped", "hit_count": 0, "raw_hit_count": 0,
+            "assembled_hit_count": 0, "skip_reason": "no_retrieval_intent", "is_degraded": False,
+        }
     scope = allowed_knowledge_bases(task, page_context, agent_base_ids)
     if not scope:
-        return [], {"retrieval_mode": "denied", "hit_count": 0, "skip_reason": "empty_knowledge_scope", "knowledge_base_ids": []}
+        return [], {
+            "retrieval_mode": "denied", "hit_count": 0, "raw_hit_count": 0,
+            "assembled_hit_count": 0, "skip_reason": "empty_knowledge_scope",
+            "knowledge_base_ids": [], "is_degraded": False,
+        }
     kb_ids = [b for b in scope if isinstance(b, int)]
+    query_preview = redact_sensitive_text(clean_query)[:120]
+    if on_event is not None:
+        on_event("rag.retrieval.started", {"query_preview": query_preview, "knowledge_base_ids": kb_ids})
+
     req = KnowledgeSearchRequest(
         query=clean_query,
         knowledge_base_id=kb_ids[0] if len(kb_ids) == 1 else None,
         knowledge_base_ids=kb_ids if len(kb_ids) > 1 else None,
     )
     response = KnowledgeService.agent_search(db, auth, task.project_id, req)
-
-    raw_hits: list[dict[str, Any]] = []
-    for hit in response.hits:
-        raw_hits.append(
-            {
-                "document_id": hit.document_id,
-                "document_version": hit.document_version,
-                "chunk_id": hit.chunk_id,
-                "knowledge_base_id": hit.knowledge_base_id,
-                "title": hit.title,
-                "section_path": hit.section_path,
-                "page_number": hit.page_number,
-                "score": hit.score,
-                "rrf_score": hit.rrf_score,
-                "rerank_score": hit.rerank_score,
-                "content": hit.content,
-                "citation_label": hit.citation.citation_label if hit.citation else f"doc#{hit.document_id}",
-                "untrusted_data": True,
-                "trust_level": "UNTRUSTED_KNOWLEDGE",
-            }
-        )
+    raw_hits = _format_raw_hits(response)
     assembled = _assemble_token_bounded_hits(raw_hits, max_context_tokens=max_context_tokens)
-    diag = {
+    diag: dict[str, Any] = {
         "retrieval_mode": response.retrieval_mode,
         "embedding_model": response.embedding_model,
         "rerank_model": response.rerank_model,
@@ -142,6 +208,8 @@ def task_knowledge_with_diagnostics(
         "assembled_hit_count": len(assembled),
         "knowledge_base_ids": kb_ids,
     }
+    diag["is_degraded"] = _is_rag_degraded(diag)
+    emit_rag_diagnostics_events(on_event, diag)
     return assembled, diag
 
 
@@ -153,9 +221,10 @@ def task_knowledge(
     *,
     page_context: dict[str, Any] | None = None,
     agent_base_ids: list[int] | None = None,
+    on_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> list[dict[str, Any]]:
     """Supervisor / Planner / Worker 共享的授权知识检索入口（遵循 KB 配置与 Token 预算）。"""
     hits, _ = task_knowledge_with_diagnostics(
-        db, auth, task, query, page_context=page_context, agent_base_ids=agent_base_ids
+        db, auth, task, query, page_context=page_context, agent_base_ids=agent_base_ids, on_event=on_event
     )
     return hits

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import ValidationError
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.deps import PROJECT_ROLE_RANK, AuthContext
 from app.core.errors import AppError
+from app.modules.agents.event_store import emit_event
 from app.modules.agents.plan_validator import (
     ROLE_TEMPLATES,
     PlanBudgetSpec,
@@ -19,7 +21,7 @@ from app.modules.agents.plan_validator import (
     validate_task_plan,
 )
 from app.modules.agents.role_runtime import render_context, resolve_role_agent, run_role
-from app.modules.agents.task_context import task_knowledge
+from app.modules.agents.task_context import task_knowledge_with_diagnostics
 from app.modules.agents.tool_permission import reject_unapproved_mcp
 from app.modules.agents.tool_registry import PLATFORM_TOOLS
 from app.modules.agents.workspace_models import SuperAgentTask
@@ -67,11 +69,85 @@ def _validate_plan(plan: StructuredTaskPlan, task: SuperAgentTask, user_role: st
     return errors
 
 
+def _make_planner_event_sink(
+    db: Session,
+    task: SuperAgentTask,
+    *,
+    plan_version: int,
+    attempt_id: str,
+    on_event: Callable[[str, dict[str, Any]], None] | None = None,
+) -> Callable[[str, dict[str, Any]], None]:
+    """统一发射 Planner 时间线与 RAG 诊断事件（支持内存实时回调与持久化事件落库）。"""
+    def _sink(event_type: str, payload: dict[str, Any]) -> None:
+        enriched = {
+            "role": "planner",
+            "plan_version": plan_version,
+            "attempt_id": attempt_id,
+            **dict(payload or {}),
+        }
+        if on_event is not None:
+            on_event(event_type, enriched)
+        if task.id and task.id > 0:
+            emit_event(
+                db,
+                project_id=task.project_id,
+                task_id=task.id,
+                session_id=task.session_id,
+                job_id=task.parent_job_id,
+                plan_version=plan_version,
+                event_family=event_type,
+                payload=enriched,
+            )
+
+    return _sink
+
+
+def _build_worker_assignments(plan: StructuredTaskPlan, goal: str, *, indeterminate: bool) -> list[dict[str, Any]]:
+    """构建标准化的 Worker 节点分工清单（角色、目标、依赖、工具与不确定进度标记）。"""
+    assignments: list[dict[str, Any]] = []
+    for node in plan.nodes:
+        spec = ROLE_TEMPLATES.get(node.role_template)
+        node_goal = str((node.inputs or {}).get("instruction") or (node.inputs or {}).get("query") or goal)[:300]
+        assignments.append({
+            "node_key": node.node_key,
+            "title": node.title,
+            "role_template": node.role_template,
+            "role_label": spec.label if spec else node.role_template,
+            "goal": node_goal,
+            "depends_on": list(node.depends_on),
+            "artifact_type": node.produces_artifact_type,
+            "tool_scope": list(node.tool_scope),
+            "skill_slugs": list(node.skill_slugs),
+            "indeterminate_progress": indeterminate,
+        })
+    return assignments
+
+
 def generate_structured_plan(
     db: Session, auth: AuthContext, task: SuperAgentTask, *, goal: str, user_role: str,
     custom_nodes: list[dict[str, Any]] | None = None, custom_edges: list[dict[str, Any]] | None = None,
+    on_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> tuple[StructuredTaskPlan, dict[str, Any]]:
-    """模型输出由 SDK 校验与有限修复，客户端计划走相同的确定性校验。"""
+    """模型输出由 SDK 校验与有限修复，客户端计划走相同的确定性校验，并发射结构化规划时间线事件。"""
+    next_version = int(task.current_plan_version or 0) + 1
+    attempt_id = f"planner-{task.id or 0}-v{next_version}-att-1"
+    planner_sink = _make_planner_event_sink(db, task, plan_version=next_version, attempt_id=attempt_id, on_event=on_event)
+    selected_count = len((task.page_context_json or {}).get("resolved_resources") or [])
+    indeterminate = selected_count == 0
+    plan_source = "manual" if custom_nodes is not None else "model"
+
+    planner_sink(
+        "worker.progress",
+        {
+            "stage": "planner_started",
+            "plan_source": plan_source,
+            "goal": goal[:240],
+            "indeterminate": True,
+            "progress": None,
+            "message": "正在分析任务目标并拆解多 Agent 执行计划",
+        },
+    )
+
     if custom_nodes is not None:
         normalized_nodes = [
             ({**item, "tool_scope_explicit": True} if isinstance(item, dict) and "tool_scope" in item and "tool_scope_explicit" not in item else item)
@@ -86,12 +162,40 @@ def generate_structured_plan(
         if errors:
             raise AppError(422, "PLAN_VALIDATION_FAILED", f"计划校验未通过：{'；'.join(errors)}")
         _normalize_edges(plan)
-        return plan, {"source": "manual"}
-    return _generate_model_plan(db, auth, task, goal, user_role)
+        assignments = _build_worker_assignments(plan, goal, indeterminate=indeterminate)
+        meta = {
+            "source": "manual",
+            "plan_version": next_version,
+            "attempt_id": attempt_id,
+            "fallback_used": False,
+            "indeterminate_progress": indeterminate,
+            "worker_assignments": assignments,
+        }
+        planner_sink(
+            "worker.progress",
+            {
+                "stage": "plan_validated",
+                "plan_source": "manual",
+                "node_count": len(plan.nodes),
+                "worker_assignments": assignments,
+                "indeterminate": indeterminate,
+                "progress": None if indeterminate else 100,
+                "fallback_used": False,
+                "message": f"已完成计划 v{next_version} 校验，共分配 {len(plan.nodes)} 个执行节点",
+            },
+        )
+        return plan, meta
+
+    return _generate_model_plan(
+        db, auth, task, goal, user_role,
+        next_version=next_version, attempt_id=attempt_id, indeterminate=indeterminate, planner_sink=planner_sink,
+    )
 
 
 def _generate_model_plan(
-    db: Session, auth: AuthContext, task: SuperAgentTask, goal: str, user_role: str,
+    db: Session, auth: AuthContext, task: SuperAgentTask, goal: str, user_role: str, *,
+    next_version: int, attempt_id: str, indeterminate: bool,
+    planner_sink: Callable[[str, dict[str, Any]], None],
 ) -> tuple[StructuredTaskPlan, dict[str, Any]]:
     cfg = resolve_role_agent(db, task, "planner")
     agent = Agent(
@@ -115,9 +219,12 @@ def _generate_model_plan(
         _normalize_edges(plan)
         return plan
 
+    knowledge, rag_diag = task_knowledge_with_diagnostics(
+        db, auth, task, goal, agent_base_ids=cfg.knowledge_base_ids, on_event=planner_sink,
+    )
     context = render_context({
         "selected": (task.page_context_json or {}).get("resolved_resources", []),
-        "knowledge": task_knowledge(db, auth, task, goal, agent_base_ids=cfg.knowledge_base_ids),
+        "knowledge": knowledge,
     }, max(0, min(cfg.token_budget, task.token_budget) - cfg.output_reserve_tokens - 3500))
     roles = [{
         "id": key, "label": spec.label, "artifact": spec.default_artifact_type,
@@ -129,4 +236,30 @@ def _generate_model_plan(
         "budget": _task_budget(task).model_dump(), "timeout_seconds": task.timeout_seconds, "project_data": context,
     }, ensure_ascii=False)
     plan, model = run_role(db, task, "planner", cfg, agent, prompt, StructuredTaskPlan)
-    return plan, {"source": "model", **model.metadata()}
+    model_meta = model.metadata()
+    assignments = _build_worker_assignments(plan, goal, indeterminate=indeterminate)
+    planner_sink(
+        "worker.progress",
+        {
+            "stage": "plan_validated",
+            "plan_source": "model",
+            "node_count": len(plan.nodes),
+            "worker_assignments": assignments,
+            "model_config_id": model_meta.get("model_config_id"),
+            "model_id": model_meta.get("model_id"),
+            "provider": model_meta.get("provider"),
+            "fallback_used": bool(model_meta.get("fallback_used")),
+            "indeterminate": indeterminate,
+            "progress": None if indeterminate else 100,
+            "message": f"已完成模型计划 v{next_version} 校验，共分配 {len(plan.nodes)} 个执行节点",
+        },
+    )
+    return plan, {
+        "source": "model",
+        "plan_version": next_version,
+        "attempt_id": attempt_id,
+        "indeterminate_progress": indeterminate,
+        "worker_assignments": assignments,
+        "rag_diagnostics": rag_diag,
+        **model_meta,
+    }

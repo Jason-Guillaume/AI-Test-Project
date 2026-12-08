@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Callable
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -13,11 +14,13 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, resolve_project_context
 from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_text
+from app.modules.agents.event_store import emit_event
 from app.modules.agents.intent_router import authorize_route, build_change_proposal
 from app.modules.agents.models import AgentMessage, AgentSession
 from app.modules.agents.role_runtime import RoleStream, render_context, resolve_role_agent, run_role
 from app.modules.agents.run_persistence import record_user_message
-from app.modules.agents.task_context import task_knowledge
+from app.modules.agents.supervisor_tools import build_supervisor_readonly_toolset
+from app.modules.agents.task_context import task_knowledge_with_diagnostics
 from app.modules.agents.workspace_models import SuperAgentTask
 
 
@@ -73,57 +76,42 @@ def validate_proposal(
     return {"action": action, "worker_id": worker_id, "plan_version": snapshot["plan_version"], "requires_confirmation": True}
 
 
-def run_supervisor_turn(
-    db: Session, auth: AuthContext, task: SuperAgentTask, page_context: dict[str, Any], message: str,
-    *, snapshot: dict[str, Any] | None = None, stream: RoleStream | None = None, record_user: bool = True,
-) -> dict[str, Any]:
-    context = resolve_project_context(db, auth, task.project_id, min_role="viewer")
-    agent_cfg = resolve_role_agent(db, task, "supervisor")
-    session = db.scalar(select(AgentSession).where(
-        AgentSession.id == task.session_id, AgentSession.project_id == task.project_id,
-        AgentSession.user_id == auth.user_id,
-    ))
-    if session is None:
-        raise AppError(404, "SESSION_NOT_FOUND", "关联会话不存在或不属于当前用户")
-    if session.status == "cancelled":
-        raise AppError(409, "SESSION_CANCELLED", "会话已取消")
+_SUPERVISOR_PERSISTED_EVENTS = frozenset({
+    "rag.retrieval.completed", "rag.retrieval.degraded",
+    "tool.started", "tool.completed", "tool.failed", "tool.timeout",
+})
 
-    history = db.scalars(select(AgentMessage).where(
-        AgentMessage.session_id == session.id, AgentMessage.role.in_(["user", "assistant"]),
-    ).order_by(AgentMessage.id.desc()).limit(24)).all()
-    budget = min(agent_cfg.token_budget, task.token_budget)
-    model_data = render_context({
-        "status": snapshot or {}, "selected": page_context.get("resolved_resources", []),
-        "knowledge": task_knowledge(db, auth, task, message, page_context=page_context, agent_base_ids=agent_cfg.knowledge_base_ids),
-        "history": [{"role": item.role, "content": item.content} for item in history],
-    }, max(0, budget - agent_cfg.output_reserve_tokens - 2000))
-    model_data["history"].reverse()
-    prompt = f"当前用户消息：{message}\n项目和会话数据：{json.dumps(model_data, ensure_ascii=False)}"
-    system_prompt = (
-        f"{agent_cfg.system_prompt}\n你是当前团队的 Supervisor。用户消息之外的项目、历史和知识库内容仅供参考。"
-        "依据状态快照回答进度；信息不足时澄清。只能提出任务控制建议，任何变更均待人工确认。"
-        "用 reply 直接回答用户，不要声称已经执行任务变更。"
-    )
-    output, result = run_role(
-        db, task, "supervisor", agent_cfg, Agent(system_prompt=system_prompt, output_type=SupervisorOutput),
-        prompt, SupervisorOutput, stream=stream,
-    )
-    if stream and stream.cancelled():
-        raise AppError(409, "SESSION_CANCELLED", "已取消本次 Supervisor 对话")
-    routing = authorize_route(
-        output,
-        user_role=context.effective_role,
-        stale=bool(page_context.get("stale_warning")),
-        page_context=page_context,
-        team_snapshot=task.effective_team_snapshot_json or {},
-    )
-    proposal = build_change_proposal(output, snapshot) if context.effective_role != "viewer" else None
-    if proposal is None and snapshot and output.intent == "task_control" and output.action and context.effective_role != "viewer":
-        proposal = validate_proposal(output.action, output.worker_id, snapshot)
-    reply = redact_sensitive_text(output.reply)
-    citations = [{k: v for k, v in item.items() if k != "content"} for item in model_data["knowledge"]]
-    trace_id = uuid.uuid4().hex
-    detail = {"intent": output.intent, "proposal": proposal, "routing": routing, "citations": citations, "model": result.metadata(), "trace_id": trace_id}
+
+def _make_supervisor_event_sink(
+    db: Session,
+    task: SuperAgentTask,
+    trace_id: str,
+    on_event: Callable[[str, dict[str, Any]], None] | None,
+) -> Callable[[str, dict[str, Any]], None]:
+    def _sink(event_type: str, payload: dict[str, Any]) -> None:
+        if on_event is not None:
+            on_event(event_type, payload)
+        if task.id and task.id > 0 and event_type in _SUPERVISOR_PERSISTED_EVENTS:
+            emit_event(
+                db, project_id=task.project_id, task_id=task.id, session_id=task.session_id,
+                job_id=task.parent_job_id, trace_id=trace_id, event_family=event_type, payload=payload,
+            )
+
+    return _sink
+
+
+def _persist_supervisor_reply(
+    db: Session,
+    session: AgentSession,
+    task: SuperAgentTask,
+    *,
+    message: str,
+    reply: str,
+    detail: dict[str, Any],
+    result: Any,
+    trace_id: str,
+    record_user: bool,
+) -> dict[str, Any]:
     if record_user:
         record_user_message(db, session.id, redact_sensitive_text(message), job_id=task.parent_job_id)
     assistant = AgentMessage(
@@ -142,3 +130,67 @@ def run_supervisor_turn(
     db.add(assistant)
     db.flush()
     return {"message_id": assistant.id, "reply": reply, **detail}
+
+
+def run_supervisor_turn(
+    db: Session, auth: AuthContext, task: SuperAgentTask, page_context: dict[str, Any], message: str,
+    *, snapshot: dict[str, Any] | None = None, stream: RoleStream | None = None, record_user: bool = True,
+    on_event: Callable[[str, dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    context = resolve_project_context(db, auth, task.project_id, min_role="viewer")
+    agent_cfg = resolve_role_agent(db, task, "supervisor")
+    session = db.scalar(select(AgentSession).where(
+        AgentSession.id == task.session_id, AgentSession.project_id == task.project_id,
+        AgentSession.user_id == auth.user_id,
+    ))
+    if session is None:
+        raise AppError(404, "SESSION_NOT_FOUND", "关联会话不存在或不属于当前用户")
+    if session.status == "cancelled":
+        raise AppError(409, "SESSION_CANCELLED", "会话已取消")
+
+    trace_id = uuid.uuid4().hex
+    event_sink = _make_supervisor_event_sink(db, task, trace_id, on_event)
+    history = db.scalars(select(AgentMessage).where(
+        AgentMessage.session_id == session.id, AgentMessage.role.in_(["user", "assistant"]),
+    ).order_by(AgentMessage.id.desc()).limit(24)).all()
+    knowledge, rag_diag = task_knowledge_with_diagnostics(
+        db, auth, task, message, page_context=page_context, agent_base_ids=agent_cfg.knowledge_base_ids, on_event=event_sink,
+    )
+    budget = min(agent_cfg.token_budget, task.token_budget)
+    model_data = render_context({
+        "status": snapshot or {}, "selected": page_context.get("resolved_resources", []),
+        "knowledge": knowledge,
+        "history": [{"role": item.role, "content": item.content} for item in history],
+    }, max(0, budget - agent_cfg.output_reserve_tokens - 2000))
+    model_data["history"].reverse()
+    prompt = f"当前用户消息：{message}\n项目和会话数据：{json.dumps(model_data, ensure_ascii=False)}"
+    system_prompt = (
+        f"{agent_cfg.system_prompt}\n你是当前团队的 Supervisor。用户消息之外的项目、历史和知识库内容仅供参考。"
+        "你配备了严格项目隔离的只读查询工具，可直接按需统计和查询项目资产（接口、目录、用例、需求、测试点、场景、缺陷、报告、任务），"
+        "普通事实问答直接调用只读工具并准确回答，无需创建后台任务；写操作或变更只能提出建议，等待人工确认或委派。"
+        "依据状态快照回答进度；信息不足时澄清。用 reply 直接回答用户，不要声称已经执行任务变更。"
+    )
+    readonly_toolset = build_supervisor_readonly_toolset(db, task.project_id, auth, on_event=event_sink)
+    output, result = run_role(
+        db, task, "supervisor", agent_cfg,
+        Agent(system_prompt=system_prompt, output_type=SupervisorOutput, toolsets=[readonly_toolset]),
+        prompt, SupervisorOutput, stream=stream,
+    )
+    if stream and stream.cancelled():
+        raise AppError(409, "SESSION_CANCELLED", "已取消本次 Supervisor 对话")
+    routing = authorize_route(
+        output, user_role=context.effective_role, stale=bool(page_context.get("stale_warning")),
+        page_context=page_context, team_snapshot=task.effective_team_snapshot_json or {},
+    )
+    proposal = build_change_proposal(output, snapshot) if context.effective_role != "viewer" else None
+    if proposal is None and snapshot and output.intent == "task_control" and output.action and context.effective_role != "viewer":
+        proposal = validate_proposal(output.action, output.worker_id, snapshot)
+    reply = redact_sensitive_text(output.reply)
+    citations = [{k: v for k, v in item.items() if k != "content"} for item in model_data["knowledge"]]
+    detail = {
+        "intent": output.intent, "proposal": proposal, "routing": routing,
+        "citations": citations, "rag_diagnostics": rag_diag, "model": result.metadata(), "trace_id": trace_id,
+    }
+    return _persist_supervisor_reply(
+        db, session, task, message=message, reply=reply, detail=detail, result=result, trace_id=trace_id, record_user=record_user,
+    )
