@@ -47,12 +47,7 @@ from app.modules.agents.conversation_turns import (
     fail_conversation_turn,
     get_conversation_turn_status,
 )
-from app.modules.agents.event_envelope import (
-    build_context_resolved_payload,
-    build_context_resolving_payload,
-    build_rag_diagnostic_events,
-    build_usage_event_payload,
-)
+from app.modules.agents.event_envelope import build_usage_event_payload
 from app.modules.agents.idempotency_policy import evaluate_server_route_policy
 from app.modules.agents.models import AgentMessage, AgentSession
 from app.modules.agents.role_runtime import RoleStream, render_context, resolve_role_agent, run_role
@@ -68,22 +63,6 @@ from app.modules.agents.workspace_models import SuperAgentTask
 def _emit_stream(stream: RoleStream | None, event_type: str, payload: dict[str, Any]) -> None:
     if stream is not None:
         stream.emit(event_type, payload)
-
-
-def _fetch_rag_and_emit(
-    db: Session, auth: AuthContext, pseudo_task: SuperAgentTask, message: str, *,
-    page_ctx: dict[str, Any], agent_cfg: Any, stream: RoleStream | None,
-) -> list[dict[str, Any]]:
-    _emit_stream(
-        stream, "rag.retrieval.started",
-        {"query_preview": redact_sensitive_text(message)[:160], "knowledge_base_ids": list(agent_cfg.knowledge_base_ids or [])},
-    )
-    hits, diag = task_knowledge_with_diagnostics(
-        db, auth, pseudo_task, message, page_context=page_ctx, agent_base_ids=agent_cfg.knowledge_base_ids
-    )
-    for ev_type, ev_payload in build_rag_diagnostic_events(diag):
-        _emit_stream(stream, ev_type, ev_payload)
-    return hits
 
 
 def _persist_session_turn(
@@ -122,7 +101,10 @@ def _run_session_only_supervisor(
     )
     agent_cfg = resolve_role_agent(db, pseudo_task, "supervisor")
     emit_session_skill_diagnostics(db, project_id=project_id, effective_role=effective_role, sess=sess, agent_cfg=agent_cfg, stream=stream)
-    knowledge_hits = _fetch_rag_and_emit(db, auth, pseudo_task, message, page_ctx=page_ctx, agent_cfg=agent_cfg, stream=stream)
+    knowledge_hits, rag_diag = task_knowledge_with_diagnostics(
+        db, auth, pseudo_task, message, page_context=page_ctx, agent_base_ids=agent_cfg.knowledge_base_ids,
+        on_event=stream.emit if stream else None,
+    )
     history = list(
         db.scalars(
             select(AgentMessage).where(AgentMessage.session_id == sess.id, AgentMessage.role.in_(["user", "assistant"]))
@@ -154,7 +136,10 @@ def _run_session_only_supervisor(
     )
     reply = redact_sensitive_text(output.reply)
     citations = [{k: v for k, v in item.items() if k != "content"} for item in model_data["knowledge"]]
-    detail = {"intent": output.intent, "routing": routing, "citations": citations, "model": result.metadata(), "trace_id": uuid.uuid4().hex}
+    detail = {
+        "intent": output.intent, "routing": routing, "citations": citations,
+        "rag_diagnostics": rag_diag, "model": result.metadata(), "trace_id": uuid.uuid4().hex,
+    }
     msg_id = _persist_session_turn(db, sess, message=message, reply=reply, detail=detail, result=result, record_user=False)
     _emit_stream(
         stream, "session.message.completed",
@@ -277,9 +262,7 @@ def _execute_conversation_turn_body(
 ) -> dict[str, Any]:
     mode = str(payload.get("mode") or "auto")
     raw_ctx = payload.get("page_context") or sess.pinned_context_json or sess.page_context_json
-    _emit_stream(stream, "context.resolving", build_context_resolving_payload(raw_ctx))
-    page_ctx = resolve_page_context(db, auth, project_id, raw_ctx)
-    _emit_stream(stream, "context.resolved", build_context_resolved_payload(page_ctx))
+    page_ctx = resolve_page_context(db, auth, project_id, raw_ctx, on_event=stream.emit if stream else None)
     if payload.get("page_context"):
         sess.page_context_json = page_ctx
         db.commit()

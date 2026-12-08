@@ -1,7 +1,6 @@
 """Agent 平台管理生命周期扩展服务：模型引用/删除、MCP 删除/调试策略、Skill 预览导入/引用/删除与工具日志分页。"""
 from __future__ import annotations
 
-import base64
 import io
 import json
 import zipfile
@@ -24,6 +23,7 @@ from app.modules.agents.models import (
     ToolExecutionLog,
 )
 from app.modules.agents.skill_manager import SCRIPT_EXTENSIONS, parse_skill_markdown
+from app.modules.agents.toolset_builder import resolve_mcp_tool_policy
 from app.modules.agents.workspace_models import AgentConfigRevision, AgentTeam
 from app.modules.knowledge.models import KnowledgeBase
 from app.modules.projects.models import Project
@@ -35,11 +35,11 @@ MAX_ZIP_UNCOMPRESSED = 20 * 1024 * 1024
 
 
 def _is_unsafe_archive_path(raw_path: str) -> bool:
-    if not raw_path or "\x00" in raw_path or "\\" in raw_path:
-        return True
-    if raw_path.startswith("/") or (len(raw_path) >= 2 and raw_path[1] == ":"):
-        return True
-    return ".." in PurePosixPath(raw_path).parts
+    return (
+        not raw_path or "\x00" in raw_path or "\\" in raw_path
+        or raw_path.startswith("/") or (len(raw_path) >= 2 and raw_path[1] == ":")
+        or ".." in PurePosixPath(raw_path).parts
+    )
 
 
 def _sanitize_skill_resources(raw: dict[str, Any] | None) -> dict[str, Any]:
@@ -95,6 +95,22 @@ def get_model_references(db: Session, auth: AuthContext, organization_id: int, m
     return {"model_id": cfg.id, "model_name": cfg.name, "is_active": cfg.is_active, **_collect_model_references(db, organization_id, model_id)}
 
 
+def _rebind_team_policies(t: AgentTeam, model_id: int, replacement_id: int | None) -> None:
+    policies, changed = dict(t.role_model_policies_json or {}), False
+    for role, pol in list(policies.items()):
+        if isinstance(pol, dict) and pol.get("model_id") == model_id:
+            changed = True
+            policies[role] = {**pol, "model_id": replacement_id} if replacement_id is not None else {k: v for k, v in pol.items() if k != "model_id"}
+        elif pol == model_id:
+            changed = True
+            if replacement_id is not None:
+                policies[role] = replacement_id
+            else:
+                policies.pop(role, None)
+    if changed:
+        t.role_model_policies_json = policies
+
+
 def _rebind_model_refs(db: Session, organization_id: int, model_id: int, replacement_id: int | None) -> None:
     proj_ids = list(db.scalars(select(Project.id).where(Project.organization_id == organization_id)).all())
     if proj_ids:
@@ -104,25 +120,16 @@ def _rebind_model_refs(db: Session, organization_id: int, model_id: int, replace
             if a.fallback_model_id == model_id:
                 a.fallback_model_id = replacement_id
         for t in db.scalars(select(AgentTeam).where(AgentTeam.project_id.in_(proj_ids))).all():
-            policies = dict(t.role_model_policies_json or {})
-            changed = False
-            for role, pol in list(policies.items()):
-                if isinstance(pol, dict) and pol.get("model_id") == model_id:
-                    changed = True
-                    policies[role] = {**pol, "model_id": replacement_id} if replacement_id is not None else {k: v for k, v in pol.items() if k != "model_id"}
-                elif pol == model_id:
-                    changed = True
-                    if replacement_id is not None:
-                        policies[role] = replacement_id
-                    else:
-                        policies.pop(role, None)
-            if changed:
-                t.role_model_policies_json = policies
-        for kb in db.scalars(select(KnowledgeBase).where(KnowledgeBase.project_id.in_(proj_ids), or_(KnowledgeBase.embedding_model_id == model_id, KnowledgeBase.rerank_model_id == model_id))).all():
+            _rebind_team_policies(t, model_id, replacement_id)
+        for kb in db.scalars(select(KnowledgeBase).where(KnowledgeBase.project_id.in_(proj_ids), or_(KnowledgeBase.embedding_model_id == model_id, KnowledgeBase.rerank_model_id == model_id, KnowledgeBase.active_embedding_model_id == model_id))).all():
             if kb.embedding_model_id == model_id:
                 kb.embedding_model_id = replacement_id
             if kb.rerank_model_id == model_id:
                 kb.rerank_model_id = replacement_id
+            if kb.active_embedding_model_id == model_id:
+                kb.rebuild_required = True
+                if replacement_id is None:
+                    kb.active_embedding_model_id = None
     for m in db.scalars(select(ModelConfig).where(ModelConfig.organization_id == organization_id, ModelConfig.fallback_model_id == model_id)).all():
         m.fallback_model_id = replacement_id
 
@@ -190,12 +197,14 @@ def validate_mcp_debug_policy(
 ) -> dict[str, Any]:
     """校验 MCP 工具调试的只读/副作用与人工审批安全门禁。"""
     tool_meta = next((t for t in (srv.discovered_tools or []) if isinstance(t, dict) and t.get("name") == tool_name), None)
-    ann, pol = (tool_meta or {}).get("annotations") or {}, (srv.tool_policies_json or {}).get(tool_name) or {}
-    is_readonly = bool(pol.get("read_only") or ann.get("readOnlyHint") is True) and not bool(ann.get("destructiveHint")) and not bool(pol.get("has_side_effects"))
-    requires_approval = bool(pol.get("requires_approval") or ann.get("destructiveHint") is True)
+    pol = (srv.tool_policies_json or {}).get(tool_name)
+    if isinstance(pol, dict) and pol.get("enabled") is False:
+        raise AppError(403, "MCP_TOOL_DISABLED", f"MCP 工具 {tool_name} 已被本地策略禁用")
+    requires_approval, risk_level, _ = resolve_mcp_tool_policy(srv, tool_name, tool_meta or {})
+    is_readonly = risk_level == "read_only" and not requires_approval
     has_approval = False
     if approval_id is not None:
-        ap = db.scalar(select(AgentApproval).where(AgentApproval.id == approval_id, AgentApproval.project_id == project_id, AgentApproval.tool_name == tool_name, AgentApproval.status == "approved"))
+        ap = db.scalar(select(AgentApproval).where(AgentApproval.id == approval_id, AgentApproval.project_id == project_id, AgentApproval.tool_name.in_([tool_name, f"mcp_{srv.id}_{tool_name}"]), AgentApproval.status == "approved"))
         if ap is None or (ap.mcp_server_id is not None and ap.mcp_server_id != srv.id):
             raise AppError(403, "MCP_DEBUG_APPROVAL_INVALID", "关联的审批单不存在或未通过批准")
         has_approval = True
@@ -203,7 +212,7 @@ def validate_mcp_debug_policy(
         raise AppError(403, "MCP_DEBUG_SIDE_EFFECT_DENIED", f"MCP 工具 {tool_name} 非只读或具有副作用，仅项目维护者/管理员或持有效审批单可调试")
     if requires_approval and not has_approval and not confirm_side_effect:
         raise AppError(403, "MCP_DEBUG_APPROVAL_REQUIRED", f"MCP 工具 {tool_name} 标记为需审批或高危操作，请提供已批准的 approval_id 或确认 confirm_side_effect=true")
-    return {"read_only": is_readonly, "requires_approval": requires_approval, "input_schema": (tool_meta or {}).get("inputSchema")}
+    return {"read_only": is_readonly, "requires_approval": requires_approval, "risk_level": risk_level, "input_schema": (tool_meta or {}).get("inputSchema")}
 
 
 # ─── Skill 导入校验预览、引用、用量与删除 ─────────────────────────────────────
@@ -285,11 +294,7 @@ def preview_skills_import(
     require_project_role(db, auth, project_id, min_role="owner")
     if conflict_strategy not in {"skip", "overwrite"}:
         raise AppError(422, "INVALID_CONFLICT_STRATEGY", "conflict_strategy 仅支持 skip 或 overwrite")
-    errors: list[str] = []
-    warnings: list[str] = []
-    unauth: list[str] = []
-    scripts: list[str] = []
-    items: list[dict[str, Any]] = []
+    errors, warnings, unauth, scripts, items = [], [], [], [], []
 
     if raw_bytes is not None:
         if len(raw_bytes) > max_archive_bytes:
@@ -390,10 +395,3 @@ def delete_skill(db: Session, auth: AuthContext, project_id: int, skill_id: int,
     record_audit(db, action="agent_skill.delete", resource_type="agent_skill", resource_id=skill_id, summary=f"删除 Skill：{slug}", actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id)
     db.commit()
     return {"deleted": True, "skill_id": skill_id, "slug": slug}
-
-
-def decode_skill_preview_payload(payload: dict[str, Any]) -> tuple[bytes | None, str | None, dict[str, Any] | None]:
-    if payload.get("content") is not None:
-        raw = base64.b64decode(payload["content"]) if payload.get("is_base64") else str(payload["content"]).encode("utf-8")
-        return raw, payload.get("filename"), None
-    return None, payload.get("filename"), payload

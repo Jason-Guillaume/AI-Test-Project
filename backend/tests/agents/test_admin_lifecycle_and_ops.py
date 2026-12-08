@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.modules.agents.models import AgentSession, ToolExecutionLog
+from app.modules.agents.models import AgentApproval, AgentSession, ToolExecutionLog
 from app.modules.agents.workspace_models import SuperAgentTask
 from app.modules.web_testing.asset_service import load_auth_storage_state
 from tests.conftest import create_admin_and_login, register_and_login
@@ -151,6 +151,7 @@ def test_mcp_diff_debug_policy_and_delete_refs(client: TestClient, monkeypatch: 
         h_tester = {"Authorization": f"Bearer {t_tok}"}
 
         mcp = client.post(f"/api/v1/projects/{pid}/mcp-servers", headers=h, json={"name": "CI MCP", "transport": "sse", "endpoint_url": f"http://127.0.0.1:{port}/mcp", "required_role": "tester"}).json()
+        assert "tool_policies_json" in mcp and "env_keys_json" in mcp
         d1 = client.post(f"/api/v1/projects/{pid}/mcp-servers/{mcp['id']}/discover", headers=h).json()
         assert d1["ok"] is True and set(d1["added_tools"]) == {"read_docs", "trigger_build"} and d1["removed_tools"] == []
 
@@ -182,6 +183,28 @@ def test_mcp_diff_debug_policy_and_delete_refs(client: TestClient, monkeypatch: 
         assert need_confirm.status_code == 403 and need_confirm.json()["code"] == "MCP_DEBUG_APPROVAL_REQUIRED"
         ok_rw = client.post(f"/api/v1/projects/{pid}/mcp-servers/{mcp['id']}/tools/trigger_build/debug", headers=h, json={"arguments": {"env": "qa"}, "confirm_side_effect": True})
         assert ok_rw.status_code == 200 and ok_rw.json()["result"]["content"][0]["text"] == "called:trigger_build"
+
+        # 本地 tool_policies_json 覆盖外部 readOnlyHint、enabled=False 拦截与 mcp_{id}_{name} 审批单校验
+        patched_mcp = client.patch(f"/api/v1/projects/{pid}/mcp-servers/{mcp['id']}", headers=h, json={"tool_policies_json": {"read_docs": {"risk_level": "side_effect_high"}}}).json()
+        assert patched_mcp["tool_policies_json"]["read_docs"]["risk_level"] == "side_effect_high"
+        assert client.post(f"/api/v1/projects/{pid}/mcp-servers/{mcp['id']}/tools/read_docs/debug", headers=h_tester, json={"arguments": {"q": "api"}}).status_code == 403
+        client.patch(f"/api/v1/projects/{pid}/mcp-servers/{mcp['id']}", headers=h, json={"tool_policies_json": {"read_docs": {"enabled": False}}})
+        disabled_resp = client.post(f"/api/v1/projects/{pid}/mcp-servers/{mcp['id']}/tools/read_docs/debug", headers=h, json={"arguments": {"q": "api"}})
+        assert disabled_resp.status_code == 403 and disabled_resp.json()["code"] == "MCP_TOOL_DISABLED"
+        with SessionLocal() as db:
+            sess = AgentSession(project_id=pid, user_id=t_uid, title="MCP审批调试")
+            db.add(sess)
+            db.flush()
+            ap = AgentApproval(
+                project_id=pid, session_id=sess.id, requested_by=t_uid, mcp_server_id=mcp["id"],
+                tool_source="mcp", tool_name=f"mcp_{mcp['id']}_trigger_build", operation_summary="触发构建",
+                args_hash="mcp_debug_hash", expires_at=datetime.now(UTC) + timedelta(hours=1), status="approved",
+            )
+            db.add(ap)
+            db.commit()
+            ap_id = ap.id
+        ok_ap = client.post(f"/api/v1/projects/{pid}/mcp-servers/{mcp['id']}/tools/trigger_build/debug", headers=h_tester, json={"arguments": {"env": "qa"}, "approval_id": ap_id})
+        assert ok_ap.status_code == 200 and ok_ap.json()["result"]["content"][0]["text"] == "called:trigger_build"
 
         # 绑定 Agent 拦截删除 + force 删除
         client.post(f"/api/v1/projects/{pid}/agents", headers=h, json={"name": "MCP绑定Agent", "slug": "mcp-ag", "allowed_mcp_ids": [mcp["id"]]})

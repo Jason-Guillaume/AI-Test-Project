@@ -1,6 +1,7 @@
 """Agent 配置、工具目录与审计日志、Skill 与 MCP Server 治理 REST API 子路由。"""
 from __future__ import annotations
 
+import base64
 from datetime import datetime
 from typing import Any
 
@@ -13,7 +14,6 @@ from app.core.deps import AuthContext, get_auth_context, require_project_role
 from app.core.errors import AppError
 from app.core.pagination import PaginatedResponse
 from app.modules.agents.governance_admin_service import (
-    decode_skill_preview_payload,
     delete_mcp_server,
     delete_skill,
     get_mcp_server_references,
@@ -217,9 +217,13 @@ async def _parse_skill_import_request(request: Request, conflict_strategy_q: str
         raise AppError(422, "INVALID_IMPORT_PAYLOAD", f"请求体解析失败：{exc}") from exc
     if not isinstance(payload, dict):
         raise AppError(422, "INVALID_IMPORT_PAYLOAD", "请求体必须为 JSON 对象")
-    raw_bytes, filename, bundle = decode_skill_preview_payload(payload)
+    if payload.get("content") is not None:
+        raw = base64.b64decode(payload["content"]) if payload.get("is_base64") else str(payload["content"]).encode("utf-8")
+        raw_bytes, filename, bundle = raw, payload.get("filename"), None
+    else:
+        raw_bytes, filename, bundle = None, payload.get("filename"), payload
     strategy = str(payload.get("conflict_strategy") or conflict_strategy_q or "skip")
-    max_bytes = int(payload.get("max_archive_bytes") or 5 * 1024 * 1024)
+    max_bytes = max(1, min(int(payload.get("max_archive_bytes") or 5 * 1024 * 1024), 5 * 1024 * 1024))
     return raw_bytes, filename, bundle, strategy, max_bytes
 
 

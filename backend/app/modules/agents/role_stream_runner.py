@@ -47,6 +47,7 @@ class RoleStream:
     turn_id: int | None = None
     attempt_prefix: str = ""
     emitted_tool_call_ids: set[str] = field(default_factory=set)
+    emitted_terminal_tool_call_ids: set[str] = field(default_factory=set)
 
     def emit(self, event_type: str, payload: dict[str, Any]) -> None:
         """向事件下沉通道发送统一事件，并记录外部已发射的工具调用 ID 以防重复转发。"""
@@ -54,6 +55,8 @@ class RoleStream:
             call_id = payload.get("call_id")
             if isinstance(call_id, str) and call_id:
                 self.emitted_tool_call_ids.add(call_id)
+                if event_type != "tool.started":
+                    self.emitted_terminal_tool_call_ids.add(call_id)
         if self.on_event is not None:
             self.on_event(event_type, payload)
 
@@ -166,8 +169,18 @@ def _emit_incremental_reply(
         )
 
 
-def _should_skip_tool_forward(deps: Any, stream: RoleStream, call_id: str) -> bool:
+def _has_live_toolset(agent: Agent) -> bool:
+    """判定 Agent 是否挂载了自行实时上报工具事件的工具集。"""
+    return any(
+        getattr(toolset, "_emits_live_tool_events", False) is True
+        for toolset in (getattr(agent, "_user_toolsets", None) or ())
+    )
+
+
+def _should_skip_tool_forward(deps: Any, stream: RoleStream, call_id: str, *, live_toolset: bool = False) -> bool:
     """当工具包装器已通过 `on_event` 实时上报该工具事件时跳过重复转发。"""
+    if live_toolset:
+        return True
     if call_id and call_id in stream.emitted_tool_call_ids:
         return True
     if deps is not None and getattr(deps, "on_event", None) is not None:
@@ -243,13 +256,15 @@ def _handle_tool_event(
     stream: RoleStream,
     state: _AttemptStreamState,
     deps: Any,
+    *,
+    live_toolset: bool = False,
 ) -> None:
     part = ev.part
     call_id = str(getattr(part, "tool_call_id", "") or "")
     tool_name = str(getattr(part, "tool_name", "") or "")
     tool_source = "mcp" if tool_name.startswith("mcp_") else "platform"
     if isinstance(ev, FunctionToolCallEvent):
-        if _should_skip_tool_forward(deps, stream, call_id):
+        if _should_skip_tool_forward(deps, stream, call_id, live_toolset=live_toolset):
             return
         state.tool_started_at[call_id] = time.monotonic()
         state.forwarded_tool_calls.add(call_id)
@@ -269,7 +284,7 @@ def _handle_tool_event(
         )
         return
 
-    if call_id not in state.forwarded_tool_calls:
+    if call_id not in state.forwarded_tool_calls or (call_id and call_id in stream.emitted_terminal_tool_call_ids):
         return
     started_at = state.tool_started_at.pop(call_id, time.monotonic())
     duration_ms = max(0, round((time.monotonic() - started_at) * 1000))
@@ -358,6 +373,7 @@ async def read_role_model_stream(
         return result.output, result.usage, list(result.all_messages())
 
     fn_tool_names = _collect_function_tool_names(agent)
+    live_toolset = _has_live_toolset(agent)
     deps = options.get("deps")
     state = _AttemptStreamState(attempt_id=attempt_id, started=started)
 
@@ -371,7 +387,7 @@ async def read_role_model_stream(
                 elif isinstance(ev, PartDeltaEvent):
                     _handle_part_delta(ev, stream, state)
                 elif isinstance(ev, (FunctionToolCallEvent, FunctionToolResultEvent)):
-                    _handle_tool_event(ev, stream, state, deps)
+                    _handle_tool_event(ev, stream, state, deps, live_toolset=live_toolset)
             final_res = events.result
             assert final_res is not None
             return final_res.output, final_res.usage, list(final_res.all_messages())

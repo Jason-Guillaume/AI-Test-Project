@@ -5,6 +5,7 @@ import asyncio
 import json
 import threading
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -19,9 +20,20 @@ from app.modules.agents.event_envelope import build_event_envelope, resolve_even
 from app.modules.agents.event_store import emit_event, serialize_event_envelope
 from app.modules.agents.models import ModelConfig
 from app.modules.agents.role_stream_runner import RoleStream, read_role_model_stream
+from app.modules.agents.toolset_builder import is_session_cancelled
 from app.modules.agents.workspace_models import SuperAgentEvent
 from tests.test_superagent_journeys import _bootstrap_workspace
 from tests.test_superagent_model_runtime import _model, _structured
+
+
+@pytest.fixture(autouse=True)
+def _clear_cancel_state() -> Iterator[None]:
+    yield
+    from app.modules.agents.conversation_recovery import _CANCELLED_TURNS
+    from app.modules.agents.toolset_builder import _CANCELLED_SESSIONS
+
+    _CANCELLED_SESSIONS.clear()
+    _CANCELLED_TURNS.clear()
 
 
 def _parse_sse_frames(body: str) -> list[dict[str, Any]]:
@@ -328,6 +340,37 @@ def test_independent_heartbeat_lease_renewal_and_stop_reply_cancel(
     assert holder["resp"].status_code == 200
     err_frames = [f["data"] for f in _parse_sse_frames(holder["resp"].text) if f["event"] == "error"]
     assert err_frames and err_frames[0]["code"] == "SESSION_CANCELLED"
+    assert not is_session_cancelled(conv_id)
+
+
+def test_supervisor_readonly_tool_no_duplicate_and_task_chat_stream(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """验证 Supervisor 只读工具在会话流无重复事件，且任务 chat/stream 接收实时工具事件。"""
+    _admin, tester, _org, project_id = _bootstrap_workspace(client, "rtsup")
+    conv_url = f"/api/v1/projects/{project_id}/superagent/conversations"
+    conv_id = client.post(conv_url, headers=tester, json={"title": "只读工具去重"}).json()["id"]
+
+    async def sup_tool_stream(messages, info):
+        has_ret = any(getattr(p, "part_kind", "") == "tool-return" for m in messages for p in m.parts)
+        if not has_ret:
+            yield {0: DeltaToolCall(name="query_project", json_args="{}", tool_call_id="sup_live_1")}
+            return
+        yield {0: DeltaToolCall(name=info.output_tools[0].name, json_args='{"reply": "项目资产已统计", "intent": "answer", "execution_path": "answer"}')}
+
+    monkeypatch.setattr(role_runtime, "build_pydantic_ai_model", lambda _db, _cfg: FunctionModel(stream_function=sup_tool_stream))
+    r1 = client.post(f"{conv_url}/{conv_id}/messages/stream", headers=tester, json={"message": "统计项目资产", "mode": "direct", "client_message_id": "sup-dedup-1"})
+    assert r1.status_code == 200
+    f1 = _parse_sse_frames(r1.text)
+    assert len([f for f in f1 if f["event"] == "tool.started" and f["data"]["payload"].get("call_id") == "sup_live_1"]) == 1
+    assert len([f for f in f1 if f["event"] == "tool.completed" and f["data"]["payload"].get("call_id") == "sup_live_1"]) == 1
+
+    task_id = client.post(f"/api/v1/projects/{project_id}/superagent/tasks", headers=tester, json={"goal": "任务对话流", "mode": "plan_first", "nodes": [{"node_key": "n1", "title": "分析", "role_template": "api_analyst"}]}).json()["task"]["id"]
+    r2 = client.post(f"/api/v1/projects/{project_id}/superagent/tasks/{task_id}/chat/stream", headers=tester, json={"message": "查询当前项目接口数量"})
+    assert r2.status_code == 200
+    f2 = _parse_sse_frames(r2.text)
+    assert len([f for f in f2 if f["event"] == "tool.started" and f["data"]["payload"].get("call_id") == "sup_live_1"]) == 1
+    assert len([f for f in f2 if f["event"] == "tool.completed" and f["data"]["payload"].get("call_id") == "sup_live_1"]) == 1
 
 
 def test_task_events_tail_before_pagination_and_cursor_expired(client: TestClient) -> None:

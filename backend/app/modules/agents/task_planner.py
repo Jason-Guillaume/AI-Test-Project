@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.deps import PROJECT_ROLE_RANK, AuthContext
 from app.core.errors import AppError
-from app.modules.agents.event_store import emit_event
+from app.modules.agents.event_store import emit_live_milestone_event
 from app.modules.agents.plan_validator import (
     ROLE_TEMPLATES,
     PlanBudgetSpec,
@@ -88,7 +88,7 @@ def _make_planner_event_sink(
         if on_event is not None:
             on_event(event_type, enriched)
         if task.id and task.id > 0:
-            emit_event(
+            emit_live_milestone_event(
                 db,
                 project_id=task.project_id,
                 task_id=task.id,

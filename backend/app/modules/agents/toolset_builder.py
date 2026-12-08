@@ -262,7 +262,7 @@ def _make_platform_handler(t_name: str, t_spec: ToolSpec):
     return _handler
 
 
-def _resolve_mcp_tool_policy(srv: McpServer, raw_name: str, t_meta: dict[str, Any]) -> tuple[bool, str, int]:
+def resolve_mcp_tool_policy(srv: McpServer, raw_name: str, t_meta: dict[str, Any]) -> tuple[bool, str, int]:
     """结合本地逐工具风险策略与外部 advisory annotations 判定是否需要审批及超时时间。"""
     local_policy = (srv.tool_policies_json or {}).get(raw_name)
     if isinstance(local_policy, dict):
@@ -274,6 +274,9 @@ def _resolve_mcp_tool_policy(srv: McpServer, raw_name: str, t_meta: dict[str, An
     annotations = t_meta.get("annotations") if isinstance(t_meta.get("annotations"), dict) else {}
     advisory_ro = annotations.get("readOnlyHint") is True and annotations.get("destructiveHint") is not True
     return (not advisory_ro), ("read_only" if advisory_ro else "side_effect_high"), 30
+
+
+_resolve_mcp_tool_policy = resolve_mcp_tool_policy
 
 
 def _make_mcp_handler(

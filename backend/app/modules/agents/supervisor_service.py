@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, resolve_project_context
 from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_text
-from app.modules.agents.event_store import emit_event
+from app.modules.agents.event_store import emit_live_milestone_event
 from app.modules.agents.intent_router import authorize_route, build_change_proposal
 from app.modules.agents.models import AgentMessage, AgentSession
 from app.modules.agents.role_runtime import RoleStream, render_context, resolve_role_agent, run_role
@@ -87,12 +87,16 @@ def _make_supervisor_event_sink(
     task: SuperAgentTask,
     trace_id: str,
     on_event: Callable[[str, dict[str, Any]], None] | None,
+    *,
+    stream: RoleStream | None = None,
 ) -> Callable[[str, dict[str, Any]], None]:
     def _sink(event_type: str, payload: dict[str, Any]) -> None:
         if on_event is not None:
             on_event(event_type, payload)
+        if stream is not None and on_event != stream.emit:
+            stream.emit(event_type, payload)
         if task.id and task.id > 0 and event_type in _SUPERVISOR_PERSISTED_EVENTS:
-            emit_event(
+            emit_live_milestone_event(
                 db, project_id=task.project_id, task_id=task.id, session_id=task.session_id,
                 job_id=task.parent_job_id, trace_id=trace_id, event_family=event_type, payload=payload,
             )
@@ -149,7 +153,7 @@ def run_supervisor_turn(
         raise AppError(409, "SESSION_CANCELLED", "会话已取消")
 
     trace_id = uuid.uuid4().hex
-    event_sink = _make_supervisor_event_sink(db, task, trace_id, on_event)
+    event_sink = _make_supervisor_event_sink(db, task, trace_id, on_event, stream=stream)
     history = db.scalars(select(AgentMessage).where(
         AgentMessage.session_id == session.id, AgentMessage.role.in_(["user", "assistant"]),
     ).order_by(AgentMessage.id.desc()).limit(24)).all()

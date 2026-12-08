@@ -320,6 +320,7 @@ def build_supervisor_readonly_toolset(
     handlers = _make_readonly_handlers(db, auth, project_id)
     state: dict[str, Any] = {"calls": 0, "emitted_ids": set()}
     toolset: FunctionToolset[Any] = FunctionToolset()
+    toolset._emits_live_tool_events = on_event is not None  # type: ignore[attr-defined]
     for name, desc, schema in _TOOL_SPECS:
         toolset.add_tool(
             Tool.from_schema(

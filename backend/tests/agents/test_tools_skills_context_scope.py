@@ -409,8 +409,13 @@ def test_worker_slow_tool_fires_started_and_completed_before_exit_without_duplic
     """验证 Worker 端到端受控慢工具：tool.started 早于工具完成、tool.completed 早于 Worker 退出且事件表无重复。"""
     env = _setup_two_projects(client)
     tool_done_at: dict[str, float] = {}
+    mid_flight_started_count: dict[str, int] = {"n": 0}
 
     def _worker_slow_api(_db: Any, _auth: AuthContext, _pid: int, _args: dict[str, Any]) -> dict[str, Any]:
+        with SessionLocal() as probe_db:
+            mid_flight_started_count["n"] = probe_db.query(SuperAgentEvent).filter_by(
+                project_id=env["p1"], event_family="tool.started"
+            ).count()
         time.sleep(0.11)
         tool_done_at["t"] = time.perf_counter()
         return {"total": 1, "items": [{"id": 1, "method": "GET", "path": "/api/ping", "name": "ping"}]}
@@ -470,3 +475,4 @@ def test_worker_slow_tool_fires_started_and_completed_before_exit_without_duplic
             SuperAgentEvent.task_id == task.id, SuperAgentEvent.worker_run_id == worker.id, SuperAgentEvent.event_family == "tool.completed"
         )).all()
         assert len(persisted_done) == 1
+        assert mid_flight_started_count["n"] >= 1

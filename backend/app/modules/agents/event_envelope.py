@@ -275,64 +275,6 @@ def iter_replayed_turn_frames(
     return frames
 
 
-def build_context_resolving_payload(raw_ctx: Any) -> dict[str, Any]:
-    """构造 `context.resolving` 事件标准载荷。"""
-    if not isinstance(raw_ctx, dict):
-        return {"route": "", "requested_ref_count": 0, "has_directory_scope": False}
-    extra_cnt = len(raw_ctx.get("extra_refs") or [])
-    sel_cnt = len(raw_ctx.get("selected_resource_ids") or [])
-    return {
-        "route": str(raw_ctx.get("route") or ""),
-        "requested_ref_count": extra_cnt + sel_cnt,
-        "has_directory_scope": bool(raw_ctx.get("scope_descriptors") or raw_ctx.get("collection_id")),
-    }
-
-
-def build_context_resolved_payload(page_ctx: dict[str, Any]) -> dict[str, Any]:
-    """构造 `context.resolved` 事件标准载荷。"""
-    return {
-        "resolved_count": len(page_ctx.get("resolved_resources") or []),
-        "rejected_count": len(page_ctx.get("rejected_ids") or []),
-        "stale_count": int(page_ctx.get("stale_count") or (1 if page_ctx.get("stale_warning") else 0)),
-        "omitted_count": int(page_ctx.get("omitted_count") or 0),
-        "max_scope": int(page_ctx.get("max_scope") or 0),
-        "knowledge_retrieval": str(page_ctx.get("knowledge_retrieval") or "auto"),
-    }
-
-
-def build_rag_diagnostic_events(rag_diag: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    """将 RAG 检索诊断元数据转换为标准事件序列（degraded / completed）。"""
-    events: list[tuple[str, dict[str, Any]]] = []
-    if rag_diag.get("degraded_reason"):
-        events.append(
-            (
-                "rag.retrieval.degraded",
-                {
-                    "retrieval_mode": rag_diag.get("retrieval_mode", "degraded"),
-                    "degraded_reason": rag_diag.get("degraded_reason"),
-                    "vector_status": rag_diag.get("vector_status", "unavailable"),
-                    "rerank_status": rag_diag.get("rerank_status", "skipped"),
-                },
-            )
-        )
-    if rag_diag.get("retrieval_mode") not in {"skipped", "denied"}:
-        events.append(
-            (
-                "rag.retrieval.completed",
-                {
-                    "retrieval_mode": rag_diag.get("retrieval_mode", ""),
-                    "embedding_model": rag_diag.get("embedding_model", ""),
-                    "rerank_model": rag_diag.get("rerank_model", ""),
-                    "vector_available": bool(rag_diag.get("vector_available")),
-                    "raw_hit_count": int(rag_diag.get("raw_hit_count") or 0),
-                    "assembled_hit_count": int(rag_diag.get("assembled_hit_count") or 0),
-                    "stage_timings_ms": rag_diag.get("stage_timings_ms") or {},
-                },
-            )
-        )
-    return events
-
-
 def build_usage_event_payload(result: Any) -> dict[str, Any]:
     """构造 `usage.updated` 事件标准载荷。"""
     return {

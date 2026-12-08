@@ -15,7 +15,7 @@ from app.core.observability import TraceRecorder
 from app.core.redaction import redact_sensitive_data
 from app.modules.agents.approval_execution import UncertainToolOutcomeError, suspend_for_uncertain_outcome
 from app.modules.agents.context_resolver import resolve_page_context
-from app.modules.agents.event_store import emit_event
+from app.modules.agents.event_store import emit_event, emit_live_milestone_event
 from app.modules.agents.generated_artifact import (
     ARTIFACT_OUTPUTS,
     CaseDraft,
@@ -100,7 +100,7 @@ def _make_worker_event_sink(
         if external_on_event is not None:
             external_on_event(event_type, enriched)
         if task_id and task_id > 0 and event_type in _WORKER_LIVE_PERSISTED_EVENTS:
-            emit_event(
+            emit_live_milestone_event(
                 db,
                 project_id=project_id,
                 task_id=task_id,
@@ -113,7 +113,6 @@ def _make_worker_event_sink(
                 event_family=event_type,
                 payload=enriched,
             )
-            db.flush()
 
     return _sink
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -96,11 +97,28 @@ async def _stream_model_request_node(
                 yield emitter.delta_frame(ev.delta.content_delta, ev.index)
 
 
+def _extract_tool_error_code(raw_content: Any, outcome: str) -> str | None:
+    if isinstance(raw_content, dict) and raw_content.get("error_code"):
+        return str(raw_content["error_code"])
+    if isinstance(raw_content, str):
+        text = raw_content.strip()
+        if text.startswith("{"):
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict) and parsed.get("error_code"):
+                return str(parsed["error_code"])
+    return "TOOL_EXECUTION_FAILED" if outcome in {"failed", "retried"} else None
+
+
 async def _stream_tool_call_node(node: Any, run_ctx: Any, emitter: _SessionSseEmitter) -> AsyncIterator[str]:
+    started_at: dict[str, float] = {}
     async with node.stream(run_ctx) as tool_stream:
         async for ev in tool_stream:
             if isinstance(ev, FunctionToolCallEvent):
                 tool_name, call_id, args = ev.part.tool_name, ev.part.tool_call_id, ev.part.args_as_dict()
+                started_at[call_id] = time.monotonic()
                 tool_source = "mcp" if tool_name.startswith("mcp_") else "platform"
                 yield emitter.frame(
                     "tool_call", "tool.started",
@@ -112,10 +130,20 @@ async def _stream_tool_call_node(node: Any, run_ctx: Any, emitter: _SessionSseEm
                 tool_name = str(getattr(res_part, "tool_name", "") or "")
                 call_id = str(getattr(res_part, "tool_call_id", "") or "")
                 tool_source = "mcp" if tool_name.startswith("mcp_") else "platform"
+                duration_ms = max(0, round((time.monotonic() - started_at.pop(call_id, time.monotonic())) * 1000))
+                error_code = _extract_tool_error_code(
+                    getattr(res_part, "content", ""), str(getattr(res_part, "outcome", "success") or "success")
+                )
+                ev_type = "tool.failed" if error_code else "tool.completed"
+                payload: dict[str, Any] = {
+                    "call_id": call_id, "tool_name": tool_name, "tool_source": tool_source,
+                    "duration_ms": duration_ms, "status": "failed" if error_code else "succeeded",
+                }
+                if error_code:
+                    payload["error_code"] = error_code
                 yield emitter.frame(
-                    "tool_result", "tool.completed",
-                    {"call_id": call_id, "tool_name": tool_name, "tool_source": tool_source, "status": "succeeded"},
-                    compat_fields={"tool": tool_name, "tool_call_id": call_id, "status": "completed"},
+                    "tool_result", ev_type, payload,
+                    compat_fields={"tool": tool_name, "tool_call_id": call_id, "status": "failed" if error_code else "completed", "duration_ms": duration_ms},
                 )
 
 

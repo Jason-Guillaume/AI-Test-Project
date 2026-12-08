@@ -217,6 +217,7 @@ async def _stream_conversation_reply(
         lease_task.cancel()
         await asyncio.gather(lease_task, runner, return_exceptions=True)
         clear_turn_cancelled(turn_id)
+        clear_session_cancelled(session_id)
 
 
 @conversation_router.get("/projects/{project_id}/superagent/conversations")

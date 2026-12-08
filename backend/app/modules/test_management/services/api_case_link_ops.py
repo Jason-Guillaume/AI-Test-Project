@@ -372,6 +372,10 @@ def batch_rebind_api_cases(
         if case is None:
             stale += 1
             continue
+        src_link = existing_links.get((case.id, src_ref.id))
+        if case.api_definition_id != src_ref.id and not (src_link is not None and src_link.status == "active"):
+            skipped += 1
+            continue
         if _apply_single_rebind(
             db, project_id=project_id, case=case, src_ref=src_ref, dst_ref=dst_ref,
             body=body, existing_links=existing_links, user_id=auth.user_id, note=note,

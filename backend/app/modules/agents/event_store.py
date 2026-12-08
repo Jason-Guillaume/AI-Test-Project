@@ -222,6 +222,22 @@ def emit_event(
     return ev
 
 
+def emit_live_milestone_event(db: Session, **kwargs: Any) -> SuperAgentEvent:
+    """优先使用独立短生命周期事务提交实时里程碑事件，避免跨模型/工具 I/O 持有长事务写锁。"""
+    from app.modules.agents.workspace_models import SuperAgentWorkerRun
+
+    task_id = kwargs.get("task_id")
+    worker_run_id = kwargs.get("worker_run_id")
+    with Session(bind=db.get_bind(), autocommit=False, autoflush=False, expire_on_commit=False) as event_db:
+        task_ok = task_id is not None and event_db.get(SuperAgentTask, task_id) is not None
+        worker_ok = worker_run_id is None or event_db.get(SuperAgentWorkerRun, worker_run_id) is not None
+        if task_ok and worker_ok:
+            ev = emit_event(event_db, **kwargs)
+            event_db.commit()
+            return ev
+    return emit_event(db, **kwargs)
+
+
 def list_task_events(
     db: Session,
     project_id: int,

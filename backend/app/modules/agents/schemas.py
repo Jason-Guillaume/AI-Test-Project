@@ -365,10 +365,12 @@ class McpServerOut(BaseModel):
     endpoint_url: str
     command: str
     args_json: list[str]
+    env_keys_json: list[str] = Field(default_factory=list)
     credential_id: int | None = None
     allowed_tools: list[str]
     disabled_tools: list[str]
     discovered_tools: list[Any]
+    tool_policies_json: dict[str, Any] = Field(default_factory=dict)
     required_role: str
     allow_command_execution: bool
     timeout_seconds: int
