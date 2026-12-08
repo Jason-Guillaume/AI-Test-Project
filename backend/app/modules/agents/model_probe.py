@@ -143,16 +143,36 @@ def _build_chat_probe_request(
         body: dict[str, Any] = {"model": model_id, "max_tokens": 64, "messages": [{"role": "user", "content": "Return ping JSON or call ping tool"}]}
         if mode == "tool_calling":
             body["tools"] = [{"name": "probe_ping", "description": "健康检查探针工具", "input_schema": {"type": "object", "properties": {"ping": {"type": "string"}}, "required": ["ping"]}}]
+        elif mode == "streaming":
+            body["stream"] = True
         return url, headers, body
     url = f"{base}/chat/completions"
     headers["Authorization"] = f"Bearer {api_key}"
-    prompt = "Call probe_ping tool with ping='ok'." if mode == "tool_calling" else 'Return a valid JSON object strictly like {"ok": true}.'
+    prompt = "Call probe_ping tool with ping='ok'." if mode == "tool_calling" else ("Reply ok" if mode == "streaming" else 'Return a valid JSON object strictly like {"ok": true}.')
     body = {"model": model_id, "max_tokens": 64, "messages": [{"role": "user", "content": prompt}]}
     if mode == "tool_calling":
         body["tools"] = [{"type": "function", "function": {"name": "probe_ping", "description": "健康检查探针工具", "parameters": {"type": "object", "properties": {"ping": {"type": "string"}}, "required": ["ping"]}}}]
+    elif mode == "streaming":
+        body["stream"] = True
     else:
         body["response_format"] = {"type": "json_object"}
     return url, headers, body
+
+
+def _stream_probe_call(client: Any, url: str, headers: dict[str, str], body: dict[str, Any], declared_supported: bool) -> dict[str, Any]:
+    with client.stream("POST", url, headers=headers, json=body) as resp:
+        if resp.status_code < 400:
+            ctype = (resp.headers.get("content-type") or "").lower()
+            has_sse = "text/event-stream" in ctype or any(ln.startswith("data:") for _, ln in zip(range(8), resp.iter_lines()))
+            if has_sse:
+                return {"ok": True, "supported": True, "verified": True, "stream_protocol": "sse", "status_code": resp.status_code, "detail": "streaming 实测探针通过"}
+            return {"ok": True, "supported": declared_supported, "verified": False, "stream_protocol": "non_sse", "status_code": resp.status_code, "detail": "端点返回 HTTP 200 但非 text/event-stream，保留配置声明值"}
+        resp.read()
+        brief = _brief_upstream_error(resp)
+        suffix = f"（{brief}）" if brief else ""
+        if resp.status_code in {404, 405, 501}:
+            return {"ok": False, "supported": declared_supported, "verified": False, "status_code": resp.status_code, "detail": f"端点未提供 streaming 探针接口（HTTP {resp.status_code}）{suffix}，保留配置声明值"}
+        return {"ok": False, "supported": False, "verified": True, "status_code": resp.status_code, "detail": f"streaming 探针返回 HTTP {resp.status_code}{suffix}"}
 
 
 def _probe_chat_capability(
@@ -166,21 +186,19 @@ def _probe_chat_capability(
     mode: str,
     declared_supported: bool,
 ) -> dict[str, Any]:
-    """针对 chat 模型执行 Tool Calling 或 Structured Output 实测探针。"""
+    """针对 chat 模型执行 Streaming / Tool Calling / Structured Output 实测探针。"""
     url, headers, body = _build_chat_probe_request(provider_type, base_url, model_id, api_key, extra_headers, mode)
     try:
         with build_guarded_client(timeout=min(timeout_seconds, 8)) as client:
+            if mode == "streaming":
+                return _stream_probe_call(client, url, headers, body, declared_supported)
             resp = client.post(url, headers=headers, json=body)
-            # 若上游拒绝 json_object（例如仅支持 json_schema），自动尝试一次标准 json_schema 探针
             if resp.status_code == 400 and provider_type != "anthropic" and mode == "structured_output":
                 schema_body = {
                     **body,
                     "response_format": {
                         "type": "json_schema",
-                        "json_schema": {
-                            "name": "probe_ping", "strict": True,
-                            "schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": False},
-                        },
+                        "json_schema": {"name": "probe_ping", "strict": True, "schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": False}},
                     },
                 }
                 retry_resp = client.post(url, headers=headers, json=schema_body)
@@ -191,39 +209,25 @@ def _probe_chat_capability(
         brief = _brief_upstream_error(resp)
         suffix = f"（{brief}）" if brief else ""
         if resp.status_code in {404, 405, 501}:
-            return {
-                "ok": False, "supported": declared_supported, "verified": False,
-                "status_code": resp.status_code, "detail": f"端点未提供 {mode} 对话探针接口（HTTP {resp.status_code}）{suffix}，保留配置声明值",
-            }
-        return {
-            "ok": False, "supported": False, "verified": True,
-            "status_code": resp.status_code, "detail": f"{mode} 探针返回 HTTP {resp.status_code}{suffix}",
-        }
+            return {"ok": False, "supported": declared_supported, "verified": False, "status_code": resp.status_code, "detail": f"端点未提供 {mode} 对话探针接口（HTTP {resp.status_code}）{suffix}，保留配置声明值"}
+        return {"ok": False, "supported": False, "verified": True, "status_code": resp.status_code, "detail": f"{mode} 探针返回 HTTP {resp.status_code}{suffix}"}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "supported": declared_supported, "verified": False, "detail": f"{mode} 探针调用异常：{exc}"}
 
 
-def _test_double_probe_result(cfg: ModelConfig) -> dict[str, Any]:
-    return {
-        "ok": True,
-        "is_test_double": True,
+def _test_double_probe_result(cfg: ModelConfig, *, probe_mode: str = "all") -> dict[str, Any]:
+    caps = {
         "connectivity": {"ok": True, "is_test_double": True, "detail": "受控测试替身模型就绪（非真实外部模型）"},
-        "tool_calling": {
-            "ok": bool(cfg.supports_tool_calling),
-            "supported": bool(cfg.supports_tool_calling),
-            "verified": True,
-            "is_test_double": True,
-            "detail": "受控测试替身声明 Tool Calling 能力",
-        },
-        "structured_output": {
-            "ok": bool(cfg.supports_structured_output),
-            "supported": bool(cfg.supports_structured_output),
-            "verified": True,
-            "is_test_double": True,
-            "detail": "受控测试替身声明结构化输出能力",
-        },
-        "detail": "受控测试替身模型就绪（明确标记，非真实外部模型）",
+        "streaming": {"ok": bool(cfg.supports_streaming), "supported": bool(cfg.supports_streaming), "verified": True, "is_test_double": True, "detail": "受控测试替身声明流式输出能力"},
+        "tool_calling": {"ok": bool(cfg.supports_tool_calling), "supported": bool(cfg.supports_tool_calling), "verified": True, "is_test_double": True, "detail": "受控测试替身声明 Tool Calling 能力"},
+        "structured_output": {"ok": bool(cfg.supports_structured_output), "supported": bool(cfg.supports_structured_output), "verified": True, "is_test_double": True, "detail": "受控测试替身声明结构化输出能力"},
     }
+    if probe_mode != "all":
+        for k in list(caps.keys()):
+            if k != probe_mode:
+                caps[k] = {"skipped": True, "detail": f"本次仅探测 {probe_mode}"}
+    overall_ok = True if probe_mode == "all" else bool(caps[probe_mode].get("ok"))
+    return {"ok": overall_ok, "probe_mode": probe_mode, "is_test_double": True, **caps, "detail": "受控测试替身模型就绪（明确标记，非真实外部模型）"}
 
 
 def _probe_rag_model(db: Session, cfg: ModelConfig) -> dict[str, Any]:
@@ -257,7 +261,7 @@ def _probe_rag_model(db: Session, cfg: ModelConfig) -> dict[str, Any]:
     result: dict[str, Any] = {
         "ok": conn_meta["ok"], "protocol": conn_meta["protocol"], "latency_ms": conn_meta["latency_ms"],
         "request_id": conn_meta["request_id"], "connectivity": conn_meta,
-        "tool_calling": na, "structured_output": na, "detail": conn_meta["detail"],
+        "streaming": na, "tool_calling": na, "structured_output": na, "detail": conn_meta["detail"],
     }
     if cfg.model_kind == "embedding":
         result["embedding_probe"] = probe
@@ -274,46 +278,35 @@ def _probe_rag_model(db: Session, cfg: ModelConfig) -> dict[str, Any]:
     return result
 
 
-def probe_model_capabilities(db: Session, cfg: ModelConfig) -> dict[str, Any]:
-    """执行连通性与能力探针：chat 测 /models + Tool/Structured；embedding/rerank 测真实推理负载。"""
+def probe_model_capabilities(db: Session, cfg: ModelConfig, *, probe_mode: str = "all") -> dict[str, Any]:
+    """执行连通性与分项能力探针（connectivity/streaming/tool_calling/structured_output/all）。"""
     if cfg.model_kind in {"embedding", "rerank"}:
-        return _probe_rag_model(db, cfg)
+        return {"probe_mode": probe_mode, **_probe_rag_model(db, cfg)}
     if cfg.provider == "test_double":
-        return _test_double_probe_result(cfg)
+        return _test_double_probe_result(cfg, probe_mode=probe_mode)
     base_url, api_key, extra_headers = resolve_effective_credentials(db, cfg)
-    skip = {"ok": False, "supported": False, "verified": False, "skipped": True, "detail": "连通性未通过，跳过能力探针"}
+    skip = {"ok": False, "supported": False, "verified": False, "skipped": True, "detail": f"跳过（probe_mode={probe_mode}）"}
     if not base_url or not api_key:
         conn_fail = {"ok": False, "error_category": "auth_error", "detail": "缺少 Base URL 或 API Key"}
-        return {"ok": False, "error_category": "auth_error", "connectivity": conn_fail, "tool_calling": skip, "structured_output": skip, "detail": "缺少 Base URL 或 API Key"}
+        return {"ok": False, "probe_mode": probe_mode, "error_category": "auth_error", "connectivity": conn_fail, "streaming": skip, "tool_calling": skip, "structured_output": skip, "detail": "缺少 Base URL 或 API Key"}
 
-    conn = probe_models_endpoint(
-        provider_type=cfg.provider, base_url=base_url, api_key=api_key,
-        extra_headers=extra_headers, timeout_seconds=cfg.timeout_seconds,
-    )
+    common = dict(provider_type=cfg.provider, base_url=base_url, model_id=cfg.model_id, api_key=api_key, extra_headers=extra_headers, timeout_seconds=cfg.timeout_seconds)
+    if probe_mode in {"streaming", "tool_calling", "structured_output"}:
+        declared = {"streaming": cfg.supports_streaming, "tool_calling": cfg.supports_tool_calling, "structured_output": cfg.supports_structured_output}[probe_mode]
+        cap_res = _probe_chat_capability(mode=probe_mode, declared_supported=declared, **common)
+        caps = {"connectivity": skip, "streaming": skip, "tool_calling": skip, "structured_output": skip, probe_mode: cap_res}
+        return {"ok": bool(cap_res.get("ok")), "probe_mode": probe_mode, **caps, "detail": cap_res.get("detail", "")}
+
+    conn = probe_models_endpoint(provider_type=cfg.provider, base_url=base_url, api_key=api_key, extra_headers=extra_headers, timeout_seconds=cfg.timeout_seconds)
     if not conn.get("ok"):
-        return {
-            "ok": False,
-            "error_category": conn.get("error_category", "unknown_error"),
-            "connectivity": conn,
-            "tool_calling": skip,
-            "structured_output": skip,
-            "detail": conn.get("detail", "连通性测试失败"),
-        }
+        return {"ok": False, "probe_mode": probe_mode, "error_category": conn.get("error_category", "unknown_error"), "connectivity": conn, "streaming": skip, "tool_calling": skip, "structured_output": skip, "detail": conn.get("detail", "连通性测试失败")}
+    if probe_mode == "connectivity":
+        return {"ok": True, "probe_mode": probe_mode, "models": conn.get("models", []), "connectivity": conn, "streaming": skip, "tool_calling": skip, "structured_output": skip, "detail": conn.get("detail", "连通性校验通过")}
 
-    common = dict(
-        provider_type=cfg.provider, base_url=base_url, model_id=cfg.model_id,
-        api_key=api_key, extra_headers=extra_headers, timeout_seconds=cfg.timeout_seconds,
-    )
+    stream_probe = _probe_chat_capability(mode="streaming", declared_supported=cfg.supports_streaming, **common)
     tool_probe = _probe_chat_capability(mode="tool_calling", declared_supported=cfg.supports_tool_calling, **common)
     struct_probe = _probe_chat_capability(mode="structured_output", declared_supported=cfg.supports_structured_output, **common)
-    return {
-        "ok": True,
-        "models": conn.get("models", []),
-        "connectivity": conn,
-        "tool_calling": tool_probe,
-        "structured_output": struct_probe,
-        "detail": conn.get("detail", "连通性校验通过"),
-    }
+    return {"ok": True, "probe_mode": probe_mode, "models": conn.get("models", []), "connectivity": conn, "streaming": stream_probe, "tool_calling": tool_probe, "structured_output": struct_probe, "detail": conn.get("detail", "连通性校验通过")}
 
 
 def validate_model_capabilities(

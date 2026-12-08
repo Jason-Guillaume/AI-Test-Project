@@ -26,6 +26,10 @@ class DataTemplateUpdate(BaseModel):
     cleanup_config: dict[str, Any] | None = None
 
 
+class DataTemplateCloneRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+
+
 class DataTemplateOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

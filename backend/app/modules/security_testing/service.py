@@ -7,15 +7,19 @@
 """
 from __future__ import annotations
 
+import copy
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.deps import AuthContext
+from app.core.deps import AuthContext, require_project_role
 from app.modules.defects.schemas import DefectOut
 from app.modules.execution.schemas import TestRunOut
+from app.modules.projects.models import Credential
 from app.modules.security_testing import config_service, finding_service, scan_executor
 from app.modules.security_testing.finding_service import deduplicate_candidates as _deduplicate_candidates
+from app.modules.security_testing.guardrails import validate_active_scan_boundary
 from app.modules.security_testing.models import SecurityFinding, SecurityScanConfig
 from app.modules.security_testing.scan_executor import resolve_credential_headers as _resolve_credential_headers
 from app.modules.security_testing.schemas import (
@@ -25,6 +29,8 @@ from app.modules.security_testing.schemas import (
     SecurityExecuteRequest,
     SecurityScanConfigUpdate,
 )
+from app.modules.security_testing.zap_client import validate_local_zap_url
+from app.modules.system.service import record_audit
 
 __all__ = [
     "SecurityTestingService",
@@ -57,6 +63,49 @@ class SecurityTestingService:
     @staticmethod
     def delete_config(db: Session, auth: AuthContext, project_id: int, config_id: int) -> None:
         config_service.delete_config(db, auth, project_id, config_id)
+
+    @staticmethod
+    def clone_config(
+        db: Session, auth: AuthContext, project_id: int, config_id: int, *, new_name: str | None = None
+    ) -> SecurityScanConfig:
+        """克隆安全扫描配置，严格保留授权目标与非生产校验并剥离历史主动扫描审批状态。"""
+        org_id, _ = require_project_role(db, auth, project_id, min_role="owner")
+        src, target, env_is_prod = config_service.load_config_and_target(db, project_id, config_id)
+        cloned_options = copy.deepcopy(src.options or {})
+        cloned_options.pop("active_scan_approval", None)
+        validate_active_scan_boundary(
+            scan_mode=src.scan_mode,
+            target_allow_active=bool(target.allow_active_scan),
+            env_is_production=env_is_prod,
+            options=cloned_options,
+            require_approval=False,
+        )
+        zap_url = validate_local_zap_url(src.zap_api_url) if src.zap_api_url else ""
+        cred_id = src.auth_credential_id
+        if cred_id is not None:
+            cred = db.scalar(select(Credential.id).where(Credential.id == cred_id, Credential.project_id == project_id))
+            if cred is None:
+                cred_id = None
+        cloned = SecurityScanConfig(
+            project_id=project_id,
+            target_id=target.id,
+            environment_id=src.environment_id,
+            name=(new_name or f"{src.name} 副本").strip()[:160],
+            scan_mode=src.scan_mode,
+            auth_credential_id=cred_id,
+            zap_api_url=zap_url,
+            options=cloned_options,
+        )
+        db.add(cloned)
+        db.flush()
+        record_audit(
+            db, action="security.config.clone", resource_type="security_scan_config", resource_id=cloned.id,
+            summary=f"克隆安全扫描配置：{src.name} -> {cloned.name}（target={target.id}, mode={cloned.scan_mode}）",
+            actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id,
+        )
+        db.commit()
+        db.refresh(cloned)
+        return cloned
 
     @staticmethod
     def approve_active_scan(

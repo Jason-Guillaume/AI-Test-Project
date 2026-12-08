@@ -24,9 +24,11 @@ from app.modules.agents.config_revision_service import (
     write_config_revision,
 )
 from app.modules.agents.event_store import TERMINAL_TASK_PHASES
-from app.modules.agents.models import AgentConfig, ModelConfig
+from app.modules.agents.model_center import ModelCenterService
+from app.modules.agents.models import AgentConfig, AgentSession, AgentSkill, McpServer, ModelConfig
 from app.modules.agents.service import AgentPlatformService
-from app.modules.agents.workspace_models import AgentConfigRevision, AgentTeam, SuperAgentTask
+from app.modules.agents.tool_registry import PLATFORM_TOOLS
+from app.modules.agents.workspace_models import AgentConfigRevision, AgentTeam, SuperAgentTask, SuperAgentWorkerRun
 from app.modules.knowledge.models import KnowledgeBase
 from app.modules.system.service import record_audit
 
@@ -282,6 +284,97 @@ class TeamGovernanceService:
         )
         db.commit()
         return {"deleted": True, "team_id": team.id}
+
+    @staticmethod
+    def get_agent_references(db: Session, auth: AuthContext, project_id: int, agent_id: int) -> dict[str, Any]:
+        """查询 Agent 依赖引用、删除/停用前置影响与模型/Skill/工具/MCP 健康诊断。"""
+        org_id, _ = require_project_role(db, auth, project_id, min_role="viewer")
+        cfg = db.scalar(select(AgentConfig).where(AgentConfig.id == agent_id, AgentConfig.project_id == project_id, AgentConfig.deleted_at.is_(None)))
+        if cfg is None:
+            raise AppError(404, "AGENT_NOT_FOUND", "Agent 配置不存在")
+        teams = db.scalars(select(AgentTeam).where(AgentTeam.project_id == project_id, AgentTeam.deleted_at.is_(None))).all()
+        team_refs: list[dict[str, Any]] = []
+        for t in teams:
+            roles = [r for r, aid in (("supervisor", t.supervisor_agent_id), ("planner", t.planner_agent_id), ("reviewer", t.reviewer_agent_id)) if aid == cfg.id]
+            if cfg.id in (t.worker_agent_ids or []):
+                roles.append("worker")
+            if roles:
+                team_refs.append({"id": t.id, "name": t.name, "enabled": t.enabled, "is_default": t.is_default, "roles": roles})
+        active_sessions = int(db.scalar(select(func.count(AgentSession.id)).where(AgentSession.project_id == project_id, AgentSession.agent_id == cfg.id, AgentSession.status.in_(["active", "waiting_approval"]))) or 0)
+        total_sessions = int(db.scalar(select(func.count(AgentSession.id)).where(AgentSession.project_id == project_id, AgentSession.agent_id == cfg.id)) or 0)
+        active_workers = int(db.scalar(select(func.count(SuperAgentWorkerRun.id)).where(SuperAgentWorkerRun.project_id == project_id, SuperAgentWorkerRun.agent_config_id == cfg.id, SuperAgentWorkerRun.status.in_(["queued", "running", "waiting_approval"]))) or 0)
+
+        errors, warnings = [], []
+        needs_tools = bool((cfg.allowed_tools or []) or (cfg.allowed_mcp_ids or []))
+        model_diag: dict[str, Any] = {}
+        for key, mid in (("default_model", cfg.default_model_id), ("fallback_model", cfg.fallback_model_id)):
+            if mid is None:
+                model_diag[key] = None
+                continue
+            m = db.scalar(select(ModelConfig).where(ModelConfig.id == mid, ModelConfig.organization_id == org_id))
+            if m is None or not m.is_active:
+                errors.append(f"{key} 绑定的模型 #{mid} 不存在或已停用")
+                model_diag[key] = {"id": mid, "healthy": False, "is_active": False}
+            else:
+                if needs_tools and not m.supports_tool_calling:
+                    warnings.append(f"模型「{m.name}」不支持 Tool Calling，但 Agent 配置了工具/MCP")
+                model_diag[key] = {"id": m.id, "name": m.name, "is_active": m.is_active, "last_health_status": m.last_health_status, "supports_tool_calling": m.supports_tool_calling}
+        skills_map = {s.slug: s for s in db.scalars(select(AgentSkill).where(AgentSkill.project_id == project_id)).all()}
+        missing_skills = [s for s in (cfg.allowed_skills or []) if s not in skills_map]
+        disabled_skills = [s for s in (cfg.allowed_skills or []) if s in skills_map and not skills_map[s].enabled]
+        if missing_skills:
+            errors.append(f"引用的 Skill 不存在：{missing_skills}")
+        if disabled_skills:
+            warnings.append(f"引用的 Skill 已停用：{disabled_skills}")
+        unknown_tools = [t for t in (cfg.allowed_tools or []) if t not in PLATFORM_TOOLS]
+        if unknown_tools:
+            errors.append(f"引用的平台工具不存在：{unknown_tools}")
+        mcp_map = {m.id: m for m in db.scalars(select(McpServer).where(McpServer.project_id == project_id)).all()}
+        missing_mcps = [mid for mid in (cfg.allowed_mcp_ids or []) if mid not in mcp_map]
+        disabled_mcps = [mcp_map[mid].name for mid in (cfg.allowed_mcp_ids or []) if mid in mcp_map and not mcp_map[mid].enabled]
+        if missing_mcps:
+            errors.append(f"引用的 MCP Server 不存在：{missing_mcps}")
+        if disabled_mcps:
+            warnings.append(f"引用的 MCP Server 已停用：{disabled_mcps}")
+
+        blocking = [f"正被启用团队「{t['name']}」引用" for t in team_refs if t["enabled"]]
+        if active_workers > 0:
+            blocking.append(f"存在 {active_workers} 个活跃 Worker 执行实例")
+        return {
+            "agent_id": cfg.id, "name": cfg.name, "slug": cfg.slug, "enabled": cfg.enabled,
+            "teams": {"count": len(team_refs), "items": team_refs},
+            "active_sessions_count": active_sessions, "total_sessions_count": total_sessions, "active_worker_runs_count": active_workers,
+            "can_delete": not blocking, "can_disable": not blocking, "blocking_reasons": blocking,
+            "diagnostics": {"healthy": not errors, "errors": errors, "warnings": warnings, "models": model_diag, "skills": {"bound": list(cfg.allowed_skills or []), "missing": missing_skills, "disabled": disabled_skills}, "tools": {"bound": list(cfg.allowed_tools or []), "unknown": unknown_tools}, "mcp_servers": {"bound": list(cfg.allowed_mcp_ids or []), "missing": missing_mcps, "disabled": disabled_mcps}},
+        }
+
+    @staticmethod
+    def get_team_references(db: Session, auth: AuthContext, project_id: int, team_id: int) -> dict[str, Any]:
+        """查询 Team 依赖引用、删除/停用前置影响与角色模型链健康诊断。"""
+        org_id, _ = require_project_role(db, auth, project_id, min_role="viewer")
+        team = TeamGovernanceService.get_team(db, auth, project_id, team_id)
+        active_tasks = db.scalars(select(SuperAgentTask).where(SuperAgentTask.project_id == project_id, SuperAgentTask.team_id == team.id, SuperAgentTask.phase.notin_(list(TERMINAL_TASK_PHASES))).order_by(SuperAgentTask.id.desc())).all()
+        total_tasks = int(db.scalar(select(func.count(SuperAgentTask.id)).where(SuperAgentTask.project_id == project_id, SuperAgentTask.team_id == team.id)) or 0)
+        sessions_cnt = int(db.scalar(select(func.count(func.distinct(SuperAgentTask.session_id))).where(SuperAgentTask.project_id == project_id, SuperAgentTask.team_id == team.id)) or 0)
+        val = TeamGovernanceService.validate_team(db, auth, project_id, team_id)
+        snap = snapshot_team_config(db, project_id, team)
+        role_chains: dict[str, Any] = {}
+        for role in ("supervisor", "planner", "reviewer", "worker"):
+            try:
+                chain = ModelCenterService.resolve_role_model_chain(db, org_id, role=role, team_snapshot=snap)
+                role_chains[role] = [{"id": m.id, "name": m.name, "model_id": m.model_id, "last_health_status": m.last_health_status} for m in chain]
+            except AppError as exc:
+                role_chains[role] = []
+                val["errors"].append(f"角色 {role} 模型链解析失败：{exc.message}")
+        blocking = [f"存在 {len(active_tasks)} 个活跃协作任务"] if active_tasks else []
+        disable_blocking = [*blocking, *(["当前团队为项目默认团队"] if team.is_default else [])]
+        return {
+            "team_id": team.id, "name": team.name, "enabled": team.enabled, "is_default": team.is_default,
+            "active_tasks": {"count": len(active_tasks), "items": [{"id": t.id, "title": t.title, "phase": t.phase, "status": t.status} for t in active_tasks[:10]]},
+            "total_tasks_count": total_tasks, "sessions_count": sessions_cnt,
+            "can_delete": not blocking, "can_disable": not disable_blocking, "blocking_reasons": blocking,
+            "diagnostics": {"healthy": len(val["errors"]) == 0, "errors": val["errors"], "warnings": val["warnings"], "role_model_chains": role_chains, "bound_agents_count": len(snap.get("agents") or {})},
+        }
 
 
 # 模块级便捷导出

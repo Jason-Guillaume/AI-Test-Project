@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Body, Depends, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -12,11 +12,13 @@ from app.modules.execution.schemas import TestRunOut
 from app.modules.web_testing.schemas import (
     WebAuthProfileCreate,
     WebAuthProfileOut,
+    WebAuthProfileUpdate,
     WebBrowserStatusOut,
     WebDraftReviewRequest,
     WebExecuteRequest,
     WebExploreDraftOut,
     WebExploreRequest,
+    WebPageObjectCloneRequest,
     WebPageObjectCreate,
     WebPageObjectOut,
     WebPageObjectUpdate,
@@ -80,6 +82,19 @@ def delete_page(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.post("/projects/{project_id}/web-pages/{page_id}/clone", response_model=WebPageObjectOut, status_code=status.HTTP_201_CREATED)
+def clone_page(
+    project_id: int,
+    page_id: int,
+    body: WebPageObjectCloneRequest | None = Body(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebPageObjectOut:
+    return WebPageObjectOut.model_validate(
+        WebTestingService.clone_page_object(db, auth, project_id, page_id, new_name=body.name if body else None)
+    )
+
+
 @router.get("/projects/{project_id}/web-auth-profiles", response_model=list[WebAuthProfileOut])
 def list_auth_profiles(
     project_id: int,
@@ -98,6 +113,19 @@ def create_auth_profile(
 ) -> WebAuthProfileOut:
     return WebAuthProfileOut.model_validate(
         WebTestingService.create_auth_profile(db, auth, project_id, name=body.name, storage_state=body.storage_state)
+    )
+
+
+@router.patch("/projects/{project_id}/web-auth-profiles/{profile_id}", response_model=WebAuthProfileOut)
+def update_auth_profile(
+    project_id: int,
+    profile_id: int,
+    body: WebAuthProfileUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebAuthProfileOut:
+    return WebAuthProfileOut.model_validate(
+        WebTestingService.update_auth_profile(db, auth, project_id, profile_id, body)
     )
 
 

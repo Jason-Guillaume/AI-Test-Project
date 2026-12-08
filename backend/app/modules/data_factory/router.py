@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Body, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -14,6 +14,7 @@ from app.modules.data_factory.schemas import (
     DataPoolImportRequest,
     DataPoolOut,
     DataReferenceResolveRequest,
+    DataTemplateCloneRequest,
     DataTemplateCreate,
     DataTemplateOut,
     DataTemplatePreviewOut,
@@ -87,6 +88,19 @@ def delete_template(
     db: Session = Depends(get_db),
 ) -> None:
     DataFactoryService.delete_template(db, auth, project_id, template_id)
+
+
+@router.post("/projects/{project_id}/data-templates/{template_id}/clone", response_model=DataTemplateOut, status_code=status.HTTP_201_CREATED)
+def clone_template(
+    project_id: int,
+    template_id: int,
+    body: DataTemplateCloneRequest | None = Body(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> DataTemplateOut:
+    return DataTemplateOut.model_validate(
+        DataFactoryService.clone_template(db, auth, project_id, template_id, new_name=body.name if body else None)
+    )
 
 
 @router.post("/projects/{project_id}/data-templates/{template_id}/preview", response_model=DataTemplatePreviewOut)

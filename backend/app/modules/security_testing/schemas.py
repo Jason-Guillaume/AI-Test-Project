@@ -42,6 +42,10 @@ class SecurityScanConfigUpdate(BaseModel):
     options: dict[str, Any] | None = None
 
 
+class SecurityScanConfigCloneRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+
+
 class SecurityScanConfigOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

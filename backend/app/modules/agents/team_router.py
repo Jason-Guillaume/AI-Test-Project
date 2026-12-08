@@ -112,6 +112,13 @@ def validate_team(
     return TeamGovernanceService.validate_team(db, auth, project_id, team_id)
 
 
+@team_router.get("/projects/{project_id}/teams/{team_id}/references")
+def get_team_references(
+    project_id: int, team_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return TeamGovernanceService.get_team_references(db, auth, project_id, team_id)
+
+
 @team_router.get("/projects/{project_id}/teams/{team_id}/revisions", response_model=list[ConfigRevisionOut])
 def list_team_revisions(
     project_id: int, team_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
@@ -166,6 +173,13 @@ def delete_agent(
     return TeamGovernanceService.soft_delete_agent(db, auth, project_id, agent_id)
 
 
+@team_router.get("/projects/{project_id}/agents/{agent_id}/references")
+def get_agent_references(
+    project_id: int, agent_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return TeamGovernanceService.get_agent_references(db, auth, project_id, agent_id)
+
+
 @team_router.get("/projects/{project_id}/agents/{agent_id}/revisions", response_model=list[ConfigRevisionOut])
 def list_agent_revisions(
     project_id: int, agent_id: int, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
@@ -205,6 +219,18 @@ def list_skill_revisions(
 ) -> list[ConfigRevisionOut]:
     rows = TeamGovernanceService.list_config_revisions(db, auth, project_id, "skill", skill_id)
     return [ConfigRevisionOut.model_validate(r) for r in rows]
+
+
+@team_router.post("/projects/{project_id}/skills/{skill_id}/revisions", response_model=ConfigRevisionOut, status_code=status.HTTP_201_CREATED)
+def publish_skill_revision(
+    project_id: int,
+    skill_id: int,
+    body: PublishRevisionRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ConfigRevisionOut:
+    rev = TeamGovernanceService.publish_config_revision(db, auth, project_id, "skill", skill_id, change_note=body.change_note)
+    return ConfigRevisionOut.model_validate(rev)
 
 
 @team_router.post("/projects/{project_id}/skills/{skill_id}/rollback/{rev}", response_model=AgentSkillOut)

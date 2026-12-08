@@ -140,6 +140,9 @@ class McpManagerService:
         srv = db.scalar(select(McpServer).where(McpServer.id == server_id, McpServer.project_id == project_id))
         if srv is None:
             raise AppError(404, "MCP_NOT_FOUND", "MCP Server 不存在")
+        next_transport = str(data.get("transport") or srv.transport)
+        if next_transport == "stdio" and any(k in data for k in ("transport", "command", "allow_command_execution")):
+            _validate_stdio_policy(str(data.get("command") if "command" in data else srv.command), bool(data.get("allow_command_execution") if "allow_command_execution" in data else srv.allow_command_execution))
         for k, v in data.items():
             if v is not None:
                 setattr(srv, k, v)
@@ -251,13 +254,18 @@ class McpManagerService:
         if not srv.enabled:
             raise AppError(400, "MCP_DISABLED", "该 MCP Server 已禁用")
         try:
+            previous_tools = list(srv.discovered_tools or [])
             raw_tools = await McpManagerService._discover_via_sdk(db, srv)
             filtered = _filter_tools_by_policy(srv, raw_tools)
+            prev_names = [str(t["name"]) for t in previous_tools if isinstance(t, dict) and t.get("name")]
+            curr_names = [str(t["name"]) for t in filtered if isinstance(t, dict) and t.get("name")]
+            prev_set, curr_set = set(prev_names), set(curr_names)
+            diff = {"added_tools": [n for n in curr_names if n not in prev_set], "removed_tools": [n for n in prev_names if n not in curr_set], "unchanged_tools": [n for n in curr_names if n in prev_set]}
             srv.discovered_tools = filtered
             srv.last_connected_at = datetime.now(UTC)
             srv.last_error = ""
             db.commit()
-            return {"ok": True, "transport": srv.transport, "tools": filtered}
+            return {"ok": True, "transport": srv.transport, "tools": filtered, "diff": diff, **diff}
         except AppError:
             raise
         except Exception as exc:  # noqa: BLE001

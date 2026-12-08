@@ -7,7 +7,15 @@
 """
 from __future__ import annotations
 
+import copy
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.deps import AuthContext, require_project_role
+from app.core.errors import AppError
 from app.modules.data_factory.generators import generate_batch_records, generate_value
+from app.modules.data_factory.models import DataTemplate
 from app.modules.data_factory.pool_service import (
     DATASET_REF_PATTERN,
     cleanup_pool,
@@ -26,6 +34,7 @@ from app.modules.data_factory.template_service import (
     preview_template,
     update_template,
 )
+from app.modules.system.service import record_audit
 
 __all__ = ["DATASET_REF_PATTERN", "DataFactoryService", "generate_batch_records", "generate_value"]
 
@@ -39,6 +48,33 @@ class DataFactoryService:
     update_template = staticmethod(update_template)
     delete_template = staticmethod(delete_template)
     preview_template = staticmethod(preview_template)
+
+    @staticmethod
+    def clone_template(
+        db: Session, auth: AuthContext, project_id: int, template_id: int, *, new_name: str | None = None
+    ) -> DataTemplate:
+        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
+        src = db.scalar(select(DataTemplate).where(DataTemplate.id == template_id, DataTemplate.project_id == project_id))
+        if src is None:
+            raise AppError(404, "TEMPLATE_NOT_FOUND", "数据模板不存在")
+        cloned = DataTemplate(
+            project_id=project_id,
+            name=(new_name or f"{src.name} 副本").strip()[:160],
+            description=src.description,
+            schema_spec=copy.deepcopy(src.schema_spec or {}),
+            cleanup_config=copy.deepcopy(src.cleanup_config or {}),
+            created_by=auth.user_id,
+        )
+        db.add(cloned)
+        db.flush()
+        record_audit(
+            db, action="data_factory.template.clone", resource_type="data_template", resource_id=cloned.id,
+            summary=f"克隆数据模板：{src.name} -> {cloned.name}",
+            actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id,
+        )
+        db.commit()
+        db.refresh(cloned)
+        return cloned
     generate_pool = staticmethod(generate_pool)
     import_pool = staticmethod(import_pool)
     export_pool = staticmethod(export_pool)

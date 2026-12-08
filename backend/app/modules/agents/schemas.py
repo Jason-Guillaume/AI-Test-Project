@@ -4,9 +4,35 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # ─── 模型供应商与模型管理中心 ────────────────────────────────────────────────
+
+
+class _MaskedSecretView:
+    """只读脱敏视图，防止任何 ORM 密钥密文进入序列化模型。"""
+
+    def __init__(self, obj: Any) -> None:
+        self._obj = obj
+        self.has_api_key = bool(getattr(obj, "encrypted_api_key", ""))
+        self.api_key_masked = str(getattr(obj, "masked_api_key", "") or "未配置")
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._obj, name)
+
+
+def _attach_masked_secret_state(data: Any) -> Any:
+    if isinstance(data, dict):
+        out = {k: v for k, v in data.items() if k != "encrypted_api_key"}
+        masked = str(out.get("masked_api_key") or out.get("api_key_masked") or "未配置")
+        if "has_api_key" not in out:
+            out["has_api_key"] = bool(data.get("encrypted_api_key")) or masked not in ("", "未配置")
+        out.setdefault("masked_api_key", masked)
+        out.setdefault("api_key_masked", masked)
+        return out
+    if hasattr(data, "has_api_key") and hasattr(data, "api_key_masked"):
+        return data
+    return _MaskedSecretView(data)
 
 
 class ModelProviderCreate(BaseModel):
@@ -22,6 +48,7 @@ class ModelProviderUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     base_url: str | None = None
     api_key: str | None = None
+    clear_api_key: bool = False
     extra_headers: dict[str, str] | None = None
     is_active: bool | None = None
 
@@ -34,12 +61,19 @@ class ModelProviderOut(BaseModel):
     provider_type: str
     base_url: str
     masked_api_key: str
+    has_api_key: bool = False
+    api_key_masked: str = "未配置"
     extra_headers: dict[str, Any]
     is_active: bool
     last_tested_at: datetime | None = None
     last_test_status: str
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="before")
+    @classmethod
+    def _inject_secret_state(cls, data: Any) -> Any:
+        return _attach_masked_secret_state(data)
 
 
 class ModelConfigCreate(BaseModel):
@@ -75,6 +109,7 @@ class ModelConfigUpdate(BaseModel):
     base_url: str | None = None
     model_id: str | None = Field(default=None, min_length=1, max_length=160)
     api_key: str | None = None
+    clear_api_key: bool = False
     supports_streaming: bool | None = None
     supports_tool_calling: bool | None = None
     supports_structured_output: bool | None = None
@@ -104,6 +139,8 @@ class ModelConfigOut(BaseModel):
     base_url: str
     model_id: str
     masked_api_key: str
+    has_api_key: bool = False
+    api_key_masked: str = "未配置"
     supports_streaming: bool
     supports_tool_calling: bool
     supports_structured_output: bool
@@ -130,6 +167,23 @@ class ModelConfigOut(BaseModel):
     is_default: bool
     is_active: bool
     created_at: datetime
+
+    @model_validator(mode="before")
+    @classmethod
+    def _inject_secret_state(cls, data: Any) -> Any:
+        return _attach_masked_secret_state(data)
+
+
+class ModelKeyRotateRequest(BaseModel):
+    """写后即掩码的模型/供应商 API Key 轮换请求。"""
+
+    api_key: str = Field(..., min_length=1, max_length=2000)
+
+
+class ModelProbeRequest(BaseModel):
+    """分项能力探针请求。"""
+
+    probe_mode: Literal["connectivity", "streaming", "tool_calling", "structured_output", "all"] = "all"
 
 
 # ─── Agent 配置 ──────────────────────────────────────────────────────────────
@@ -273,10 +327,17 @@ class McpServerCreate(BaseModel):
 
 class McpServerUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
+    transport: Literal["stdio", "streamable_http", "sse"] | None = None
     endpoint_url: str | None = None
+    command: str | None = None
+    args_json: list[str] | None = None
+    env_keys_json: list[str] | None = None
+    credential_id: int | None = None
     allowed_tools: list[str] | None = None
     disabled_tools: list[str] | None = None
+    tool_policies_json: dict[str, Any] | None = None
     required_role: Literal["viewer", "tester", "owner"] | None = None
+    allow_command_execution: bool | None = None
     timeout_seconds: int | None = Field(default=None, ge=3, le=300)
     enabled: bool | None = None
 
@@ -284,6 +345,15 @@ class McpServerUpdate(BaseModel):
 class McpToolToggleRequest(BaseModel):
     tool_name: str = Field(..., min_length=1, max_length=120)
     enabled: bool
+
+
+class McpToolDebugRequest(BaseModel):
+    """Schema 驱动的受控 MCP 工具调试请求。"""
+
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    approval_id: int | None = None
+    confirm_side_effect: bool = False
+    validate_only: bool = False
 
 
 class McpServerOut(BaseModel):
