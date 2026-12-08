@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -22,6 +21,7 @@ from app.modules.agents.budget_wrapper import BudgetEnforcingModel
 from app.modules.agents.context_manager import estimate_tokens_marked
 from app.modules.agents.model_center import ModelCenterService, classify_model_error
 from app.modules.agents.models import AgentConfig, ModelConfig
+from app.modules.agents.role_stream_runner import RoleStream, read_role_model_stream
 from app.modules.agents.run_persistence import build_model_settings, build_pydantic_ai_model
 from app.modules.agents.workspace_models import SuperAgentTask
 
@@ -30,7 +30,7 @@ Output = TypeVar("Output", bound=BaseModel)
 
 @dataclass
 class RoleResult:
-    """角色调用的模型路由与用量证据。"""
+    """角色调用的模型路由、尝试标识与用量证据。"""
 
     model: ModelConfig | None
     input_tokens: int
@@ -48,6 +48,8 @@ class RoleResult:
     pricing_status: str = "free"
     pricing_version: str = ""
     currency: str = "USD"
+    attempt_id: str | None = None
+    attempt_no: int = 1
 
     def metadata(self) -> dict[str, Any]:
         return {
@@ -68,7 +70,25 @@ class RoleResult:
             "duration_ms": self.duration_ms,
             "fallback_used": self.fallback_used,
             "first_token_ms": self.first_token_ms,
+            "attempt_id": self.attempt_id,
+            "attempt_no": self.attempt_no,
         }
+
+
+@dataclass
+class _FallbackState:
+    """跨候选模型与重试尝试的降级追踪器。"""
+
+    prefix: str
+    attempt_no: int = 0
+    last_attempt_id: str | None = None
+    last_model_id: str | None = None
+    last_reason_code: str = "unknown_error"
+    last_reason_message: str = ""
+
+    def next_attempt_id(self) -> tuple[int, str]:
+        self.attempt_no += 1
+        return self.attempt_no, f"{self.prefix}-att-{self.attempt_no}"
 
 
 def resolve_role_agent(db: Session, task: SuperAgentTask, role: str) -> AgentConfig:
@@ -150,63 +170,32 @@ def role_model_candidates(
         candidates = [cfg for cfg in candidates if cfg is not None and cfg.provider != "test_double"]
     if not candidates:
         raise AppError(409, "ROLE_MODEL_REQUIRED", f"请在模型中心为当前团队的 {role} 角色配置可用的对话模型")
-
     return candidates
 
 
-@dataclass
-class RoleStream:
-    on_reply: Callable[[str], None]
-    cancelled: Callable[[], bool]
-    first_token_ms: int | None = None
-
-
-async def _read_role_model(
-    agent: Agent, prompt: str | None, options: dict[str, Any], stream: RoleStream | None, started: float,
-) -> tuple[Any, Any, list[Any]]:
-    model_obj = options.get("model")
-    if stream is None or getattr(model_obj, "stream_function", True) is None:
-        result = await agent.run(prompt, **options)
-        if stream is not None:
-            reply = redact_sensitive_text(getattr(result.output, "reply", ""))
-            if reply:
-                if stream.first_token_ms is None:
-                    stream.first_token_ms = round((time.monotonic() - started) * 1000)
-                stream.on_reply(reply)
-        return result.output, result.usage, list(result.all_messages())
-
-    async def consume() -> tuple[Any, Any, list[Any]]:
-        last = ""
-        async with agent.run_stream(prompt, **options) as response:
-            async for draft in response.stream_output(debounce_by=None):
-                reply = redact_sensitive_text(getattr(draft, "reply", ""))
-                if reply and reply != last:
-                    if stream.first_token_ms is None:
-                        stream.first_token_ms = round((time.monotonic() - started) * 1000)
-                    stream.on_reply(reply)
-                    last = reply
-            return await response.get_output(), response.usage, list(response.all_messages())
-
-    running = asyncio.create_task(consume())
-    try:
-        while not running.done():
-            if stream.cancelled():
-                raise AppError(409, "SESSION_CANCELLED", "已取消本次 Supervisor 对话")
-            await asyncio.wait({running}, timeout=0.2)
-        return running.result()
-    finally:
-        if not running.done():
-            running.cancel()
-            await asyncio.gather(running, return_exceptions=True)
+def _resolve_attempt_prefix(role: str, worker_run_id: int | None, stream: RoleStream | None) -> str:
+    if stream is not None and stream.attempt_prefix:
+        return stream.attempt_prefix
+    if stream is not None and stream.turn_id is not None:
+        return f"turn-{stream.turn_id}"
+    if worker_run_id is not None:
+        return f"worker-{worker_run_id}"
+    return f"role-{role}"
 
 
 async def _invoke_bounded(
-    agent: Agent, prompt: str | None, options: dict[str, Any], stream: RoleStream | None, started: float, timeout_seconds: float, model: Any
+    agent: Agent, prompt: str | None, options: dict[str, Any], *,
+    stream: RoleStream | None, cfg: ModelConfig | None, role: str,
+    attempt_id: str, attempt_no: int, started: float, timeout_seconds: float, model: Any,
 ) -> tuple[Any, Any, list[Any]]:
     try:
         safe_prompt = redact_sensitive_text(prompt) if prompt is not None else None
         return await asyncio.wait_for(
-            _read_role_model(agent, safe_prompt, options, stream, started), timeout=timeout_seconds,
+            read_role_model_stream(
+                agent, safe_prompt, options, stream=stream, cfg=cfg, role=role,
+                attempt_id=attempt_id, attempt_no=attempt_no, started=started,
+            ),
+            timeout=timeout_seconds,
         )
     finally:
         client = getattr(model, "client", None)
@@ -215,31 +204,18 @@ async def _invoke_bounded(
 
 
 def _role_success(
-    cfg: ModelConfig | None,
-    budget_model: BudgetEnforcingModel,
-    started: float,
-    index: int,
-    stream: RoleStream | None,
-    all_messages: list[Any],
+    cfg: ModelConfig | None, budget_model: BudgetEnforcingModel, started: float, index: int,
+    stream: RoleStream | None, all_messages: list[Any], *, attempt_id: str, attempt_no: int,
 ) -> RoleResult:
     tr = budget_model.tracker
     return RoleResult(
-        cfg,
-        tr.input_tokens,
-        tr.output_tokens,
-        tr.usage_source,
-        round((time.monotonic() - started) * 1000),
-        float(tr.estimated_cost_usd),
-        index > 0,
-        stream.first_token_ms if stream else None,
+        cfg, tr.input_tokens, tr.output_tokens, tr.usage_source, round((time.monotonic() - started) * 1000),
+        float(tr.estimated_cost_usd), index > 0, stream.first_token_ms if stream else None,
         all_messages=all_messages,
         actual_billed_cost=float(tr.actual_billed_cost_usd) if tr.actual_billed_cost_usd is not None else None,
-        cached_tokens=tr.cached_tokens,
-        reasoning_tokens=tr.reasoning_tokens,
-        request_count=max(1, tr.request_count),
-        pricing_status=tr.pricing_status,
-        pricing_version=tr.pricing_version,
-        currency=tr.currency,
+        cached_tokens=tr.cached_tokens, reasoning_tokens=tr.reasoning_tokens, request_count=max(1, tr.request_count),
+        pricing_status=tr.pricing_status, pricing_version=tr.pricing_version, currency=tr.currency,
+        attempt_id=attempt_id, attempt_no=attempt_no,
     )
 
 
@@ -249,42 +225,67 @@ def run_role(
     timeout_seconds: int | None = None, token_budget: int | None = None, stream: RoleStream | None = None, allow_deferred: bool = False,
     message_history: list[Any] | None = None, deferred_tool_results: Any | None = None, worker_run_id: int | None = None,
 ) -> tuple[Any, RoleResult]:
-    """对安全的角色调用进行有限重试。每次尝试先占用预算，结束时释放未使用部分。"""
+    """对安全的角色调用进行有限重试与降级，按尝试分配独立 `attempt_id` 并在切换候选前重置草稿。"""
     candidates = role_model_candidates(db, task, role, agent_cfg, explicit_model_id=explicit_model_id, routing_tag=routing_tag)
     started = time.monotonic()
     limit = request_limit or agent_cfg.max_model_calls
     timeout = min(task.timeout_seconds, agent_cfg.timeout_seconds, timeout_seconds or task.timeout_seconds)
     effective_budget = min(agent_cfg.token_budget, task.token_budget, token_budget or task.token_budget)
-    last_category = "unknown_error"
+    fb_state = _FallbackState(prefix=_resolve_attempt_prefix(role, worker_run_id, stream))
     for index, cfg in enumerate(candidates[:4]):
         outcome = _try_role_candidate(
             db, task, role, agent, prompt, output_type, cfg, index, deps, limit, timeout, effective_budget,
-            started, stream, allow_deferred, message_history, deferred_tool_results, worker_run_id,
+            started, stream, allow_deferred, message_history, deferred_tool_results, worker_run_id, fb_state,
         )
         if outcome is not None:
             return outcome
-        last_category = "fallback"
-    raise AppError(502, "ROLE_MODEL_FAILED", f"{role} 模型与降级链调用失败（{last_category}）")
+    raise AppError(502, "ROLE_MODEL_FAILED", f"{role} 模型与降级链调用失败（{fb_state.last_reason_code}）")
+
+
+def _emit_fallback_reset(stream: RoleStream | None, fb_state: _FallbackState, cfg: ModelConfig | None, attempt_no: int, attempt_id: str) -> None:
+    if stream is None or fb_state.last_attempt_id is None:
+        return
+    stream.first_token_ms = None
+    stream.emit(
+        "model.fallback.triggered",
+        {
+            "previous_attempt_id": fb_state.last_attempt_id,
+            "new_attempt_id": attempt_id,
+            "attempt_no": attempt_no,
+            "from_model_id": fb_state.last_model_id or "test_double",
+            "to_model_id": cfg.model_id if cfg else "test_double",
+            "reason_code": fb_state.last_reason_code,
+            "reason_message": redact_sensitive_text(fb_state.last_reason_message)[:300],
+            "reset_partial_output": True,
+        },
+    )
 
 
 def _try_role_candidate(
     db: Session, task: SuperAgentTask, role: str, agent: Agent, prompt: str | None, output_type: type[Output], cfg: ModelConfig | None,
     index: int, deps: Any, limit: int, timeout: float, effective_budget: int, started: float, stream: RoleStream | None,
     allow_deferred: bool, message_history: list[Any] | None, deferred_tool_results: Any | None, worker_run_id: int | None,
+    fb_state: _FallbackState,
 ) -> tuple[Any, RoleResult] | None:
     tries = min((cfg.max_retries if cfg else 0) + 1, 3) if (deps is None and deferred_tool_results is None) else 1
+    model_id = cfg.model_id if cfg else "test_double"
     for attempt in range(tries):
         remaining = timeout - (time.monotonic() - started)
         if remaining <= 0:
             raise AppError(504, "ROLE_MODEL_TIMEOUT", f"{role} 模型调用超时")
+        attempt_no, attempt_id = fb_state.next_attempt_id()
+        _emit_fallback_reset(stream, fb_state, cfg, attempt_no, attempt_id)
         try:
             return _read_one_role(
                 db, task, role, agent, prompt, output_type, cfg, index, deps, limit, effective_budget,
                 remaining, started, stream, allow_deferred, message_history, deferred_tool_results, worker_run_id,
+                attempt_id=attempt_id, attempt_no=attempt_no,
             )
         except AppError as exc:
             if exc.code in {"SESSION_CANCELLED", "BUDGET_EXCEEDED", "PROVIDER_CONCURRENCY_EXCEEDED", "TOOL_DEFERRED_UNEXPECTED"}:
                 raise
+            fb_state.last_attempt_id, fb_state.last_model_id = attempt_id, model_id
+            fb_state.last_reason_code, fb_state.last_reason_message = exc.code, exc.message
             return None
         except UnexpectedModelBehavior as exc:
             raise AppError(422, "ROLE_OUTPUT_INVALID", f"{role} 模型在修复后仍未返回有效结构化结果") from exc
@@ -293,6 +294,10 @@ def _try_role_candidate(
 
             if isinstance(exc, UncertainToolOutcomeError):
                 raise
+            error = classify_model_error(exc)
+            fb_state.last_attempt_id, fb_state.last_model_id = attempt_id, model_id
+            fb_state.last_reason_code = "timeout" if isinstance(exc, TimeoutError) else error.category
+            fb_state.last_reason_message = error.message or str(exc)
             if not _role_exception_continues(exc, deps, attempt, tries):
                 return None
             time.sleep(0.15 * (attempt + 1))
@@ -303,6 +308,7 @@ def _read_one_role(
     db: Session, task: SuperAgentTask, role: str, agent: Agent, prompt: str | None, output_type: type[Output], cfg: ModelConfig | None,
     index: int, deps: Any, limit: int, effective_budget: int, remaining: float, started: float, stream: RoleStream | None,
     allow_deferred: bool, message_history: list[Any] | None, deferred_tool_results: Any | None, worker_run_id: int | None,
+    *, attempt_id: str, attempt_no: int,
 ) -> tuple[Any, RoleResult]:
     if cfg is not None:
         ModelCenterService.validate_model_capabilities(cfg, require_structured_output=True, require_tool_calling=bool(deps))
@@ -321,16 +327,27 @@ def _read_one_role(
         options["message_history"] = message_history
     if deferred_tool_results is not None:
         options["deferred_tool_results"] = deferred_tool_results
-    active_stream = stream if cfg is None or cfg.supports_streaming else None
     raw_output, _usage, all_messages = asyncio.run(
-        _invoke_bounded(agent, prompt, options, active_stream, started, remaining, budget_model)
+        _invoke_bounded(
+            agent,
+            prompt,
+            options,
+            stream=stream,
+            cfg=cfg,
+            role=role,
+            attempt_id=attempt_id,
+            attempt_no=attempt_no,
+            started=started,
+            timeout_seconds=remaining,
+            model=budget_model,
+        )
     )
     if isinstance(raw_output, DeferredToolRequests):
         if not allow_deferred:
             raise AppError(409, "TOOL_DEFERRED_UNEXPECTED", f"{role} 返回了未允许的待审批工具调用")
-        return raw_output, _role_success(cfg, budget_model, started, index, stream, all_messages)
+        return raw_output, _role_success(cfg, budget_model, started, index, stream, all_messages, attempt_id=attempt_id, attempt_no=attempt_no)
     output = output_type.model_validate(raw_output)
-    return output, _role_success(cfg, budget_model, started, index, stream, all_messages)
+    return output, _role_success(cfg, budget_model, started, index, stream, all_messages, attempt_id=attempt_id, attempt_no=attempt_no)
 
 
 def _role_exception_continues(exc: Exception, deps: Any, attempt: int, tries: int) -> bool:
@@ -341,3 +358,14 @@ def _role_exception_continues(exc: Exception, deps: Any, attempt: int, tries: in
     if not error.fallback_eligible:
         raise AppError(502, "ROLE_MODEL_FAILED", f"模型调用失败（{category}）") from exc
     return bool(error.retryable and attempt + 1 < tries)
+
+
+__all__ = [
+    "RoleResult",
+    "RoleStream",
+    "render_context",
+    "resolve_role_agent",
+    "role_model_candidates",
+    "run_role",
+    "validate_role_model_overrides",
+]

@@ -1,13 +1,15 @@
-"""SuperAgent 会话轮次租约围栏检查点与崩溃恢复辅助模块。
+"""SuperAgent 会话轮次租约围栏、取消信号、检查点与崩溃恢复辅助模块。
 
 确保以下崩溃窗口与并发竞态全部收敛为单一权威结果：
 1. 助手消息落库前以 FOR UPDATE 校验 attempt_token 归属，过期尝试回滚丢弃，绝不写入重复助手消息；
 2. 助手消息提交后或任务创建后、complete_conversation_turn 提交前进程崩溃时，
    重试直接从已提交的 SuperAgentTask / AgentMessage 与检查点恢复，绝不重复调用模型或重复建任务；
-3. 恢复待交接路由时重新校验权限、上下文与团队策略，确保不越权、不沿用过期上下文。
+3. 恢复待交接路由时重新校验权限、上下文与团队策略，确保不越权、不沿用过期上下文；
+4. 停止回复（Stop Reply）仅取消当前未完成轮次的模型/工具循环，绝不篡改已提交任务。
 """
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -15,20 +17,100 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
-from app.core.deps import AuthContext
+from app.core.deps import AuthContext, resolve_project_context
 from app.core.errors import AppError
 from app.modules.agents.closure_models import SuperAgentIdempotencyRecord
 from app.modules.agents.conversation_turns import (
     TURN_LEASE_SECONDS,
     ValidatedRouteHandoff,
+    _serialize_turn_record,
     build_turn_task_idempotency_key,
     compute_context_fingerprint,
     compute_policy_fingerprint,
+    turn_operation_name,
 )
 from app.modules.agents.models import AgentMessage, AgentSession
 from app.modules.agents.task_orchestrator import TaskOrchestrator
 from app.modules.agents.team_service import TeamGovernanceService, snapshot_team_config
+from app.modules.agents.toolset_builder import mark_session_cancelled
 from app.modules.agents.workspace_models import SuperAgentTask
+
+_TURN_CANCEL_LOCK = threading.Lock()
+_CANCELLED_TURNS: set[int] = set()
+
+
+def mark_turn_cancelled(turn_id: int) -> None:
+    """标记指定轮次已被用户停止回复。"""
+    with _TURN_CANCEL_LOCK:
+        _CANCELLED_TURNS.add(int(turn_id))
+
+
+def clear_turn_cancelled(turn_id: int) -> None:
+    """清除指定轮次的停止回复内存标记。"""
+    with _TURN_CANCEL_LOCK:
+        _CANCELLED_TURNS.discard(int(turn_id))
+
+
+def is_turn_cancelled(turn_id: int) -> bool:
+    """检查指定轮次是否已收到停止回复信号。"""
+    with _TURN_CANCEL_LOCK:
+        return int(turn_id) in _CANCELLED_TURNS
+
+
+def cancel_conversation_turn(
+    db: Session,
+    auth: AuthContext,
+    project_id: int,
+    session_id: int,
+    client_message_id: str,
+) -> dict[str, Any]:
+    """停止指定会话轮次的回复：中止进行中的模型/工具循环，绝不篡改已完成或已提交的任务。"""
+    resolve_project_context(db, auth, project_id, min_role="viewer")
+    sess = db.scalar(
+        select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.project_id == project_id,
+            AgentSession.user_id == auth.user_id,
+        )
+    )
+    if sess is None:
+        raise AppError(404, "CONVERSATION_NOT_FOUND", "对话不存在或不属于当前项目")
+    rec = db.scalar(
+        select(SuperAgentIdempotencyRecord)
+        .where(
+            SuperAgentIdempotencyRecord.project_id == project_id,
+            SuperAgentIdempotencyRecord.actor_user_id == auth.user_id,
+            SuperAgentIdempotencyRecord.operation == turn_operation_name(session_id),
+            SuperAgentIdempotencyRecord.idempotency_key == client_message_id.strip()[:120],
+        )
+        .with_for_update()
+    )
+    if rec is None:
+        raise AppError(404, "CONVERSATION_TURN_NOT_FOUND", "未找到对应的消息轮次记录")
+    if rec.status == "completed":
+        return {**_serialize_turn_record(rec, session_id), "cancelled": False, "already_completed": True}
+    if rec.status in {"pending", "running"}:
+        mark_turn_cancelled(rec.id)
+        mark_session_cancelled(session_id)
+        snap = dict(rec.response_json or {})
+        snap.update(
+            {
+                "phase": "cancelled",
+                "error_code": "SESSION_CANCELLED",
+                "error_message": "用户已停止当前回复",
+            }
+        )
+        rec.status = "cancelled"
+        rec.lease_expires_at = None
+        rec.response_json = snap
+        db.commit()
+        db.refresh(rec)
+        return {**_serialize_turn_record(rec, session_id), "cancelled": True, "already_completed": False}
+    return {
+        **_serialize_turn_record(rec, session_id),
+        "cancelled": rec.status == "cancelled",
+        "already_completed": False,
+    }
 
 
 def renew_conversation_turn_lease(
@@ -92,6 +174,8 @@ def assert_and_checkpoint_turn(
     ok = checkpoint_conversation_turn(db, turn_id, attempt_token=attempt_token, updates=updates)
     if not ok:
         db.rollback()
+        if is_turn_cancelled(turn_id):
+            raise AppError(409, "SESSION_CANCELLED", "用户已停止当前回复")
         raise AppError(409, "CONVERSATION_TURN_STALE", "本轮执行租约已失效并被新请求接管，已丢弃过期执行结果")
 
 

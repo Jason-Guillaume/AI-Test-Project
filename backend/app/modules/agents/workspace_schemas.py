@@ -332,3 +332,43 @@ class ArtifactCommitRequest(BaseModel):
     selected_item_ids: list[str] | None = None
     target_expected_versions: dict[str, Any] = Field(default_factory=dict)
     extra_options: dict[str, Any] = Field(default_factory=dict)
+
+
+# ─── 服务端分页与会话轮次取消响应契约 ─────────────────────────────────────────
+
+
+class SuperAgentTaskPageOut(BaseModel):
+    """SuperAgent 任务服务端分页响应。"""
+
+    items: list[SuperAgentTaskOut]
+    total: int
+    page: int
+    page_size: int
+
+
+class ConversationPageOut(BaseModel):
+    """SuperAgent 历史对话服务端分页响应。"""
+
+    items: list[dict[str, Any]]
+    total: int
+    page: int
+    page_size: int
+
+
+class ConversationTurnCancelOut(BaseModel):
+    """停止回复（取消当前会话轮次）响应。"""
+
+    client_message_id: str
+    session_id: int
+    phase: str
+    cancelled: bool
+    already_completed: bool = False
+    user_message_id: int | None = None
+    assistant_message_id: int | None = None
+    task_id: int | None = None
+    task_phase: str | None = None
+    task_created: bool = False
+    reply: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    result: dict[str, Any] | None = None

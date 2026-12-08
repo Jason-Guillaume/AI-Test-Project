@@ -5,14 +5,16 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import AuthContext, get_auth_context
+from app.core.deps import AuthContext, get_auth_context, require_project_role
 from app.modules.agents.artifact_router import artifact_router
 from app.modules.agents.conversation_router import conversation_router
 from app.modules.agents.event_store import (
     list_task_events,
+    parse_event_cursor,
     serialize_event_envelope,
     stream_task_events_sse,
 )
@@ -20,6 +22,7 @@ from app.modules.agents.supervisor_stream import stream_supervisor
 from app.modules.agents.task_control_service import _load_task_checked
 from app.modules.agents.task_orchestrator import TaskOrchestrator
 from app.modules.agents.team_router import team_router
+from app.modules.agents.workspace_models import SuperAgentTask
 from app.modules.agents.workspace_schemas import (
     HumanRequestOut,
     HumanRequestRespond,
@@ -29,6 +32,7 @@ from app.modules.agents.workspace_schemas import (
     SuperAgentArtifactOut,
     SuperAgentTaskCreate,
     SuperAgentTaskOut,
+    SuperAgentTaskPageOut,
     TaskChatRequest,
     WorkerRunOut,
 )
@@ -37,6 +41,63 @@ superagent_router = APIRouter()
 superagent_router.include_router(team_router)
 superagent_router.include_router(artifact_router)
 superagent_router.include_router(conversation_router)
+
+_TASK_SORT_COLUMNS = {
+    "id": SuperAgentTask.id,
+    "created_at": SuperAgentTask.created_at,
+    "updated_at": SuperAgentTask.updated_at,
+    "phase": SuperAgentTask.phase,
+}
+
+
+def _query_tasks_paged(
+    db: Session,
+    auth: AuthContext,
+    project_id: int,
+    *,
+    page: int,
+    page_size: int,
+    keyword: str,
+    mine: bool,
+    phase: str | None,
+    execution_only: bool,
+    sort_by: str,
+    sort_order: str,
+) -> dict[str, Any]:
+    """服务端筛选、稳定排序与分页查询项目内 SuperAgent 任务。"""
+    _, role = require_project_role(db, auth, project_id, min_role="viewer")
+    stmt = select(SuperAgentTask).where(SuperAgentTask.project_id == project_id)
+    if mine or (role != "owner" and not auth.is_admin):
+        stmt = stmt.where(SuperAgentTask.created_by == auth.user_id)
+    if phase:
+        stmt = stmt.where(SuperAgentTask.phase == phase)
+    if execution_only:
+        stmt = stmt.where(SuperAgentTask.mode != "direct", SuperAgentTask.current_plan_version > 0)
+    cleaned = keyword.strip()
+    if cleaned:
+        like = f"%{cleaned}%"
+        stmt = stmt.where(SuperAgentTask.title.ilike(like) | SuperAgentTask.goal.ilike(like))
+
+    total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    sort_col = _TASK_SORT_COLUMNS.get(sort_by, SuperAgentTask.id)
+    is_asc = sort_order == "asc"
+    primary_order = sort_col.asc() if is_asc else sort_col.desc()
+    tie_order = SuperAgentTask.id.asc() if is_asc else SuperAgentTask.id.desc()
+    safe_page = max(int(page), 1)
+    safe_size = min(max(int(page_size), 1), 100)
+    rows = list(
+        db.scalars(
+            stmt.order_by(primary_order, tie_order)
+            .offset((safe_page - 1) * safe_size)
+            .limit(safe_size)
+        ).all()
+    )
+    return {
+        "items": [SuperAgentTaskOut.model_validate(t) for t in rows],
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_size,
+    }
 
 
 @superagent_router.get("/projects/{project_id}/superagent/tasks", response_model=list[SuperAgentTaskOut])
@@ -50,6 +111,36 @@ def list_tasks(
 ) -> list[SuperAgentTaskOut]:
     rows = TaskOrchestrator.list_tasks(db, auth, project_id, phase=phase, limit=limit, execution_only=execution_only)
     return [SuperAgentTaskOut.model_validate(t) for t in rows]
+
+
+@superagent_router.get("/projects/{project_id}/superagent/tasks/paged", response_model=SuperAgentTaskPageOut)
+def list_tasks_paged(
+    project_id: int,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    keyword: str = Query(default="", max_length=120),
+    mine: bool = Query(default=False),
+    phase: str | None = Query(default=None),
+    execution_only: bool = Query(default=False),
+    sort_by: Literal["id", "created_at", "updated_at", "phase"] = Query(default="id"),
+    sort_order: Literal["asc", "desc"] = Query(default="desc"),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """服务端分页查询 SuperAgent 任务（支持关键词、我的任务、阶段、执行过滤与稳定排序）。"""
+    return _query_tasks_paged(
+        db,
+        auth,
+        project_id,
+        page=page,
+        page_size=page_size,
+        keyword=keyword,
+        mine=mine,
+        phase=phase,
+        execution_only=execution_only,
+        sort_by=sort_by,
+        sort_order=sort_order,
+    )
 
 
 @superagent_router.post("/projects/{project_id}/superagent/tasks", status_code=status.HTTP_201_CREATED)
@@ -202,12 +293,15 @@ def get_task_events(
     project_id: int,
     task_id: int,
     after_id: int = Query(default=0, ge=0),
+    before_id: int | None = Query(default=None, ge=1),
+    tail: bool = Query(default=False),
     limit: int = Query(default=200, ge=1, le=500),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    """有界查询任务持久化事件列表：支持增量 `after_id`、最新窗口 `tail=True` 与向前翻页 `before_id`。"""
     _load_task_checked(db, auth, project_id, task_id, min_role="viewer")
-    rows = list_task_events(db, project_id, task_id, after_id=after_id, limit=limit)
+    rows = list_task_events(db, project_id, task_id, after_id=after_id, before_id=before_id, tail=tail, limit=limit)
     return [serialize_event_envelope(ev) for ev in rows]
 
 
@@ -220,9 +314,9 @@ async def stream_task_events(
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
-    """持久化游标 SSE 实时事件流（同时支持 after_id 查询参数与 HTTP Last-Event-ID 请求头）。"""
+    """持久化游标 SSE 实时事件流（支持 `after_id` / `Last-Event-ID` 续传与 `cursor.expired` 快照重置）。"""
     _load_task_checked(db, auth, project_id, task_id, min_role="viewer")
-    header_cursor = int(last_event_id) if (last_event_id and last_event_id.isdigit()) else 0
+    header_cursor = parse_event_cursor(last_event_id)
     cursor = max(after_id, header_cursor)
     return StreamingResponse(
         stream_task_events_sse(project_id, task_id, after_id=cursor),

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,8 +19,10 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, resolve_project_context
 from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_text
+from app.modules.agents.context_manager import estimate_tokens_marked
 from app.modules.agents.context_resolver import resolve_page_context
-from app.modules.agents.models import AgentMessage, AgentSession, ModelConfig
+from app.modules.agents.models import AgentMessage, AgentSession, AgentSkill, ModelConfig
+from app.modules.agents.skill_manager import SkillManagerService
 from app.modules.agents.team_service import TeamGovernanceService
 from app.modules.agents.workspace_models import (
     SuperAgentHumanRequest,
@@ -143,14 +146,55 @@ def list_conversations(
     db: Session, auth: AuthContext, project_id: int, *, q: str = "", include_archived: bool = False, limit: int = 50
 ) -> list[dict[str, Any]]:
     resolve_project_context(db, auth, project_id, min_role="viewer")
-    stmt = select(AgentSession).where(AgentSession.project_id == project_id, AgentSession.user_id == auth.user_id)
-    if not include_archived:
-        stmt = stmt.where(AgentSession.status != "archived")
-    if q.strip():
-        like = f"%{q.strip()}%"
-        stmt = stmt.where(AgentSession.title.ilike(like) | AgentSession.last_message_preview.ilike(like))
+    stmt = _build_conversations_query(project_id, auth.user_id, keyword=q, include_archived=include_archived)
     rows = list(db.scalars(stmt.order_by(AgentSession.updated_at.desc(), AgentSession.id.desc()).limit(min(max(limit, 1), 100))).all())
     return [serialize_conversation(db, row) for row in rows]
+
+
+def _build_conversations_query(
+    project_id: int, user_id: int, *, keyword: str = "", include_archived: bool = False
+) -> Any:
+    stmt = select(AgentSession).where(AgentSession.project_id == project_id, AgentSession.user_id == user_id)
+    if not include_archived:
+        stmt = stmt.where(AgentSession.status != "archived")
+    cleaned = keyword.strip()
+    if cleaned:
+        like = f"%{cleaned}%"
+        stmt = stmt.where(AgentSession.title.ilike(like) | AgentSession.last_message_preview.ilike(like))
+    return stmt
+
+
+def list_conversations_paged(
+    db: Session,
+    auth: AuthContext,
+    project_id: int,
+    *,
+    page: int = 1,
+    page_size: int = 20,
+    keyword: str = "",
+    include_archived: bool = False,
+) -> dict[str, Any]:
+    """服务端分页查询项目内当前用户的历史对话，返回稳定排序与真实总数。"""
+    resolve_project_context(db, auth, project_id, min_role="viewer")
+    safe_page = max(int(page), 1)
+    safe_size = min(max(int(page_size), 1), 100)
+    base_stmt = _build_conversations_query(
+        project_id, auth.user_id, keyword=keyword, include_archived=include_archived
+    )
+    total = int(db.scalar(select(func.count()).select_from(base_stmt.subquery())) or 0)
+    rows = list(
+        db.scalars(
+            base_stmt.order_by(AgentSession.updated_at.desc(), AgentSession.id.desc())
+            .offset((safe_page - 1) * safe_size)
+            .limit(safe_size)
+        ).all()
+    )
+    return {
+        "items": [serialize_conversation(db, row) for row in rows],
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_size,
+    }
 
 
 def create_conversation(
@@ -271,3 +315,49 @@ def update_conversation(
     db.commit()
     db.refresh(sess)
     return serialize_conversation(db, sess)
+
+
+def resolve_supervisor_readonly_toolsets(
+    db: Session, auth: AuthContext, project_id: int, *, on_event: Callable[[str, dict[str, Any]], None] | None = None
+) -> list[Any]:
+    """安全探测并挂载只读 Supervisor 工具集（与 author-a-context 零耦合集成）。"""
+    try:
+        from app.modules.agents import supervisor_tools
+    except ImportError:
+        return []
+    builder = getattr(supervisor_tools, "build_supervisor_readonly_toolset", None)
+    if not callable(builder):
+        return []
+    try:
+        toolset = builder(db, project_id, auth, on_event=on_event)
+    except TypeError:
+        toolset = builder(db, project_id, auth)
+    return [toolset] if toolset is not None else []
+
+
+def emit_session_skill_diagnostics(
+    db: Session, *, project_id: int, effective_role: str, sess: AgentSession, agent_cfg: Any, stream: Any
+) -> None:
+    """向实时事件下沉通道发射会话可用 Skill 索引与已钉选加载的 Skill 预算诊断。"""
+    if stream is None:
+        return
+    index = SkillManagerService.list_skill_index(
+        db, project_id, user_role=effective_role, agent_slug=agent_cfg.slug, allowed_skills=list(agent_cfg.allowed_skills or [])
+    )
+    stream.emit("skill.index.loaded", {"available_count": len(index), "slugs": [str(it.get("slug", "")) for it in index[:50]]})
+    pinned = list(sess.loaded_skills or [])
+    if not pinned:
+        return
+    budget_left = max(0, int(agent_cfg.token_budget))
+    rows = db.scalars(
+        select(AgentSkill).where(AgentSkill.project_id == project_id, AgentSkill.slug.in_(pinned), AgentSkill.enabled.is_(True))
+    ).all()
+    for sk in rows:
+        cost = estimate_tokens_marked(sk.markdown_content or "")
+        budget_left = max(0, budget_left - cost)
+        res = sk.resources_json if isinstance(sk.resources_json, dict) else {}
+        files = res.get("files") if isinstance(res.get("files"), list) else []
+        stream.emit(
+            "skill.loaded",
+            {"slug": sk.slug, "version": sk.version, "token_cost": cost, "budget_remaining": budget_left, "source": "pinned", "resources_count": len(files)},
+        )
