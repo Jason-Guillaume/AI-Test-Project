@@ -6,14 +6,14 @@
 import { CopyOutlined, SaveOutlined, SendOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Input, Select, Space, Tabs, Tag } from 'antd';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiAuthEditor, ApiBodyEditor, type ApiBodyType } from './ApiAuthBodyPanel';
 import { ApiResponsePanel } from './ApiResponsePanel';
 import { apiTestingApi } from '@/domains/api-testing/api/apiTestingApi';
 import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
-import type { ApiDebugResponse, ApiDefinitionOut, EnvironmentOut, Schemas } from '@/shared/api/types';
+import type { ApiDebugResponse, ApiDefinitionOut, EnvironmentOut, Schemas, TestCaseOut } from '@/shared/api/types';
 import { CodeEditor } from '@/shared/components/CodeEditor';
 import { KeyValueEditor } from '@/shared/components/KeyValueEditor';
 import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
@@ -34,13 +34,12 @@ function toStringRecord(input: Record<string, unknown> | undefined | null): Reco
 }
 
 export function ApiRequestWorkbench({
-  projectId,
-  apiDef,
-  environments,
+  projectId, apiDef, environments, casePreset,
 }: {
   projectId: number;
   apiDef: ApiDefinitionOut;
   environments: EnvironmentOut[];
+  casePreset?: { key: number; apiId: number; testCase: TestCaseOut } | null;
 }) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
@@ -59,6 +58,7 @@ export function ApiRequestWorkbench({
   const [assertionJson, setAssertionJson] = useState('[]');
   const [variablesJson, setVariablesJson] = useState('{}');
   const [debugRes, setDebugRes] = useState<ApiDebugResponse | null>(null);
+  const appliedPresetKeyRef = useRef<number | null>(null);
 
   const credentialsQuery = useQuery({
     queryKey: queryKeys.projects.credentials(projectId),
@@ -89,6 +89,22 @@ export function ApiRequestWorkbench({
     setDebugRes(null);
   }, [apiDef]);
 
+  // 从「关联用例」Tab 一键载入请求体与断言规则到当前调试台；按 key 仅应用一次，防止保存接口刷新后误覆盖编辑内容
+  useEffect(() => {
+    if (!casePreset || casePreset.apiId !== apiDef.id || appliedPresetKeyRef.current === casePreset.key) return;
+    appliedPresetKeyRef.current = casePreset.key;
+    const { testCase } = casePreset;
+    const td = testCase.test_data as Record<string, unknown> | undefined;
+    if (td && Object.keys(td).length > 0) {
+      setBodyType('json');
+      setBodyText(safeJsonStringify(td.body ?? td));
+    } else {
+      setBodyType((apiDef.body_type as ApiBodyType) || 'json');
+      setBodyText(typeof apiDef.body_content === 'string' ? apiDef.body_content : safeJsonStringify(apiDef.body_content ?? {}));
+    }
+    setAssertionJson(Array.isArray(testCase.assertions) && testCase.assertions.length > 0 ? safeJsonStringify(testCase.assertions) : '[]');
+  }, [casePreset, apiDef]);
+
   const activeEnv = useMemo(() => environments.find((e) => e.id === envId), [environments, envId]);
   const variableHints = useMemo(() => Object.keys(activeEnv?.variables ?? {}), [activeEnv]);
 
@@ -108,13 +124,8 @@ export function ApiRequestWorkbench({
     mutationFn: () => {
       const parsedBody = bodyType === 'raw' ? { ok: false as const } : safeJsonParse(bodyText || '{}');
       return apiTestingApi.updateApi(projectId, apiDef.id, {
-        name,
-        method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS',
-        path,
-        headers,
-        query_params: queryParams,
-        auth_config: authConfig,
-        body_type: bodyType,
+        name, method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS',
+        path, headers, query_params: queryParams, auth_config: authConfig, body_type: bodyType,
         body_content: bodyType === 'none' ? null : parsedBody.ok ? parsedBody.data : bodyText,
       });
     },
@@ -127,29 +138,18 @@ export function ApiRequestWorkbench({
 
   const debugMutation = useMutation({
     mutationFn: async () => {
-      if (needsSaveForDebug) {
-        await saveMutation.mutateAsync();
-      }
+      if (needsSaveForDebug) await saveMutation.mutateAsync();
       const b = bodyType === 'raw' ? { ok: false as const } : safeJsonParse(bodyText || '{}');
       const assertions = safeJsonParse<Schemas['ApiAssertionRule'][]>(assertionJson);
       const extractRules = safeJsonParse<Schemas['ApiExtractRule'][]>(extractJson);
       const variables = safeJsonParse<Record<string, unknown>>(variablesJson);
-      if (!assertions.ok || !extractRules.ok || !variables.ok) {
-        throw new Error('请检查断言、提取规则和请求变量的 JSON 格式');
-      }
+      if (!assertions.ok || !extractRules.ok || !variables.ok) throw new Error('请检查断言、提取规则和请求变量的 JSON 格式');
       return apiTestingApi.debugApi(projectId, apiDef.id, {
-        environment_id: envId ?? null,
-        base_url_override: baseUrlOverride.trim() || null,
-        headers_override: headers,
-        query_override: queryParams,
-        body_type_override: bodyType,
+        environment_id: envId ?? null, base_url_override: baseUrlOverride.trim() || null,
+        headers_override: headers, query_override: queryParams, body_type_override: bodyType,
         body_override: bodyType === 'none' ? undefined : b.ok ? b.data : bodyText || undefined,
-        assertions: assertions.data,
-        extract_rules: extractRules.data,
-        variables: variables.data,
-        timeout_seconds: 15,
-        is_idempotent: true,
-        max_retries: 0,
+        assertions: assertions.data, extract_rules: extractRules.data, variables: variables.data,
+        timeout_seconds: 15, is_idempotent: true, max_retries: 0,
       });
     },
     onSuccess: (res) => {

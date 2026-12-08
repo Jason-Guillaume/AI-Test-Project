@@ -2,8 +2,8 @@
  * 接口管理页面（/workspace/api-management）：专注接口资产目录治理、批量移动/软删、导入导出与一键跳转调试。
  */
 import { CopyOutlined, DownloadOutlined, FolderAddOutlined, ImportOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { App, Button, Card, Input, Popconfirm, Select, Space, Table, Tag } from 'antd';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
+import { App, Button, Card, Drawer, Input, Popconfirm, Select, Space, Table, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -12,10 +12,11 @@ import {
 import { ApiCollectionModal } from '@/domains/api-testing/components/ApiCollectionModal';
 import { ApiCollectionTree } from '@/domains/api-testing/components/ApiCollectionTree';
 import { ApiImportModal } from '@/domains/api-testing/components/ApiImportModal';
+import { ApiLinkedCasesPanel } from '@/domains/api-testing/components/ApiLinkedCasesPanel';
 import { useApiCollectionTreeData } from '@/domains/api-testing/hooks/useApiCollectionTreeData';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
-import type { ApiCollectionOut } from '@/shared/api/types';
+import type { ApiCollectionOut, ApiDefinitionOut } from '@/shared/api/types';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { ErrorState, ProjectRequiredState } from '@/shared/components/StateViews';
@@ -36,6 +37,7 @@ export function ApiManagementPage() {
   const [methodFilter, setMethodFilter] = useState<string | undefined>(undefined);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [importOpen, setImportOpen] = useState(false);
+  const [casesApi, setCasesApi] = useState<ApiDefinitionOut | null>(null);
   const [colModal, setColModal] = useState<{ mode: 'create' | 'edit'; target?: ApiCollectionOut; defaultParentId?: number } | null>(null);
 
   useEffect(() => {
@@ -57,6 +59,7 @@ export function ApiManagementPage() {
         page, page_size: pageSize, keyword: keyword || undefined, method: methodFilter, ...scopeParams,
       }),
     enabled: Boolean(projectId),
+    placeholderData: keepPreviousData,
   });
 
   const saveColMut = useMutation({
@@ -212,9 +215,10 @@ export function ApiManagementPage() {
               { title: '版本', dataIndex: 'version', width: 65, render: (v: number) => `v${v}` },
               { title: '更新时间', dataIndex: 'updated_at', width: 155, render: (v: string) => formatDateTime(v) },
               {
-                title: '操作', width: 175, fixed: 'right',
+                title: '操作', width: 225, fixed: 'right',
                 render: (_, r) => (
                   <Space size={2}>
+                    <Button size="small" type="link" onClick={() => setCasesApi(r)}>关联用例</Button>
                     <Button size="small" type="link" onClick={() => navigate(`/workspace/api-testing?apiId=${r.id}`)}>调试</Button>
                     <Button size="small" type="link" icon={<CopyOutlined />} onClick={() => void apiTestingApi.cloneApi(projectId, r.id).then(() => { message.success('已复制副本'); invalidateApiAssets(); })}>复制</Button>
                     <Popconfirm title="确认软删至回收站？" onConfirm={() => void apiTestingApi.deleteApi(projectId, r.id).then(() => { message.success('已移入回收站'); invalidateApiAssets(); })}>
@@ -239,6 +243,15 @@ export function ApiManagementPage() {
         onSubmit={(v) => saveColMut.mutate(v)}
       />
       <ApiImportModal key={selectedCollectionId ?? 'root'} projectId={projectId} open={importOpen} collections={collections} defaultCollectionId={selectedCollectionId} onClose={() => setImportOpen(false)} />
+      <Drawer
+        title={casesApi ? `关联用例：${casesApi.name}` : '关联用例'}
+        open={Boolean(casesApi)}
+        onClose={() => setCasesApi(null)}
+        width={880}
+        destroyOnHidden
+      >
+        {casesApi && <ApiLinkedCasesPanel key={casesApi.id} projectId={projectId} apiDef={casesApi} />}
+      </Drawer>
     </div>
   );
 }

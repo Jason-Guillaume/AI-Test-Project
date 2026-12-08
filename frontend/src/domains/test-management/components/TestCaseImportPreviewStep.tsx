@@ -8,6 +8,7 @@ import { downloadCsvRows } from '@/shared/lib/fileDownload';
 
 export function TestCaseImportPreviewStep({ preview }: { preview: Schemas['ImportPreviewOut'] }) {
   const isMultiSheet = (preview.selected_sheets?.length ?? 0) > 1;
+  const hasMappedApi = preview.items.some((item) => Boolean(item.mapped_api_label));
   return (
     <Space direction="vertical" size={12} style={{ width: '100%' }}>
       <div className="atp-metrics atp-surface">
@@ -34,6 +35,7 @@ export function TestCaseImportPreviewStep({ preview }: { preview: Schemas['Impor
           { title: '行号', dataIndex: 'row', width: 65 },
           { title: '套件路径', dataIndex: 'suite_path', width: 140, ellipsis: true, render: (v: string) => v || '默认套件' },
           { title: '标题', dataIndex: 'title', ellipsis: true },
+          ...(hasMappedApi ? [{ title: '自动关联接口', dataIndex: 'mapped_api_label', width: 170, ellipsis: true, render: (v: string) => (v ? <Tag color="cyan">{v}</Tag> : '—') }] : []),
           { title: '优先级', dataIndex: 'priority', width: 70 },
           { title: '步骤数', key: 'steps', width: 72, render: (_, r) => r.steps?.length ?? 0 },
           {

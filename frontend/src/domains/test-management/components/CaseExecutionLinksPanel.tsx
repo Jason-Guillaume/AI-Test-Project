@@ -72,6 +72,7 @@ export function CaseExecutionLinksPanel({ projectId, caseId }: { projectId: numb
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: key });
     void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'case-history', caseId] });
+    void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-cases'] });
   };
   const create = useMutation({
     mutationFn: (assetId: number) =>

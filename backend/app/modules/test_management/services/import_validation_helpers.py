@@ -9,6 +9,10 @@ from sqlalchemy.orm import Session
 
 from app.modules.test_management.models import TestPoint, TestRequirement, TestSuite
 from app.modules.test_management.schemas.cases import ImportRowPreview
+from app.modules.test_management.services.api_case_matcher import (
+    ApiDefinitionMatcher,
+    collect_case_match_texts,
+)
 from app.modules.test_management.services.import_parser_service import (
     MAX_TITLE_LENGTH,
     SUITE_PATH_SEPARATOR,
@@ -234,6 +238,25 @@ def resolve_association_links(
     return req_id, point_id, warnings
 
 
+def _match_import_row_api(
+    api_matcher: ApiDefinitionMatcher | None,
+    *,
+    title: str,
+    preconditions: str,
+    steps: list[dict[str, Any]],
+    warnings: list[str],
+) -> tuple[int | None, str]:
+    if api_matcher is None:
+        return None, ""
+    texts = collect_case_match_texts(title=title, preconditions=preconditions, steps=steps)
+    api_ref, api_ambiguous = api_matcher.match_texts(texts)
+    if api_ref is not None:
+        return api_ref.id, api_ref.label
+    if api_ambiguous:
+        warnings.append("提取到的接口路径在项目接口目录中存在多个候选，导入后将不自动绑定接口")
+    return None, ""
+
+
 def build_preview_item(
     row_num: int,
     raw: dict[str, str],
@@ -250,12 +273,14 @@ def build_preview_item(
     points_by_title: dict[str, list[tuple[int, int]]] | None = None,
     sheet_name: str = "",
     suite_prefix: str = "",
+    default_case_type: str = "manual",
+    api_matcher: ApiDefinitionMatcher | None = None,
 ) -> ImportRowPreview:
     norm = normalize_import_row(raw, applied)
     title = norm.get("title", "").strip()
-    raw_type = norm.get("case_type", "").strip().lower() or "manual"
+    fallback_type = default_case_type if default_case_type in VALID_CASE_TYPES else "manual"
+    raw_type = norm.get("case_type", "").strip().lower() or fallback_type
     raw_priority = norm.get("priority", "").strip().upper() or "P2"
-    expected_result = norm.get("expected_result", "")
     external_id = norm.get("external_id", "").strip() or None
     import_key = norm.get("import_key", "").strip()
     req_key = norm.get("requirement_key", "").strip()
@@ -271,43 +296,32 @@ def build_preview_item(
         seen_ext_in_file.add(external_id.lower())
 
     mapped_req_id, mapped_point_id, warnings = resolve_association_links(
-        req_key,
-        point_title,
-        req_by_key=req_by_key or {},
-        ambiguous_req_keys=ambiguous_req_keys,
-        points_by_req_title=points_by_req_title or {},
-        points_by_title=points_by_title or {},
+        req_key, point_title, req_by_key=req_by_key or {}, ambiguous_req_keys=ambiguous_req_keys,
+        points_by_req_title=points_by_req_title or {}, points_by_title=points_by_title or {},
     )
-
-    if import_key and import_key in native_steps_by_key:
-        steps = native_steps_by_key[import_key]
-    else:
-        steps = parse_steps(norm.get("steps", ""), norm.get("step_expected", ""))
-
+    steps = (
+        native_steps_by_key[import_key]
+        if import_key and import_key in native_steps_by_key
+        else parse_steps(norm.get("steps", ""), norm.get("step_expected", ""))
+    )
+    mapped_api_id, mapped_api_label = _match_import_row_api(
+        api_matcher, title=title, preconditions=norm.get("preconditions", ""), steps=steps, warnings=warnings
+    )
     return ImportRowPreview(
-        row=row_num,
-        sheet_name=sheet_name,
+        row=row_num, sheet_name=sheet_name,
         suite_path=prefix_suite_path(norm.get("suite_path", "").strip(), suite_prefix),
-        title=title,
-        case_type=raw_type if raw_type in VALID_CASE_TYPES else "manual",
+        title=title, case_type=raw_type if raw_type in VALID_CASE_TYPES else fallback_type,
         priority=raw_priority if raw_priority in VALID_PRIORITIES else "P2",
         category=norm.get("category", "").strip() or "functional",
-        preconditions=norm.get("preconditions", ""),
-        steps=steps,
+        preconditions=norm.get("preconditions", ""), steps=steps,
         test_data=parse_json_cell(norm.get("test_data_json", ""), dict, {}),
         assertions=parse_json_cell(norm.get("assertions_json", ""), list, []),
-        expected_result=expected_result,
-        tags=parse_tags(norm.get("tags", "")),
-        external_id=external_id,
-        requirement_key=req_key,
-        test_point_title=point_title,
-        mapped_requirement_id=mapped_req_id,
-        mapped_test_point_id=mapped_point_id,
-        valid=len(errors) == 0,
-        errors=errors,
-        warnings=warnings,
-        duplicate_case_id=dup_case_id,
-        duplicate_reason=dup_reason,
+        expected_result=norm.get("expected_result", ""), tags=parse_tags(norm.get("tags", "")),
+        external_id=external_id, requirement_key=req_key, test_point_title=point_title,
+        mapped_requirement_id=mapped_req_id, mapped_test_point_id=mapped_point_id,
+        mapped_api_definition_id=mapped_api_id, mapped_api_label=mapped_api_label,
+        valid=len(errors) == 0, errors=errors, warnings=warnings,
+        duplicate_case_id=dup_case_id, duplicate_reason=dup_reason,
     )
 
 

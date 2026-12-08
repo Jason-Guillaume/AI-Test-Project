@@ -256,3 +256,192 @@ def test_duplicate_headers_single_alias_cover_and_multisheet_error_sheet_name(cl
     assert cp["detected_headers"] == ["标题", "备注", "备注 (2)"]
     assert cp["items"][0]["preconditions"] == "[备注] 前列\n[备注 (2)] 后列"
 
+
+def test_natural_external_id_sort_import_auto_bind_and_batch_api_match(client: TestClient) -> None:
+    h, pid = _setup_project(client, "imp-apibind", "IMPAPI")
+    api_edit = client.post(
+        f"/api/v1/projects/{pid}/apis",
+        headers=h,
+        json={"name": "编辑客户", "method": "POST", "path": "/api/tc-001", "body_type": "json"},
+    ).json()
+    api_create = client.post(
+        f"/api/v1/projects/{pid}/apis",
+        headers=h,
+        json={"name": "新增客户", "method": "POST", "path": "/api/tc-002", "body_type": "json"},
+    ).json()
+
+    # 1. 导入开启 default_case_type=api & auto_bind_api=true：预览显示命中接口，确认自动绑定并归类
+    payload = _build_workbook()
+    form = {
+        "sheet_name": "客户资料",
+        "field_mapping": json.dumps(MERGE_MAPPING, ensure_ascii=False),
+        "default_case_type": "api",
+        "auto_bind_api": "true",
+    }
+    prev = _post(client, f"/api/v1/projects/{pid}/test-cases/import/preview", h, payload, form)
+    assert prev.status_code == 200, prev.text
+    p_items = prev.json()["items"]
+    assert p_items[0]["case_type"] == "api" and p_items[0]["mapped_api_definition_id"] == api_edit["id"]
+    assert "POST /api/tc-001" in p_items[0]["mapped_api_label"]
+
+    conf = _post(client, f"/api/v1/projects/{pid}/test-cases/import/confirm", h, payload, form)
+    assert conf.status_code == 200 and conf.json()["created"] == 2
+
+    linked_edit = client.get(
+        f"/api/v1/projects/{pid}/test-cases",
+        headers=h,
+        params={"api_definition_id": api_edit["id"]},
+    ).json()
+    assert linked_edit["total"] == 1 and linked_edit["items"][0]["external_id"] == "TC-001"
+
+    # 2. 自然排序校验（API-008-2 排在 API-008-10 前，空编号始终置后）+ 批量自动绑定与批量改类型
+    for ext, title, path in [
+        ("API-008-10", "用例10", "POST /api/tc-002"),
+        ("API-008-2", "用例2", "POST /api/tc-002"),
+        ("API-008-21", "用例21", ""),
+        (None, "无编号用例", ""),
+    ]:
+        resp = client.post(
+            f"/api/v1/projects/{pid}/test-cases",
+            headers=h,
+            json={"external_id": ext, "title": title, "case_type": "manual", "steps": [{"order": 1, "action": path, "expected": ""}]},
+        )
+        assert resp.status_code == 201, resp.text
+
+    asc = client.get(
+        f"/api/v1/projects/{pid}/test-cases",
+        headers=h,
+        params={"sort_by": "external_id", "sort_order": "asc", "page_size": 20},
+    ).json()["items"]
+    assert [c["external_id"] for c in asc] == ["API-008-2", "API-008-10", "API-008-21", "TC-001", "TC-002", None]
+
+    desc = client.get(
+        f"/api/v1/projects/{pid}/test-cases",
+        headers=h,
+        params={"sort_by": "external_id", "sort_order": "desc", "page_size": 20},
+    ).json()["items"]
+    assert [c["external_id"] for c in desc] == ["TC-002", "TC-001", "API-008-21", "API-008-10", "API-008-2", None]
+
+    # 3. 已有未绑定用例按单个接口自动匹配绑定，并自动归类为 api
+    auto_res = client.post(
+        f"/api/v1/projects/{pid}/test-cases/auto-bind-apis",
+        headers=h,
+        json={"api_definition_id": api_create["id"], "set_case_type_api": True},
+    )
+    assert auto_res.status_code == 200, auto_res.text
+    body = auto_res.json()
+    assert body["matched"] == 2 and body["updated"] >= 2
+
+    linked_create = client.get(
+        f"/api/v1/projects/{pid}/test-cases",
+        headers=h,
+        params={"api_definition_id": api_create["id"], "sort_by": "external_id", "sort_order": "asc"},
+    ).json()
+    assert [c["external_id"] for c in linked_create["items"]] == ["API-008-2", "API-008-10", "TC-002"]
+    assert all(c["case_type"] == "api" for c in linked_create["items"])
+
+    # 4. 批量修改类型（batch-update case_type）
+    unbound_ids = [c["id"] for c in asc if c["external_id"] in {"API-008-21", None}]
+    bu = client.post(
+        f"/api/v1/projects/{pid}/test-cases/batch-update",
+        headers=h,
+        json={"case_ids": unbound_ids, "case_type": "web"},
+    )
+    assert bu.status_code == 200 and bu.json()["updated"] == 2
+    web_cases = client.get(f"/api/v1/projects/{pid}/test-cases", headers=h, params={"case_type": "web"}).json()
+    assert web_cases["total"] == 2
+
+
+def test_api_matcher_edge_cases_overwrite_dedup_sort_and_unlink(client: TestClient) -> None:
+    h, pid = _setup_project(client, "imp-apiedge", "IMPAE")
+    api_order_get = client.post(
+        f"/api/v1/projects/{pid}/apis", headers=h,
+        json={"name": "查订单", "method": "GET", "path": "/api/v1/orders/{id}", "body_type": "json"},
+    ).json()
+    api_users_get = client.post(
+        f"/api/v1/projects/{pid}/apis", headers=h,
+        json={"name": "用户列表", "method": "GET", "path": "/api/v1/users/list", "body_type": "json"},
+    ).json()
+    api_other = client.post(
+        f"/api/v1/projects/{pid}/apis", headers=h,
+        json={"name": "其他接口", "method": "POST", "path": "/api/v1/other", "body_type": "json"},
+    ).json()
+
+    # 1. {id} 结尾接口可匹配实例路径与带查询串完整 URL；POST 不降级错绑 GET；多接口步骤判歧义不误绑
+    c_param = client.post(
+        f"/api/v1/projects/{pid}/test-cases", headers=h,
+        json={"external_id": "TC-9999999999", "title": "查订单实例", "steps": [{"order": 1, "action": "访问 https://demo.local:8080/api/v1/orders/42?x=1", "expected": ""}]},
+    ).json()
+    c_post_only = client.post(
+        f"/api/v1/projects/{pid}/test-cases", headers=h,
+        json={"external_id": "TC-10000000000", "title": "POST不应错绑GET", "steps": [{"order": 1, "action": "POST /api/v1/users/list", "expected": ""}]},
+    ).json()
+    c_multi_api = client.post(
+        f"/api/v1/projects/{pid}/test-cases", headers=h,
+        json={"external_id": "   ", "title": "多接口步骤歧义", "steps": [{"order": 1, "action": "GET /api/v1/orders/1"}, {"order": 2, "action": "POST /api/v1/other"}]},
+    ).json()
+    c_other_bound = client.post(
+        f"/api/v1/projects/{pid}/test-cases", headers=h,
+        json={"external_id": "TC-20261208001", "title": "已绑他表用例", "case_type": "manual", "api_definition_id": api_other["id"]},
+    ).json()
+
+    # 单接口扫描：仅匹配 api_order_get，绝不篡改已绑 api_other 的用例类型
+    r_single = client.post(
+        f"/api/v1/projects/{pid}/test-cases/auto-bind-apis", headers=h,
+        json={"api_definition_id": api_order_get["id"], "set_case_type_api": True},
+    )
+    assert r_single.status_code == 200 and r_single.json()["matched"] == 2  # c_param + c_multi_api (单接口索引下只含 order)
+    assert client.get(f"/api/v1/projects/{pid}/test-cases/{c_param['id']}", headers=h).json()["api_definition_id"] == api_order_get["id"]
+    assert client.get(f"/api/v1/projects/{pid}/test-cases/{c_other_bound['id']}", headers=h).json()["case_type"] == "manual"
+    # 全项目扫描：POST /api/v1/users/list 不降级错绑到 GET 接口
+    r_all = client.post(
+        f"/api/v1/projects/{pid}/test-cases/auto-bind-apis", headers=h,
+        json={"case_ids": [c_post_only["id"]], "set_case_type_api": True},
+    )
+    assert r_all.status_code == 200 and r_all.json()["matched"] == 0
+    assert client.get(f"/api/v1/projects/{pid}/test-cases/{c_post_only['id']}", headers=h).json()["api_definition_id"] is None
+    # 多接口步骤在全项目索引下判为歧义不误绑
+    c_multi_fresh = client.post(
+        f"/api/v1/projects/{pid}/test-cases", headers=h,
+        json={"title": "多接口未绑", "steps": [{"order": 1, "action": "GET /api/v1/orders/1"}, {"order": 2, "action": "POST /api/v1/other"}]},
+    ).json()
+    r_amb = client.post(
+        f"/api/v1/projects/{pid}/test-cases/auto-bind-apis", headers=h,
+        json={"case_ids": [c_multi_fresh["id"]]},
+    )
+    assert r_amb.status_code == 200 and r_amb.json()["ambiguous"] == 1 and r_amb.json()["matched"] == 0
+    # 传入不存在接口 ID 应返回 404
+    assert client.post(f"/api/v1/projects/{pid}/test-cases/auto-bind-apis", headers=h, json={"api_definition_id": 999999}).status_code == 404
+
+    # 2. 11 位数字与纯空白串自然排序（9999999999 < 10000000000 < 20261208001，纯空白串置后）
+    asc = client.get(f"/api/v1/projects/{pid}/test-cases", headers=h, params={"sort_by": "external_id", "sort_order": "asc"}).json()["items"]
+    non_empty = [c["external_id"] for c in asc if (c["external_id"] or "").strip()]
+    assert non_empty == ["TC-9999999999", "TC-10000000000", "TC-20261208001"]
+    assert asc[-1]["id"] in {c_multi_api["id"], c_multi_fresh["id"]}
+
+    # 3. 同文件 duplicate_strategy=overwrite + auto_bind_api=true 不触发唯一约束冲突
+    csv_dup = (
+        "外部编号,标题,测试步骤\n"
+        "DUP-1,同批覆盖用例,GET /api/v1/users/list\n"
+        "DUP-1,同批覆盖用例,GET /api/v1/users/list\n"
+    ).encode("utf-8-sig")
+    conf_dup = client.post(
+        f"/api/v1/projects/{pid}/test-cases/import/confirm", headers=h,
+        files={"file": ("dup_api.csv", csv_dup, "text/csv")},
+        data={"duplicate_strategy": "overwrite", "default_case_type": "api", "auto_bind_api": "true"},
+    )
+    assert conf_dup.status_code == 200, conf_dup.text
+    assert conf_dup.json()["created"] == 1 and conf_dup.json()["updated"] == 1
+    dup_linked = client.get(f"/api/v1/projects/{pid}/test-cases", headers=h, params={"api_definition_id": api_users_get["id"]}).json()
+    assert dup_linked["total"] == 1 and dup_linked["items"][0]["external_id"] == "DUP-1"
+
+    # 4. 解除接口执行绑定后，同步清空 api_definition_id，不再滞留关联用例列表
+    links = client.get(f"/api/v1/projects/{pid}/test-cases/{c_param['id']}/execution-links", headers=h).json()
+    api_link = next(lk for lk in links if lk["asset_type"] == "api_definition" and lk["asset_id"] == api_order_get["id"])
+    assert client.delete(f"/api/v1/projects/{pid}/test-cases/{c_param['id']}/execution-links/{api_link['id']}", headers=h).status_code == 200
+    assert client.get(f"/api/v1/projects/{pid}/test-cases/{c_param['id']}", headers=h).json()["api_definition_id"] is None
+    still_linked = client.get(f"/api/v1/projects/{pid}/test-cases", headers=h, params={"api_definition_id": api_order_get["id"]}).json()["items"]
+    assert all(c["id"] != c_param["id"] for c in still_linked)
+
+
+

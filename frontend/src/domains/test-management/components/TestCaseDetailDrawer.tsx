@@ -17,7 +17,9 @@ import type { EditableTestStep } from '@/shared/components/SortableStepsEditor';
 import { StatusTag } from '@/shared/components/StatusTag';
 import { safeJsonParse, safeJsonStringify } from '@/shared/lib/formatters';
 
-export type CaseCreateDefaults = Partial<Pick<Schemas['TestCaseCreate'], 'suite_id' | 'requirement_id' | 'test_point_id' | 'title'>>;
+export type CaseCreateDefaults = Partial<
+  Pick<Schemas['TestCaseCreate'], 'suite_id' | 'requirement_id' | 'test_point_id' | 'api_definition_id' | 'case_type' | 'title'>
+>;
 
 function normalizeSteps(raw: unknown[]): EditableTestStep[] {
   return raw.map((item, idx) => {
@@ -58,7 +60,7 @@ export function TestCaseDetailDrawer({ projectId, testCase, createDefaults, suit
     form.resetFields();
     form.setFieldsValue({
       title: src?.title ?? createDefaults?.title ?? '', external_id: src?.external_id ?? undefined,
-      suite_id: src?.suite_id ?? createDefaults?.suite_id ?? undefined, case_type: src?.case_type ?? 'manual',
+      suite_id: src?.suite_id ?? createDefaults?.suite_id ?? undefined, case_type: src?.case_type ?? createDefaults?.case_type ?? 'manual',
       category: src?.category ?? 'functional', priority: src?.priority ?? 'P2', tags: src?.tags ?? [],
       requirement_id: src?.requirement_id ?? createDefaults?.requirement_id ?? undefined,
       test_point_id: src?.test_point_id ?? createDefaults?.test_point_id ?? undefined,
@@ -104,8 +106,12 @@ export function TestCaseDetailDrawer({ projectId, testCase, createDefaults, suit
         steps: steps.map(({ original, action, expected, data_ref }) => ({ ...original, action, expected, data_ref })),
         assertions: parsedAssertions.data, test_data: parsedData.data,
       };
-      // 新建时显式不声明幂等，只有用户确认的接口用例才在编辑中开启自动重试
-      if (!testCase) return testManagementApi.createCase(projectId, { ...body, is_idempotent: false, sort_order: 0 });
+      // 新建时显式不声明幂等并透传初始接口关联；编辑态不回传未编辑的 api_definition_id，避免覆盖并发绑定
+      if (!testCase) {
+        return testManagementApi.createCase(projectId, {
+          ...body, api_definition_id: createDefaults?.api_definition_id ?? null, is_idempotent: false, sort_order: 0,
+        });
+      }
       return testManagementApi.updateCase(projectId, testCase.id, {
         ...body, expected_version: activeVersion, change_note: values.change_note || '前端编辑器更新',
       });

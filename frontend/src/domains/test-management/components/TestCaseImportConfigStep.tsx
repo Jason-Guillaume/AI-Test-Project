@@ -36,6 +36,10 @@ export interface TestCaseImportConfigStepProps {
   onUseSheetAsSuiteChange: (checked: boolean) => void;
   targetSuiteId?: number;
   onTargetSuiteChange: (id?: number) => void;
+  defaultCaseType: 'manual' | 'api' | 'web' | 'script' | 'scenario';
+  onDefaultCaseTypeChange: (t: 'manual' | 'api' | 'web' | 'script' | 'scenario') => void;
+  autoBindApi: boolean;
+  onAutoBindApiChange: (checked: boolean) => void;
   duplicateStrategy: 'skip' | 'overwrite' | 'create_new';
   onDuplicateStrategyChange: (strategy: 'skip' | 'overwrite' | 'create_new') => void;
   partialSuccess: boolean;
@@ -60,6 +64,10 @@ export function TestCaseImportConfigStep({
   onUseSheetAsSuiteChange,
   targetSuiteId,
   onTargetSuiteChange,
+  defaultCaseType,
+  onDefaultCaseTypeChange,
+  autoBindApi,
+  onAutoBindApiChange,
   duplicateStrategy,
   onDuplicateStrategyChange,
   partialSuccess,
@@ -134,6 +142,25 @@ export function TestCaseImportConfigStep({
           placeholder="不指定则归属项目根目录"
           options={suites.map((s) => ({ value: s.id, label: s.name }))}
         />
+      </Form.Item>
+      <Form.Item label="默认用例类型（文件未映射类型列时生效）" style={{ marginBottom: 12 }}>
+        <Space wrap>
+          <Select
+            style={{ width: 180 }}
+            value={defaultCaseType}
+            onChange={onDefaultCaseTypeChange}
+            options={[
+              { value: 'manual', label: '手工用例 (manual)' },
+              { value: 'api', label: '接口用例 (api)' },
+              { value: 'web', label: 'Web UI 用例 (web)' },
+              { value: 'script', label: '脚本用例 (script)' },
+              { value: 'scenario', label: '业务场景 (scenario)' },
+            ]}
+          />
+          <Checkbox checked={autoBindApi} onChange={(e) => onAutoBindApiChange(e.target.checked)}>
+            自动按接口路径匹配并绑定项目接口目录
+          </Checkbox>
+        </Space>
       </Form.Item>
       <Form.Item label="重复用例处理策略" style={{ marginBottom: 12 }}>
         <Radio.Group value={duplicateStrategy} onChange={(e) => onDuplicateStrategyChange(e.target.value)}>

@@ -11,6 +11,8 @@ from app.core.deps import AuthContext, get_auth_context
 from app.core.errors import AppError
 from app.core.pagination import PaginatedResponse
 from app.modules.test_management.schemas.cases import (
+    AutoBindApisOut,
+    AutoBindApisRequest,
     ExportCountOut,
     ImportConfirmOut,
     ImportPreviewOut,
@@ -24,6 +26,7 @@ from app.modules.test_management.schemas.cases import (
     TestCaseRevisionOut,
     TestCaseUpdate,
 )
+from app.modules.test_management.services.api_case_matcher import auto_bind_api_cases
 from app.modules.test_management.services.case_service import CaseService
 from app.modules.test_management.services.import_export_service import ImportExportService
 from app.modules.test_management.services.import_parser_service import parse_sheet_names_json
@@ -52,6 +55,7 @@ def list_cases(
     requirement_id: int | None = Query(default=None),
     scope_id: int | None = Query(default=None),
     test_point_id: int | None = Query(default=None),
+    api_definition_id: int | None = Query(default=None),
     case_type: str | None = Query(default=None),
     category: str | None = Query(default=None),
     priority: str | None = Query(default=None),
@@ -76,6 +80,7 @@ def list_cases(
         requirement_id=requirement_id,
         scope_id=scope_id,
         test_point_id=test_point_id,
+        api_definition_id=api_definition_id,
         case_type=case_type,
         category=category,
         priority=priority,
@@ -215,21 +220,16 @@ async def preview_import_cases(
     sheet_names: str | None = Form(default=None),
     header_row: int | None = Form(default=None, ge=1, le=50),
     use_sheet_as_suite: bool = Form(default=True),
+    default_case_type: str = Form(default="manual"),
+    auto_bind_api: bool = Form(default=False),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> ImportPreviewOut:
     return ImportExportService.preview_import(
-        db,
-        auth,
-        project_id,
-        filename=file.filename or "cases.csv",
-        payload=await file.read(),
-        file_format=file_format,
-        field_mapping=_parse_mapping_json(field_mapping),
-        sheet_name=sheet_name,
-        sheet_names=parse_sheet_names_json(sheet_names),
-        header_row=header_row,
-        use_sheet_as_suite=use_sheet_as_suite,
+        db, auth, project_id, filename=file.filename or "cases.csv", payload=await file.read(),
+        file_format=file_format, field_mapping=_parse_mapping_json(field_mapping), sheet_name=sheet_name,
+        sheet_names=parse_sheet_names_json(sheet_names), header_row=header_row,
+        use_sheet_as_suite=use_sheet_as_suite, default_case_type=default_case_type, auto_bind_api=auto_bind_api,
     )
 
 
@@ -246,43 +246,37 @@ async def confirm_import_cases(
     sheet_names: str | None = Form(default=None),
     header_row: int | None = Form(default=None, ge=1, le=50),
     use_sheet_as_suite: bool = Form(default=True),
+    default_case_type: str = Form(default="manual"),
+    auto_bind_api: bool = Form(default=False),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> ImportConfirmOut:
     return ImportExportService.confirm_import(
-        db,
-        auth,
-        project_id,
-        filename=file.filename or "cases.csv",
-        payload=await file.read(),
-        file_format=file_format,
-        field_mapping=_parse_mapping_json(field_mapping),
-        duplicate_strategy=duplicate_strategy,
-        partial_success=partial_success,
-        default_suite_id=default_suite_id,
-        sheet_name=sheet_name,
-        sheet_names=parse_sheet_names_json(sheet_names),
-        header_row=header_row,
-        use_sheet_as_suite=use_sheet_as_suite,
+        db, auth, project_id, filename=file.filename or "cases.csv", payload=await file.read(),
+        file_format=file_format, field_mapping=_parse_mapping_json(field_mapping),
+        duplicate_strategy=duplicate_strategy, partial_success=partial_success, default_suite_id=default_suite_id,
+        sheet_name=sheet_name, sheet_names=parse_sheet_names_json(sheet_names), header_row=header_row,
+        use_sheet_as_suite=use_sheet_as_suite, default_case_type=default_case_type, auto_bind_api=auto_bind_api,
     )
+
+
+@router.post("/projects/{project_id}/test-cases/auto-bind-apis", response_model=AutoBindApisOut)
+def auto_bind_cases_to_apis(
+    project_id: int, body: AutoBindApisRequest, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
+) -> AutoBindApisOut:
+    return auto_bind_api_cases(db, auth, project_id, body)
 
 
 @router.post("/projects/{project_id}/test-cases/batch-update")
 def batch_update_cases(
-    project_id: int,
-    body: TestCaseBatchUpdate,
-    auth: AuthContext = Depends(get_auth_context),
-    db: Session = Depends(get_db),
+    project_id: int, body: TestCaseBatchUpdate, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
 ) -> dict[str, int]:
     return CaseService.batch_update_cases(db, auth, project_id, body)
 
 
 @router.post("/projects/{project_id}/test-cases/batch-delete")
 def batch_delete_cases(
-    project_id: int,
-    body: TestCaseBatchDelete,
-    auth: AuthContext = Depends(get_auth_context),
-    db: Session = Depends(get_db),
+    project_id: int, body: TestCaseBatchDelete, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)
 ) -> dict[str, int]:
     return CaseService.batch_delete_cases(db, auth, project_id, body)
 

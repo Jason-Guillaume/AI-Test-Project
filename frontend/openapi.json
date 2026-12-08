@@ -3912,6 +3912,99 @@
         "title": "AuthorizedTargetUpdateRequest",
         "type": "object"
       },
+      "AutoBindApisOut": {
+        "properties": {
+          "already_bound": {
+            "default": 0,
+            "title": "Already Bound",
+            "type": "integer"
+          },
+          "ambiguous": {
+            "default": 0,
+            "title": "Ambiguous",
+            "type": "integer"
+          },
+          "matched": {
+            "default": 0,
+            "title": "Matched",
+            "type": "integer"
+          },
+          "scanned": {
+            "default": 0,
+            "title": "Scanned",
+            "type": "integer"
+          },
+          "unmatched": {
+            "default": 0,
+            "title": "Unmatched",
+            "type": "integer"
+          },
+          "updated": {
+            "default": 0,
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "title": "AutoBindApisOut",
+        "type": "object"
+      },
+      "AutoBindApisRequest": {
+        "properties": {
+          "api_definition_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Definition Id"
+          },
+          "case_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Ids"
+          },
+          "include_descendants": {
+            "default": true,
+            "title": "Include Descendants",
+            "type": "boolean"
+          },
+          "overwrite_existing": {
+            "default": false,
+            "title": "Overwrite Existing",
+            "type": "boolean"
+          },
+          "set_case_type_api": {
+            "default": true,
+            "title": "Set Case Type Api",
+            "type": "boolean"
+          },
+          "suite_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suite Id"
+          }
+        },
+        "title": "AutoBindApisRequest",
+        "type": "object"
+      },
       "AutomationAliasRequest": {
         "description": "把旧身份（改名/参数变更前）标记为新身份的别名，历史结果保留在原资产上。",
         "properties": {
@@ -4303,6 +4396,16 @@
       },
       "Body_confirm_import_cases_api_v1_projects__project_id__test_cases_import_confirm_post": {
         "properties": {
+          "auto_bind_api": {
+            "default": false,
+            "title": "Auto Bind Api",
+            "type": "boolean"
+          },
+          "default_case_type": {
+            "default": "manual",
+            "title": "Default Case Type",
+            "type": "string"
+          },
           "default_suite_id": {
             "anyOf": [
               {
@@ -4516,6 +4619,16 @@
       },
       "Body_preview_import_cases_api_v1_projects__project_id__test_cases_import_preview_post": {
         "properties": {
+          "auto_bind_api": {
+            "default": false,
+            "title": "Auto Bind Api",
+            "type": "boolean"
+          },
+          "default_case_type": {
+            "default": "manual",
+            "title": "Default Case Type",
+            "type": "string"
+          },
           "field_mapping": {
             "anyOf": [
               {
@@ -10837,6 +10950,22 @@
               }
             ],
             "title": "External Id"
+          },
+          "mapped_api_definition_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapped Api Definition Id"
+          },
+          "mapped_api_label": {
+            "default": "",
+            "title": "Mapped Api Label",
+            "type": "string"
           },
           "mapped_requirement_id": {
             "anyOf": [
@@ -22226,6 +22355,17 @@
       },
       "TestCaseBatchUpdate": {
         "properties": {
+          "api_definition_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Definition Id"
+          },
           "archive": {
             "anyOf": [
               {
@@ -22244,6 +22384,24 @@
             "minItems": 1,
             "title": "Case Ids",
             "type": "array"
+          },
+          "case_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "api",
+                  "web",
+                  "script",
+                  "scenario"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Type"
           },
           "category": {
             "anyOf": [
@@ -49098,6 +49256,22 @@
           },
           {
             "in": "query",
+            "name": "api_definition_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Api Definition Id"
+            }
+          },
+          {
+            "in": "query",
             "name": "case_type",
             "required": false,
             "schema": {
@@ -49327,6 +49501,64 @@
           }
         ],
         "summary": "Create Case",
+        "tags": [
+          "test_management",
+          "test_management"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/test-cases/auto-bind-apis": {
+      "post": {
+        "operationId": "auto_bind_cases_to_apis_api_v1_projects__project_id__test_cases_auto_bind_apis_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoBindApisRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoBindApisOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Auto Bind Cases To Apis",
         "tags": [
           "test_management",
           "test_management"

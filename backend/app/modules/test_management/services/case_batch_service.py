@@ -18,6 +18,10 @@ from app.modules.test_management.schemas.cases import (
     TestCaseReviewRequest,
 )
 from app.modules.test_management.services.case_revision_service import validate_case_refs
+from app.modules.test_management.services.case_traceability import (
+    preload_case_execution_link_keys,
+    sync_legacy_execution_links,
+)
 from app.modules.test_management.services.common import build_case_snapshot
 
 
@@ -93,6 +97,7 @@ class CaseBatchService:
             requirement_id=body.requirement_id,
             scope_id=body.scope_id,
             test_point_id=body.test_point_id,
+            api_definition_id=body.api_definition_id,
         )
         cases = db.scalars(
             select(TestCase).where(
@@ -107,16 +112,25 @@ class CaseBatchService:
             "requirement_id",
             "scope_id",
             "test_point_id",
+            "api_definition_id",
+            "case_type",
             "category",
             "priority",
             "review_status",
             "tags",
+        )
+        existing_links = (
+            preload_case_execution_link_keys(db, project_id, [c.id for c in cases])
+            if body.api_definition_id is not None
+            else None
         )
         for c in cases:
             for field_name in patch_fields:
                 value = getattr(body, field_name)
                 if value is not None:
                     setattr(c, field_name, value)
+            if body.api_definition_id is not None:
+                sync_legacy_execution_links(db, c, auth.user_id, existing_links=existing_links)
             if body.archive is not None:
                 c.archived_at = now if body.archive else None
             c.version += 1

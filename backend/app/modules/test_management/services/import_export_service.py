@@ -85,6 +85,8 @@ class ImportExportService:
         sheet_names: list[str] | None = None,
         header_row: int | None = None,
         use_sheet_as_suite: bool = True,
+        default_case_type: str = "manual",
+        auto_bind_api: bool = False,
     ) -> ImportPreviewOut:
         return ImportConfirmService.preview_import(
             db,
@@ -98,6 +100,8 @@ class ImportExportService:
             sheet_names=sheet_names,
             header_row=header_row,
             use_sheet_as_suite=use_sheet_as_suite,
+            default_case_type=default_case_type,
+            auto_bind_api=auto_bind_api,
         )
 
     @staticmethod
@@ -117,6 +121,8 @@ class ImportExportService:
         sheet_names: list[str] | None = None,
         header_row: int | None = None,
         use_sheet_as_suite: bool = True,
+        default_case_type: str = "manual",
+        auto_bind_api: bool = False,
     ) -> ImportConfirmOut:
         return ImportConfirmService.confirm_import(
             db,
@@ -133,6 +139,8 @@ class ImportExportService:
             sheet_names=sheet_names,
             header_row=header_row,
             use_sheet_as_suite=use_sheet_as_suite,
+            default_case_type=default_case_type,
+            auto_bind_api=auto_bind_api,
         )
 
     @staticmethod

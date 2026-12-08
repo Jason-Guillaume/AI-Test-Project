@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
@@ -11,6 +11,7 @@ from app.core.errors import AppError
 from app.core.pagination import PaginatedResponse
 from app.modules.recycle_bin.recycle_service import RecycleBinService as UnifiedRecycleBinService
 from app.modules.system.service import record_audit
+from app.modules.test_management.asset_models import TestCaseExecutionLink
 from app.modules.test_management.models import TestCase, TestCaseRevision
 from app.modules.test_management.schemas.cases import (
     TestCaseBatchDelete,
@@ -37,11 +38,34 @@ from app.modules.test_management.services.export_service import resolve_descenda
 
 _CASE_SORT_COLUMNS = {
     "id": TestCase.id,
+    "external_id": TestCase.external_id,
     "title": TestCase.title,
     "priority": TestCase.priority,
     "updated_at": TestCase.updated_at,
     "sort_order": TestCase.sort_order,
 }
+
+
+def _build_case_order_clauses(sort_by: str, sort_order: str) -> list:
+    """构建稳定的用例排序子句；external_id 使用 PostgreSQL 20 位自然排序并将空/纯空白编号置后。"""
+    is_asc = sort_order == "asc"
+    if sort_by == "external_id":
+        trimmed = func.btrim(func.coalesce(TestCase.external_id, ""))
+        empty_last = case((trimmed == "", 1), else_=0)
+        padded = func.regexp_replace(
+            func.regexp_replace(func.lower(trimmed), "([0-9]+)", "00000000000000000000\\1", "g"),
+            "0+([0-9]{20})",
+            "\\1",
+            "g",
+        )
+        return [
+            empty_last.asc(),
+            padded.asc() if is_asc else padded.desc(),
+            trimmed.asc() if is_asc else trimmed.desc(),
+            TestCase.id.asc() if is_asc else TestCase.id.desc(),
+        ]
+    sort_col = _CASE_SORT_COLUMNS.get(sort_by, TestCase.sort_order)
+    return [sort_col.asc() if is_asc else sort_col.desc(), TestCase.id.desc()]
 
 
 class CaseService:
@@ -82,6 +106,7 @@ class CaseService:
         requirement_id: int | None = None,
         scope_id: int | None = None,
         test_point_id: int | None = None,
+        api_definition_id: int | None = None,
         case_type: str | None = None,
         category: str | None = None,
         priority: str | None = None,
@@ -112,6 +137,17 @@ class CaseService:
             stmt = stmt.where(TestCase.scope_id == scope_id)
         if test_point_id is not None:
             stmt = stmt.where(TestCase.test_point_id == test_point_id)
+        if api_definition_id is not None:
+            link_exists = exists(
+                select(TestCaseExecutionLink.id).where(
+                    TestCaseExecutionLink.project_id == project_id,
+                    TestCaseExecutionLink.case_id == TestCase.id,
+                    TestCaseExecutionLink.asset_type == "api_definition",
+                    TestCaseExecutionLink.asset_id == api_definition_id,
+                    TestCaseExecutionLink.status == "active",
+                )
+            )
+            stmt = stmt.where(or_(TestCase.api_definition_id == api_definition_id, link_exists))
         if case_type:
             stmt = stmt.where(TestCase.case_type == case_type)
         if category:
@@ -126,10 +162,8 @@ class CaseService:
             pattern = f"%{keyword.strip()}%"
             stmt = stmt.where(or_(TestCase.title.ilike(pattern), TestCase.external_id.ilike(pattern)))
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        sort_col = _CASE_SORT_COLUMNS.get(sort_by, TestCase.sort_order)
-        primary_order = sort_col.asc() if sort_order == "asc" else sort_col.desc()
         rows = db.scalars(
-            stmt.order_by(primary_order, TestCase.id.desc())
+            stmt.order_by(*_build_case_order_clauses(sort_by, sort_order))
             .offset((page - 1) * page_size)
             .limit(page_size)
         ).all()

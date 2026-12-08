@@ -20,6 +20,7 @@ export const testManagementApi = {
       keyword?: string;
       suite_id?: number;
       requirement_id?: number;
+      api_definition_id?: number;
       include_descendants?: boolean;
       case_type?: string;
       priority?: string;
@@ -59,6 +60,8 @@ export const testManagementApi = {
     httpClient.post<TestCaseOut>(`/projects/${projectId}/test-cases/${caseId}/restore`).then((r) => r.data),
   batchUpdateCases: (projectId: number, body: Schemas['TestCaseBatchUpdate']) =>
     httpClient.post(`/projects/${projectId}/test-cases/batch-update`, body).then((r) => r.data),
+  autoBindApis: (projectId: number, body: Partial<Schemas['AutoBindApisRequest']>) =>
+    httpClient.post<Schemas['AutoBindApisOut']>(`/projects/${projectId}/test-cases/auto-bind-apis`, body).then((r) => r.data),
   batchDeleteCases: (projectId: number, caseIds: number[]) =>
     httpClient.post(`/projects/${projectId}/test-cases/batch-delete`, { case_ids: caseIds }).then((r) => r.data),
   importCasesExcel: (projectId: number, file: File) => {
@@ -122,6 +125,8 @@ export const testManagementApi = {
       sheet_names?: string[];
       header_row?: number | null;
       use_sheet_as_suite?: boolean;
+      default_case_type?: string;
+      auto_bind_api?: boolean;
     },
   ) => {
     const form = new FormData();
@@ -139,6 +144,8 @@ export const testManagementApi = {
     if (opts?.use_sheet_as_suite !== undefined) {
       form.append('use_sheet_as_suite', String(opts.use_sheet_as_suite));
     }
+    if (opts?.default_case_type) form.append('default_case_type', opts.default_case_type);
+    if (opts?.auto_bind_api !== undefined) form.append('auto_bind_api', String(opts.auto_bind_api));
     return httpClient
       .post<Schemas['ImportPreviewOut']>(`/projects/${projectId}/test-cases/import/preview`, form, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -158,6 +165,8 @@ export const testManagementApi = {
       sheet_names?: string[];
       header_row?: number | null;
       use_sheet_as_suite?: boolean;
+      default_case_type?: string;
+      auto_bind_api?: boolean;
     },
   ) => {
     const form = new FormData();
@@ -178,6 +187,8 @@ export const testManagementApi = {
     if (opts.use_sheet_as_suite !== undefined) {
       form.append('use_sheet_as_suite', String(opts.use_sheet_as_suite));
     }
+    if (opts.default_case_type) form.append('default_case_type', opts.default_case_type);
+    if (opts.auto_bind_api !== undefined) form.append('auto_bind_api', String(opts.auto_bind_api));
     return httpClient
       .post<Schemas['ImportConfirmOut']>(`/projects/${projectId}/test-cases/import/confirm`, form, {
         headers: { 'Content-Type': 'multipart/form-data' },

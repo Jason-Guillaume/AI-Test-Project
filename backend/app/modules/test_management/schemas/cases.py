@@ -67,11 +67,31 @@ class TestCaseBatchUpdate(BaseModel):
     requirement_id: int | None = None
     scope_id: int | None = None
     test_point_id: int | None = None
+    api_definition_id: int | None = None
+    case_type: Literal["manual", "api", "web", "script", "scenario"] | None = None
     category: str | None = None
     priority: Literal["P0", "P1", "P2", "P3"] | None = None
     review_status: Literal["draft", "approved", "rejected"] | None = None
     tags: list[str] | None = None
     archive: bool | None = None
+
+
+class AutoBindApisRequest(BaseModel):
+    case_ids: list[int] | None = None
+    suite_id: int | None = None
+    include_descendants: bool = True
+    api_definition_id: int | None = None
+    set_case_type_api: bool = True
+    overwrite_existing: bool = False
+
+
+class AutoBindApisOut(BaseModel):
+    scanned: int = 0
+    matched: int = 0
+    updated: int = 0
+    already_bound: int = 0
+    unmatched: int = 0
+    ambiguous: int = 0
 
 
 class TestCaseBatchDelete(BaseModel):
@@ -168,6 +188,8 @@ class ImportRowPreview(BaseModel):
     test_point_title: str = ""
     mapped_requirement_id: int | None = None
     mapped_test_point_id: int | None = None
+    mapped_api_definition_id: int | None = None
+    mapped_api_label: str = ""
     valid: bool = True
     errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)

@@ -2,29 +2,22 @@
  * 用例库：目录树/执行集 + 服务端分页用例列表、跨页批量操作、共用新建/编辑抽屉、无计划直接运行与手工登记、多格式导入导出与 AI 草稿。
  */
 import {
-  DownloadOutlined,
-  FolderAddOutlined,
-  LinkOutlined,
-  PlusOutlined,
-  RobotOutlined,
-  UploadOutlined,
+  ApiOutlined, DownloadOutlined, FolderAddOutlined, LinkOutlined, PlusOutlined, RobotOutlined, UploadOutlined,
 } from '@ant-design/icons';
-import { useQuery } from '@tanstack/react-query';
-import { Alert, Button, Space, Switch } from 'antd';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Alert, App, Button, Popconfirm, Space, Switch } from 'antd';
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
-import {
-  TestAssetCreateModal,
-  type TestAssetCreateMode,
-} from '@/domains/test-management/components/TestAssetCreateModal';
 import { CaseLibrarySidebar } from '@/domains/test-management/components/CaseLibrarySidebar';
 import { CaseRunDrawer } from '@/domains/test-management/components/CaseRunDrawer';
 import { CaseRunPreviewModal } from '@/domains/test-management/components/CaseRunPreviewModal';
+import { TestAssetCreateModal, type TestAssetCreateMode } from '@/domains/test-management/components/TestAssetCreateModal';
 import { TestCaseDetailDrawer, type CaseCreateDefaults } from '@/domains/test-management/components/TestCaseDetailDrawer';
 import { TestCaseExportModal } from '@/domains/test-management/components/TestCaseExportModal';
 import { TestCaseImportModal } from '@/domains/test-management/components/TestCaseImportModal';
 import { TestCaseTablePanel } from '@/domains/test-management/components/TestCaseTablePanel';
+import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { TestCaseOut } from '@/shared/api/types';
 import { PageHeader } from '@/shared/components/PageHeader';
@@ -34,6 +27,8 @@ import { usePageContext, useRegisterPageContext } from '@/shared/context/PageCon
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function TestAssetsPage() {
+  const { message } = App.useApp();
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -48,7 +43,7 @@ export function TestAssetsPage() {
   const [includeDescendants, setIncludeDescendants] = useState(true);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [sortBy, setSortBy] = useState('sort_order');
+  const [sortBy, setSortBy] = useState('external_id');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [keyword, setKeyword] = useState('');
   const [reviewFilter, setReviewFilter] = useState<string | undefined>(undefined);
@@ -109,45 +104,61 @@ export function TestAssetsPage() {
     enabled: Boolean(projectId),
   });
 
-  const casesQuery = useQuery({
-    queryKey: queryKeys.testManagement.cases(projectId ?? 0, {
-      page,
-      pageSize,
-      sortBy,
-      sortOrder,
-      suite_id: selectedSuiteId,
-      include_descendants: includeDescendants,
-      keyword,
-      review_status: reviewFilter,
-      priority: priorityFilter,
-      case_type: caseTypeFilter,
-    }),
-    queryFn: () =>
-      testManagementApi.listCases(projectId!, {
-        page,
-        page_size: pageSize,
-        suite_id: selectedSuiteId,
-        include_descendants: includeDescendants,
-        keyword: keyword || undefined,
-        review_status: reviewFilter,
-        priority: priorityFilter,
-        case_type: caseTypeFilter,
-        sort_by: sortBy,
-        sort_order: sortOrder,
-      }),
+  // 全项目总用例数：独立于当前目录与筛选条件，确保左侧「全部用例 (N)」不随点击子目录变动
+  const totalCasesQuery = useQuery({
+    queryKey: ['project', projectId ?? 0, 'test-cases', 'total'],
+    queryFn: () => testManagementApi.listCases(projectId!, { page: 1, page_size: 1 }),
     enabled: Boolean(projectId),
   });
 
-  // 删减导致当前页超出总页数时自动回退
+  const casesQuery = useQuery({
+    queryKey: queryKeys.testManagement.cases(projectId ?? 0, {
+      page, pageSize, sortBy, sortOrder, suite_id: selectedSuiteId, include_descendants: includeDescendants,
+      keyword, review_status: reviewFilter, priority: priorityFilter, case_type: caseTypeFilter,
+    }),
+    queryFn: () =>
+      testManagementApi.listCases(projectId!, {
+        page, page_size: pageSize, suite_id: selectedSuiteId, include_descendants: includeDescendants,
+        keyword: keyword || undefined, review_status: reviewFilter, priority: priorityFilter,
+        case_type: caseTypeFilter, sort_by: sortBy, sort_order: sortOrder,
+      }),
+    enabled: Boolean(projectId),
+    placeholderData: keepPreviousData,
+  });
+
+  const autoBindMutation = useMutation({
+    mutationFn: () =>
+      testManagementApi.autoBindApis(projectId!, {
+        case_ids: selectedIds.length > 0 ? selectedIds : undefined,
+        suite_id: selectedIds.length === 0 ? selectedSuiteId : undefined,
+        include_descendants: includeDescendants,
+        set_case_type_api: true,
+        overwrite_existing: false,
+      }),
+    onSuccess: (res) => {
+      message.success(
+        `自动匹配接口完成：扫描 ${res.scanned} 条，命中 ${res.matched} 条，更新 ${res.updated} 条（已绑定 ${res.already_bound} / 未命中 ${res.unmatched}）`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-cases'] });
+    },
+    onError: (e) => message.error(getErrorMessage(e, '自动匹配接口失败')),
+  });
+
+  // 仅当真实数据就绪且删减导致当前页超出总页数时才回退，避免翻页加载中误弹回第 1 页
   useEffect(() => {
-    const total = casesQuery.data?.total ?? 0;
-    const maxPage = Math.max(1, Math.ceil(total / pageSize));
+    if (casesQuery.data === undefined || casesQuery.isPlaceholderData) return;
+    const maxPage = Math.max(1, Math.ceil(casesQuery.data.total / pageSize));
     if (page > maxPage) setPage(maxPage);
-  }, [casesQuery.data?.total, page, pageSize]);
+  }, [casesQuery.data, casesQuery.isPlaceholderData, page, pageSize]);
 
   if (!projectId) return <ProjectRequiredState />;
-  if (casesQuery.isPending) return <LoadingState tip="正在加载测试资产..." />;
-  if (casesQuery.isError) return <ErrorState error={casesQuery.error} onRetry={casesQuery.refetch} />;
+  if (casesQuery.isPending && !casesQuery.data) return <LoadingState tip="正在加载测试资产..." />;
+  if (casesQuery.isError && !casesQuery.data) return <ErrorState error={casesQuery.error} onRetry={casesQuery.refetch} />;
+
+  const pageData = casesQuery.data ?? { items: [], total: 0 };
+  const hasFilter = Boolean(selectedSuiteId || keyword || reviewFilter || priorityFilter || caseTypeFilter);
+  const totalAllCases = totalCasesQuery.data?.total ?? (hasFilter ? 0 : pageData.total);
+  const bindScopeLabel = selectedIds.length > 0 ? `已选 ${selectedIds.length} 条用例` : selectedSuiteId ? '当前目录用例' : '全项目用例';
 
   return (
     <div className="atp-page-shell">
@@ -159,32 +170,24 @@ export function TestAssetsPage() {
             {selectedSuiteId ? (
               <Space size={4}>
                 <span className="atp-muted">含子目录</span>
-                <Switch
-                  size="small"
-                  checked={includeDescendants}
-                  onChange={(checked) => { setIncludeDescendants(checked); setPage(1); }}
-                />
+                <Switch size="small" checked={includeDescendants} onChange={(checked) => { setIncludeDescendants(checked); setPage(1); }} />
               </Space>
             ) : null}
-            <Button icon={<LinkOutlined />} onClick={() => navigate('/workspace/requirements')}>
-              需求与测试点
-            </Button>
-            <Button icon={<FolderAddOutlined />} onClick={() => setCreateModal('suite')}>
-              新建目录
-            </Button>
+            <Button icon={<LinkOutlined />} onClick={() => navigate('/workspace/requirements')}>需求与测试点</Button>
+            <Button icon={<FolderAddOutlined />} onClick={() => setCreateModal('suite')}>新建目录</Button>
             <Button icon={<RobotOutlined />} onClick={() => setPanelOpen(true)}>
               AI 协作{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
             </Button>
             <Button onClick={() => setCreateModal('ai')}>AI 生成草稿</Button>
-            <Button icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>
-              导入用例
-            </Button>
-            <Button icon={<DownloadOutlined />} onClick={() => setExportOpen(true)}>
-              导出用例
-            </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateDefaults({ suite_id: selectedSuiteId })}>
-              新建用例
-            </Button>
+            <Popconfirm
+              title={`将按步骤/前置中的接口路径自动匹配并绑定「${bindScopeLabel}」到接口目录，同时归类为 api 类型，是否继续？`}
+              onConfirm={() => autoBindMutation.mutate()}
+            >
+              <Button icon={<ApiOutlined />} loading={autoBindMutation.isPending}>自动匹配接口</Button>
+            </Popconfirm>
+            <Button icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>导入用例</Button>
+            <Button icon={<DownloadOutlined />} onClick={() => setExportOpen(true)}>导出用例</Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateDefaults({ suite_id: selectedSuiteId })}>新建用例</Button>
           </Space>
         }
       />
@@ -196,7 +199,7 @@ export function TestAssetsPage() {
           tree={suiteTreeQuery.data ?? []}
           treeVersion={suiteTreeQuery.dataUpdatedAt}
           suites={suitesQuery.data ?? []}
-          totalCases={casesQuery.data.total}
+          totalCases={totalAllCases}
           selectedSuiteId={selectedSuiteId}
           selectedCaseIds={selectedIds}
           onSelectSuite={(sid) => { setSelectedSuiteId(sid); setPage(1); }}
@@ -205,86 +208,42 @@ export function TestAssetsPage() {
 
         <TestCaseTablePanel
           projectId={projectId}
-          items={casesQuery.data.items}
-          total={casesQuery.data.total}
+          items={pageData.items}
+          total={pageData.total}
           page={page}
           pageSize={pageSize}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
           loading={casesQuery.isFetching}
           suites={suitesQuery.data ?? []}
           reviewFilter={reviewFilter}
           priorityFilter={priorityFilter}
           caseTypeFilter={caseTypeFilter}
           selectedIds={selectedIds}
-          onPageChange={(nextPage, nextSize) => {
-            setPage(nextSize !== pageSize ? 1 : nextPage);
-            setPageSize(nextSize);
-          }}
-          onSortChange={(nextSortBy, nextSortOrder) => {
-            setSortBy(nextSortBy);
-            setSortOrder(nextSortOrder);
-            setPage(1);
-          }}
-          onKeywordChange={(val) => {
-            setKeyword(val);
-            setPage(1);
-          }}
-          onReviewFilterChange={(val) => {
-            setReviewFilter(val);
-            setPage(1);
-          }}
-          onPriorityFilterChange={(val) => {
-            setPriorityFilter(val);
-            setPage(1);
-          }}
-          onCaseTypeFilterChange={(val) => {
-            setCaseTypeFilter(val);
-            setPage(1);
-          }}
+          onPageChange={(nextPage, nextSize) => { setPage(nextSize !== pageSize ? 1 : nextPage); setPageSize(nextSize); }}
+          onSortChange={(nextSortBy, nextSortOrder) => { setSortBy(nextSortBy); setSortOrder(nextSortOrder); setPage(1); }}
+          onKeywordChange={(val) => { setKeyword(val); setPage(1); }}
+          onReviewFilterChange={(val) => { setReviewFilter(val); setPage(1); }}
+          onPriorityFilterChange={(val) => { setPriorityFilter(val); setPage(1); }}
+          onCaseTypeFilterChange={(val) => { setCaseTypeFilter(val); setPage(1); }}
           onSelectedIdsChange={setSelectedIds}
           onEditCase={setEditingCase}
           onRunSelected={() => setRunSelection({ case_ids: selectedIds, title: `运行所选 ${selectedIds.length} 条用例` })}
         />
       </SplitWorkspace>
 
-      <TestAssetCreateModal
-        projectId={projectId}
-        selectedSuiteId={selectedSuiteId}
-        mode={createModal}
-        onClose={() => setCreateModal(null)}
-      />
-
+      <TestAssetCreateModal projectId={projectId} selectedSuiteId={selectedSuiteId} mode={createModal} onClose={() => setCreateModal(null)} />
       <TestCaseDetailDrawer
-        projectId={projectId}
-        testCase={editingCase}
-        createDefaults={createDefaults}
-        suites={suitesQuery.data ?? []}
-        onClose={() => { setEditingCase(null); setCreateDefaults(null); }}
-        onOpenRun={setRunId}
+        projectId={projectId} testCase={editingCase} createDefaults={createDefaults} suites={suitesQuery.data ?? []}
+        onClose={() => { setEditingCase(null); setCreateDefaults(null); }} onOpenRun={setRunId}
       />
-
-      <CaseRunPreviewModal projectId={projectId} selection={runSelection} title={runSelection?.title}
-        onClose={() => setRunSelection(null)} onStarted={setRunId} />
+      <CaseRunPreviewModal projectId={projectId} selection={runSelection} title={runSelection?.title} onClose={() => setRunSelection(null)} onStarted={setRunId} />
       <CaseRunDrawer projectId={projectId} runId={runId} onClose={() => setRunId(null)} onRunChange={setRunId} />
-
-      <TestCaseImportModal
-        projectId={projectId}
-        open={importOpen}
-        suites={suitesQuery.data ?? []}
-        defaultSuiteId={selectedSuiteId}
-        onClose={() => setImportOpen(false)}
-      />
-
+      <TestCaseImportModal projectId={projectId} open={importOpen} suites={suitesQuery.data ?? []} defaultSuiteId={selectedSuiteId} onClose={() => setImportOpen(false)} />
       <TestCaseExportModal
-        projectId={projectId}
-        open={exportOpen}
-        selectedIds={selectedIds}
-        selectedSuiteId={selectedSuiteId}
-        includeDescendants={includeDescendants}
-        keyword={keyword}
-        reviewFilter={reviewFilter}
-        priorityFilter={priorityFilter}
-        caseTypeFilter={caseTypeFilter}
-        onClose={() => setExportOpen(false)}
+        projectId={projectId} open={exportOpen} selectedIds={selectedIds} selectedSuiteId={selectedSuiteId}
+        includeDescendants={includeDescendants} keyword={keyword} reviewFilter={reviewFilter}
+        priorityFilter={priorityFilter} caseTypeFilter={caseTypeFilter} onClose={() => setExportOpen(false)}
       />
     </div>
   );

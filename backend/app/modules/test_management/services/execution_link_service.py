@@ -192,7 +192,25 @@ class ExecutionLinkService:
     def delete_link(db: Session, auth: AuthContext, project_id: int, case_id: int, link_id: int) -> dict[str, Any]:
         require_project_role(db, auth, project_id, min_role="tester")
         link = ExecutionLinkService._load_link(db, project_id, case_id, link_id)
+        deleted_type, deleted_asset_id = link.asset_type, link.asset_id
         db.delete(link)
+        db.flush()
+        if deleted_type == "api_definition":
+            case = db.scalar(
+                select(TestCase).where(
+                    TestCase.id == case_id, TestCase.project_id == project_id, TestCase.deleted_at.is_(None)
+                )
+            )
+            if case is not None and case.api_definition_id == deleted_asset_id:
+                fallback_api_id = db.scalar(
+                    select(TestCaseExecutionLink.asset_id).where(
+                        TestCaseExecutionLink.project_id == project_id,
+                        TestCaseExecutionLink.case_id == case_id,
+                        TestCaseExecutionLink.asset_type == "api_definition",
+                        TestCaseExecutionLink.status == "active",
+                    ).order_by(TestCaseExecutionLink.id.asc())
+                )
+                case.api_definition_id = fallback_api_id
         db.commit()
         return {"deleted": link_id}
 

@@ -4992,6 +4992,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/test-cases/auto-bind-apis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Auto Bind Cases To Apis */
+        post: operations["auto_bind_cases_to_apis_api_v1_projects__project_id__test_cases_auto_bind_apis_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/test-cases/batch-delete": {
         parameters: {
             query?: never;
@@ -7667,6 +7684,63 @@ export interface components {
             /** Scheme */
             scheme?: ("http" | "https") | null;
         };
+        /** AutoBindApisOut */
+        AutoBindApisOut: {
+            /**
+             * Already Bound
+             * @default 0
+             */
+            already_bound: number;
+            /**
+             * Ambiguous
+             * @default 0
+             */
+            ambiguous: number;
+            /**
+             * Matched
+             * @default 0
+             */
+            matched: number;
+            /**
+             * Scanned
+             * @default 0
+             */
+            scanned: number;
+            /**
+             * Unmatched
+             * @default 0
+             */
+            unmatched: number;
+            /**
+             * Updated
+             * @default 0
+             */
+            updated: number;
+        };
+        /** AutoBindApisRequest */
+        AutoBindApisRequest: {
+            /** Api Definition Id */
+            api_definition_id?: number | null;
+            /** Case Ids */
+            case_ids?: number[] | null;
+            /**
+             * Include Descendants
+             * @default true
+             */
+            include_descendants: boolean;
+            /**
+             * Overwrite Existing
+             * @default false
+             */
+            overwrite_existing: boolean;
+            /**
+             * Set Case Type Api
+             * @default true
+             */
+            set_case_type_api: boolean;
+            /** Suite Id */
+            suite_id?: number | null;
+        };
         /**
          * AutomationAliasRequest
          * @description 把旧身份（改名/参数变更前）标记为新身份的别名，历史结果保留在原资产上。
@@ -7824,6 +7898,16 @@ export interface components {
         };
         /** Body_confirm_import_cases_api_v1_projects__project_id__test_cases_import_confirm_post */
         Body_confirm_import_cases_api_v1_projects__project_id__test_cases_import_confirm_post: {
+            /**
+             * Auto Bind Api
+             * @default false
+             */
+            auto_bind_api: boolean;
+            /**
+             * Default Case Type
+             * @default manual
+             */
+            default_case_type: string;
             /** Default Suite Id */
             default_suite_id?: number | null;
             /**
@@ -7912,6 +7996,16 @@ export interface components {
         };
         /** Body_preview_import_cases_api_v1_projects__project_id__test_cases_import_preview_post */
         Body_preview_import_cases_api_v1_projects__project_id__test_cases_import_preview_post: {
+            /**
+             * Auto Bind Api
+             * @default false
+             */
+            auto_bind_api: boolean;
+            /**
+             * Default Case Type
+             * @default manual
+             */
+            default_case_type: string;
             /** Field Mapping */
             field_mapping?: string | null;
             /** File */
@@ -10335,6 +10429,13 @@ export interface components {
             expected_result: string;
             /** External Id */
             external_id?: string | null;
+            /** Mapped Api Definition Id */
+            mapped_api_definition_id?: number | null;
+            /**
+             * Mapped Api Label
+             * @default
+             */
+            mapped_api_label: string;
             /** Mapped Requirement Id */
             mapped_requirement_id?: number | null;
             /** Mapped Test Point Id */
@@ -15015,10 +15116,14 @@ export interface components {
         };
         /** TestCaseBatchUpdate */
         TestCaseBatchUpdate: {
+            /** Api Definition Id */
+            api_definition_id?: number | null;
             /** Archive */
             archive?: boolean | null;
             /** Case Ids */
             case_ids: number[];
+            /** Case Type */
+            case_type?: ("manual" | "api" | "web" | "script" | "scenario") | null;
             /** Category */
             category?: string | null;
             /** Priority */
@@ -28705,6 +28810,7 @@ export interface operations {
                 requirement_id?: number | null;
                 scope_id?: number | null;
                 test_point_id?: number | null;
+                api_definition_id?: number | null;
                 case_type?: string | null;
                 category?: string | null;
                 priority?: string | null;
@@ -28767,6 +28873,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TestCaseOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auto_bind_cases_to_apis_api_v1_projects__project_id__test_cases_auto_bind_apis_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoBindApisRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoBindApisOut"];
                 };
             };
             /** @description Validation Error */

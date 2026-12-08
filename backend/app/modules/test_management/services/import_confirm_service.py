@@ -15,6 +15,11 @@ from app.modules.test_management.schemas.cases import (
     ImportPreviewOut,
     ImportRowPreview,
 )
+from app.modules.test_management.services.api_case_matcher import ApiDefinitionMatcher
+from app.modules.test_management.services.case_traceability import (
+    preload_case_execution_link_keys,
+    sync_legacy_execution_links,
+)
 from app.modules.test_management.services.common import build_case_snapshot
 from app.modules.test_management.services.import_parser_service import (
     ImportSource,
@@ -40,6 +45,7 @@ def _overwrite_existing_case(
     file_format: str,
     user_id: int,
     prefetched: dict[int, TestCase] | None = None,
+    existing_links: set[tuple[int, str, int]] | None = None,
 ) -> bool:
     existing = prefetched.get(target_case_id) if prefetched is not None else None
     if existing is None:
@@ -59,6 +65,9 @@ def _overwrite_existing_case(
         existing.requirement_id = item.mapped_requirement_id
     if item.mapped_test_point_id is not None:
         existing.test_point_id = item.mapped_test_point_id
+    if item.mapped_api_definition_id is not None:
+        existing.api_definition_id = item.mapped_api_definition_id
+        sync_legacy_execution_links(db, existing, user_id, existing_links=existing_links)
     existing.case_type = item.case_type
     existing.priority = item.priority
     existing.category = item.category
@@ -90,6 +99,7 @@ def _create_imported_case(
     default_suite_id: int | None,
     file_format: str,
     user_id: int,
+    existing_links: set[tuple[int, str, int]] | None = None,
 ) -> int:
     suite = resolver.resolve(item.suite_path)
     # 绝不从导入文件恢复审批态、系统 ID 或归属权，新导入用例统一为 draft
@@ -98,6 +108,7 @@ def _create_imported_case(
         suite_id=suite.id if suite else default_suite_id,
         requirement_id=item.mapped_requirement_id,
         test_point_id=item.mapped_test_point_id,
+        api_definition_id=item.mapped_api_definition_id,
         external_id=item.external_id,
         title=item.title,
         category=item.category,
@@ -114,6 +125,8 @@ def _create_imported_case(
     )
     db.add(case)
     db.flush()
+    if case.api_definition_id is not None:
+        sync_legacy_execution_links(db, case, user_id, existing_links=existing_links)
     db.add(
         TestCaseRevision(
             case_id=case.id,
@@ -143,6 +156,7 @@ def _apply_import_items(
     batch_by_title: dict[str, int] = {}
     batch_by_ext: dict[str, int] = {}
     prefetched: dict[int, TestCase] = {}
+    existing_links: set[tuple[int, str, int]] = set()
     if duplicate_strategy == "overwrite":
         dup_ids = {it.duplicate_case_id for it in items if it.valid and it.duplicate_case_id is not None}
         if dup_ids:
@@ -154,6 +168,7 @@ def _apply_import_items(
                     )
                 ).all()
             }
+            existing_links = preload_case_execution_link_keys(db, project_id, list(dup_ids))
 
     for item in items:
         if not item.valid:
@@ -171,13 +186,15 @@ def _apply_import_items(
         if is_dup and duplicate_strategy == "overwrite" and target_dup_id is not None:
             if _overwrite_existing_case(
                 db, project_id=project_id, target_case_id=target_dup_id, item=item,
-                resolver=resolver, file_format=file_format, user_id=user_id, prefetched=prefetched,
+                resolver=resolver, file_format=file_format, user_id=user_id,
+                prefetched=prefetched, existing_links=existing_links,
             ):
                 updated += 1
                 continue
         case_id = _create_imported_case(
             db, project_id=project_id, item=item, resolver=resolver,
             default_suite_id=default_suite_id, file_format=file_format, user_id=user_id,
+            existing_links=existing_links,
         )
         created += 1
         created_ids.append(case_id)
@@ -189,7 +206,14 @@ def _apply_import_items(
 
 
 def _build_preview_items(
-    db: Session, project_id: int, source: ImportSource, applied: dict[str, str], *, use_sheet_as_suite: bool
+    db: Session,
+    project_id: int,
+    source: ImportSource,
+    applied: dict[str, str],
+    *,
+    use_sheet_as_suite: bool,
+    default_case_type: str = "manual",
+    auto_bind_api: bool = False,
 ) -> list[ImportRowPreview]:
     existing_rows = db.execute(
         select(TestCase.id, TestCase.title, TestCase.external_id).where(
@@ -199,6 +223,7 @@ def _build_preview_items(
     by_title = {title.strip().lower(): cid for cid, title, _ in existing_rows}
     by_ext = {ext.strip().lower(): cid for cid, _, ext in existing_rows if ext}
     req_by_key, ambiguous_req_keys, points_by_req_title, points_by_title = load_association_maps(db, project_id)
+    api_matcher = ApiDefinitionMatcher.from_db(db, project_id) if auto_bind_api else None
     seen_in_file: set[str] = set()
     seen_ext_in_file: set[str] = set()
     suite_by_sheet = use_sheet_as_suite and len(source.selected_sheets) > 1
@@ -209,6 +234,7 @@ def _build_preview_items(
             native_steps_by_key=source.native_steps, req_by_key=req_by_key,
             ambiguous_req_keys=ambiguous_req_keys, points_by_req_title=points_by_req_title,
             points_by_title=points_by_title, sheet_name=sheet, suite_prefix=sheet if suite_by_sheet else "",
+            default_case_type=default_case_type, api_matcher=api_matcher,
         )
         for sheet, row_num, raw in source.rows
     ]
@@ -230,6 +256,8 @@ class ImportConfirmService:
         sheet_names: list[str] | None = None,
         header_row: int | None = None,
         use_sheet_as_suite: bool = True,
+        default_case_type: str = "manual",
+        auto_bind_api: bool = False,
         strict_required: bool = False,
     ) -> ImportPreviewOut:
         """解析并校验；预览阶段缺少标题映射时返回 missing_required_fields 供用户手工映射，确认阶段严卡。"""
@@ -243,7 +271,8 @@ class ImportConfirmService:
             raise AppError(400, "MISSING_TITLE_COLUMN", "导入文件缺少标题列（title / name / 标题），请检查表头或字段映射")
         # 缺标题映射时不逐行校验，避免把整表误报为异常行
         items = [] if missing else _build_preview_items(
-            db, project_id, source, applied, use_sheet_as_suite=use_sheet_as_suite
+            db, project_id, source, applied, use_sheet_as_suite=use_sheet_as_suite,
+            default_case_type=default_case_type, auto_bind_api=auto_bind_api,
         )
         valid_rows = sum(1 for item in items if item.valid)
         duplicate_rows = sum(1 for item in items if item.duplicate_case_id is not None or item.duplicate_reason)
@@ -283,12 +312,15 @@ class ImportConfirmService:
         sheet_names: list[str] | None = None,
         header_row: int | None = None,
         use_sheet_as_suite: bool = True,
+        default_case_type: str = "manual",
+        auto_bind_api: bool = False,
     ) -> ImportPreviewOut:
         require_project_role(db, auth, project_id, min_role="tester")
         return ImportConfirmService.parse_and_validate(
             db, project_id, filename=filename, payload=payload,
             file_format=file_format, field_mapping=field_mapping, sheet_name=sheet_name,
             sheet_names=sheet_names, header_row=header_row, use_sheet_as_suite=use_sheet_as_suite,
+            default_case_type=default_case_type, auto_bind_api=auto_bind_api,
         )
 
     @staticmethod
@@ -308,6 +340,8 @@ class ImportConfirmService:
         sheet_names: list[str] | None = None,
         header_row: int | None = None,
         use_sheet_as_suite: bool = True,
+        default_case_type: str = "manual",
+        auto_bind_api: bool = False,
     ) -> ImportConfirmOut:
         """执行多格式导入：支持工作表选择、字段映射、校验、重复策略及部分成功策略。"""
         org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
@@ -324,7 +358,7 @@ class ImportConfirmService:
             db, project_id, filename=filename, payload=payload,
             file_format=file_format, field_mapping=field_mapping, sheet_name=sheet_name,
             sheet_names=sheet_names, header_row=header_row, use_sheet_as_suite=use_sheet_as_suite,
-            strict_required=True,
+            default_case_type=default_case_type, auto_bind_api=auto_bind_api, strict_required=True,
         )
         if not partial_success and preview.invalid_rows > 0:
             raise AppError(
