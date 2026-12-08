@@ -4346,6 +4346,19 @@
             ],
             "title": "File Format"
           },
+          "header_row": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Row"
+          },
           "partial_success": {
             "default": true,
             "title": "Partial Success",
@@ -4361,6 +4374,22 @@
               }
             ],
             "title": "Sheet Name"
+          },
+          "sheet_names": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet Names"
+          },
+          "use_sheet_as_suite": {
+            "default": true,
+            "title": "Use Sheet As Suite",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4514,6 +4543,19 @@
             ],
             "title": "File Format"
           },
+          "header_row": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Row"
+          },
           "sheet_name": {
             "anyOf": [
               {
@@ -4524,6 +4566,22 @@
               }
             ],
             "title": "Sheet Name"
+          },
+          "sheet_names": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet Names"
+          },
+          "use_sheet_as_suite": {
+            "default": true,
+            "title": "Use Sheet As Suite",
+            "type": "boolean"
           }
         },
         "required": [
@@ -10637,6 +10695,11 @@
             "title": "File Format",
             "type": "string"
           },
+          "header_row": {
+            "default": 1,
+            "title": "Header Row",
+            "type": "integer"
+          },
           "invalid_rows": {
             "title": "Invalid Rows",
             "type": "integer"
@@ -10664,6 +10727,20 @@
             ],
             "title": "Lossy Warning"
           },
+          "missing_required_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Required Fields",
+            "type": "array"
+          },
+          "sample_values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Sample Values",
+            "type": "object"
+          },
           "selected_sheet": {
             "anyOf": [
               {
@@ -10674,6 +10751,13 @@
               }
             ],
             "title": "Selected Sheet"
+          },
+          "selected_sheets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Selected Sheets",
+            "type": "array"
           },
           "total_rows": {
             "title": "Total Rows",
@@ -10794,6 +10878,11 @@
           "row": {
             "title": "Row",
             "type": "integer"
+          },
+          "sheet_name": {
+            "default": "",
+            "title": "Sheet Name",
+            "type": "string"
           },
           "steps": {
             "items": {

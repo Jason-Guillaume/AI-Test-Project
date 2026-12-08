@@ -26,6 +26,7 @@ from app.modules.test_management.schemas.cases import (
 )
 from app.modules.test_management.services.case_service import CaseService
 from app.modules.test_management.services.import_export_service import ImportExportService
+from app.modules.test_management.services.import_parser_service import parse_sheet_names_json
 
 router = APIRouter(tags=["test_management"])
 
@@ -211,6 +212,9 @@ async def preview_import_cases(
     file_format: str | None = Form(default=None),
     field_mapping: str | None = Form(default=None),
     sheet_name: str | None = Form(default=None),
+    sheet_names: str | None = Form(default=None),
+    header_row: int | None = Form(default=None, ge=1, le=50),
+    use_sheet_as_suite: bool = Form(default=True),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> ImportPreviewOut:
@@ -223,6 +227,9 @@ async def preview_import_cases(
         file_format=file_format,
         field_mapping=_parse_mapping_json(field_mapping),
         sheet_name=sheet_name,
+        sheet_names=parse_sheet_names_json(sheet_names),
+        header_row=header_row,
+        use_sheet_as_suite=use_sheet_as_suite,
     )
 
 
@@ -236,6 +243,9 @@ async def confirm_import_cases(
     partial_success: bool = Form(default=True),
     default_suite_id: int | None = Form(default=None),
     sheet_name: str | None = Form(default=None),
+    sheet_names: str | None = Form(default=None),
+    header_row: int | None = Form(default=None, ge=1, le=50),
+    use_sheet_as_suite: bool = Form(default=True),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> ImportConfirmOut:
@@ -251,6 +261,9 @@ async def confirm_import_cases(
         partial_success=partial_success,
         default_suite_id=default_suite_id,
         sheet_name=sheet_name,
+        sheet_names=parse_sheet_names_json(sheet_names),
+        header_row=header_row,
+        use_sheet_as_suite=use_sheet_as_suite,
     )
 
 

@@ -6,6 +6,8 @@ import io
 import json
 import re
 import zipfile
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 import defusedxml.ElementTree as DefusedET
@@ -17,6 +19,7 @@ from app.modules.test_management.services.native_workbook import (
     validate_upload_limits,
     validate_zip_archive,
 )
+from app.modules.test_management.services.xlsx_sheet_reader import deduplicate_headers, extract_sample_values
 
 DEFAULT_SUITE_NAME = "Imported"
 SUITE_PATH_SEPARATOR = "/"
@@ -48,6 +51,8 @@ COLUMN_ALIASES: dict[str, str] = {
     "module": "suite_path",
     "套件": "suite_path",
     "所属模块": "suite_path",
+    "模块": "suite_path",
+    "功能模块": "suite_path",
     "目录": "suite_path",
     "import_key": "import_key",
     "case_type": "case_type",
@@ -58,11 +63,16 @@ COLUMN_ALIASES: dict[str, str] = {
     "优先级": "priority",
     "category": "category",
     "分类": "category",
+    "测试类别": "category",
+    "用例分类": "category",
     "preconditions": "preconditions",
     "前置条件": "preconditions",
+    "前置": "preconditions",
     "steps": "steps",
     "步骤": "steps",
     "测试步骤": "steps",
+    "执行步骤": "steps",
+    "操作步骤": "steps",
     "step_expected": "step_expected",
     "步骤预期": "step_expected",
     "单步预期": "step_expected",
@@ -70,6 +80,8 @@ COLUMN_ALIASES: dict[str, str] = {
     "expected_result": "expected_result",
     "expected_results": "expected_result",
     "预期结果": "expected_result",
+    "期望结果": "expected_result",
+    "预期": "expected_result",
     "tags": "tags",
     "标签": "tags",
     "external_id": "external_id",
@@ -84,6 +96,26 @@ COLUMN_ALIASES: dict[str, str] = {
     "test_data_json": "test_data_json",
     "assertions_json": "assertions_json",
 }
+
+# 多列映射到同一标量字段时，用户显式映射的列优先于自动别名命中的列
+SCALAR_TARGETS = frozenset({
+    "import_key", "priority", "case_type", "category", "external_id",
+    "requirement_key", "test_point_title", "test_data_json", "assertions_json",
+})
+
+
+@dataclass
+class ImportSource:
+    """统一的导入源数据：rows 为 (工作表名, 1-based 行号, 原始行) 三元组。"""
+
+    headers: list[str]
+    rows: list[tuple[str, int, dict[str, str]]]
+    available_sheets: list[str] = field(default_factory=list)
+    selected_sheets: list[str] = field(default_factory=list)
+    header_row: int = 1
+    is_native: bool = False
+    native_steps: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    sample_values: dict[str, str] = field(default_factory=dict)
 
 
 def decode_csv(payload: bytes) -> str:
@@ -137,31 +169,85 @@ def detect_format(filename: str, explicit_format: str | None = None) -> str:
 
 
 def build_field_mapping(headers: list[str], custom_mapping: dict[str, str] | None) -> dict[str, str]:
+    """按表头顺序生成映射：显式映射严格生效（空值表示忽略），其余列回退自动别名。"""
+    explicit = {k.strip().lower(): (v or "").strip() for k, v in (custom_mapping or {}).items() if k and k.strip()}
     mapping: dict[str, str] = {}
-    custom_lower = {k.strip().lower(): v.strip() for k, v in (custom_mapping or {}).items() if k and v}
+    auto_cols: set[str] = set()
     for h in headers:
         hl = h.strip().lower()
-        if hl in custom_lower:
-            mapping[h] = custom_lower[hl]
+        if hl in explicit:
+            if explicit[hl]:
+                mapping[h] = explicit[hl]
         elif hl in COLUMN_ALIASES:
             mapping[h] = COLUMN_ALIASES[hl]
-    return mapping
+            auto_cols.add(h)
+    explicit_scalars = {t for h, t in mapping.items() if h not in auto_cols and t in SCALAR_TARGETS}
+    return {h: t for h, t in mapping.items() if not (h in auto_cols and t in explicit_scalars)}
+
+
+def parse_sheet_names_json(raw: str | None) -> list[str] | None:
+    """解析表单中的工作表名 JSON 数组；空值返回 None 以兼容单表 sheet_name 参数。"""
+    if not raw or not raw.strip():
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise AppError(400, "INVALID_SHEET_NAMES", f"sheet_names 不是合法 JSON：{exc}") from exc
+    if not isinstance(parsed, list) or not all(isinstance(x, str) for x in parsed):
+        raise AppError(400, "INVALID_SHEET_NAMES", "sheet_names 必须是字符串数组")
+    names = [x for x in parsed if x.strip()]
+    return names or None
+
+
+def extract_import_source(
+    fmt: str,
+    payload: bytes,
+    *,
+    sheet_name: str | None = None,
+    sheet_names: Sequence[str] | None = None,
+    header_row: int | None = None,
+) -> ImportSource:
+    """按格式提取统一导入源（XLSX 支持多工作表与表头行探测）。"""
+    if fmt == "xlsx":
+        parsed = parse_xlsx_workbook(
+            payload, sheet_name=sheet_name, sheet_names=sheet_names,
+            header_row=header_row, header_aliases=COLUMN_ALIASES.keys(),
+        )
+        return ImportSource(
+            headers=parsed.headers,
+            rows=[(s.sheet_name, num, raw) for s in parsed.sheets for num, raw in s.rows],
+            available_sheets=parsed.available_sheets,
+            selected_sheets=parsed.selected_sheets,
+            header_row=parsed.header_row,
+            is_native=parsed.is_native,
+            native_steps=parsed.native_steps_by_key,
+            sample_values=parsed.sample_values,
+        )
+    headers, rows = extract_raw_rows_csv(payload) if fmt == "csv" else extract_raw_rows_xmind(payload)
+    return ImportSource(
+        headers=headers,
+        rows=[("", num, raw) for num, raw in rows],
+        sample_values=extract_sample_values(headers, rows),
+    )
 
 
 def extract_raw_rows_csv(payload: bytes) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
     validate_upload_limits(payload)
     text = decode_csv(payload)
     try:
-        reader = csv.DictReader(io.StringIO(text), dialect=sniff_dialect(text))
-        headers = [h.strip() for h in (reader.fieldnames or []) if h and h.strip()]
+        reader = csv.reader(io.StringIO(text), dialect=sniff_dialect(text))
+        raw_header = next(reader, None)
+        if raw_header is None:
+            return [], []
+        headers = deduplicate_headers([h.strip() for h in raw_header])
         rows: list[tuple[int, dict[str, str]]] = []
-        for idx, row in enumerate(reader, start=2):
-            if len(rows) >= MAX_IMPORT_ROWS:
-                raise AppError(400, "IMPORT_ROW_LIMIT_EXCEEDED", f"导入行数超过单次上限（{MAX_IMPORT_ROWS} 行）")
-            cleaned = {(k or "").strip(): str(v or "") for k, v in row.items() if k}
+        for idx, values in enumerate(reader, start=2):
+            cleaned = {h: str(values[i]) if i < len(values) else "" for i, h in enumerate(headers) if h}
             if any(v.strip() for v in cleaned.values()):
                 rows.append((idx, cleaned))
-        return headers, rows
+                if len(rows) > MAX_IMPORT_ROWS:
+                    raise AppError(400, "IMPORT_ROW_LIMIT_EXCEEDED", f"导入行数超过单次上限（{MAX_IMPORT_ROWS} 行）")
+        return [h for h in headers if h], rows
     except csv.Error as exc:
         raise AppError(400, "INVALID_CSV_FILE", f"CSV 文件解析失败：{exc}") from exc
 
@@ -169,7 +255,7 @@ def extract_raw_rows_csv(payload: bytes) -> tuple[list[str], list[tuple[int, dic
 def extract_raw_rows_xlsx(
     payload: bytes, *, sheet_name: str | None = None
 ) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
-    parsed = parse_xlsx_workbook(payload, sheet_name=sheet_name)
+    parsed = parse_xlsx_workbook(payload, sheet_name=sheet_name, header_aliases=COLUMN_ALIASES.keys())
     return parsed.headers, parsed.rows
 
 
@@ -310,11 +396,3 @@ def extract_raw_rows_xmind(payload: bytes) -> tuple[list[str], list[tuple[int, d
         else:
             raise AppError(400, "INVALID_XMIND_CONTENT", "XMind 文件缺少 content.json 或 content.xml")
     return list(XMIND_HEADERS), rows
-
-
-def extract_raw_rows(fmt: str, payload: bytes) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
-    if fmt == "csv":
-        return extract_raw_rows_csv(payload)
-    if fmt == "xlsx":
-        return extract_raw_rows_xlsx(payload)
-    return extract_raw_rows_xmind(payload)

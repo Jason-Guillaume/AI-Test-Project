@@ -7837,6 +7837,8 @@ export interface components {
             file: string;
             /** File Format */
             file_format?: string | null;
+            /** Header Row */
+            header_row?: number | null;
             /**
              * Partial Success
              * @default true
@@ -7844,6 +7846,13 @@ export interface components {
             partial_success: boolean;
             /** Sheet Name */
             sheet_name?: string | null;
+            /** Sheet Names */
+            sheet_names?: string | null;
+            /**
+             * Use Sheet As Suite
+             * @default true
+             */
+            use_sheet_as_suite: boolean;
         };
         /** Body_import_cases_excel_api_v1_projects__project_id__test_cases_import_excel_post */
         Body_import_cases_excel_api_v1_projects__project_id__test_cases_import_excel_post: {
@@ -7909,8 +7918,17 @@ export interface components {
             file: string;
             /** File Format */
             file_format?: string | null;
+            /** Header Row */
+            header_row?: number | null;
             /** Sheet Name */
             sheet_name?: string | null;
+            /** Sheet Names */
+            sheet_names?: string | null;
+            /**
+             * Use Sheet As Suite
+             * @default true
+             */
+            use_sheet_as_suite: boolean;
         };
         /** Body_upload_allure_archive_api_v1_projects__project_id__allure_reports_upload_post */
         Body_upload_allure_archive_api_v1_projects__project_id__allure_reports_upload_post: {
@@ -10254,6 +10272,11 @@ export interface components {
              * @enum {string}
              */
             file_format: "csv" | "xlsx" | "xmind";
+            /**
+             * Header Row
+             * @default 1
+             */
+            header_row: number;
             /** Invalid Rows */
             invalid_rows: number;
             /**
@@ -10265,8 +10288,16 @@ export interface components {
             items: components["schemas"]["ImportRowPreview"][];
             /** Lossy Warning */
             lossy_warning?: string | null;
+            /** Missing Required Fields */
+            missing_required_fields?: string[];
+            /** Sample Values */
+            sample_values?: {
+                [key: string]: string;
+            };
             /** Selected Sheet */
             selected_sheet?: string | null;
+            /** Selected Sheets */
+            selected_sheets?: string[];
             /** Total Rows */
             total_rows: number;
             /** Valid Rows */
@@ -10325,6 +10356,11 @@ export interface components {
             requirement_key: string;
             /** Row */
             row: number;
+            /**
+             * Sheet Name
+             * @default
+             */
+            sheet_name: string;
             /** Steps */
             steps?: {
                 [key: string]: unknown;

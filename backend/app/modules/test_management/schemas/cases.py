@@ -151,6 +151,7 @@ class TestCaseDiffOut(BaseModel):
 
 class ImportRowPreview(BaseModel):
     row: int
+    sheet_name: str = ""
     suite_path: str = ""
     title: str = ""
     case_type: str = "manual"
@@ -178,10 +179,14 @@ class ImportPreviewOut(BaseModel):
     file_format: Literal["csv", "xlsx", "xmind"]
     available_sheets: list[str] = Field(default_factory=list)
     selected_sheet: str | None = None
+    selected_sheets: list[str] = Field(default_factory=list)
+    header_row: int = 1
     is_native_format: bool = False
     lossy_warning: str | None = None
     detected_headers: list[str] = Field(default_factory=list)
+    sample_values: dict[str, str] = Field(default_factory=dict)
     applied_mapping: dict[str, str] = Field(default_factory=dict)
+    missing_required_fields: list[str] = Field(default_factory=list)
     total_rows: int
     valid_rows: int
     invalid_rows: int

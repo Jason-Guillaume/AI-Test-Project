@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.modules.test_management.models import TestSuite
+from app.modules.test_management.models import TestPoint, TestRequirement, TestSuite
 from app.modules.test_management.schemas.cases import ImportRowPreview
 from app.modules.test_management.services.import_parser_service import (
     MAX_TITLE_LENGTH,
@@ -70,12 +70,41 @@ class SuiteResolver:
         return self._cache[key]
 
 
+# 多列映射同一字段时的拼接策略：短文本字段用分隔符拼接，长文本字段保留来源列名换行拼接，其余取首个非空值
+JOINED_FIELD_SEPARATORS = {"title": " - ", "suite_path": SUITE_PATH_SEPARATOR, "tags": ",", "step_expected": "\n"}
+LABELED_TEXT_FIELDS = frozenset({"preconditions", "steps", "expected_result"})
+
+
+def _merge_field_values(target: str, pairs: list[tuple[str, str]]) -> str:
+    filled = [(src, val.strip()) for src, val in pairs if val and val.strip()]
+    if target in JOINED_FIELD_SEPARATORS:
+        return JOINED_FIELD_SEPARATORS[target].join(val for _, val in filled)
+    if target in LABELED_TEXT_FIELDS:
+        return "\n".join(f"[{src}] {val}" for src, val in filled)
+    return filled[0][1] if filled else ""
+
+
 def normalize_import_row(raw: dict[str, str], applied: dict[str, str]) -> dict[str, str]:
-    norm: dict[str, str] = {}
+    """按表头顺序归一化；单列命中保持原值，多列命中同一字段时合并而非静默丢弃。"""
+    grouped: dict[str, list[tuple[str, str]]] = {}
     for src_col, target_field in applied.items():
-        if target_field not in norm:
-            norm[target_field] = raw.get(src_col, "")
-    return norm
+        if target_field:
+            grouped.setdefault(target_field, []).append((src_col, raw.get(src_col, "")))
+    return {
+        target: pairs[0][1] if len(pairs) == 1 else _merge_field_values(target, pairs)
+        for target, pairs in grouped.items()
+    }
+
+
+def prefix_suite_path(suite_path: str, prefix: str) -> str:
+    """为套件路径加一级前缀目录，已以该前缀开头时不重复拼接。"""
+    if not prefix:
+        return suite_path
+    if not suite_path:
+        return prefix
+    if suite_path == prefix or suite_path.startswith(f"{prefix}{SUITE_PATH_SEPARATOR}"):
+        return suite_path
+    return f"{prefix}{SUITE_PATH_SEPARATOR}{suite_path}"
 
 
 def parse_json_cell(raw: str, expected_type: type, default: Any) -> Any:
@@ -119,6 +148,52 @@ def detect_row_duplicate(
     if title and title.lower() in seen_in_file:
         return None, "导入文件内部存在重复标题"
     return None, ""
+
+
+def load_association_maps(
+    db: Session, project_id: int
+) -> tuple[dict[str, int], set[str], dict[tuple[int, str], int], dict[str, list[tuple[int, int]]]]:
+    """加载当前项目活跃需求与测试点便携键索引（仅限同项目，冲突键记入歧义集合绝不静默错绑）。"""
+    reqs = db.scalars(
+        select(TestRequirement).where(
+            TestRequirement.project_id == project_id,
+            TestRequirement.deleted_at.is_(None),
+            TestRequirement.archived_at.is_(None),
+        )
+    ).all()
+    code_hits: dict[str, list[int]] = {}
+    title_hits: dict[str, list[int]] = {}
+    for req in reqs:
+        if req.code and req.code.strip():
+            code_hits.setdefault(req.code.strip().lower(), []).append(req.id)
+        if req.title and req.title.strip():
+            title_hits.setdefault(req.title.strip().lower(), []).append(req.id)
+    req_by_key: dict[str, int] = {}
+    ambiguous_req_keys: set[str] = set()
+    for k, ids in code_hits.items():
+        if len(ids) == 1:
+            req_by_key[k] = ids[0]
+        else:
+            ambiguous_req_keys.add(k)
+    for k, ids in title_hits.items():
+        if k in req_by_key or k in ambiguous_req_keys:
+            continue
+        if len(ids) == 1:
+            req_by_key[k] = ids[0]
+        else:
+            ambiguous_req_keys.add(k)
+    pts = db.scalars(
+        select(TestPoint).where(TestPoint.project_id == project_id, TestPoint.deleted_at.is_(None))
+    ).all()
+    points_by_req_title: dict[tuple[int, str], int] = {}
+    points_by_title: dict[str, list[tuple[int, int]]] = {}
+    for pt in pts:
+        if pt.title and pt.title.strip():
+            key = pt.title.strip().lower()
+            if pt.requirement_id is not None:
+                points_by_req_title[(pt.requirement_id, key)] = pt.id
+            points_by_title.setdefault(key, []).append((pt.id, pt.requirement_id))
+    return req_by_key, ambiguous_req_keys, points_by_req_title, points_by_title
 
 
 def resolve_association_links(
@@ -173,6 +248,8 @@ def build_preview_item(
     ambiguous_req_keys: set[str] | None = None,
     points_by_req_title: dict[tuple[int, str], int] | None = None,
     points_by_title: dict[str, list[tuple[int, int]]] | None = None,
+    sheet_name: str = "",
+    suite_prefix: str = "",
 ) -> ImportRowPreview:
     norm = normalize_import_row(raw, applied)
     title = norm.get("title", "").strip()
@@ -209,7 +286,8 @@ def build_preview_item(
 
     return ImportRowPreview(
         row=row_num,
-        suite_path=norm.get("suite_path", "").strip(),
+        sheet_name=sheet_name,
+        suite_path=prefix_suite_path(norm.get("suite_path", "").strip(), suite_prefix),
         title=title,
         case_type=raw_type if raw_type in VALID_CASE_TYPES else "manual",
         priority=raw_priority if raw_priority in VALID_PRIORITIES else "P2",
@@ -237,7 +315,7 @@ def build_lossy_warning(fmt: str, *, is_native: bool, selected_sheet: str | None
     if fmt == "xlsx" and is_native:
         return None
     if fmt == "xlsx":
-        return f"当前为普通单表 Excel（工作表：{selected_sheet or '默认'}），整体预期结果不会自动拆分覆盖各步骤预期；建议使用平台原生双表 XLSX 实现无损往返。"
+        return f"当前为普通 Excel（工作表：{selected_sheet or '默认'}），整体预期结果不会自动拆分覆盖各步骤预期；建议使用平台原生双表 XLSX 实现无损往返。"
     if fmt == "csv":
         return "CSV 为展示交换格式，导入时整体预期结果不会自动覆盖各步骤预期；如需保留完整多步预期与数据引用请使用原生双表 XLSX。"
     return "XMind 为脑图展示格式，部分结构化字段（用例类型、分类、外部编号、单步数据引用）会按默认值补齐，请核对预览后再确认。"

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.system.service import record_audit
-from app.modules.test_management.models import TestCase, TestCaseRevision, TestPoint, TestRequirement, TestSuite
+from app.modules.test_management.models import TestCase, TestCaseRevision, TestSuite
 from app.modules.test_management.schemas.cases import (
     ImportConfirmOut,
     ImportPreviewOut,
@@ -17,17 +17,17 @@ from app.modules.test_management.schemas.cases import (
 )
 from app.modules.test_management.services.common import build_case_snapshot
 from app.modules.test_management.services.import_parser_service import (
+    ImportSource,
     build_field_mapping,
     detect_format,
-    extract_raw_rows_csv,
-    extract_raw_rows_xmind,
+    extract_import_source,
 )
 from app.modules.test_management.services.import_validation_helpers import (
     SuiteResolver,
     build_lossy_warning,
     build_preview_item,
+    load_association_maps,
 )
-from app.modules.test_management.services.native_workbook import parse_xlsx_workbook
 
 
 def _overwrite_existing_case(
@@ -39,14 +39,17 @@ def _overwrite_existing_case(
     resolver: SuiteResolver,
     file_format: str,
     user_id: int,
+    prefetched: dict[int, TestCase] | None = None,
 ) -> bool:
-    existing = db.scalar(
-        select(TestCase).where(
-            TestCase.id == target_case_id,
-            TestCase.project_id == project_id,
-            TestCase.deleted_at.is_(None),
+    existing = prefetched.get(target_case_id) if prefetched is not None else None
+    if existing is None:
+        existing = db.scalar(
+            select(TestCase).where(
+                TestCase.id == target_case_id,
+                TestCase.project_id == project_id,
+                TestCase.deleted_at.is_(None),
+            )
         )
-    )
     if existing is None:
         return False
     suite = resolver.resolve(item.suite_path)
@@ -139,10 +142,22 @@ def _apply_import_items(
     created_ids: list[int] = []
     batch_by_title: dict[str, int] = {}
     batch_by_ext: dict[str, int] = {}
+    prefetched: dict[int, TestCase] = {}
+    if duplicate_strategy == "overwrite":
+        dup_ids = {it.duplicate_case_id for it in items if it.valid and it.duplicate_case_id is not None}
+        if dup_ids:
+            prefetched = {
+                c.id: c
+                for c in db.scalars(
+                    select(TestCase).where(
+                        TestCase.id.in_(dup_ids), TestCase.project_id == project_id, TestCase.deleted_at.is_(None)
+                    )
+                ).all()
+            }
 
     for item in items:
         if not item.valid:
-            errors.append({"row": item.row, "title": item.title, "errors": item.errors})
+            errors.append({"sheet_name": item.sheet_name, "row": item.row, "title": item.title, "errors": item.errors})
             continue
         batch_match_id = (
             batch_by_ext.get(item.external_id.lower()) if item.external_id else None
@@ -156,7 +171,7 @@ def _apply_import_items(
         if is_dup and duplicate_strategy == "overwrite" and target_dup_id is not None:
             if _overwrite_existing_case(
                 db, project_id=project_id, target_case_id=target_dup_id, item=item,
-                resolver=resolver, file_format=file_format, user_id=user_id,
+                resolver=resolver, file_format=file_format, user_id=user_id, prefetched=prefetched,
             ):
                 updated += 1
                 continue
@@ -173,50 +188,30 @@ def _apply_import_items(
     return created, updated, skipped, resolver.suites_created, created_ids, errors
 
 
-def _load_association_maps(
-    db: Session, project_id: int
-) -> tuple[dict[str, int], set[str], dict[tuple[int, str], int], dict[str, list[tuple[int, int]]]]:
-    """加载当前项目活跃需求与测试点便携键索引（仅限同项目，冲突键记入歧义集合绝不静默错绑）。"""
-    reqs = db.scalars(
-        select(TestRequirement).where(
-            TestRequirement.project_id == project_id,
-            TestRequirement.deleted_at.is_(None),
-            TestRequirement.archived_at.is_(None),
+def _build_preview_items(
+    db: Session, project_id: int, source: ImportSource, applied: dict[str, str], *, use_sheet_as_suite: bool
+) -> list[ImportRowPreview]:
+    existing_rows = db.execute(
+        select(TestCase.id, TestCase.title, TestCase.external_id).where(
+            TestCase.project_id == project_id, TestCase.deleted_at.is_(None)
         )
     ).all()
-    code_hits: dict[str, list[int]] = {}
-    title_hits: dict[str, list[int]] = {}
-    for req in reqs:
-        if req.code and req.code.strip():
-            code_hits.setdefault(req.code.strip().lower(), []).append(req.id)
-        if req.title and req.title.strip():
-            title_hits.setdefault(req.title.strip().lower(), []).append(req.id)
-    req_by_key: dict[str, int] = {}
-    ambiguous_req_keys: set[str] = set()
-    for k, ids in code_hits.items():
-        if len(ids) == 1:
-            req_by_key[k] = ids[0]
-        else:
-            ambiguous_req_keys.add(k)
-    for k, ids in title_hits.items():
-        if k in req_by_key or k in ambiguous_req_keys:
-            continue
-        if len(ids) == 1:
-            req_by_key[k] = ids[0]
-        else:
-            ambiguous_req_keys.add(k)
-    pts = db.scalars(
-        select(TestPoint).where(TestPoint.project_id == project_id, TestPoint.deleted_at.is_(None))
-    ).all()
-    points_by_req_title: dict[tuple[int, str], int] = {}
-    points_by_title: dict[str, list[tuple[int, int]]] = {}
-    for pt in pts:
-        if pt.title and pt.title.strip():
-            key = pt.title.strip().lower()
-            if pt.requirement_id is not None:
-                points_by_req_title[(pt.requirement_id, key)] = pt.id
-            points_by_title.setdefault(key, []).append((pt.id, pt.requirement_id))
-    return req_by_key, ambiguous_req_keys, points_by_req_title, points_by_title
+    by_title = {title.strip().lower(): cid for cid, title, _ in existing_rows}
+    by_ext = {ext.strip().lower(): cid for cid, _, ext in existing_rows if ext}
+    req_by_key, ambiguous_req_keys, points_by_req_title, points_by_title = load_association_maps(db, project_id)
+    seen_in_file: set[str] = set()
+    seen_ext_in_file: set[str] = set()
+    suite_by_sheet = use_sheet_as_suite and len(source.selected_sheets) > 1
+    return [
+        build_preview_item(
+            row_num, raw, applied, by_title=by_title, by_ext=by_ext,
+            seen_in_file=seen_in_file, seen_ext_in_file=seen_ext_in_file,
+            native_steps_by_key=source.native_steps, req_by_key=req_by_key,
+            ambiguous_req_keys=ambiguous_req_keys, points_by_req_title=points_by_req_title,
+            points_by_title=points_by_title, sheet_name=sheet, suite_prefix=sheet if suite_by_sheet else "",
+        )
+        for sheet, row_num, raw in source.rows
+    ]
 
 
 class ImportConfirmService:
@@ -232,61 +227,41 @@ class ImportConfirmService:
         file_format: str | None = None,
         field_mapping: dict[str, str] | None = None,
         sheet_name: str | None = None,
+        sheet_names: list[str] | None = None,
+        header_row: int | None = None,
+        use_sheet_as_suite: bool = True,
+        strict_required: bool = False,
     ) -> ImportPreviewOut:
+        """解析并校验；预览阶段缺少标题映射时返回 missing_required_fields 供用户手工映射，确认阶段严卡。"""
         fmt = detect_format(filename, file_format)
-        available_sheets: list[str] = []
-        selected_sheet: str | None = None
-        is_native = False
-        native_steps: dict[str, list[dict[str, Any]]] = {}
-
-        if fmt == "xlsx":
-            parsed = parse_xlsx_workbook(payload, sheet_name=sheet_name)
-            available_sheets = parsed.available_sheets
-            selected_sheet = parsed.selected_sheet
-            is_native = parsed.is_native
-            headers, raw_rows = parsed.headers, parsed.rows
-            native_steps = parsed.native_steps_by_key
-        elif fmt == "csv":
-            headers, raw_rows = extract_raw_rows_csv(payload)
-        else:
-            headers, raw_rows = extract_raw_rows_xmind(payload)
-
-        applied = build_field_mapping(headers, field_mapping)
-        if fmt != "xmind" and "title" not in applied.values():
+        source = extract_import_source(
+            fmt, payload, sheet_name=sheet_name, sheet_names=sheet_names, header_row=header_row
+        )
+        applied = build_field_mapping(source.headers, field_mapping)
+        missing = [] if fmt == "xmind" or "title" in applied.values() else ["title"]
+        if missing and strict_required:
             raise AppError(400, "MISSING_TITLE_COLUMN", "导入文件缺少标题列（title / name / 标题），请检查表头或字段映射")
-
-        existing_cases = db.scalars(
-            select(TestCase).where(TestCase.project_id == project_id, TestCase.deleted_at.is_(None))
-        ).all()
-        by_title = {c.title.strip().lower(): c.id for c in existing_cases}
-        by_ext = {c.external_id.strip().lower(): c.id for c in existing_cases if c.external_id}
-        req_by_key, ambiguous_req_keys, points_by_req_title, points_by_title = _load_association_maps(db, project_id)
-        seen_in_file: set[str] = set()
-        seen_ext_in_file: set[str] = set()
-
-        items = [
-            build_preview_item(
-                row_num, raw, applied,
-                by_title=by_title, by_ext=by_ext,
-                seen_in_file=seen_in_file, seen_ext_in_file=seen_ext_in_file,
-                native_steps_by_key=native_steps,
-                req_by_key=req_by_key,
-                ambiguous_req_keys=ambiguous_req_keys,
-                points_by_req_title=points_by_req_title,
-                points_by_title=points_by_title,
-            )
-            for row_num, raw in raw_rows
-        ]
+        # 缺标题映射时不逐行校验，避免把整表误报为异常行
+        items = [] if missing else _build_preview_items(
+            db, project_id, source, applied, use_sheet_as_suite=use_sheet_as_suite
+        )
         valid_rows = sum(1 for item in items if item.valid)
         duplicate_rows = sum(1 for item in items if item.duplicate_case_id is not None or item.duplicate_reason)
+        selected_sheet = source.selected_sheets[0] if source.selected_sheets else None
         return ImportPreviewOut(
             file_format=fmt,  # type: ignore[arg-type]
-            available_sheets=available_sheets,
+            available_sheets=source.available_sheets,
             selected_sheet=selected_sheet,
-            is_native_format=is_native,
-            lossy_warning=build_lossy_warning(fmt, is_native=is_native, selected_sheet=selected_sheet),
-            detected_headers=headers,
+            selected_sheets=source.selected_sheets,
+            header_row=source.header_row,
+            is_native_format=source.is_native,
+            lossy_warning=build_lossy_warning(
+                fmt, is_native=source.is_native, selected_sheet="、".join(source.selected_sheets) or None
+            ),
+            detected_headers=source.headers,
+            sample_values=source.sample_values,
             applied_mapping=applied,
+            missing_required_fields=missing,
             total_rows=len(items),
             valid_rows=valid_rows,
             invalid_rows=len(items) - valid_rows,
@@ -305,11 +280,15 @@ class ImportConfirmService:
         file_format: str | None = None,
         field_mapping: dict[str, str] | None = None,
         sheet_name: str | None = None,
+        sheet_names: list[str] | None = None,
+        header_row: int | None = None,
+        use_sheet_as_suite: bool = True,
     ) -> ImportPreviewOut:
         require_project_role(db, auth, project_id, min_role="tester")
         return ImportConfirmService.parse_and_validate(
             db, project_id, filename=filename, payload=payload,
             file_format=file_format, field_mapping=field_mapping, sheet_name=sheet_name,
+            sheet_names=sheet_names, header_row=header_row, use_sheet_as_suite=use_sheet_as_suite,
         )
 
     @staticmethod
@@ -326,6 +305,9 @@ class ImportConfirmService:
         partial_success: bool = True,
         default_suite_id: int | None = None,
         sheet_name: str | None = None,
+        sheet_names: list[str] | None = None,
+        header_row: int | None = None,
+        use_sheet_as_suite: bool = True,
     ) -> ImportConfirmOut:
         """执行多格式导入：支持工作表选择、字段映射、校验、重复策略及部分成功策略。"""
         org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
@@ -341,6 +323,8 @@ class ImportConfirmService:
         preview = ImportConfirmService.parse_and_validate(
             db, project_id, filename=filename, payload=payload,
             file_format=file_format, field_mapping=field_mapping, sheet_name=sheet_name,
+            sheet_names=sheet_names, header_row=header_row, use_sheet_as_suite=use_sheet_as_suite,
+            strict_required=True,
         )
         if not partial_success and preview.invalid_rows > 0:
             raise AppError(

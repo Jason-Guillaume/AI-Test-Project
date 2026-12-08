@@ -7,6 +7,7 @@ import type { Schemas } from '@/shared/api/types';
 import { downloadCsvRows } from '@/shared/lib/fileDownload';
 
 export function TestCaseImportPreviewStep({ preview }: { preview: Schemas['ImportPreviewOut'] }) {
+  const isMultiSheet = (preview.selected_sheets?.length ?? 0) > 1;
   return (
     <Space direction="vertical" size={12} style={{ width: '100%' }}>
       <div className="atp-metrics atp-surface">
@@ -25,10 +26,11 @@ export function TestCaseImportPreviewStep({ preview }: { preview: Schemas['Impor
       {preview.lossy_warning && <Alert type="warning" showIcon message={preview.lossy_warning} />}
       <Table
         size="small"
-        rowKey={(row) => `${row.row}-${row.title}`}
+        rowKey={(row, idx) => `${row.sheet_name ?? ''}-${row.row}-${idx ?? 0}`}
         pagination={{ pageSize: 8, hideOnSinglePage: true }}
         dataSource={preview.items}
         columns={[
+          ...(isMultiSheet ? [{ title: '工作表', dataIndex: 'sheet_name', width: 120, ellipsis: true }] : []),
           { title: '行号', dataIndex: 'row', width: 65 },
           { title: '套件路径', dataIndex: 'suite_path', width: 140, ellipsis: true, render: (v: string) => v || '默认套件' },
           { title: '标题', dataIndex: 'title', ellipsis: true },
@@ -59,7 +61,7 @@ export function TestCaseImportPreviewStep({ preview }: { preview: Schemas['Impor
                   </Space>
                 );
               }
-              const rowWarnings = (row as { warnings?: string[] }).warnings ?? [];
+              const rowWarnings = row.warnings ?? [];
               if (rowWarnings.length > 0) {
                 return (
                   <Space direction="vertical" size={2}>
@@ -82,12 +84,16 @@ export function TestCaseImportPreviewStep({ preview }: { preview: Schemas['Impor
 export function TestCaseImportResultStep({ result }: { result: Schemas['ImportConfirmOut'] }) {
   const hasFailures = result.failed > 0;
   const handleDownloadErrors = () => {
-    const rows = (result.errors ?? []).map((err) => [
+    const errItems = result.errors ?? [];
+    const hasSheet = errItems.some((err) => Boolean(err.sheet_name));
+    const headers = hasSheet ? ['工作表', '行号', '用例标题', '失败原因'] : ['行号', '用例标题', '失败原因'];
+    const rows = errItems.map((err) => [
+      ...(hasSheet ? [err.sheet_name ?? ''] : []),
       err.row ?? '',
       err.title ?? '',
       Array.isArray(err.errors) ? err.errors.join('；') : String(err.errors ?? ''),
     ]);
-    downloadCsvRows(['行号', '用例标题', '失败原因'], rows, `case_import_errors_${Date.now()}.csv`);
+    downloadCsvRows(headers, rows, `case_import_errors_${Date.now()}.csv`);
   };
 
   return (

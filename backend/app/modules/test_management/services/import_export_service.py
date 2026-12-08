@@ -82,6 +82,9 @@ class ImportExportService:
         file_format: str | None = None,
         field_mapping: dict[str, str] | None = None,
         sheet_name: str | None = None,
+        sheet_names: list[str] | None = None,
+        header_row: int | None = None,
+        use_sheet_as_suite: bool = True,
     ) -> ImportPreviewOut:
         return ImportConfirmService.preview_import(
             db,
@@ -92,6 +95,9 @@ class ImportExportService:
             file_format=file_format,
             field_mapping=field_mapping,
             sheet_name=sheet_name,
+            sheet_names=sheet_names,
+            header_row=header_row,
+            use_sheet_as_suite=use_sheet_as_suite,
         )
 
     @staticmethod
@@ -108,6 +114,9 @@ class ImportExportService:
         partial_success: bool = True,
         default_suite_id: int | None = None,
         sheet_name: str | None = None,
+        sheet_names: list[str] | None = None,
+        header_row: int | None = None,
+        use_sheet_as_suite: bool = True,
     ) -> ImportConfirmOut:
         return ImportConfirmService.confirm_import(
             db,
@@ -121,6 +130,9 @@ class ImportExportService:
             partial_success=partial_success,
             default_suite_id=default_suite_id,
             sheet_name=sheet_name,
+            sheet_names=sheet_names,
+            header_row=header_row,
+            use_sheet_as_suite=use_sheet_as_suite,
         )
 
     @staticmethod

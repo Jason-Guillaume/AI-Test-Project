@@ -5,7 +5,8 @@ import csv
 import io
 import json
 import zipfile
-from dataclasses import dataclass
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -13,6 +14,14 @@ import openpyxl
 
 from app.core.errors import AppError
 from app.modules.test_management.models import TestCase
+from app.modules.test_management.services.xlsx_sheet_reader import (
+    SheetData,
+    merge_headers,
+    merge_sample_values,
+    pick_default_sheet,
+    read_sheet_rows,
+    read_sheets,
+)
 
 NATIVE_FORMAT_VERSION = "atp-cases-v2"
 CASES_SHEET = "Cases"
@@ -51,11 +60,33 @@ NATIVE_STEP_HEADERS = ["import_key", "step_order", "action", "expected", "data_r
 @dataclass
 class XlsxParseResult:
     available_sheets: list[str]
-    selected_sheet: str
     is_native: bool
-    headers: list[str]
-    rows: list[tuple[int, dict[str, str]]]
-    native_steps_by_key: dict[str, list[dict[str, Any]]]
+    sheets: list[SheetData] = field(default_factory=list)
+    native_steps_by_key: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+
+    @property
+    def selected_sheets(self) -> list[str]:
+        return [s.sheet_name for s in self.sheets]
+
+    @property
+    def selected_sheet(self) -> str:
+        return self.sheets[0].sheet_name if self.sheets else ""
+
+    @property
+    def header_row(self) -> int:
+        return self.sheets[0].header_row if self.sheets else 1
+
+    @property
+    def headers(self) -> list[str]:
+        return merge_headers(self.sheets)
+
+    @property
+    def sample_values(self) -> dict[str, str]:
+        return merge_sample_values(self.sheets)
+
+    @property
+    def rows(self) -> list[tuple[int, dict[str, str]]]:
+        return [row for s in self.sheets for row in s.rows]
 
 
 def validate_upload_limits(payload: bytes) -> None:
@@ -258,24 +289,7 @@ def build_template_csv() -> bytes:
 
 
 def _read_sheet_dicts(ws: Any) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
-    it = ws.iter_rows(values_only=True)
-    header_raw = next(it, None)
-    if header_raw is None:
-        return [], []
-    headers = [str(h).strip() if h is not None else "" for h in header_raw]
-    rows: list[tuple[int, dict[str, str]]] = []
-    for idx, values in enumerate(it, start=2):
-        if len(rows) >= MAX_IMPORT_ROWS:
-            raise AppError(400, "IMPORT_ROW_LIMIT_EXCEEDED", f"导入行数超过单次上限（{MAX_IMPORT_ROWS} 行）")
-        row_dict: dict[str, str] = {}
-        for col_i, header in enumerate(headers):
-            if not header:
-                continue
-            val = values[col_i] if col_i < len(values) else ""
-            row_dict[header] = "" if val is None else str(val)
-        if any(v.strip() for v in row_dict.values()):
-            rows.append((idx, row_dict))
-    return [h for h in headers if h], rows
+    return read_sheet_rows(ws, header_row=1, max_rows=MAX_IMPORT_ROWS, row_limit=MAX_IMPORT_ROWS)
 
 
 def _is_native_workbook(wb: Any) -> bool:
@@ -316,8 +330,35 @@ def _parse_native_steps(ws_steps: Any) -> dict[str, list[dict[str, Any]]]:
     return result
 
 
-def parse_xlsx_workbook(payload: bytes, *, sheet_name: str | None = None) -> XlsxParseResult:
-    """安全解析原生双表或单表 XLSX（只读流式、禁执行公式、支持工作表选择）。"""
+def _resolve_target_sheets(
+    wb: Any,
+    available: list[str],
+    *,
+    native_detected: bool,
+    sheet_name: str | None,
+    sheet_names: Sequence[str] | None,
+    aliases: Collection[str],
+) -> list[str]:
+    requested = [n for n in (sheet_names or []) if n] or ([sheet_name] if sheet_name else [])
+    if not requested:
+        requested = [CASES_SHEET] if native_detected else [pick_default_sheet(wb, available, aliases)]
+    missing = [n for n in requested if n not in available]
+    if missing:
+        raise AppError(
+            400, "SHEET_NOT_FOUND", f"未找到工作表「{'、'.join(missing)}」，可用工作表：{', '.join(available)}"
+        )
+    return list(dict.fromkeys(requested))
+
+
+def parse_xlsx_workbook(
+    payload: bytes,
+    *,
+    sheet_name: str | None = None,
+    sheet_names: Sequence[str] | None = None,
+    header_row: int | None = None,
+    header_aliases: Collection[str] = (),
+) -> XlsxParseResult:
+    """安全解析原生双表或普通 XLSX（只读流式、禁执行公式、支持多工作表与表头行探测）。"""
     validate_upload_limits(payload)
     validate_zip_archive(payload, label="Excel")
     try:
@@ -328,21 +369,24 @@ def parse_xlsx_workbook(payload: bytes, *, sheet_name: str | None = None) -> Xls
     try:
         available = list(wb.sheetnames)
         if not available:
-            return XlsxParseResult([], "", False, [], [], {})
+            return XlsxParseResult(available_sheets=[], is_native=False)
+        aliases = {a.strip().lower() for a in header_aliases}
         native_detected = _is_native_workbook(wb)
-        target_sheet = sheet_name or (CASES_SHEET if native_detected else available[0])
-        if target_sheet not in available:
-            raise AppError(400, "SHEET_NOT_FOUND", f"未找到工作表「{target_sheet}」，可用工作表：{', '.join(available)}")
-        use_native = native_detected and target_sheet == CASES_SHEET
-        headers, rows = _read_sheet_dicts(wb[target_sheet])
-        native_steps = _parse_native_steps(wb[STEPS_SHEET]) if use_native else {}
+        targets = _resolve_target_sheets(
+            wb, available, native_detected=native_detected,
+            sheet_name=sheet_name, sheet_names=sheet_names, aliases=aliases,
+        )
+        use_native = native_detected and targets == [CASES_SHEET]
+        # 原生双表固定首行表头，忽略手工行号
+        sheets = read_sheets(
+            wb, targets, header_row=1 if use_native else header_row,
+            aliases=aliases, row_limit=MAX_IMPORT_ROWS,
+        )
         return XlsxParseResult(
             available_sheets=available,
-            selected_sheet=target_sheet,
             is_native=use_native,
-            headers=headers,
-            rows=rows,
-            native_steps_by_key=native_steps,
+            sheets=sheets,
+            native_steps_by_key=_parse_native_steps(wb[STEPS_SHEET]) if use_native else {},
         )
     finally:
         wb.close()
