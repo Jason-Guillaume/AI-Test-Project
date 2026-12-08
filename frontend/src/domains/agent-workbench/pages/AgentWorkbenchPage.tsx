@@ -10,6 +10,7 @@ import { Button, Card, Input, Segmented, Space, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { agentWorkbenchApi } from '../api/agentWorkbenchApi';
+import { parseDeepLinkContextParams } from '../api/contextScopeHelpers';
 import { superagentApi, type TaskDetailResponse } from '../api/superagentApi';
 import { ConversationSidebar } from '../components/ConversationSidebar';
 import { SupervisorChatPane } from '../components/SupervisorChatPane';
@@ -36,7 +37,7 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
   const queryClient = useQueryClient();
   const { taskId: routeTaskId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { context, setActiveTaskId } = usePageContext();
+  const { context, addExtraRef, setActiveTaskId } = usePageContext();
 
   const [leftView, setLeftView] = useState<'tasks' | 'conversations'>('tasks');
   const [taskSearch, setTaskSearch] = useState('');
@@ -70,7 +71,17 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
       setRightCollapsed(false);
     }
     if (artParam && /^\d+$/.test(artParam)) setSelectedArtifactId(Number(artParam));
-  }, [searchParams]);
+
+    const deepRefs = parseDeepLinkContextParams(searchParams, projectId);
+    if (deepRefs.length > 0) {
+      for (const item of deepRefs) addExtraRef(item);
+      const next = new URLSearchParams(searchParams);
+      next.delete('context_type');
+      next.delete('context_ids');
+      next.delete('recursive');
+      setSearchParams(next, { replace: true });
+    }
+  }, [addExtraRef, projectId, searchParams, setSearchParams]);
 
   const detailQuery = useQuery({
     queryKey: ['superagent', projectId, 'task-detail', activeTaskId],
@@ -135,7 +146,7 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
           onChange={(v) => setLeftView(v as 'tasks' | 'conversations')}
           options={[
             { label: `任务 (${filteredTasks.length})`, value: 'tasks' },
-            { label: `对话 (${conv.conversations.length})`, value: 'conversations' },
+            { label: `对话 (${conv.conversationsTotal})`, value: 'conversations' },
           ]}
         />
       )}
@@ -143,6 +154,10 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
       {leftView === 'conversations' ? (
         <ConversationSidebar
           conversations={conv.conversations}
+          total={conv.conversationsTotal}
+          hasMore={conv.hasMoreConversations}
+          loadingMore={conv.loadingMoreConversations}
+          onLoadMore={conv.loadMoreConversations}
           loading={conv.conversationsLoading}
           error={conv.conversationsError}
           activeSessionId={sessionId ?? conv.activeSessionId}
@@ -202,6 +217,7 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
   ) : (
     <SupervisorChatPane
       task={detail.task} latestPlan={detail.plans[0]} humanRequests={detail.human_requests}
+      liveEvents={stream.events}
       messages={messagesQuery.data ?? []} messagesLoading={messagesQuery.isPending} messagesError={messagesQuery.error}
       onRetryMessages={() => void messagesQuery.refetch()}
       streamState={stream.connectionState} streamCursor={stream.cursor} streamError={stream.error}
@@ -253,7 +269,9 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
           {leftPane}
           {centerPane}
           <WorkbenchRightPane
-            projectId={projectId} detail={detail} liveEvents={stream.events} activeTab={activeTab}
+            projectId={projectId} detail={detail} liveEvents={stream.events}
+            hasOlderEvents={stream.hasOlderEvents} loadingOlder={stream.loadingOlder} onLoadOlderEvents={stream.loadOlderEvents}
+            activeTab={activeTab}
             selectedArtifactId={selectedArtifactId} taskActionBusy={actions.taskActionBusy}
             busyWorkerId={actions.busyWorkerId} confirmingPlan={actions.confirmingPlan}
             revisingPlan={actions.revisingPlan} onTabChange={setActiveTab}

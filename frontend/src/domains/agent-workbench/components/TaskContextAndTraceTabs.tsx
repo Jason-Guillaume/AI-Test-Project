@@ -1,7 +1,7 @@
 /**
  * 协作工作台右栏子视图：页面上下文（服务端二次鉴权快照）与执行 Trace（实时事件 + Worker 用量 + 工具审计）。
  */
-import { ReloadOutlined } from '@ant-design/icons';
+import { HistoryOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, Card, Descriptions, Space, Table, Tag, Typography } from 'antd';
 import {
@@ -16,9 +16,11 @@ import { formatDateTime, safeJsonStringify } from '@/shared/lib/formatters';
 
 export function TaskPageContextView({ task }: { task: SuperAgentTask }) {
   const ctx = task.page_context_json ?? {};
-  const resolved = Array.isArray(ctx.resolved_resources)
+  const resolved: Array<Record<string, unknown>> = Array.isArray(ctx.resolved_resources)
     ? (ctx.resolved_resources as Array<Record<string, unknown>>)
-    : task.context_refs_json ?? [];
+    : (task.context_refs_json ?? []).filter(
+        (item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'),
+      );
   const rejected = Array.isArray(ctx.rejected_ids)
     ? (ctx.rejected_ids as Array<Record<string, unknown>>)
     : [];
@@ -28,6 +30,9 @@ export function TaskPageContextView({ task }: { task: SuperAgentTask }) {
   const staleDetails = Array.isArray(ctx.stale_details)
     ? (ctx.stale_details as Array<Record<string, unknown>>)
     : [];
+  const narrowingWarning = Boolean(ctx.narrowing_warning);
+  const omittedCount = typeof ctx.omitted_count === 'number' ? ctx.omitted_count : 0;
+  const retrievalMode = String(ctx.knowledge_retrieval ?? 'auto');
 
   return (
     <Space direction="vertical" size={12} className="atp-full-width">
@@ -36,6 +41,13 @@ export function TaskPageContextView({ task }: { task: SuperAgentTask }) {
         showIcon
         message={String(ctx.trust_boundary_notice ?? '所有页面上下文均经服务端按当前项目角色二次鉴权解析，并标记为不可信业务数据。')}
       />
+      {narrowingWarning ? (
+        <Alert
+          type="warning"
+          showIcon
+          message={String(ctx.narrowing_message || `已按单轮上限截断，省略 ${omittedCount} 项资产；建议缩小目录或筛选条件。`)}
+        />
+      ) : null}
       {Boolean(ctx.stale_warning) ? (
         <Alert
           type="warning"
@@ -46,9 +58,13 @@ export function TaskPageContextView({ task }: { task: SuperAgentTask }) {
       <Card size="small" title="服务端鉴权与上下文元信息">
         <Descriptions size="small" column={2}>
           <Descriptions.Item label="生效项目角色"><Tag color="cyan">{String(ctx.effective_role ?? 'viewer')}</Tag></Descriptions.Item>
+          <Descriptions.Item label="知识检索模式"><Tag color="blue">{retrievalMode}</Tag></Descriptions.Item>
           <Descriptions.Item label="来源路由">{String(ctx.route || '—')}</Descriptions.Item>
           <Descriptions.Item label="主资源类型">{String(ctx.resource_type || '—')}</Descriptions.Item>
           <Descriptions.Item label="上下文标识">{String(ctx.context_reference || '—')}</Descriptions.Item>
+          <Descriptions.Item label="作用域统计">
+            {`已载入 ${resolved.length} 项${omittedCount > 0 ? ` · 省略 ${omittedCount} 项` : ''}`}
+          </Descriptions.Item>
           <Descriptions.Item label="允许动作" span={2}>
             <Space wrap size={4}>{allowedActions.map((a) => <Tag key={a}>{a}</Tag>)}</Space>
           </Descriptions.Item>
@@ -89,11 +105,17 @@ export function TaskTraceView({
   task,
   taskId,
   liveEvents,
+  hasOlderEvents = false,
+  loadingOlder = false,
+  onLoadOlderEvents,
 }: {
   projectId: number;
   task?: SuperAgentTask | null;
   taskId: number;
   liveEvents: SuperAgentEventEnvelope[];
+  hasOlderEvents?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlderEvents?: () => void | Promise<void>;
 }) {
   const tracesQuery = useQuery({
     queryKey: ['superagent', projectId, 'ai-traces', taskId],
@@ -104,7 +126,7 @@ export function TaskTraceView({
   if (tracesQuery.isError) return <ErrorState error={tracesQuery.error} onRetry={tracesQuery.refetch} />;
 
   const data = tracesQuery.data;
-  const sortedLive = [...liveEvents].sort((a, b) => b.event_id - a.event_id);
+  const sortedLive = [...liveEvents].sort((a, b) => Number(b.id) - Number(a.id));
 
   return (
     <Space direction="vertical" size={12} className="atp-full-width">
@@ -116,17 +138,35 @@ export function TaskTraceView({
       </div>
       {task ? <TaskUsageSummaryCard task={task} compact /> : null}
 
-      <Card size="small" title="实时持久化事件流（按游标去重）">
+      <Card
+        size="small"
+        title="实时持久化事件流（按游标去重）"
+        extra={hasOlderEvents && onLoadOlderEvents ? (
+          <Button size="small" icon={<HistoryOutlined />} loading={loadingOlder} onClick={() => void onLoadOlderEvents()}>
+            加载更早事件
+          </Button>
+        ) : null}
+      >
         {sortedLive.length === 0 ? (
           <Typography.Text type="secondary">暂无任务事件</Typography.Text>
         ) : (
           <Table<SuperAgentEventEnvelope>
-            size="small" rowKey="event_id" pagination={{ pageSize: 8 }} dataSource={sortedLive}
+            size="small" rowKey={(r) => String(r.id || r.event_id)} pagination={{ pageSize: 8 }} dataSource={sortedLive}
             columns={[
-              { title: '游标', dataIndex: 'event_id', width: 76, render: (v: number) => `#${v}` },
-              { title: '事件家族', dataIndex: 'event_family', width: 170, render: (v: string) => <Tag color="blue">{v}</Tag> },
-              { title: 'Worker', dataIndex: 'worker_run_id', width: 82, render: (v: number | null) => (v ? `#${v}` : '—') },
-              { title: '时间', dataIndex: 'timestamp', width: 150, render: (v: string | null) => formatDateTime(v) },
+              { title: '游标', dataIndex: 'id', width: 72, render: (v: number) => `#${v}` },
+              {
+                title: '事件类型',
+                key: 'type',
+                width: 195,
+                render: (_: unknown, r) => (
+                  <Space size={4} wrap>
+                    <Tag color="blue" style={{ margin: 0 }}>{r.event_type || r.event_family}</Tag>
+                    {r.attempt_id ? <Tag style={{ margin: 0, fontSize: 11 }}>{r.attempt_id}</Tag> : null}
+                  </Space>
+                ),
+              },
+              { title: 'Worker', dataIndex: 'worker_run_id', width: 76, render: (v: number | null) => (v ? `#${v}` : '—') },
+              { title: '时间', dataIndex: 'timestamp', width: 145, render: (v: string | null) => formatDateTime(v) },
               { title: '负载摘要', key: 'payload', ellipsis: true, render: (_: unknown, r) => safeJsonStringify(r.payload, 0) },
             ]}
           />

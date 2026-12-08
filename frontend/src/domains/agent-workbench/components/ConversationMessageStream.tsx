@@ -14,7 +14,9 @@ import {
 import { Alert, Button, Card, Space, Spin, Tag, Typography } from 'antd';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { ConversationMessage } from '../api/conversationApi';
+import type { LiveActivityItem } from '../api/sseActivityReducer';
 import type { HumanDecision, HumanRequest, PlanRevision, SuperAgentTask, WorkerRun } from '../api/superagentTypes';
+import { AgentActivityTimeline } from './AgentActivityTimeline';
 import { ConversationInlineRequests } from './ConversationInlineRequests';
 import { MarkdownViewer } from '@/shared/components/MarkdownViewer';
 import { StatusTag } from '@/shared/components/StatusTag';
@@ -28,6 +30,9 @@ interface ConversationMessageStreamProps {
   onLoadEarlier?: () => void | Promise<void>;
   streaming: boolean;
   streamDraft: string;
+  nonStreamingNotice?: string | null;
+  fallbackNotice?: string | null;
+  liveActivities?: LiveActivityItem[];
   pendingUserText?: string;
   task?: SuperAgentTask;
   latestPlan?: PlanRevision;
@@ -46,7 +51,8 @@ interface ConversationMessageStreamProps {
 
 export function ConversationMessageStream({
   messages, hasMore = false, loadingEarlier = false, earlierError = null, onLoadEarlier,
-  streaming, streamDraft, pendingUserText, task, latestPlan, workers = [],
+  streaming, streamDraft, nonStreamingNotice, fallbackNotice, liveActivities = [],
+  pendingUserText, task, latestPlan, workers = [],
   humanRequests = [], confirmingPlan, respondingReqId, onConfirmPlan, onRespondHuman,
   onPauseTask, onOpenWorkspaceTab, compact = false,
 }: ConversationMessageStreamProps) {
@@ -182,9 +188,22 @@ export function ConversationMessageStream({
           <div className="atp-chat-meta">
             <Typography.Text strong className="atp-chat-author">Supervisor</Typography.Text>
             <Spin size="small" />
+            {nonStreamingNotice ? <Tag color="processing" style={{ margin: 0, fontSize: 11 }}>非流式等待中</Tag> : null}
           </div>
           <div className="atp-chat-bubble" data-role="assistant" data-streaming="true">
-            {streamDraft ? <MarkdownViewer content={streamDraft} /> : <Typography.Text type="secondary">正在思考…</Typography.Text>}
+            <AgentActivityTimeline
+              items={liveActivities}
+              nonStreamingNotice={nonStreamingNotice}
+              fallbackNotice={fallbackNotice}
+              compact={compact}
+            />
+            {streamDraft ? (
+              <MarkdownViewer content={streamDraft} />
+            ) : (
+              <Typography.Text type="secondary">
+                {nonStreamingNotice || '正在思考…'}
+              </Typography.Text>
+            )}
           </div>
         </div>
       ) : null}

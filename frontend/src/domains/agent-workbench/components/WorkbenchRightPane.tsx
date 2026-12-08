@@ -25,6 +25,9 @@ interface WorkbenchRightPaneProps {
   projectId: number;
   detail: TaskDetailResponse;
   liveEvents: SuperAgentEventEnvelope[];
+  hasOlderEvents?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlderEvents?: () => void | Promise<void>;
   activeTab: string;
   selectedArtifactId: number | null;
   taskActionBusy: boolean;
@@ -46,6 +49,9 @@ export function WorkbenchRightPane({
   projectId,
   detail,
   liveEvents,
+  hasOlderEvents = false,
+  loadingOlder = false,
+  onLoadOlderEvents,
   activeTab,
   selectedArtifactId,
   taskActionBusy,
@@ -220,7 +226,17 @@ export function WorkbenchRightPane({
             {
               key: 'trace',
               label: '诊断',
-              children: <TaskTraceView projectId={projectId} task={task} taskId={task.id} liveEvents={liveEvents} />,
+              children: (
+                <TaskTraceView
+                  projectId={projectId}
+                  task={task}
+                  taskId={task.id}
+                  liveEvents={liveEvents}
+                  hasOlderEvents={hasOlderEvents}
+                  loadingOlder={loadingOlder}
+                  onLoadOlderEvents={onLoadOlderEvents}
+                />
+              ),
             },
           ]}
         />

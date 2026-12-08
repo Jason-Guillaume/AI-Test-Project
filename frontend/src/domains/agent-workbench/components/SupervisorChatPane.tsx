@@ -8,9 +8,17 @@ import {
   ShareAltOutlined,
 } from '@ant-design/icons';
 import { Alert, Button, Card, Input, Space, Tag, Typography } from 'antd';
-import { useRef, useState } from 'react';
-import type { HumanDecision, HumanRequest, PlanRevision, SuperAgentTask } from '../api/superagentApi';
+import { useMemo, useRef, useState } from 'react';
+import { reduceLiveActivity, type LiveActivityItem } from '../api/sseActivityReducer';
+import type {
+  HumanDecision,
+  HumanRequest,
+  PlanRevision,
+  SuperAgentEventEnvelope,
+  SuperAgentTask,
+} from '../api/superagentApi';
 import type { StreamConnectionState } from '../hooks/useTaskEventStream';
+import { AgentActivityTimeline } from './AgentActivityTimeline';
 import { AgentConversation } from './AgentConversation';
 import { ConversationInlineRequests } from './ConversationInlineRequests';
 import type { MessageOut } from '@/shared/api/types';
@@ -21,6 +29,7 @@ interface SupervisorChatPaneProps {
   task: SuperAgentTask;
   latestPlan?: PlanRevision;
   humanRequests: HumanRequest[];
+  liveEvents?: SuperAgentEventEnvelope[];
   messages: MessageOut[];
   messagesLoading: boolean;
   messagesError: unknown;
@@ -50,7 +59,7 @@ const STREAM_LABEL: Record<StreamConnectionState, { color: string; text: string 
 };
 
 export function SupervisorChatPane({
-  task, latestPlan, humanRequests, messages, messagesLoading, messagesError, onRetryMessages,
+  task, latestPlan, humanRequests, liveEvents = [], messages, messagesLoading, messagesError, onRetryMessages,
   streamState, streamCursor, streamError, onReconnectStream, sendingChat, chatDraft, onCancelChat, confirmingPlan,
   respondingReqId, onSendChat, onConfirmPlan, onRespondHuman, onJumpTab,
 }: SupervisorChatPaneProps) {
@@ -59,6 +68,13 @@ export function SupervisorChatPane({
 
   const streamMeta = STREAM_LABEL[streamState];
   const planning = task.effective_team_snapshot_json.planning as { source?: string; model_id?: string; fallback_used?: boolean } | undefined;
+  const recentActivities = useMemo<LiveActivityItem[]>(() => {
+    let acc: LiveActivityItem[] = [];
+    for (const ev of liveEvents.slice(-80)) {
+      acc = reduceLiveActivity(acc, ev);
+    }
+    return acc.slice(-10);
+  }, [liveEvents]);
 
   async function submitChat() {
     const trimmed = chatInput.trim();
@@ -124,6 +140,10 @@ export function SupervisorChatPane({
           onRespondHuman={onRespondHuman}
           onOpenWorkspaceTab={onJumpTab}
         />
+
+        {recentActivities.length > 0 ? (
+          <AgentActivityTimeline items={recentActivities} compact />
+        ) : null}
 
         {messagesError ? (
           <ErrorState error={messagesError} onRetry={onRetryMessages} />

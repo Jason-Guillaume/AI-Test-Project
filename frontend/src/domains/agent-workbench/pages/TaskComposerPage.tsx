@@ -7,11 +7,12 @@ import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Space, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { buildScopedPageContext, parseDeepLinkContextParams } from '../api/contextScopeHelpers';
 import { superagentApi, type TaskDetailResponse } from '../api/superagentApi';
 import { ConversationComposer } from '../components/ConversationComposer';
 import { ConversationMessageStream } from '../components/ConversationMessageStream';
-import { knowledgeContextFields, type ComposerAdvancedSettings } from '../components/ConversationSettingsPopover';
+import { type ComposerAdvancedSettings } from '../components/ConversationSettingsPopover';
 import { ConversationSidebar } from '../components/ConversationSidebar';
 import { ConversationWelcomeHero } from '../components/ConversationWelcomeHero';
 import { WorkbenchRightPane } from '../components/WorkbenchRightPane';
@@ -35,8 +36,21 @@ export function TaskComposerPage() {
 function ConversationHomeBody({ projectId, projectName, organizationId }: { projectId: number; projectName: string; organizationId: number }) {
   const { modal } = App.useApp();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { context, addExtraRef, removeExtraRef, setActiveTaskId } = usePageContext();
+
+  useEffect(() => {
+    const deepRefs = parseDeepLinkContextParams(searchParams, projectId);
+    if (deepRefs.length > 0) {
+      for (const item of deepRefs) addExtraRef(item);
+      const next = new URLSearchParams(searchParams);
+      next.delete('context_type');
+      next.delete('context_ids');
+      next.delete('recursive');
+      setSearchParams(next, { replace: true });
+    }
+  }, [addExtraRef, projectId, searchParams, setSearchParams]);
 
   const [settings, setSettings] = useState<ComposerAdvancedSettings>(DEFAULT_SETTINGS);
   const [rightOpen, setRightOpen] = useState(false);
@@ -100,7 +114,7 @@ function ConversationHomeBody({ projectId, projectName, organizationId }: { proj
       message: trimmed, mode: settings.mode, team_id: settings.teamId ?? null,
       role_model_ids: settings.roleModelIds, max_concurrency: settings.maxConcurrency,
       page_context: context.extra_refs.length || context.resource_type || knowledgeMode !== 'auto'
-        ? { ...context, ...knowledgeContextFields(settings) } : undefined,
+        ? buildScopedPageContext(context, settings) : undefined,
     });
     if (res) {
       setInputText('');
@@ -128,7 +142,10 @@ function ConversationHomeBody({ projectId, projectName, organizationId }: { proj
   return (
     <div className="atp-chat-workspace" data-right-open={rightOpen && Boolean(detail)}>
       <ConversationSidebar
-        conversations={conv.conversations} loading={conv.conversationsLoading} error={conv.conversationsError}
+        conversations={conv.conversations} total={conv.conversationsTotal}
+        hasMore={conv.hasMoreConversations} loadingMore={conv.loadingMoreConversations}
+        onLoadMore={conv.loadMoreConversations}
+        loading={conv.conversationsLoading} error={conv.conversationsError}
         activeSessionId={conv.activeSessionId} searchText={conv.searchText} includeArchived={conv.includeArchived}
         onSearchChange={conv.setSearchText} onToggleIncludeArchived={conv.setIncludeArchived}
         onSelect={(id) => { conv.setActiveSessionId(id); setRightOpen(false); }}
@@ -174,7 +191,9 @@ function ConversationHomeBody({ projectId, projectName, organizationId }: { proj
               <ConversationMessageStream
                 messages={messages} hasMore={conv.hasMoreMessages} loadingEarlier={conv.loadingEarlier}
                 earlierError={conv.earlierError} onLoadEarlier={conv.loadEarlierMessages}
-                streaming={conv.streaming} streamDraft={conv.streamDraft} pendingUserText={conv.pendingUserText}
+                streaming={conv.streaming} streamDraft={conv.streamDraft}
+                nonStreamingNotice={conv.nonStreamingNotice} fallbackNotice={conv.fallbackNotice}
+                liveActivities={conv.liveActivities} pendingUserText={conv.pendingUserText}
                 task={detail?.task} latestPlan={detail?.plans[0]} workers={detail?.workers} humanRequests={detail?.human_requests}
                 confirmingPlan={actions.confirmingPlan} respondingReqId={actions.respondingReqId}
                 onConfirmPlan={(ver) => void actions.confirmPlan(ver)} onRespondHuman={actions.respondHuman}
@@ -200,7 +219,9 @@ function ConversationHomeBody({ projectId, projectName, organizationId }: { proj
       {rightOpen && detail ? (
         <aside className="atp-chat-right-pane" aria-label="任务协作工作区">
           <WorkbenchRightPane
-            projectId={projectId} detail={detail} liveEvents={stream.events} activeTab={activeTab}
+            projectId={projectId} detail={detail} liveEvents={stream.events}
+            hasOlderEvents={stream.hasOlderEvents} loadingOlder={stream.loadingOlder} onLoadOlderEvents={stream.loadOlderEvents}
+            activeTab={activeTab}
             selectedArtifactId={selectedArtifactId} taskActionBusy={actions.taskActionBusy} busyWorkerId={actions.busyWorkerId}
             confirmingPlan={actions.confirmingPlan} revisingPlan={actions.revisingPlan}
             onTabChange={setActiveTab} onSelectArtifact={setSelectedArtifactId}

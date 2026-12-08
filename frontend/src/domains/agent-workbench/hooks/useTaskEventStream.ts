@@ -1,22 +1,21 @@
 /**
  * SuperAgent 持久化游标 SSE 实时事件流 Hook：
- * - 携带 Bearer Token 与 Last-Event-ID 订阅任务事件流；
- * - 按 event_id 严格去重并将游标持久化到 sessionStorage；
- * - 刷新或断线重连前先拉取 getTaskDetail 快照对账，再从 after_id 增量续传，确保零重复更新。
+ * - 首次加载拉取最新有界尾部窗口（tail=true, limit=200），支持 loadOlderEvents(before_id) 向前翻页；
+ * - 按 sequence/event_id 去重持久化游标，收到 cursor.expired 时快照重置并从最新游标续传；
+ * - 有限指数退避重连，卸载仅关闭本地 SSE 连接不影响后台任务。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { consumeTaskEventSse, readEventCursor, writeEventCursor } from '../api/eventStreamReader';
-import {
-  superagentApi,
-  type SuperAgentEventEnvelope,
-  type TaskDetailResponse,
-} from '../api/superagentApi';
+import { dedupSortTaskEvents } from '../api/sseFrameParser';
+import { superagentApi, type SuperAgentEventEnvelope, type TaskDetailResponse } from '../api/superagentApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 
 export type StreamConnectionState = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'closed' | 'error';
 
 const TERMINAL_PHASES = new Set(['completed', 'failed', 'partially_failed', 'cancelled', 'timed_out']);
 const SNAPSHOT_PREFIXES = ['task.', 'worker.', 'human.', 'approval.', 'artifact.', 'session.message.'];
+const EVENT_PAGE_SIZE = 200;
+const RETRY_DELAYS_MS = [1500, 3000, 5000, 8000, 10000];
 
 interface UseTaskEventStreamOptions {
   projectId: number;
@@ -27,20 +26,19 @@ interface UseTaskEventStreamOptions {
 }
 
 export function useTaskEventStream({
-  projectId,
-  taskId,
-  onSnapshot,
-  onEvent,
-  reconnectTrigger = 0,
+  projectId, taskId, onSnapshot, onEvent, reconnectTrigger = 0,
 }: UseTaskEventStreamOptions) {
   const [events, setEvents] = useState<SuperAgentEventEnvelope[]>([]);
   const [cursor, setCursor] = useState(0);
   const [connectionState, setConnectionState] = useState<StreamConnectionState>('idle');
   const [error, setError] = useState('');
+  const [hasOlderEvents, setHasOlderEvents] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [manualNonce, setManualNonce] = useState(0);
 
   const seenIdsRef = useRef<Set<number>>(new Set());
   const cursorRef = useRef(0);
+  const oldestIdRef = useRef<number | null>(null);
   const onSnapshotRef = useRef(onSnapshot);
   const onEventRef = useRef(onEvent);
   onSnapshotRef.current = onSnapshot;
@@ -48,14 +46,30 @@ export function useTaskEventStream({
 
   const reconnect = useCallback(() => setManualNonce((n) => n + 1), []);
 
+  const loadOlderEvents = useCallback(async () => {
+    const beforeId = oldestIdRef.current;
+    if (!projectId || !taskId || !beforeId || loadingOlder || !hasOlderEvents) return;
+    setLoadingOlder(true);
+    try {
+      const older = await superagentApi.listTaskEvents(projectId, taskId, { before_id: beforeId, limit: EVENT_PAGE_SIZE });
+      const { fresh } = dedupSortTaskEvents(older, seenIdsRef.current, cursorRef.current);
+      if (fresh.length > 0) {
+        oldestIdRef.current = fresh[0].id;
+        setEvents((prev) => [...fresh, ...prev]);
+      }
+      setHasOlderEvents(older.length >= EVENT_PAGE_SIZE);
+    } catch (cause) {
+      setError(getErrorMessage(cause, '加载更早任务事件失败'));
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [hasOlderEvents, loadingOlder, projectId, taskId]);
+
   useEffect(() => {
     if (!projectId || !taskId) {
-      setEvents([]);
-      setCursor(0);
-      setConnectionState('idle');
-      setError('');
-      seenIdsRef.current = new Set();
-      cursorRef.current = 0;
+      setEvents([]); setCursor(0); setConnectionState('idle'); setError('');
+      setHasOlderEvents(false); setLoadingOlder(false);
+      seenIdsRef.current = new Set(); cursorRef.current = 0; oldestIdRef.current = null;
       return;
     }
 
@@ -66,24 +80,25 @@ export function useTaskEventStream({
     let attempt = 0;
 
     seenIdsRef.current = new Set();
-    const initialCursor = readEventCursor(projectId, taskId);
-    cursorRef.current = initialCursor;
-    setCursor(initialCursor);
-    setEvents([]);
-    setError('');
+    oldestIdRef.current = null;
+    const storedCursor = readEventCursor(projectId, taskId);
+    cursorRef.current = storedCursor;
+    setCursor(storedCursor); setEvents([]); setError(''); setHasOlderEvents(false);
 
-    const appendUnique = (incoming: SuperAgentEventEnvelope[]) => {
-      const fresh: SuperAgentEventEnvelope[] = [];
-      for (const ev of incoming) {
-        const eid = Number(ev.event_id ?? ev.id ?? 0);
-        if (!eid || seenIdsRef.current.has(eid)) continue;
-        seenIdsRef.current.add(eid);
-        fresh.push({ ...ev, event_id: eid, id: eid });
-        if (eid > cursorRef.current) cursorRef.current = eid;
+    const applyIncoming = (incoming: SuperAgentEventEnvelope[], replace: boolean) => {
+      if (replace) { seenIdsRef.current = new Set(); oldestIdRef.current = null; cursorRef.current = 0; }
+      const { fresh, nextCursor } = dedupSortTaskEvents(incoming, seenIdsRef.current, cursorRef.current);
+      cursorRef.current = nextCursor;
+      if (replace) {
+        oldestIdRef.current = fresh[0]?.id ?? null;
+        writeEventCursor(projectId, taskId, nextCursor);
+        setCursor(nextCursor); setEvents(fresh);
+        return fresh;
       }
       if (!fresh.length) return [];
-      writeEventCursor(projectId, taskId, cursorRef.current);
-      setCursor(cursorRef.current);
+      if (oldestIdRef.current === null || fresh[0].id < oldestIdRef.current) oldestIdRef.current = fresh[0].id;
+      writeEventCursor(projectId, taskId, nextCursor);
+      setCursor(nextCursor);
       setEvents((prev) => [...prev, ...fresh]);
       return fresh;
     };
@@ -95,13 +110,23 @@ export function useTaskEventStream({
         try {
           const detail = await superagentApi.getTaskDetail(projectId, taskId);
           if (!disposed) onSnapshotRef.current?.(detail);
-        } catch {
-          // 忽略后台轻量对账瞬时异常
-        }
+        } catch { /* 忽略后台轻量对账瞬时异常 */ }
       }, 260);
     };
 
-    const runCycle = async (isReconnect: boolean) => {
+    const scheduleRetry = (msg?: string) => {
+      if (attempt >= RETRY_DELAYS_MS.length) {
+        setConnectionState('error');
+        setError(msg || '事件流多次重连失败，请点击重新对账');
+        return;
+      }
+      const delay = RETRY_DELAYS_MS[attempt++];
+      if (msg) setError(msg);
+      setConnectionState('reconnecting');
+      retryTimer = window.setTimeout(() => void runCycle(true, false), delay);
+    };
+
+    const runCycle = async (isReconnect: boolean, forceReset: boolean) => {
       if (disposed) return;
       setConnectionState(isReconnect ? 'reconnecting' : 'connecting');
       setError('');
@@ -111,67 +136,50 @@ export function useTaskEventStream({
         snapshot = await superagentApi.getTaskDetail(projectId, taskId);
         if (disposed) return;
         onSnapshotRef.current?.(snapshot);
-        if (seenIdsRef.current.size === 0) {
-          const history = await superagentApi.listTaskEvents(projectId, taskId, { after_id: 0, limit: 300 });
+        if (forceReset || seenIdsRef.current.size === 0) {
+          const history = await superagentApi.listTaskEvents(projectId, taskId, { tail: true, limit: EVENT_PAGE_SIZE });
           if (disposed) return;
-          appendUnique(history);
+          applyIncoming(history, forceReset);
+          setHasOlderEvents(history.length >= EVENT_PAGE_SIZE);
         }
       } catch (cause) {
-        if (!disposed) {
-          setConnectionState('error');
-          setError(getErrorMessage(cause, '拉取任务快照对账失败'));
-        }
+        if (!disposed) { setConnectionState('error'); setError(getErrorMessage(cause, '拉取任务快照对账失败')); }
         return;
       }
 
-      if (TERMINAL_PHASES.has(snapshot.task.phase)) {
-        setConnectionState('closed');
-        return;
-      }
+      if (TERMINAL_PHASES.has(snapshot.task.phase)) { setConnectionState('closed'); return; }
 
       const controller = new AbortController();
       activeController = controller;
       try {
-        const closedByDone = await consumeTaskEventSse(
-          projectId,
-          taskId,
-          cursorRef.current,
+        const { closedByDone, cursorExpired } = await consumeTaskEventSse(
+          projectId, taskId, cursorRef.current,
           {
-            onOpen: () => {
-              attempt = 0;
-              setConnectionState('live');
-            },
+            onOpen: () => { attempt = 0; setConnectionState('live'); },
             onEvent: (parsed) => {
-              for (const item of appendUnique([parsed])) {
+              for (const item of applyIncoming([parsed], false)) {
                 onEventRef.current?.(item);
-                if (SNAPSHOT_PREFIXES.some((p) => item.event_family.startsWith(p))) {
-                  scheduleSnapshot();
-                }
+                const key = item.event_type || item.event_family;
+                if (SNAPSHOT_PREFIXES.some((p) => key.startsWith(p))) scheduleSnapshot();
               }
             },
+            onCursorExpired: () => { writeEventCursor(projectId, taskId, 0); cursorRef.current = 0; },
             onDone: () => scheduleSnapshot(),
             onErrorEvent: (raw) => setError(raw),
           },
           controller.signal,
         );
         if (disposed) return;
-        if (closedByDone) {
-          setConnectionState('closed');
-          return;
-        }
-        attempt += 1;
-        setConnectionState('reconnecting');
-        retryTimer = window.setTimeout(() => void runCycle(true), Math.min(5000, 1500 * attempt));
+        if (cursorExpired) { void runCycle(true, true); return; }
+        if (closedByDone) { setConnectionState('closed'); return; }
+        scheduleRetry();
       } catch (cause) {
         if (disposed || controller.signal.aborted) return;
-        attempt += 1;
-        setError(getErrorMessage(cause, '事件流断开，正在续传'));
-        setConnectionState('reconnecting');
-        retryTimer = window.setTimeout(() => void runCycle(true), Math.min(5000, 1500 * attempt));
+        scheduleRetry(getErrorMessage(cause, '事件流断开，正在续传'));
       }
     };
 
-    void runCycle(false);
+    void runCycle(false, false);
     return () => {
       disposed = true;
       activeController?.abort();
@@ -180,5 +188,5 @@ export function useTaskEventStream({
     };
   }, [projectId, taskId, reconnectTrigger, manualNonce]);
 
-  return { events, cursor, connectionState, error, reconnect };
+  return { events, cursor, connectionState, error, hasOlderEvents, loadingOlder, loadOlderEvents, reconnect };
 }

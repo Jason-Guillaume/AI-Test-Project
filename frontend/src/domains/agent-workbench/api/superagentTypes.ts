@@ -26,18 +26,14 @@ export interface PlanNodeSpec {
   produces_artifact_type?: string | null;
 }
 
-export interface PlanEdgeSpec {
-  source: string;
-  target: string;
-}
-
+export interface PlanEdgeSpec { source: string; target: string }
 export interface SuperAgentTask {
   id: number;
   organization_id: number;
   project_id: number;
   session_id: number;
-  parent_job_id: number | null;
-  team_id: number | null;
+  parent_job_id?: number | null;
+  team_id?: number | null;
   created_by: number;
   title: string;
   goal: string;
@@ -53,7 +49,7 @@ export interface SuperAgentTask {
   max_rework_rounds: number;
   rework_count: number;
   page_context_json: Record<string, unknown>;
-  context_refs_json: Array<Record<string, unknown>>;
+  context_refs_json: unknown[];
   effective_team_snapshot_json: Record<string, unknown>;
   usage_json: Record<string, unknown>;
   version: number;
@@ -178,48 +174,42 @@ export interface ArtifactRevision {
 }
 
 export interface ArtifactDetailResponse {
-  artifact: SuperAgentArtifact;
-  current_content: Record<string, unknown>;
-  revisions: ArtifactRevision[];
-  suggestions: ArtifactRevision[];
+  artifact: SuperAgentArtifact; current_content: Record<string, unknown>;
+  revisions: ArtifactRevision[]; suggestions: ArtifactRevision[];
 }
-
 export interface ArtifactItemDiff {
-  item_id: string;
-  action: 'added' | 'removed' | 'modified';
-  changed_fields?: string[];
-  old?: Record<string, unknown>;
-  new?: Record<string, unknown>;
+  item_id: string; action: 'added' | 'removed' | 'modified';
+  changed_fields?: string[]; old?: Record<string, unknown>; new?: Record<string, unknown>;
 }
-
 export interface ArtifactDiffResponse {
-  artifact_id: number;
-  from_rev: number;
-  to_rev: number;
-  changed_field_count: number;
+  artifact_id: number; from_rev: number; to_rev: number; changed_field_count: number;
   field_diffs: Array<{ field: string; old: unknown; new: unknown }>;
-  item_diffs: ArtifactItemDiff[];
-  unified_diffs: Record<string, string>;
+  item_diffs: ArtifactItemDiff[]; unified_diffs: Record<string, string>;
 }
-
 export interface ArtifactCommitResponse {
-  artifact_id: number;
-  approved_revision: number;
-  status: string;
-  committed: CommittedRecordRef[];
-  skipped_unselected: number;
+  artifact_id: number; approved_revision: number; status: string;
+  committed: CommittedRecordRef[]; skipped_unselected: number;
 }
 
 export interface SuperAgentEventEnvelope {
-  event_id: number;
+  schema_version?: string;
+  event_id: number | string;
   id: number;
+  sequence?: number;
   event_type: string;
   event_family: string;
   project_id: number;
   task_id: number | null;
   session_id: number | null;
+  turn_id?: number | null;
+  worker_id?: number | null;
   worker_run_id: number | null;
+  attempt_id?: string | null;
+  attempt_no?: number | null;
+  plan_version?: number | null;
   job_id: number | null;
+  job_event_id?: number | null;
+  correlation_id?: string;
   trace_id: string;
   timestamp: string | null;
   payload: Record<string, unknown>;

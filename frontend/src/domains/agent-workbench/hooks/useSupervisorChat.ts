@@ -1,5 +1,6 @@
 import { App } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import { buildScopedPageContext } from '../api/contextScopeHelpers';
 import { streamSupervisorChat } from '../api/eventStreamReader';
 import { superagentApi } from '../api/superagentApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
@@ -30,7 +31,7 @@ export function useSupervisorChat({
     try {
       const result = await streamSupervisorChat(projectId, activeTaskId, {
         message: text,
-        page_context: pageContext.resource_type || pageContext.extra_refs.length ? { ...pageContext } : undefined,
+        page_context: pageContext.resource_type || pageContext.extra_refs.length ? buildScopedPageContext(pageContext) : undefined,
       }, setChatDraft, request.signal);
       await onRefresh();
       if (result.proposal?.kind === 'plan_change') {

@@ -1,31 +1,27 @@
 /**
  * SuperAgent 三入口共享会话生命周期 Hook：
- * - 不可变请求归属令牌隔离并发/切换会话回调，防止过期 finally 污染新请求；
- * - 复用 useConversationHistory 提供最新页默认加载与游标分页归并；
- * - 按项目 + 入口 + 会话保留可恢复草稿，仅在服务端确认持久化后清空；
- * - 生成并跨重试复用 client_message_id，支持断线恢复查询。
+ * - 统一消费 SSE 事件信封（delta/cumulative/snapshot/fallback 重置/non-streaming 状态/实时活动时间线）；
+ * - 严格区分「停止回复」（调后端 /turns/{client_message_id}/cancel + abort）与「关闭流」（卸载/切换仅 abort）；
+ * - 复用 useConversationList 服务端分页与 useConversationHistory 游标分页，保留可恢复草稿。
  */
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { App } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  conversationApi,
-  ConversationStreamError,
-  streamConversationMessage,
-  type ConversationSendPayload,
-  type ConversationStreamDone,
+  conversationApi, ConversationStreamError, streamConversationMessage,
+  type ConversationSendPayload, type ConversationStreamDone,
 } from '../api/conversationApi';
 import {
-  createRequestToken,
-  generateClientMessageId,
-  isCurrentRequestToken,
-  readStoredDraft,
-  readStoredSessionId,
-  writeStoredDraft,
-  writeStoredSessionId,
+  createRequestToken, generateClientMessageId, isCurrentRequestToken,
+  readStoredDraft, readStoredSessionId, writeStoredDraft, writeStoredSessionId,
   type RequestOwnershipToken,
 } from '../api/conversationStateHelpers';
+import {
+  INITIAL_STREAM_DRAFT_STATE, reconcileStreamDraft, reduceLiveActivity,
+  type LiveActivityItem, type StreamDraftState,
+} from '../api/sseActivityReducer';
 import { useConversationHistory } from './useConversationHistory';
+import { useConversationList } from './useConversationList';
 import { getErrorMessage } from '@/shared/api/httpClient';
 
 export type ConversationTurnPhase = 'idle' | 'accepted' | 'running' | 'reconnecting' | 'failed';
@@ -43,40 +39,31 @@ export function useConversationSession({
 }: UseConversationSessionOptions) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
-  const [searchText, setSearchText] = useState('');
-  const [includeArchived, setIncludeArchived] = useState(false);
-  const [activeSessionId, setActiveSessionIdState] = useState<number | null>(
-    () => initialSessionId ?? readStoredSessionId(projectId, scopeKey),
-  );
+  const [activeSessionId, setActiveSessionIdState] = useState<number | null>(() => initialSessionId ?? readStoredSessionId(projectId, scopeKey));
   const [draft, setDraftState] = useState(() => readStoredDraft(projectId, scopeKey, initialSessionId ?? readStoredSessionId(projectId, scopeKey)));
   const [streaming, setStreaming] = useState(false);
   const [turnPhase, setTurnPhase] = useState<ConversationTurnPhase>('idle');
-  const [streamDraft, setStreamDraft] = useState('');
+  const [draftState, setDraftStateStream] = useState<StreamDraftState>(INITIAL_STREAM_DRAFT_STATE);
+  const [liveActivities, setLiveActivities] = useState<LiveActivityItem[]>([]);
   const [pendingUserText, setPendingUserText] = useState('');
   const [lastError, setLastError] = useState<{ code: string; message: string } | null>(null);
 
   const activeRequestRef = useRef<RequestOwnershipToken | null>(null);
+  const activeTurnRef = useRef<{ sessionId: number; clientMessageId: string } | null>(null);
   const lastPayloadRef = useRef<ConversationSendPayload | null>(null);
   const unmountedRef = useRef(false);
 
+  // 卸载仅关闭本地 SSE 流，绝不取消后端任务或轮次
   useEffect(() => {
     unmountedRef.current = false;
-    return () => {
-      unmountedRef.current = true;
-      activeRequestRef.current?.controller.abort();
-      activeRequestRef.current = null;
-    };
+    return () => { unmountedRef.current = true; activeRequestRef.current?.controller.abort(); activeRequestRef.current = null; activeTurnRef.current = null; };
   }, []);
 
   const resetTransient = useCallback((nextSessionId: number | null) => {
     activeRequestRef.current?.controller.abort();
-    activeRequestRef.current = null;
-    lastPayloadRef.current = null;
-    setStreaming(false);
-    setTurnPhase('idle');
-    setStreamDraft('');
-    setPendingUserText('');
-    setLastError(null);
+    activeRequestRef.current = null; activeTurnRef.current = null; lastPayloadRef.current = null;
+    setStreaming(false); setTurnPhase('idle'); setDraftStateStream(INITIAL_STREAM_DRAFT_STATE);
+    setLiveActivities([]); setPendingUserText(''); setLastError(null);
     setDraftState(readStoredDraft(projectId, scopeKey, nextSessionId));
   }, [projectId, scopeKey]);
 
@@ -87,21 +74,15 @@ export function useConversationSession({
   }, [projectId, scopeKey, initialSessionId, resetTransient]);
 
   const setActiveSessionId = useCallback((id: number | null) => {
-    resetTransient(id);
-    setActiveSessionIdState(id);
-    writeStoredSessionId(projectId, scopeKey, id);
+    resetTransient(id); setActiveSessionIdState(id); writeStoredSessionId(projectId, scopeKey, id);
   }, [projectId, scopeKey, resetTransient]);
 
   const clearInvalidSession = useCallback(() => setActiveSessionId(null), [setActiveSessionId]);
   const setDraft = useCallback((next: string) => {
-    setDraftState(next);
-    writeStoredDraft(projectId, scopeKey, activeSessionId, next);
+    setDraftState(next); writeStoredDraft(projectId, scopeKey, activeSessionId, next);
   }, [activeSessionId, projectId, scopeKey]);
 
-  const conversationsQuery = useQuery({
-    queryKey: ['superagent', projectId, 'conversations', searchText, includeArchived],
-    queryFn: () => conversationApi.list(projectId, { q: searchText.trim() || undefined, include_archived: includeArchived, limit: 60 }),
-  });
+  const listState = useConversationList(projectId);
   const history = useConversationHistory(projectId, activeSessionId, clearInvalidSession);
 
   const invalidateAll = useCallback(async (sid?: number | null) => {
@@ -112,14 +93,22 @@ export function useConversationSession({
     ]);
   }, [projectId, queryClient]);
 
+  const finishTurn = useCallback(async (sid: number, result: ConversationStreamDone, isOwned: () => boolean) => {
+    setDraftState(''); writeStoredDraft(projectId, scopeKey, sid, ''); lastPayloadRef.current = null; setTurnPhase('idle');
+    await invalidateAll(sid);
+    if (isOwned()) await onAfterSend?.(result);
+    return result;
+  }, [invalidateAll, onAfterSend, projectId, scopeKey]);
+
   const sendMessage = useCallback(async (payload: ConversationSendPayload): Promise<ConversationStreamDone | null> => {
     const trimmed = payload.message.trim();
     if (!trimmed || activeRequestRef.current) return null;
-    const requestPayload: ConversationSendPayload = { ...payload, message: trimmed, client_message_id: payload.client_message_id || generateClientMessageId() };
+    const clientMsgId = payload.client_message_id || generateClientMessageId();
+    const requestPayload: ConversationSendPayload = { ...payload, message: trimmed, client_message_id: clientMsgId };
     const token = createRequestToken(projectId, activeSessionId);
-    activeRequestRef.current = token;
-    lastPayloadRef.current = requestPayload;
-    setStreaming(true); setTurnPhase('accepted'); setStreamDraft(''); setPendingUserText(trimmed); setLastError(null);
+    activeRequestRef.current = token; lastPayloadRef.current = requestPayload;
+    setStreaming(true); setTurnPhase('accepted'); setDraftStateStream(INITIAL_STREAM_DRAFT_STATE);
+    setLiveActivities([]); setPendingUserText(trimmed); setLastError(null);
     const isOwned = () => !unmountedRef.current && isCurrentRequestToken(activeRequestRef.current, token);
     let sid = token.sessionId;
     try {
@@ -131,65 +120,71 @@ export function useConversationSession({
         sid = created.id;
         setActiveSessionIdState(sid); writeStoredSessionId(projectId, scopeKey, sid); writeStoredDraft(projectId, scopeKey, null, '');
       }
-      const result = await streamConversationMessage(
-        projectId, sid, requestPayload,
-        {
-          onAccepted: () => { if (!isOwned()) return; setTurnPhase('running'); setDraftState(''); writeStoredDraft(projectId, scopeKey, sid, ''); },
-          onToken: (text) => { if (isOwned()) { setTurnPhase('running'); setStreamDraft(text); } },
-          onTaskCreated: (info) => { if (isOwned()) onTaskCreated?.(info.task_id); },
+      activeTurnRef.current = { sessionId: sid, clientMessageId: clientMsgId };
+      const result = await streamConversationMessage(projectId, sid, requestPayload, {
+        onAccepted: (info) => {
+          if (!isOwned()) return;
+          activeTurnRef.current = { sessionId: sid!, clientMessageId: info.client_message_id || clientMsgId };
+          setTurnPhase('running'); setDraftState(''); writeStoredDraft(projectId, scopeKey, sid, '');
         },
-        token.controller.signal,
-      );
-      if (!isOwned()) return null;
-      setDraftState(''); writeStoredDraft(projectId, scopeKey, sid, ''); lastPayloadRef.current = null; setTurnPhase('idle');
-      await invalidateAll(sid);
-      if (isOwned()) await onAfterSend?.(result);
-      return result;
+        onToken: (text) => { if (isOwned()) { setTurnPhase('running'); setDraftStateStream((p) => ({ ...p, text, nonStreamingNotice: null })); } },
+        onEnvelope: (env) => {
+          if (!isOwned()) return;
+          setTurnPhase('running');
+          setDraftStateStream((prev) => reconcileStreamDraft(prev, env.event_type, env.payload, env.attempt_id));
+          setLiveActivities((prev) => reduceLiveActivity(prev, env));
+        },
+        onTaskCreated: (info) => { if (isOwned()) onTaskCreated?.(info.task_id); },
+      }, token.controller.signal);
+      return isOwned() ? await finishTurn(sid, result, isOwned) : null;
     } catch (cause) {
       if (!isOwned()) return null;
       const code = cause instanceof ConversationStreamError ? cause.code : 'SEND_FAILED';
       const msg = cause instanceof ConversationStreamError ? cause.message : getErrorMessage(cause);
-      if (code === 'STREAM_INTERRUPTED' && sid && requestPayload.client_message_id) {
+      if (code === 'STREAM_INTERRUPTED' && sid && clientMsgId) {
         setTurnPhase('reconnecting');
-        const snap = await conversationApi.getTurnStatus(projectId, sid, requestPayload.client_message_id).catch(() => null);
-        if (isOwned() && snap?.phase === 'completed' && snap.result) {
-          setDraftState(''); writeStoredDraft(projectId, scopeKey, sid, ''); lastPayloadRef.current = null; setTurnPhase('idle');
-          await invalidateAll(sid);
-          if (isOwned()) await onAfterSend?.(snap.result);
-          return snap.result;
-        }
+        const snap = await conversationApi.getTurnStatus(projectId, sid, clientMsgId).catch(() => null);
+        if (isOwned() && snap?.phase === 'completed' && snap.result) return finishTurn(sid, snap.result, isOwned);
       }
       setTurnPhase(code === 'STREAM_INTERRUPTED' ? 'reconnecting' : 'failed');
       setLastError({ code, message: msg });
       return null;
     } finally {
       if (!unmountedRef.current && activeRequestRef.current?.requestId === token.requestId) {
-        activeRequestRef.current = null; setStreaming(false); setStreamDraft(''); setPendingUserText('');
+        activeRequestRef.current = null; activeTurnRef.current = null;
+        setStreaming(false); setDraftStateStream(INITIAL_STREAM_DRAFT_STATE); setPendingUserText('');
       }
     }
-  }, [activeSessionId, invalidateAll, onAfterSend, onTaskCreated, projectId, scopeKey]);
+  }, [activeSessionId, finishTurn, onTaskCreated, projectId, scopeKey]);
 
   const cancelReply = useCallback(() => {
     const current = activeRequestRef.current;
+    const turn = activeTurnRef.current;
     if (!current) return;
-    activeRequestRef.current = null; current.controller.abort();
-    setStreaming(false); setTurnPhase('idle'); setStreamDraft(''); setPendingUserText('');
-    message.info('已停止当前回复（后台运行中的任务不受影响）');
-  }, [message]);
+    activeRequestRef.current = null; activeTurnRef.current = null;
+    current.controller.abort();
+    setStreaming(false); setTurnPhase('idle'); setDraftStateStream(INITIAL_STREAM_DRAFT_STATE); setPendingUserText('');
+    if (!turn) { message.info('已停止当前回复（后台协作任务不受影响）'); return; }
+    void conversationApi.cancelTurn(projectId, turn.sessionId, turn.clientMessageId)
+      .then((res) => {
+        message.info(res.already_completed ? '本轮回复已完成，正在同步最终消息' : '已向服务端停止当前回复（后台协作任务不受影响）');
+        return invalidateAll(turn.sessionId);
+      })
+      .catch(() => message.info('已停止当前回复流（后台协作任务不受影响）'));
+  }, [invalidateAll, message, projectId]);
 
   const updateMeta = useCallback(async (sessionId: number, patch: Parameters<typeof conversationApi.update>[2], toast?: string, archiveHide?: boolean) => {
     const updated = await conversationApi.update(projectId, sessionId, patch);
-    if (archiveHide && activeSessionId === sessionId && !includeArchived) setActiveSessionId(null);
+    if (archiveHide && activeSessionId === sessionId && !listState.includeArchived) setActiveSessionId(null);
     await invalidateAll(sessionId);
     if (toast) message.success(toast);
     return updated;
-  }, [activeSessionId, includeArchived, invalidateAll, message, projectId, setActiveSessionId]);
+  }, [activeSessionId, invalidateAll, listState.includeArchived, message, projectId, setActiveSessionId]);
 
   return {
-    activeSessionId, setActiveSessionId, searchText, setSearchText, includeArchived, setIncludeArchived,
-    draft, setDraft, conversations: conversationsQuery.data ?? [], conversationsLoading: conversationsQuery.isPending,
-    conversationsError: conversationsQuery.error, refetchConversations: conversationsQuery.refetch,
-    ...history, streaming, turnPhase, streamDraft, pendingUserText, lastError,
+    activeSessionId, setActiveSessionId, ...listState, draft, setDraft, ...history,
+    streaming, turnPhase, streamDraft: draftState.text, nonStreamingNotice: draftState.nonStreamingNotice,
+    fallbackNotice: draftState.fallbackNotice, liveActivities, pendingUserText, lastError,
     clearError: () => setLastError(null), hasActiveChatModel: history.detail?.has_active_chat_model ?? true,
     sendMessage, cancelReply,
     retryLastMessage: () => (lastPayloadRef.current ? sendMessage(lastPayloadRef.current) : Promise.resolve(null)),

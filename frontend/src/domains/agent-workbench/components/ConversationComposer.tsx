@@ -139,7 +139,17 @@ export function ConversationComposer({
 
       <div className="atp-composer-toolbar">
         <Space size={6} wrap>
-          <ContextPickerPopover projectId={projectId} onAttach={onAttachRef} />
+          <ContextPickerPopover
+            projectId={projectId}
+            selectedRefs={extraRefs}
+            onAttach={onAttachRef}
+            onRemoveRef={onRemoveRef}
+            knowledgeRetrieval={settings.knowledgeRetrieval ?? 'auto'}
+            knowledgeScopeIds={settings.knowledgeScopeIds ?? []}
+            onKnowledgeChange={(mode, scopeIds) =>
+              onSettingsChange({ ...settings, knowledgeRetrieval: mode, knowledgeScopeIds: scopeIds })
+            }
+          />
           <Tooltip title="默认自动判断直接回答、补充澄清还是启动并行协作；可在右侧「设置」中切换">
             <Tag color="cyan" style={{ margin: 0, cursor: 'default' }}>
               {MODE_LABELS[settings.mode]}

@@ -3,7 +3,11 @@
  * 供对话首页（TaskComposerPage）、三栏工作台（AgentWorkbenchPage）与全局上下文助手（SuperAgentPanel）共用。
  */
 import { httpClient, tokenStore } from '@/shared/api/httpClient';
-import type { TaskMode, TaskModelRole } from './superagentTypes';
+import type { Paginated, Schemas } from '@/shared/api/types';
+import { normalizeSseEnvelope, parseSseStream } from './sseFrameParser';
+import type { SuperAgentEventEnvelope, TaskMode, TaskModelRole } from './superagentTypes';
+
+export type ConversationTurnCancelOut = Schemas['ConversationTurnCancelOut'];
 
 export interface ConversationSummary {
   id: number;
@@ -134,6 +138,14 @@ export const conversationApi = {
       .get<ConversationSummary[]>(`/projects/${projectId}/superagent/conversations`, { params })
       .then((r) => r.data),
 
+  listPaged: (
+    projectId: number,
+    params?: { page?: number; page_size?: number; keyword?: string; include_archived?: boolean },
+  ) =>
+    httpClient
+      .get<Paginated<ConversationSummary>>(`/projects/${projectId}/superagent/conversations/paged`, { params })
+      .then((r) => r.data),
+
   create: (
     projectId: number,
     body?: {
@@ -166,6 +178,13 @@ export const conversationApi = {
       )
       .then((r) => r.data),
 
+  cancelTurn: (projectId: number, sessionId: number, clientMessageId: string) =>
+    httpClient
+      .post<ConversationTurnCancelOut>(
+        `/projects/${projectId}/superagent/conversations/${sessionId}/turns/${encodeURIComponent(clientMessageId)}/cancel`,
+      )
+      .then((r) => r.data),
+
   update: (
     projectId: number,
     sessionId: number,
@@ -184,40 +203,14 @@ export const conversationApi = {
       .then((r) => r.data),
 };
 
-async function* parseSseFrames(body: ReadableStream<Uint8Array>, signal: AbortSignal) {
-  const reader = body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-  try {
-    while (!signal.aborted) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const chunks = buffer.split(/\r?\n\r?\n/);
-      buffer = chunks.pop() ?? '';
-      for (const chunk of chunks) {
-        let eventName = 'message';
-        const lines: string[] = [];
-        for (const line of chunk.split(/\r?\n/)) {
-          if (line.startsWith('event:')) eventName = line.slice(6).trim();
-          else if (line.startsWith('data:')) lines.push(line.slice(5).trim());
-        }
-        if (lines.length) yield { name: eventName, data: lines.join('\n') };
-      }
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-}
-
 export async function streamConversationMessage(
   projectId: number,
   sessionId: number,
   payload: ConversationSendPayload,
   callbacks: {
     onAccepted?: (info: { client_message_id: string; user_message_id?: number; phase?: string }) => void;
-    onToken: (reply: string) => void;
+    onToken?: (reply: string) => void;
+    onEnvelope?: (envelope: SuperAgentEventEnvelope) => void;
     onTaskCreated?: (info: { task_id: number; task_phase?: string }) => void;
   },
   signal: AbortSignal,
@@ -249,28 +242,41 @@ export async function streamConversationMessage(
     throw new ConversationStreamError(code, msg);
   }
 
-  for await (const frame of parseSseFrames(response.body, signal)) {
-    const data = JSON.parse(frame.data) as Record<string, unknown>;
-    if (frame.name === 'accepted' && typeof data.client_message_id === 'string') {
-      callbacks.onAccepted?.({
-        client_message_id: data.client_message_id,
-        user_message_id: typeof data.user_message_id === 'number' ? data.user_message_id : undefined,
-        phase: typeof data.phase === 'string' ? data.phase : undefined,
-      });
-    } else if (frame.name === 'token' && typeof data.reply === 'string') {
-      callbacks.onToken(data.reply);
-    } else if (frame.name === 'task_created' && typeof data.task_id === 'number') {
-      callbacks.onTaskCreated?.({
-        task_id: data.task_id,
-        task_phase: typeof data.task_phase === 'string' ? data.task_phase : undefined,
-      });
-    } else if (frame.name === 'error') {
-      throw new ConversationStreamError(
-        String(data.code ?? 'CONVERSATION_STREAM_FAILED'),
-        String(data.message ?? '对话响应失败，请重试'),
-      );
-    } else if (frame.name === 'done') {
-      return data as unknown as ConversationStreamDone;
+  for await (const frame of parseSseStream(response.body, signal)) {
+    if (frame.name === 'stream.heartbeat') continue;
+    const raw = JSON.parse(frame.data) as Record<string, unknown>;
+    const envelope = normalizeSseEnvelope(raw, frame.name, frame.id);
+    const evType = envelope.event_type;
+    const evPayload = envelope.payload;
+
+    if (evType === 'stream.heartbeat') continue;
+    callbacks.onEnvelope?.(envelope);
+
+    if (frame.name === 'accepted' || evType === 'turn.accepted') {
+      const cid = String(evPayload.client_message_id ?? raw.client_message_id ?? '');
+      if (cid) {
+        const uid = evPayload.user_message_id ?? raw.user_message_id;
+        const phase = evPayload.phase ?? raw.phase;
+        callbacks.onAccepted?.({
+          client_message_id: cid,
+          user_message_id: typeof uid === 'number' ? uid : undefined,
+          phase: typeof phase === 'string' ? phase : undefined,
+        });
+      }
+    } else if (frame.name === 'token' && typeof raw.reply === 'string') {
+      callbacks.onToken?.(raw.reply);
+    } else if (frame.name === 'task_created' || evType === 'task.created') {
+      const tid = evPayload.task_id ?? raw.task_id;
+      if (typeof tid === 'number') {
+        const tp = evPayload.task_phase ?? raw.task_phase;
+        callbacks.onTaskCreated?.({ task_id: tid, task_phase: typeof tp === 'string' ? tp : undefined });
+      }
+    } else if (frame.name === 'error' || evType === 'stream.error') {
+      const code = String(evPayload.code ?? raw.code ?? 'CONVERSATION_STREAM_FAILED');
+      const msg = String(evPayload.message ?? raw.message ?? '对话响应失败，请重试');
+      throw new ConversationStreamError(code, msg);
+    } else if (frame.name === 'done' || evType === 'stream.done') {
+      return raw as unknown as ConversationStreamDone;
     }
   }
   throw new ConversationStreamError('STREAM_INTERRUPTED', '对话流意外中断，可点击重试继续');

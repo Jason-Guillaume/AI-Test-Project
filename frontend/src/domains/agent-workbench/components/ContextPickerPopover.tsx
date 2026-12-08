@@ -1,131 +1,235 @@
 /**
- * 共享上下文资产选择浮层（供首页对话、工作台和全局助手统一复用）：
- * 通过服务端搜索与分页挂载需求、测试点、用例、接口、业务场景或知识文档，超过首页的记录同样可选。
- * 知识库检索范围在「设置 → 知识检索」中配置，这里只挂载需要聚焦分析的具体资产。
+ * 多资产与目录级上下文选择浮层（供首页对话、协作工作台和全局助手统一复用）：
+ * - 支持跨接口目录树（复用 ApiCollectionTree + 递归开关 + 排除项）、用例、需求、测试点、场景、脚本、缺陷、报告与知识文档多选；
+ * - 单选后不自动关闭，提供实时选区摘要（已选数/包含子目录/排除数/索引摘要 + 按需读取）、知识检索模式切换、清空与应用。
  */
 import { PlusOutlined } from '@ant-design/icons';
-import { Button, Popover, Select, Space, Typography } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Badge, Button, Divider, Popover, Segmented, Select, Space, Tag, Typography } from 'antd';
+import { useEffect, useState } from 'react';
+import { encodeFolderScopeRef, hydratePickerDraft } from '../api/contextScopeHelpers';
+import { ContextPickerApiTab, type SelectedFolderEntry } from './ContextPickerApiTab';
+import { ContextPickerAssetList, FLAT_ASSET_SPECS, type FlatAssetKind } from './ContextPickerAssetList';
+import type { KnowledgeRetrievalMode } from './ConversationSettingsPopover';
 import { httpClient } from '@/shared/api/httpClient';
-import { RemoteResourceSelect, type RemoteSelectOption } from '@/shared/components/RemoteResourceSelect';
 import type { ContextReferenceItem } from '@/shared/context/PageContext';
-interface AssetRow {
-  id: number;
-  name?: string;
-  title?: string;
-  method?: string;
-  path?: string;
-  version?: number;
-  current_version?: number;
-}
-type AssetKind = 'requirement' | 'test_point' | 'test_case' | 'api_definition' | 'scenario' | 'knowledge_document';
-interface KindSpec {
-  label: string;
-  url: (projectId: number) => string;
-  /** 后端已支持 page/page_size/keyword 分页搜索；否则取完整列表在本地过滤分页 */
-  paged: boolean;
-}
-const KIND_SPECS: Record<AssetKind, KindSpec> = {
-  requirement: { label: '需求', url: (p) => `/projects/${p}/test-requirements`, paged: true },
-  test_point: { label: '测试点', url: (p) => `/projects/${p}/test-points`, paged: true },
-  test_case: { label: '用例', url: (p) => `/projects/${p}/test-cases`, paged: true },
-  api_definition: { label: '接口', url: (p) => `/projects/${p}/apis`, paged: true },
-  scenario: { label: '业务场景', url: (p) => `/projects/${p}/scenarios`, paged: false },
-  knowledge_document: { label: '知识文档', url: (p) => `/projects/${p}/knowledge/documents`, paged: false },
-};
-function rowTitle(row: AssetRow): string {
-  const base = row.title ?? row.name ?? row.path ?? `#${row.id}`;
-  return row.method ? `${row.method} ${base}` : base;
-}
-function rowRevision(row: AssetRow): number | undefined {
-  return row.version ?? row.current_version;
-}
+
+type PickerCategory = 'api_definition' | FlatAssetKind;
+
 interface ContextPickerPopoverProps {
   projectId: number;
+  selectedRefs?: ContextReferenceItem[];
   onAttach: (item: ContextReferenceItem) => void;
+  onRemoveRef?: (key: string) => void;
+  knowledgeRetrieval?: KnowledgeRetrievalMode;
+  knowledgeScopeIds?: number[];
+  onKnowledgeChange?: (mode: KnowledgeRetrievalMode, scopeIds: number[]) => void;
 }
-export function ContextPickerPopover({ projectId, onAttach }: ContextPickerPopoverProps) {
+
+const CATEGORY_OPTIONS: Array<{ value: PickerCategory; label: string }> = [
+  { value: 'api_definition', label: '接口目录' },
+  { value: 'test_case', label: '用例' },
+  { value: 'requirement', label: '需求' },
+  { value: 'test_point', label: '测试点' },
+  { value: 'scenario', label: '场景' },
+  { value: 'script', label: '脚本' },
+  { value: 'defect', label: '缺陷' },
+  { value: 'report', label: '报告' },
+  { value: 'knowledge_document', label: '知识文档' },
+];
+
+export function ContextPickerPopover({
+  projectId, selectedRefs = [], onAttach, onRemoveRef,
+  knowledgeRetrieval = 'auto', knowledgeScopeIds = [], onKnowledgeChange,
+}: ContextPickerPopoverProps) {
   const [open, setOpen] = useState(false);
-  const [assetType, setAssetType] = useState<AssetKind>('test_case');
-  const rowsById = useRef(new Map<number, AssetRow>());
-  // 切换项目或资产类型时丢弃缓存的候选记录，避免把其他项目的资产挂进对话
+  const [category, setCategory] = useState<PickerCategory>('api_definition');
+  const [draftRefs, setDraftRefs] = useState<Map<string, ContextReferenceItem>>(() => new Map());
+  const [draftFolders, setDraftFolders] = useState<Map<number, SelectedFolderEntry>>(() => new Map());
+  const [recursive, setRecursive] = useState(true);
+  const [excludedApiIds, setExcludedApiIds] = useState<Set<number>>(() => new Set());
+  const [draftKbMode, setDraftKbMode] = useState<KnowledgeRetrievalMode>(knowledgeRetrieval);
+  const [draftKbIds, setDraftKbIds] = useState<number[]>(knowledgeScopeIds);
+
+  // 切换项目立即清空草稿选区，杜绝跨项目资产泄漏
   useEffect(() => {
-    rowsById.current = new Map();
-  }, [projectId, assetType]);
-  const spec = KIND_SPECS[assetType];
-  async function fetchPage(params: { page: number; page_size: number; keyword?: string }) {
-    let rows: AssetRow[];
-    let total: number;
-    if (spec.paged) {
-      const resp = await httpClient.get<{ items: AssetRow[]; total: number }>(spec.url(projectId), { params });
-      rows = resp.data.items ?? [];
-      total = resp.data.total ?? rows.length;
-    } else {
-      const all = (await httpClient.get<AssetRow[]>(spec.url(projectId))).data ?? [];
-      const kw = params.keyword?.toLowerCase();
-      const filtered = kw ? all.filter((r) => rowTitle(r).toLowerCase().includes(kw)) : all;
-      const start = (params.page - 1) * params.page_size;
-      rows = filtered.slice(start, start + params.page_size);
-      total = filtered.length;
+    setDraftRefs(new Map());
+    setDraftFolders(new Map());
+    setExcludedApiIds(new Set());
+    setDraftKbIds([]);
+  }, [projectId]);
+
+  const basesQuery = useQuery({
+    queryKey: ['superagent', projectId, 'picker-knowledge-bases'],
+    queryFn: () => httpClient.get<Array<{ id: number; name: string }>>(`/projects/${projectId}/knowledge/bases`).then((r) => r.data),
+    enabled: open && draftKbMode === 'restricted',
+  });
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (nextOpen) {
+      const hydrated = hydratePickerDraft(selectedRefs);
+      setDraftRefs(hydrated.refs);
+      setDraftFolders(hydrated.folders);
+      setRecursive(hydrated.recursive);
+      setExcludedApiIds(hydrated.excludedApiIds);
+      setDraftKbMode(knowledgeRetrieval);
+      setDraftKbIds(knowledgeScopeIds);
     }
-    rows.forEach((row) => rowsById.current.set(row.id, row));
-    const items: RemoteSelectOption[] = rows.map((row) => {
-      const revision = rowRevision(row);
-      return { value: row.id, label: `#${row.id} ${rowTitle(row)}${revision ? ` · v${revision}` : ''}` };
-    });
-    return { items, total };
+    setOpen(nextOpen);
   }
-  function handleSelect(assetId: number | string) {
-    const found = rowsById.current.get(Number(assetId));
-    if (!found) return;
-    onAttach({
-      key: `${assetType}:${found.id}`,
-      resource_type: assetType,
-      resource_id: found.id,
-      label: `${spec.label} · ${rowTitle(found)}`,
-      revision: rowRevision(found),
+
+  function toggleRef(item: ContextReferenceItem) {
+    setDraftRefs((prev) => {
+      const next = new Map(prev);
+      if (next.has(item.key)) next.delete(item.key); else next.set(item.key, item);
+      return next;
     });
+  }
+
+  function toggleFolder(folder: SelectedFolderEntry) {
+    setDraftFolders((prev) => {
+      const next = new Map(prev);
+      if (next.has(folder.id)) next.delete(folder.id); else next.set(folder.id, folder);
+      return next;
+    });
+  }
+
+  function toggleExcludeApi(apiId: number) {
+    setExcludedApiIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(apiId)) next.delete(apiId); else next.add(apiId);
+      return next;
+    });
+  }
+
+  function applySelection() {
+    const exclList = Array.from(excludedApiIds);
+    const targetRefs: ContextReferenceItem[] = [
+      ...draftRefs.values(),
+      ...Array.from(draftFolders.values()).map((folder) =>
+        encodeFolderScopeRef({ projectId, folderId: folder.id, folderName: folder.name, recursive, excludeIds: exclList }),
+      ),
+    ];
+    const targetKeys = new Set(targetRefs.map((r) => r.key));
+    if (onRemoveRef) {
+      for (const existing of selectedRefs) {
+        if (!targetKeys.has(existing.key) || existing.resource_type === 'api_collection') {
+          onRemoveRef(existing.key);
+        }
+      }
+    }
+    for (const ref of targetRefs) onAttach(ref);
+    onKnowledgeChange?.(draftKbMode, draftKbMode === 'restricted' ? draftKbIds : []);
     setOpen(false);
   }
+
+  const totalSelectedCount = draftRefs.size + draftFolders.size;
+
+  const content = (
+    <Space direction="vertical" size={10} style={{ width: category === 'api_definition' ? 600 : 480, maxWidth: '88vw' }}>
+      <Segmented<PickerCategory>
+        size="small"
+        value={category}
+        onChange={setCategory}
+        options={CATEGORY_OPTIONS}
+        style={{ overflowX: 'auto', maxWidth: '100%' }}
+      />
+
+      {category === 'api_definition' ? (
+        <ContextPickerApiTab
+          projectId={projectId}
+          active={open}
+          selectedRefs={draftRefs}
+          selectedFolders={draftFolders}
+          recursive={recursive}
+          excludedApiIds={excludedApiIds}
+          onToggleRef={toggleRef}
+          onToggleFolder={toggleFolder}
+          onToggleRecursive={setRecursive}
+          onToggleExcludeApi={toggleExcludeApi}
+        />
+      ) : (
+        <ContextPickerAssetList
+          projectId={projectId}
+          assetKind={category as FlatAssetKind}
+          active={open}
+          selectedRefs={draftRefs}
+          onToggleRef={toggleRef}
+        />
+      )}
+
+      <Divider style={{ margin: '2px 0' }} />
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <Space size={6}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>知识库检索</Typography.Text>
+          <Segmented<KnowledgeRetrievalMode>
+            size="small"
+            value={draftKbMode}
+            onChange={setDraftKbMode}
+            options={[
+              { label: '自动', value: 'auto' },
+              { label: '限定范围', value: 'restricted' },
+              { label: '关闭', value: 'off' },
+            ]}
+          />
+        </Space>
+        {draftKbMode === 'restricted' ? (
+          <Select<number[]>
+            mode="multiple"
+            size="small"
+            style={{ minWidth: 190, maxWidth: 260 }}
+            placeholder="选择允许检索的知识库"
+            loading={basesQuery.isPending}
+            value={draftKbIds}
+            onChange={setDraftKbIds}
+            options={(basesQuery.data ?? []).map((kb) => ({ value: kb.id, label: kb.name }))}
+          />
+        ) : null}
+      </div>
+
+      <div
+        style={{
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+          padding: '6px 10px', borderRadius: 6, background: 'var(--atp-subtle)', border: '1px solid var(--atp-border)',
+        }}
+      >
+        <Space wrap size={6}>
+          <Typography.Text strong style={{ fontSize: 12 }}>已选 {totalSelectedCount} 项</Typography.Text>
+          {draftFolders.size > 0 ? (
+            <Tag color="blue" style={{ margin: 0, fontSize: 11 }}>
+              目录 {draftFolders.size}（{recursive ? '含子目录' : '仅直属'}）
+            </Tag>
+          ) : null}
+          {excludedApiIds.size > 0 ? (
+            <Tag color="warning" style={{ margin: 0, fontSize: 11 }}>已排除 {excludedApiIds.size} 项</Tag>
+          ) : null}
+          <Tag color="cyan" style={{ margin: 0, fontSize: 11 }}>索引摘要 + 按需读取</Tag>
+        </Space>
+        <Space size={6}>
+          <Button size="small" onClick={() => { setDraftRefs(new Map()); setDraftFolders(new Map()); setExcludedApiIds(new Set()); }} disabled={totalSelectedCount === 0}>
+            清空
+          </Button>
+          <Button size="small" type="primary" onClick={applySelection}>应用所选</Button>
+        </Space>
+      </div>
+    </Space>
+  );
+
   return (
     <Popover
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={handleOpenChange}
       trigger="click"
       placement="topLeft"
-      title="添加项目资产上下文"
-      content={(
-        <Space direction="vertical" size={8} style={{ width: 340 }}>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            仅从当前项目选择；知识库默认自动检索，可在「设置」中限定范围。
-          </Typography.Text>
-          <Select<AssetKind>
-            size="small"
-            style={{ width: '100%' }}
-            aria-label="选择资产类型"
-            value={assetType}
-            onChange={setAssetType}
-            options={(Object.keys(KIND_SPECS) as AssetKind[]).map((kind) => ({ value: kind, label: KIND_SPECS[kind].label }))}
-          />
-          {open ? (
-            <RemoteResourceSelect
-              key={`${projectId}:${assetType}`}
-              size="small"
-              style={{ width: '100%' }}
-              aria-label="选择具体资产"
-              placeholder="输入关键词搜索并点击添加…"
-              queryKeyPrefix={['superagent', projectId, 'picker-assets', assetType]}
-              fetchPage={fetchPage}
-              value={undefined}
-              onChange={handleSelect}
-            />
-          ) : null}
-        </Space>
-      )}
+      title={`多资产与目录上下文（${FLAT_ASSET_SPECS[category as FlatAssetKind]?.label ?? '接口目录树'}）`}
+      content={content}
     >
-      <Button size="small" icon={<PlusOutlined />} className="atp-pill-button">
-        上下文
-      </Button>
+      <Badge count={selectedRefs.length} size="small" offset={[-2, 2]}>
+        <Button size="small" icon={<PlusOutlined />} className="atp-pill-button">
+          上下文
+        </Button>
+      </Badge>
     </Popover>
   );
 }

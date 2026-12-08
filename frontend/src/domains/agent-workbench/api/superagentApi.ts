@@ -3,6 +3,7 @@
  * 完整封装任务编排、计划确认/修订、Worker 精准控制、人工 Inbox、结构化产物审核/Diff/乐观锁/幂等入库与 Trace 查询。
  */
 import { httpClient } from '@/shared/api/httpClient';
+import type { Schemas } from '@/shared/api/types';
 import type {
   AgentTeamSummary,
   AiTracesResponse,
@@ -37,6 +38,23 @@ export const superagentApi = {
   listTasks: (projectId: number, params?: { phase?: string; limit?: number; execution_only?: boolean }) =>
     httpClient
       .get<SuperAgentTask[]>(`/projects/${projectId}/superagent/tasks`, { params })
+      .then((r) => r.data),
+
+  listTasksPaged: (
+    projectId: number,
+    params?: {
+      page?: number;
+      page_size?: number;
+      keyword?: string;
+      mine?: boolean;
+      phase?: string | null;
+      execution_only?: boolean;
+      sort_by?: 'id' | 'created_at' | 'updated_at' | 'phase';
+      sort_order?: 'asc' | 'desc';
+    },
+  ) =>
+    httpClient
+      .get<Schemas['SuperAgentTaskPageOut']>(`/projects/${projectId}/superagent/tasks/paged`, { params })
       .then((r) => r.data),
 
   createTask: (projectId: number, body: TaskCreateRequest) =>
@@ -107,7 +125,11 @@ export const superagentApi = {
       )
       .then((r) => r.data),
 
-  listTaskEvents: (projectId: number, taskId: number, params?: { after_id?: number; limit?: number }) =>
+  listTaskEvents: (
+    projectId: number,
+    taskId: number,
+    params?: { after_id?: number; before_id?: number; tail?: boolean; limit?: number },
+  ) =>
     httpClient
       .get<SuperAgentEventEnvelope[]>(`/projects/${projectId}/superagent/tasks/${taskId}/events`, {
         params,
