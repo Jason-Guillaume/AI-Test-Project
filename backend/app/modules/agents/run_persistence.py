@@ -30,6 +30,7 @@ from app.modules.agents.models import (
     AgentSkill,
     ModelConfig,
 )
+from app.modules.agents.skill_budget_loader import load_skills_within_budget
 from app.modules.agents.skill_manager import SkillManagerService
 from app.modules.agents.test_doubles import build_test_double_model
 from app.modules.agents.tool_registry import PLATFORM_TOOLS, compute_args_hash, record_tool_execution_log
@@ -120,12 +121,11 @@ def assemble_system_prompt(
                 AgentSkill.enabled.is_(True),
             )
         ).all()
-        skill_blocks: list[str] = []
-        for sk in skills:
-            if not SkillManagerService.check_skill_permission(sk, user_role):
-                continue
-            loaded_slugs.append(sk.slug)
-            skill_blocks.append(f"### Skill: {sk.name} (v{sk.version})\n{sk.markdown_content[:3000]}")
+        permitted = [sk for sk in skills if SkillManagerService.check_skill_permission(sk, user_role)]
+        # 按 Token 总预算加载，裁剪处显式附加提示，禁止固定字符数静默截断
+        docs, _events, _summary = load_skills_within_budget(permitted, source="session")
+        loaded_slugs.extend(doc["slug"] for doc in docs)
+        skill_blocks = [f"### Skill: {doc['name']} (v{doc['version']})\n{doc['content']}" for doc in docs]
         if skill_blocks:
             sections.append("## 已按需加载的领域 Skill\n" + "\n\n".join(skill_blocks))
 

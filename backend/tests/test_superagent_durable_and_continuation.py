@@ -279,13 +279,13 @@ def test_f2_mcp_local_policy_overrides_advisory_readonly_hint() -> None:
         tool_policies_json={"dangerous_read": {"risk_level": "side_effect_high", "requires_approval": True}},
     )
     # 即使外部 MCP 声称 readOnlyHint=True，本地策略依然强制需要审批
-    req_approval, risk = _resolve_mcp_tool_policy(
+    req_approval, risk, timeout_sec = _resolve_mcp_tool_policy(
         srv, "dangerous_read", {"name": "dangerous_read", "annotations": {"readOnlyHint": True}}
     )
-    assert req_approval is True and risk == "side_effect_high"
+    assert req_approval is True and risk == "side_effect_high" and timeout_sec == 30
     # 无本地策略且无 readOnlyHint 时默认按副作用需审批
-    req_default, risk_default = _resolve_mcp_tool_policy(srv, "unknown_tool", {"name": "unknown_tool"})
-    assert req_default is True and risk_default == "side_effect_high"
+    req_default, risk_default, timeout_default = _resolve_mcp_tool_policy(srv, "unknown_tool", {"name": "unknown_tool"})
+    assert req_default is True and risk_default == "side_effect_high" and timeout_default == 30
     # 显式审批行不存在重放绕过
     with SessionLocal() as db:
         assert db.query(AgentApproval).count() == 0

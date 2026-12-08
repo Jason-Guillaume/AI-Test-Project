@@ -6,7 +6,7 @@
  */
 import { MenuFoldOutlined, MenuUnfoldOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Card, Input, Segmented, Space, Tag, Typography } from 'antd';
+import { Button, Card, Segmented, Space } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { agentWorkbenchApi } from '../api/agentWorkbenchApi';
@@ -15,6 +15,7 @@ import { superagentApi, type TaskDetailResponse } from '../api/superagentApi';
 import { ConversationSidebar } from '../components/ConversationSidebar';
 import { SupervisorChatPane } from '../components/SupervisorChatPane';
 import { WorkbenchRightPane } from '../components/WorkbenchRightPane';
+import { WorkbenchTaskList } from '../components/WorkbenchTaskList';
 import { useConversationSession } from '../hooks/useConversationSession';
 import { useTaskEventStream } from '../hooks/useTaskEventStream';
 import { useWorkbenchActions } from '../hooks/useWorkbenchActions';
@@ -22,7 +23,6 @@ import { queryKeys } from '@/shared/api/queryKeys';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { SplitWorkspace } from '@/shared/components/SplitWorkspace';
 import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
-import { StatusTag } from '@/shared/components/StatusTag';
 import { usePageContext } from '@/shared/context/PageContext';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
@@ -40,7 +40,6 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
   const { context, addExtraRef, setActiveTaskId } = usePageContext();
 
   const [leftView, setLeftView] = useState<'tasks' | 'conversations'>('tasks');
-  const [taskSearch, setTaskSearch] = useState('');
   const [activeTab, setActiveTab] = useState(() => searchParams.get('tab') || 'workers');
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [selectedArtifactId, setSelectedArtifactId] = useState<number | null>(() => {
@@ -49,15 +48,17 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
   });
   const [streamNonce, setStreamNonce] = useState(0);
 
-  const tasksQuery = useQuery({
-    queryKey: ['superagent', projectId, 'tasks'],
-    queryFn: () => superagentApi.listTasks(projectId, { limit: 100 }),
-  });
-
+  const [tasksTotal, setTasksTotal] = useState<number | null>(null);
   const conv = useConversationSession({ projectId, scopeKey: 'workbench' });
 
   const parsedRouteId = routeTaskId && /^\d+$/.test(routeTaskId) ? Number(routeTaskId) : undefined;
-  const activeTaskId = parsedRouteId ?? tasksQuery.data?.[0]?.id;
+  // 未指定路由任务时，仅向服务端取最新一条任务作为默认选中项（不受左栏关键词影响）
+  const latestTaskQuery = useQuery({
+    queryKey: ['superagent', projectId, 'tasks', 'latest'],
+    queryFn: () => superagentApi.listTasksPaged(projectId, { page: 1, page_size: 1, sort_by: 'id', sort_order: 'desc' }),
+    enabled: parsedRouteId === undefined,
+  });
+  const activeTaskId = parsedRouteId ?? latestTaskQuery.data?.items[0]?.id;
 
   useEffect(() => {
     setActiveTaskId(activeTaskId ?? null);
@@ -131,10 +132,6 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
     onBumpStream: () => setStreamNonce((n) => n + 1),
   });
 
-  const filteredTasks = (tasksQuery.data ?? []).filter((t) => {
-    const q = taskSearch.trim().toLowerCase();
-    return !q || `${t.title} ${t.goal} #${t.id}`.toLowerCase().includes(q);
-  });
 
   const leftPane = (
     <Card
@@ -145,7 +142,7 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
           value={leftView}
           onChange={(v) => setLeftView(v as 'tasks' | 'conversations')}
           options={[
-            { label: `任务 (${filteredTasks.length})`, value: 'tasks' },
+            { label: `任务 (${tasksTotal ?? '…'})`, value: 'tasks' },
             { label: `对话 (${conv.conversationsTotal})`, value: 'conversations' },
           ]}
         />
@@ -179,31 +176,12 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
           onRetry={() => void conv.refetchConversations()}
         />
       ) : (
-        <Space direction="vertical" size={8} className="atp-full-width">
-          <Input.Search size="small" allowClear placeholder="搜索任务标题或 ID" value={taskSearch} onChange={(e) => setTaskSearch(e.target.value)} />
-          {tasksQuery.isPending ? <LoadingState /> : tasksQuery.isError ? <ErrorState error={tasksQuery.error} onRetry={tasksQuery.refetch} /> : filteredTasks.length === 0 ? (
-            <EmptyState description="暂无协作任务，前往「AI 对话」即可直接提问或发起任务" />
-          ) : (
-            <div className="atp-session-list">
-              {filteredTasks.map((item) => (
-                <Button
-                  key={item.id}
-                  type={item.id === activeTaskId ? 'primary' : 'text'}
-                  style={{ height: 'auto', paddingBlock: 6, whiteSpace: 'normal' }}
-                  onClick={() => navigate(`/workspace/ai/workbench/${item.id}`)}
-                >
-                  <Space direction="vertical" size={2} className="atp-full-width">
-                    <Typography.Text strong style={{ color: 'inherit', fontSize: 13 }} ellipsis>#{item.id} {item.title}</Typography.Text>
-                    <Space size={4} wrap>
-                      <StatusTag value={item.phase} />
-                      <Tag style={{ margin: 0 }}>v{item.current_plan_version}</Tag>
-                    </Space>
-                  </Space>
-                </Button>
-              ))}
-            </div>
-          )}
-        </Space>
+        <WorkbenchTaskList
+          projectId={projectId}
+          activeTaskId={activeTaskId}
+          onSelect={(id) => navigate(`/workspace/ai/workbench/${id}`)}
+          onTotalChange={setTasksTotal}
+        />
       )}
     </Card>
   );
