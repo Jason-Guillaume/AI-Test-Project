@@ -42,6 +42,36 @@ export interface TeamValidateResult {
   warnings: string[];
 }
 
+export interface TeamRoleModelChainItem {
+  id: number;
+  name: string;
+  model_id: string;
+  last_health_status: string;
+}
+
+export interface TeamReferencesResponse {
+  team_id: number;
+  name: string;
+  enabled: boolean;
+  is_default: boolean;
+  active_tasks: {
+    count: number;
+    items: Array<{ id: number; title: string; phase: string; status: string }>;
+  };
+  total_tasks_count: number;
+  sessions_count: number;
+  can_delete: boolean;
+  can_disable: boolean;
+  blocking_reasons: string[];
+  diagnostics: {
+    healthy: boolean;
+    errors: string[];
+    warnings: string[];
+    role_model_chains: Record<string, TeamRoleModelChainItem[]>;
+    bound_agents_count: number;
+  };
+}
+
 export interface AiTraceWorkerRow {
   worker_run_id: number;
   task_id: number;
@@ -112,6 +142,9 @@ export const teamsApi = {
 
   validateTeam: (projectId: number, teamId: number) =>
     httpClient.post<TeamValidateResult>(`/projects/${projectId}/teams/${teamId}/validate`).then((r) => r.data),
+
+  getTeamReferences: (projectId: number, teamId: number) =>
+    httpClient.get<TeamReferencesResponse>(`/projects/${projectId}/teams/${teamId}/references`).then((r) => r.data),
 
   listTeamRevisions: (projectId: number, teamId: number) =>
     httpClient.get<ConfigRevisionOut[]>(`/projects/${projectId}/teams/${teamId}/revisions`).then((r) => r.data),

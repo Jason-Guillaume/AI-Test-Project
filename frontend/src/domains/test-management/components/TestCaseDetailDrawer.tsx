@@ -2,9 +2,11 @@
  * 测试用例新建/编辑共用抽屉：结构化步骤、需求/测试点可选关联、脏数据关闭拦截、乐观锁保存与 409 冲突不丢草稿；
  * 编辑态额外提供执行绑定、执行历史与版本对比审核。
  */
+import { RobotOutlined } from '@ant-design/icons';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Alert, App, Button, Drawer, Form, Space, Tabs, Tag } from 'antd';
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { testManagementApi } from '@/domains/test-management/api/testManagementApi';
 import { CaseEditorFields } from '@/domains/test-management/components/CaseEditorFields';
 import { CaseExecutionHistoryPanel } from '@/domains/test-management/components/CaseExecutionHistoryPanel';
@@ -42,6 +44,7 @@ interface TestCaseDetailDrawerProps {
 
 export function TestCaseDetailDrawer({ projectId, testCase, createDefaults, suites, onClose, onOpenRun }: TestCaseDetailDrawerProps) {
   const { message, modal } = App.useApp();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [form] = Form.useForm();
   const [steps, setSteps] = useState<EditableTestStep[]>([]);
@@ -195,6 +198,14 @@ export function TestCaseDetailDrawer({ projectId, testCase, createDefaults, suit
       destroyOnHidden
       extra={(
         <Space>
+          {testCase && (
+            <Button
+              icon={<RobotOutlined />}
+              onClick={() => navigate(`/workspace/ai/workbench?context_type=test_case&context_ids=${testCase.id}&recursive=0`)}
+            >
+              用 AI 分析
+            </Button>
+          )}
           <Button onClick={handleRequestClose}>取消</Button>
           <Button type="primary" loading={saveMutation.isPending} onClick={() => saveMutation.mutate()}>
             {testCase ? '保存新版本' : '创建用例'}

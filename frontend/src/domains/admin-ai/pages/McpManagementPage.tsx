@@ -1,23 +1,27 @@
 /**
- * 系统管理后台 - MCP 管理页面：
- * 支持 MCP Server 注册、服务启停切换、远程工具发现与单工具粒度独立启停开关。
+ * 系统管理后台 - MCP 管理页面：支持注册/编辑、引用检查安全删除、工具发现 Diff 反馈、逐工具策略治理与受控调试。
  */
-import { ApiOutlined, PlusOutlined } from '@ant-design/icons';
+import { ApiOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Form, Input, Modal, Select, Space, Switch, Tag } from 'antd';
+import { Alert, App, Button, Select, Space, Switch, Tag } from 'antd';
 import { useMemo, useState } from 'react';
-import { adminAiApi } from '../api/adminAiApi';
+import { adminAiApi, type McpDiscoverResponse, type McpToolPolicy } from '../api/adminAiApi';
 import { AiAssetCatalogView, type AiCatalogItem } from '../components/AiAssetCatalogView';
 import { AiResourceDetail, useAiResourceSelection } from '../components/AiResourceDetail';
+import { McpDeleteModal } from '../components/McpDeleteModal';
 import { McpServerDetailView } from '../components/McpServerDetailView';
+import { McpServerEditorModal } from '../components/McpServerEditorModal';
+import { McpToolDebugModal, type McpToolInspectItem } from '../components/McpToolDebugModal';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
-import type { McpServerOut } from '@/shared/api/types';
+import type { McpServerOut, Schemas } from '@/shared/api/types';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { formatDateTime } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
-type McpRow = McpServerOut & AiCatalogItem;
+interface McpCatalogRow extends AiCatalogItem {
+  server: McpServerOut;
+}
 
 export function McpManagementPage() {
   const { message } = App.useApp();
@@ -25,8 +29,11 @@ export function McpManagementPage() {
   const { projects, projectId, setProjectId } = useWorkspace();
   const activePid = projectId ?? projects[0]?.id ?? 0;
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [form] = Form.useForm();
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingServer, setEditingServer] = useState<McpServerOut | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<McpServerOut | null>(null);
+  const [discoverBanner, setDiscoverBanner] = useState<{ serverId: number; serverName: string; res: McpDiscoverResponse } | null>(null);
+  const [debugContext, setDebugContext] = useState<{ server: McpServerOut; tool: McpToolInspectItem } | null>(null);
 
   const mcpQuery = useQuery({
     queryKey: queryKeys.admin.mcpServers(activePid),
@@ -37,30 +44,33 @@ export function McpManagementPage() {
   const refreshMcp = () => void queryClient.invalidateQueries({ queryKey: queryKeys.admin.mcpServers(activePid) });
 
   const createMutation = useMutation({
-    mutationFn: (v: { name: string; transport: 'stdio' | 'streamable_http' | 'sse'; endpoint_url?: string; command?: string }) =>
-      adminAiApi.createMcpServer(activePid, {
-        name: v.name,
-        transport: v.transport,
-        endpoint_url: v.endpoint_url ?? '',
-        command: v.command ?? '',
-        required_role: 'tester',
-        allow_command_execution: false,
-        timeout_seconds: 30,
-        enabled: true,
-      }),
+    mutationFn: (payload: Schemas['McpServerCreate']) => adminAiApi.createMcpServer(activePid, payload),
     onSuccess: () => {
       message.success('MCP Server 已注册');
-      setCreateOpen(false);
-      form.resetFields();
+      setEditorOpen(false);
       refreshMcp();
     },
-    onError: (e) => message.error(getErrorMessage(e)),
+    onError: (e) => message.error(getErrorMessage(e, '注册 MCP Server 失败')),
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, payload }: { id: number; payload: Schemas['McpServerUpdate'] }) =>
+      adminAiApi.updateMcpServer(activePid, id, payload),
+    onSuccess: () => {
+      message.success('MCP Server 配置已更新');
+      setEditorOpen(false);
+      setEditingServer(null);
+      refreshMcp();
+    },
+    onError: (e) => message.error(getErrorMessage(e, '更新 MCP Server 失败')),
   });
 
   const discoverMutation = useMutation({
-    mutationFn: (serverId: number) => adminAiApi.discoverMcp(activePid, serverId),
-    onSuccess: () => {
-      message.success('MCP 工具发现完成');
+    mutationFn: async (srv: McpServerOut) => ({ srv, res: await adminAiApi.discoverMcp(activePid, srv.id) }),
+    onSuccess: ({ srv, res }) => {
+      setDiscoverBanner({ serverId: srv.id, serverName: srv.name, res });
+      if (res.ok) message.success(`「${srv.name}」工具发现完成`);
+      else message.error(res.detail || 'MCP 工具发现失败');
       refreshMcp();
     },
     onError: (e) => message.error(getErrorMessage(e, 'MCP 发现失败')),
@@ -77,8 +87,16 @@ export function McpManagementPage() {
   });
 
   const toggleToolMutation = useMutation({
-    mutationFn: ({ serverId, toolName, enabled }: { serverId: number; toolName: string; enabled: boolean }) =>
-      adminAiApi.toggleMcpTool(activePid, serverId, toolName, enabled),
+    mutationFn: async ({ server, toolName, enabled }: { server: McpServerOut; toolName: string; enabled: boolean }) => {
+      const updated = await adminAiApi.toggleMcpTool(activePid, server.id, toolName, enabled);
+      const prevPol = (server.tool_policies_json ?? {})[toolName] as McpToolPolicy | undefined;
+      if (prevPol && prevPol.enabled !== enabled) {
+        return adminAiApi.updateMcpServer(activePid, server.id, {
+          tool_policies_json: { ...(server.tool_policies_json ?? {}), [toolName]: { ...prevPol, enabled } },
+        });
+      }
+      return updated;
+    },
     onSuccess: (_, vars) => {
       message.success(`工具 ${vars.toolName} 已${vars.enabled ? '启用' : '停用'}`);
       refreshMcp();
@@ -86,137 +104,148 @@ export function McpManagementPage() {
     onError: (e) => message.error(getErrorMessage(e, '切换 MCP 工具状态失败')),
   });
 
-  const catalogItems = useMemo<McpRow[]>(
+  const policyMutation = useMutation({
+    mutationFn: ({ server, toolName, policy }: { server: McpServerOut; toolName: string; policy: McpToolPolicy }) =>
+      adminAiApi.updateMcpServer(activePid, server.id, {
+        tool_policies_json: { ...(server.tool_policies_json ?? {}), [toolName]: policy },
+      }),
+    onSuccess: () => {
+      message.success('工具安全策略已更新');
+      refreshMcp();
+    },
+    onError: (e) => message.error(getErrorMessage(e, '更新工具策略失败')),
+  });
+
+  const catalogItems = useMemo<McpCatalogRow[]>(
     () =>
       (mcpQuery.data ?? []).map((s) => ({
-        ...s,
+        id: s.id,
         title: s.name,
         subtitle: `${s.transport} · ${s.endpoint_url || s.command}`,
         description: `已发现 ${s.discovered_tools.length} 个远程工具（禁用 ${(s.disabled_tools ?? []).length} 个）`,
         status: s.enabled ? 'enabled' : 'disabled',
-        tags: [s.transport, `工具 ${s.discovered_tools.length}`],
+        tags: [s.transport, `工具 ${s.discovered_tools.length}`, s.required_role],
         meta: formatDateTime(s.last_connected_at, '未连接'),
+        server: s,
       })),
     [mcpQuery.data],
   );
 
-  const { open, resource: inspectServer, select: setInspectServer } = useAiResourceSelection(catalogItems);
-
-  if (open) {
-    return (
-      <AiResourceDetail
-        title={inspectServer ? `MCP 详情 · ${inspectServer.name}` : 'MCP 详情'}
-        loading={mcpQuery.isFetching}
-        onBack={() => setInspectServer(null)}
-      >
-        {inspectServer ? (
-          <McpServerDetailView
-            server={inspectServer}
-            discoverLoading={discoverMutation.isPending}
-            serverToggleLoading={toggleServerMutation.isPending}
-            toolToggleLoading={toggleToolMutation.isPending}
-            onDiscover={() => discoverMutation.mutate(inspectServer.id)}
-            onToggleServer={(enabled) => toggleServerMutation.mutate({ serverId: inspectServer.id, enabled })}
-            onToggleTool={(toolName, enabled) =>
-              toggleToolMutation.mutate({ serverId: inspectServer.id, toolName, enabled })
-            }
-          />
-        ) : null}
-      </AiResourceDetail>
-    );
-  }
+  const { open, resource: inspectRow, select: setInspectRow } = useAiResourceSelection(catalogItems);
+  const inspectServer = inspectRow?.server;
 
   return (
-    <div className="atp-page-shell">
-      <PageHeader
-        title="MCP 管理"
-        subtitle="管理受控 Model Context Protocol 服务端接入、启停状态、工具发现与单工具开关治理"
-        extra={
-          <Space>
-            <Select
-              size="small"
-              style={{ width: 220 }}
-              value={activePid || undefined}
-              onChange={setProjectId}
-              options={projects.map((p) => ({ value: p.id, label: `${p.name} (${p.key})` }))}
+    <>
+      {open ? (
+        <AiResourceDetail
+          title={inspectServer ? `MCP 详情 · ${inspectServer.name}` : 'MCP 详情'}
+          loading={mcpQuery.isFetching}
+          onBack={() => setInspectRow(null)}
+        >
+          {inspectServer ? (
+            <McpServerDetailView
+              server={inspectServer}
+              discoverResult={discoverBanner?.serverId === inspectServer.id ? discoverBanner.res : null}
+              discoverLoading={discoverMutation.isPending}
+              serverToggleLoading={toggleServerMutation.isPending}
+              toolToggleLoading={toggleToolMutation.isPending}
+              policySaving={policyMutation.isPending}
+              onDiscover={() => discoverMutation.mutate(inspectServer)}
+              onEdit={() => { setEditingServer(inspectServer); setEditorOpen(true); }}
+              onDelete={() => setDeleteTarget(inspectServer)}
+              onToggleServer={(enabled) => toggleServerMutation.mutate({ serverId: inspectServer.id, enabled })}
+              onToggleTool={(toolName, enabled) => toggleToolMutation.mutate({ server: inspectServer, toolName, enabled })}
+              onUpdateToolPolicy={(toolName, policy) => policyMutation.mutate({ server: inspectServer, toolName, policy })}
+              onDebugTool={(tool) => setDebugContext({ server: inspectServer, tool })}
             />
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
-              注册 MCP Server
-            </Button>
-          </Space>
-        }
-      />
-
-      <AiAssetCatalogView
-        items={catalogItems}
-        loading={mcpQuery.isFetching}
-        error={mcpQuery.error}
-        onRetry={mcpQuery.refetch}
-        onInspect={setInspectServer}
-        renderCardActions={(item) => (
-          <Button size="small" type="link" icon={<ApiOutlined />} loading={discoverMutation.isPending} onClick={() => discoverMutation.mutate(item.id)}>
-            发现工具
-          </Button>
-        )}
-        columns={[
-          { title: '服务名称', dataIndex: 'name' },
-          { title: '协议', dataIndex: 'transport', width: 120, render: (v: string) => <Tag>{v}</Tag> },
-          { title: 'Endpoint', dataIndex: 'endpoint_url', ellipsis: true },
-          { title: '已发现工具', width: 100, render: (_, r) => r.discovered_tools.length },
-          {
-            title: '启用',
-            width: 80,
-            render: (_, r) => (
-              <Switch
-                size="small"
-                checked={r.enabled}
-                loading={toggleServerMutation.isPending}
-                onChange={(enabled) => toggleServerMutation.mutate({ serverId: r.id, enabled })}
-              />
-            ),
-          },
-          {
-            title: '操作',
-            width: 150,
-            render: (_, r) => (
-              <Space size={4}>
-                <Button size="small" type="link" onClick={() => setInspectServer(r)}>详情</Button>
-                <Button size="small" type="link" onClick={() => discoverMutation.mutate(r.id)}>发现工具</Button>
+          ) : null}
+        </AiResourceDetail>
+      ) : (
+        <div className="atp-page-shell">
+          <PageHeader
+            title="MCP 管理"
+            subtitle="管理受控 MCP 服务端接入、认证凭据、工具发现 Diff、逐工具策略与安全调试"
+            extra={
+              <Space>
+                <Select size="small" style={{ width: 220 }} value={activePid || undefined} onChange={setProjectId} options={projects.map((p) => ({ value: p.id, label: `${p.name} (${p.key})` }))} />
+                <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditingServer(null); setEditorOpen(true); }}>
+                  注册 MCP Server
+                </Button>
               </Space>
-            ),
-          },
-        ]}
-      />
+            }
+          />
 
-      <Modal
-        title="注册 MCP Server"
-        open={createOpen}
-        onCancel={() => setCreateOpen(false)}
-        onOk={() => form.submit()}
-        confirmLoading={createMutation.isPending}
-        destroyOnHidden
-      >
-        <Form form={form} layout="vertical" onFinish={(v) => createMutation.mutate(v)}>
-          <Form.Item name="name" label="服务名称" rules={[{ required: true, message: '请输入名称' }]}>
-            <Input placeholder="例如：internal-test-mcp" />
-          </Form.Item>
-          <Form.Item name="transport" label="传输协议" initialValue="streamable_http">
-            <Select
-              options={[
-                { value: 'streamable_http', label: 'Streamable HTTP' },
-                { value: 'sse', label: 'SSE' },
-                { value: 'stdio', label: 'Stdio (受控白名单)' },
-              ]}
+          {discoverBanner ? (
+            <Alert
+              style={{ marginBottom: 12 }}
+              closable
+              onClose={() => setDiscoverBanner(null)}
+              type={discoverBanner.res.ok ? 'success' : 'error'}
+              showIcon
+              message={
+                discoverBanner.res.ok
+                  ? `「${discoverBanner.serverName}」工具发现 Diff：新增 ${(discoverBanner.res.diff?.added_tools ?? discoverBanner.res.added_tools ?? []).length}、移除 ${(discoverBanner.res.diff?.removed_tools ?? discoverBanner.res.removed_tools ?? []).length}、未变 ${(discoverBanner.res.diff?.unchanged_tools ?? discoverBanner.res.unchanged_tools ?? []).length}`
+                  : `「${discoverBanner.serverName}」工具发现失败：${discoverBanner.res.detail || ''}`
+              }
             />
-          </Form.Item>
-          <Form.Item name="endpoint_url" label="服务地址 (HTTP/SSE Endpoint)">
-            <Input placeholder="http://127.0.0.1:9000/mcp（stdio 可留空）" />
-          </Form.Item>
-          <Form.Item name="command" label="受控本地命令 (仅 stdio 白名单)">
-            <Input placeholder="例如：uvx / npx（默认禁止任意命令执行）" />
-          </Form.Item>
-        </Form>
-      </Modal>
-    </div>
+          ) : null}
+
+          <AiAssetCatalogView
+            items={catalogItems}
+            loading={mcpQuery.isFetching}
+            error={mcpQuery.error}
+            onRetry={mcpQuery.refetch}
+            onInspect={setInspectRow}
+            renderCardActions={(row) => (
+              <Space size={2}>
+                <Button size="small" type="link" icon={<ApiOutlined />} loading={discoverMutation.isPending} onClick={() => discoverMutation.mutate(row.server)}>发现</Button>
+                <Button size="small" type="link" icon={<EditOutlined />} onClick={() => { setEditingServer(row.server); setEditorOpen(true); }}>编辑</Button>
+              </Space>
+            )}
+            columns={[
+              { title: '服务名称', dataIndex: 'title' },
+              { title: '协议', width: 120, render: (_, r) => <Tag>{r.server.transport}</Tag> },
+              { title: 'Endpoint / 命令', ellipsis: true, render: (_, r) => r.server.endpoint_url || r.server.command || '-' },
+              { title: '已发现工具', width: 95, render: (_, r) => r.server.discovered_tools.length },
+              {
+                title: '启用',
+                width: 75,
+                render: (_, r) => <Switch size="small" checked={r.server.enabled} loading={toggleServerMutation.isPending} onChange={(enabled) => toggleServerMutation.mutate({ serverId: r.server.id, enabled })} />,
+              },
+              {
+                title: '操作',
+                width: 240,
+                render: (_, r) => (
+                  <Space size={2} wrap>
+                    <Button size="small" type="link" onClick={() => setInspectRow(r)}>详情</Button>
+                    <Button size="small" type="link" icon={<EditOutlined />} onClick={() => { setEditingServer(r.server); setEditorOpen(true); }}>编辑</Button>
+                    <Button size="small" type="link" loading={discoverMutation.isPending} onClick={() => discoverMutation.mutate(r.server)}>发现工具</Button>
+                    <Button size="small" type="link" danger icon={<DeleteOutlined />} onClick={() => setDeleteTarget(r.server)}>删除</Button>
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        </div>
+      )}
+
+      <McpServerEditorModal
+        open={editorOpen}
+        projectId={activePid}
+        editingServer={editingServer}
+        loading={createMutation.isPending || updateMutation.isPending}
+        onCancel={() => { setEditorOpen(false); setEditingServer(null); }}
+        onCreate={(payload) => createMutation.mutate(payload)}
+        onUpdate={(id, payload) => updateMutation.mutate({ id, payload })}
+      />
+      <McpDeleteModal projectId={activePid} server={deleteTarget} onClose={() => setDeleteTarget(null)} onDeleted={refreshMcp} />
+      <McpToolDebugModal
+        projectId={activePid}
+        serverId={debugContext?.server.id ?? 0}
+        tool={debugContext?.tool ?? null}
+        policy={debugContext ? ((debugContext.server.tool_policies_json ?? {})[debugContext.tool.name] as McpToolPolicy | undefined) : undefined}
+        onClose={() => setDebugContext(null)}
+      />
+    </>
   );
 }

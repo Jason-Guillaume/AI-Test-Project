@@ -1,35 +1,54 @@
 /**
  * Web UI 自动化页面：页面对象库、加密登录态档案与受控结构化 Playwright 步骤执行。
  */
-import { PlayCircleOutlined, PlusOutlined } from '@ant-design/icons';
+import { CopyOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from 'antd';
-import { useState } from 'react';
+import { App, Button, Card, Popconfirm, Space, Table, Tabs, Tag } from 'antd';
+import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { WebStepsEditor } from '../components/WebStepsEditor';
+import { WebAuthProfileModal } from '../components/WebAuthProfileModal';
+import { WebPageCloneModal, WebPageFormModal } from '../components/WebPageObjectModals';
+import { WebRunnerTab, type WebRunnerFormValues } from '../components/WebRunnerTab';
 import { webTestingApi } from '@/domains/web-testing/api/webTestingApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
-import { CodeEditor } from '@/shared/components/CodeEditor';
-import { FileDropQueue, type QueuedFileItem } from '@/shared/components/FileDropQueue';
+import type { WebAuthProfileOut, WebPageObjectOut } from '@/shared/api/types';
 import { PageHeader } from '@/shared/components/PageHeader';
-import { ProjectRequiredState } from '@/shared/components/StateViews';
+import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { formatDateTime, safeJsonParse, safeJsonStringify } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function WebTestingPage() {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const returnTo = searchParams.get('returnTo');
-  const [modalMode, setModalMode] = useState<'page' | 'auth' | null>(null);
-  const [authFiles, setAuthFiles] = useState<QueuedFileItem[]>([]);
+
+  const [activeTab, setActiveTab] = useState('pages');
+  const [pageModalOpen, setPageModalOpen] = useState(false);
+  const [editingPage, setEditingPage] = useState<WebPageObjectOut | null>(null);
+  const [cloneTarget, setCloneTarget] = useState<WebPageObjectOut | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [editingAuth, setEditingAuth] = useState<WebAuthProfileOut | null>(null);
+  const [deletingPageId, setDeletingPageId] = useState<number | null>(null);
+  const [deletingAuthId, setDeletingAuthId] = useState<number | null>(null);
   const [stepsJson, setStepsJson] = useState('[]');
+  const [savedStepsJson, setSavedStepsJson] = useState('[]');
   const [execResult, setExecResult] = useState('');
-  const [form] = Form.useForm();
-  const [execForm] = Form.useForm();
+
+  const isStepsDirty = stepsJson !== savedStepsJson;
+
+  useEffect(() => {
+    if (!isStepsDirty) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isStepsDirty]);
 
   const pagesQuery = useQuery({
     queryKey: queryKeys.webTesting.pages(projectId ?? 0),
@@ -42,35 +61,34 @@ export function WebTestingPage() {
     enabled: Boolean(projectId),
   });
 
-  const createPageMutation = useMutation({
-    mutationFn: (v: { name: string; url_path: string; description?: string }) =>
-      webTestingApi.createPage(projectId!, { name: v.name, url_path: v.url_path, description: v.description ?? '' }),
+  const deletePageMutation = useMutation({
+    mutationFn: (pageId: number) => {
+      setDeletingPageId(pageId);
+      return webTestingApi.deletePage(projectId!, pageId);
+    },
     onSuccess: () => {
-      message.success('页面对象已创建');
-      setModalMode(null);
-      form.resetFields();
+      message.success('页面对象已删除');
       void queryClient.invalidateQueries({ queryKey: queryKeys.webTesting.pages(projectId!) });
     },
     onError: (e) => message.error(getErrorMessage(e)),
+    onSettled: () => setDeletingPageId(null),
   });
 
-  const createAuthMutation = useMutation({
-    mutationFn: (v: { name: string; storage_state_json: string }) => {
-      const parsed = safeJsonParse<Record<string, unknown>>(v.storage_state_json || '{}');
-      if (!parsed.ok) throw new Error('storage_state 必须是合法 JSON');
-      return webTestingApi.createAuthProfile(projectId!, { name: v.name, storage_state: parsed.data });
+  const deleteAuthMutation = useMutation({
+    mutationFn: (profileId: number) => {
+      setDeletingAuthId(profileId);
+      return webTestingApi.deleteAuthProfile(projectId!, profileId);
     },
     onSuccess: () => {
-      message.success('加密认证配置已保存');
-      setModalMode(null);
-      form.resetFields();
+      message.success('认证配置已删除');
       void queryClient.invalidateQueries({ queryKey: queryKeys.webTesting.authProfiles(projectId!) });
     },
     onError: (e) => message.error(getErrorMessage(e)),
+    onSettled: () => setDeletingAuthId(null),
   });
 
   const executeMutation = useMutation({
-    mutationFn: (v: { name: string; start_url: string; auth_profile_id?: number; browser: 'chromium' | 'firefox' | 'webkit' }) => {
+    mutationFn: (v: WebRunnerFormValues) => {
       const parsed = safeJsonParse<Array<Record<string, unknown>>>(stepsJson || '[]');
       if (!parsed.ok || !Array.isArray(parsed.data)) throw new Error('步骤配置必须是 JSON 数组');
       return webTestingApi.execute(projectId!, {
@@ -89,13 +107,123 @@ export function WebTestingPage() {
       });
     },
     onSuccess: (res) => {
+      setSavedStepsJson(stepsJson);
       setExecResult(safeJsonStringify(res));
-      message.success('UI 受控执行完成');
+      message.success(`UI 受控执行完成（Run #${res.id}）`);
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'web-testing', 'runtime'] });
     },
     onError: (e) => message.error(getErrorMessage(e, 'UI 执行失败')),
   });
 
+  const handleTabChange = (nextKey: string) => {
+    if (activeTab === 'runner' && isStepsDirty && nextKey !== 'runner') {
+      modal.confirm({
+        title: '步骤配置存在未保存修改',
+        content: '当前测试步骤尚未执行或重置，确认离开调试执行页签吗？',
+        okText: '确认切换',
+        cancelText: '留在本页',
+        onOk: () => setActiveTab(nextKey),
+      });
+      return;
+    }
+    setActiveTab(nextKey);
+  };
+
+  const handleReturnClick = () => {
+    if (!returnTo) return;
+    if (isStepsDirty) {
+      modal.confirm({
+        title: '存在未保存的步骤修改',
+        content: '当前测试步骤尚未执行或重置，离开页面将丢失未保存的步骤编辑内容，确认返回吗？',
+        okText: '确认离开',
+        cancelText: '继续编辑',
+        onOk: () => navigate(returnTo),
+      });
+      return;
+    }
+    navigate(returnTo);
+  };
+
   if (!projectId) return <ProjectRequiredState />;
+
+  const renderPagesContent = () => {
+    if (pagesQuery.isPending) return <LoadingState tip="正在加载页面对象..." />;
+    if (pagesQuery.isError) return <ErrorState error={pagesQuery.error} onRetry={pagesQuery.refetch} />;
+    if (!pagesQuery.data?.length) {
+      return (
+        <EmptyState
+          description="暂无页面对象，可点击右上角新建"
+          action={<Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditingPage(null); setPageModalOpen(true); }}>新建页面对象</Button>}
+        />
+      );
+    }
+    return (
+      <Table
+        size="small"
+        rowKey="id"
+        loading={pagesQuery.isFetching}
+        dataSource={pagesQuery.data}
+        columns={[
+          { title: '页面名称', dataIndex: 'name' },
+          { title: 'URL 路径', dataIndex: 'url_path', render: (v: string) => <Tag>{v || '/'}</Tag> },
+          { title: '定位器数', width: 95, render: (_, r) => <Tag>{Object.keys(r.locators ?? {}).length}</Tag> },
+          { title: '描述', dataIndex: 'description', ellipsis: true },
+          { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
+          {
+            title: '操作',
+            width: 190,
+            render: (_, r) => (
+              <Space size={4}>
+                <Button size="small" type="link" icon={<EditOutlined />} onClick={() => { setEditingPage(r); setPageModalOpen(true); }}>编辑</Button>
+                <Button size="small" type="link" icon={<CopyOutlined />} onClick={() => setCloneTarget(r)}>克隆</Button>
+                <Popconfirm title="确认删除此页面对象？" onConfirm={() => deletePageMutation.mutate(r.id)}>
+                  <Button size="small" type="link" danger icon={<DeleteOutlined />} loading={deletePageMutation.isPending && deletingPageId === r.id}>删除</Button>
+                </Popconfirm>
+              </Space>
+            ),
+          },
+        ]}
+      />
+    );
+  };
+
+  const renderAuthsContent = () => {
+    if (authsQuery.isPending) return <LoadingState tip="正在加载认证配置..." />;
+    if (authsQuery.isError) return <ErrorState error={authsQuery.error} onRetry={authsQuery.refetch} />;
+    if (!authsQuery.data?.length) {
+      return (
+        <EmptyState
+          description="暂无加密认证配置，可点击右上角导入"
+          action={<Button icon={<PlusOutlined />} onClick={() => { setEditingAuth(null); setAuthModalOpen(true); }}>导入认证态</Button>}
+        />
+      );
+    }
+    return (
+      <Table
+        size="small"
+        rowKey="id"
+        loading={authsQuery.isFetching}
+        dataSource={authsQuery.data}
+        columns={[
+          { title: '配置名称', dataIndex: 'name' },
+          { title: '脱敏摘要', dataIndex: 'masked_summary' },
+          { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
+          {
+            title: '操作',
+            width: 145,
+            render: (_, r) => (
+              <Space size={4}>
+                <Button size="small" type="link" icon={<EditOutlined />} onClick={() => { setEditingAuth(r); setAuthModalOpen(true); }}>编辑</Button>
+                <Popconfirm title="确认删除此加密认证配置？" onConfirm={() => deleteAuthMutation.mutate(r.id)}>
+                  <Button size="small" type="link" danger icon={<DeleteOutlined />} loading={deleteAuthMutation.isPending && deletingAuthId === r.id}>删除</Button>
+                </Popconfirm>
+              </Space>
+            ),
+          },
+        ]}
+      />
+    );
+  };
 
   return (
     <div className="atp-page-shell">
@@ -104,187 +232,44 @@ export function WebTestingPage() {
         subtitle="基于 Playwright 的受控结构化浏览器自动化：页面对象、加密登录态档案与白名单目标执行"
         extra={
           <Space>
-            {returnTo ? <Button onClick={() => navigate(returnTo)}>返回用例</Button> : null}
-            <Button icon={<PlusOutlined />} onClick={() => setModalMode('auth')}>
-              导入认证态
-            </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalMode('page')}>
-              新建页面对象
-            </Button>
+            {returnTo ? <Button onClick={handleReturnClick}>返回用例</Button> : null}
+            <Button icon={<PlusOutlined />} onClick={() => { setEditingAuth(null); setAuthModalOpen(true); }}>导入认证态</Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditingPage(null); setPageModalOpen(true); }}>新建页面对象</Button>
           </Space>
         }
       />
 
       <Card size="small">
         <Tabs
+          activeKey={activeTab}
+          onChange={handleTabChange}
           items={[
-            {
-              key: 'pages',
-              label: `页面对象 (${pagesQuery.data?.length ?? 0})`,
-              children: (
-                <Table
-                  size="small"
-                  rowKey="id"
-                  loading={pagesQuery.isFetching}
-                  dataSource={pagesQuery.data ?? []}
-                  columns={[
-                    { title: '页面名称', dataIndex: 'name' },
-                    { title: 'URL 路径', dataIndex: 'url_path', render: (v: string) => <Tag>{v || '/'}</Tag> },
-                    { title: '描述', dataIndex: 'description', ellipsis: true },
-                    { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
-                    {
-                      title: '操作',
-                      width: 85,
-                      render: (_, r) => (
-                        <Popconfirm
-                          title="确认删除此页面对象？"
-                          onConfirm={() =>
-                            void webTestingApi.deletePage(projectId, r.id).then(() => {
-                              message.success('页面对象已删除');
-                              void queryClient.invalidateQueries({ queryKey: queryKeys.webTesting.pages(projectId) });
-                            }).catch((e) => message.error(getErrorMessage(e)))
-                          }
-                        >
-                          <Button size="small" type="link" danger>删除</Button>
-                        </Popconfirm>
-                      ),
-                    },
-                  ]}
-                />
-              ),
-            },
-            {
-              key: 'auths',
-              label: `加密认证配置 (${authsQuery.data?.length ?? 0})`,
-              children: (
-                <Table
-                  size="small"
-                  rowKey="id"
-                  loading={authsQuery.isFetching}
-                  dataSource={authsQuery.data ?? []}
-                  columns={[
-                    { title: '配置名称', dataIndex: 'name' },
-                    { title: '脱敏摘要', dataIndex: 'masked_summary' },
-                    { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
-                    {
-                      title: '操作',
-                      width: 85,
-                      render: (_, r) => (
-                        <Popconfirm
-                          title="确认删除此加密认证配置？"
-                          onConfirm={() =>
-                            void webTestingApi.deleteAuthProfile(projectId, r.id).then(() => {
-                              message.success('认证配置已删除');
-                              void queryClient.invalidateQueries({ queryKey: queryKeys.webTesting.authProfiles(projectId) });
-                            }).catch((e) => message.error(getErrorMessage(e)))
-                          }
-                        >
-                          <Button size="small" type="link" danger>删除</Button>
-                        </Popconfirm>
-                      ),
-                    },
-                  ]}
-                />
-              ),
-            },
+            { key: 'pages', label: `页面对象 (${pagesQuery.data?.length ?? 0})`, children: renderPagesContent() },
+            { key: 'auths', label: `加密认证配置 (${authsQuery.data?.length ?? 0})`, children: renderAuthsContent() },
             {
               key: 'runner',
-              label: '受控步骤调试执行',
+              label: <Space size={6}><span>受控步骤调试执行</span>{isStepsDirty ? <Tag color="warning">未保存</Tag> : null}</Space>,
               children: (
-                <Space direction="vertical" style={{ width: '100%' }} size={12}>
-                  <Form form={execForm} layout="inline" onFinish={(v) => executeMutation.mutate(v)}>
-                    <Form.Item name="name" initialValue="冒烟巡检" rules={[{ required: true }]}>
-                      <Input placeholder="任务名称" style={{ width: 160 }} />
-                    </Form.Item>
-                    <Form.Item name="start_url" rules={[{ required: true, message: '请输入授权目标 URL' }]}>
-                      <Input placeholder="https://target.example.com/login" style={{ width: 280 }} />
-                    </Form.Item>
-                    <Form.Item name="auth_profile_id">
-                      <Select
-                        allowClear
-                        placeholder="可选：认证态"
-                        style={{ width: 160 }}
-                        options={(authsQuery.data ?? []).map((a) => ({ value: a.id, label: a.name }))}
-                      />
-                    </Form.Item>
-                    <Form.Item name="browser" initialValue="chromium">
-                      <Select aria-label="浏览器" options={['chromium', 'firefox', 'webkit'].map((value) => ({ value, label: value }))} />
-                    </Form.Item>
-                    <Button type="primary" htmlType="submit" icon={<PlayCircleOutlined />} loading={executeMutation.isPending}>
-                      触发执行
-                    </Button>
-                  </Form>
-                  <div className="atp-split-pane" style={{ gridTemplateColumns: '1fr 1fr' }}>
-                    <WebStepsEditor value={stepsJson} onChange={setStepsJson} />
-                    <CodeEditor title="执行结果" language="json" readOnly height={220} value={execResult || '// 触发后展示 Playwright 执行摘要'} />
-                  </div>
-                </Space>
+                <WebRunnerTab
+                  projectId={projectId}
+                  authProfiles={authsQuery.data ?? []}
+                  stepsJson={stepsJson}
+                  isStepsDirty={isStepsDirty}
+                  execResult={execResult}
+                  isExecuting={executeMutation.isPending}
+                  onStepsChange={setStepsJson}
+                  onResetSteps={() => setStepsJson(savedStepsJson)}
+                  onExecute={(v) => executeMutation.mutate(v)}
+                />
               ),
             },
           ]}
         />
       </Card>
 
-      <Modal
-        title={modalMode === 'auth' ? '导入加密认证态 (storage_state)' : '新建页面对象'}
-        open={modalMode !== null}
-        onCancel={() => setModalMode(null)}
-        onOk={() => form.submit()}
-        confirmLoading={createPageMutation.isPending || createAuthMutation.isPending}
-        destroyOnHidden
-      >
-        {modalMode === 'page' ? (
-          <Form form={form} layout="vertical" onFinish={(v) => createPageMutation.mutate(v)}>
-            <Form.Item name="name" label="页面名称" rules={[{ required: true, message: '请输入名称' }]}>
-              <Input placeholder="例如：订单确认页" />
-            </Form.Item>
-            <Form.Item name="url_path" label="相对路径" initialValue="/">
-              <Input placeholder="/checkout" />
-            </Form.Item>
-            <Form.Item name="description" label="描述">
-              <Input.TextArea rows={2} />
-            </Form.Item>
-          </Form>
-        ) : (
-          <Form form={form} layout="vertical" onFinish={(v) => createAuthMutation.mutate(v)}>
-            <Form.Item name="name" label="档案名称" rules={[{ required: true, message: '请输入名称' }]}>
-              <Input placeholder="例如：测试账号 Cookie 状态" />
-            </Form.Item>
-            <Form.Item label="上传 Playwright storage_state JSON 文件（可选）">
-              <FileDropQueue
-                accept=".json"
-                maxSizeBytes={2 * 1024 * 1024}
-                title="拖拽或选择 .json 认证态文件"
-                hint="读取后自动校验 JSON 并回填至下方输入框，服务端加密落库"
-                items={authFiles}
-                onAddFiles={(added) => {
-                  const file = added[0];
-                  void file.text().then((txt) => {
-                    const parsed = safeJsonParse<Record<string, unknown>>(txt);
-                    if (!parsed || (!('cookies' in parsed) && !('origins' in parsed))) {
-                      message.warning('未检测到 cookies/origins 字段，请确认文件内容是否为标准 Playwright storage_state');
-                    }
-                    form.setFieldValue('storage_state_json', txt);
-                    if (!form.getFieldValue('name')) {
-                      form.setFieldValue('name', file.name.replace(/\.json$/i, ''));
-                    }
-                    setAuthFiles([{ uid: `${file.name}-${Date.now()}`, file, status: 'done', detail: '已加载至表单' }]);
-                  });
-                }}
-                onRemove={() => setAuthFiles([])}
-              />
-            </Form.Item>
-            <Form.Item
-              name="storage_state_json"
-              label="Playwright storage_state JSON"
-              initialValue='{"cookies": [], "origins": []}'
-              rules={[{ required: true }]}
-            >
-              <Input.TextArea rows={5} />
-            </Form.Item>
-          </Form>
-        )}
-      </Modal>
+      <WebPageFormModal open={pageModalOpen} projectId={projectId} editingPage={editingPage} onCancel={() => { setPageModalOpen(false); setEditingPage(null); }} onSuccess={() => void queryClient.invalidateQueries({ queryKey: queryKeys.webTesting.pages(projectId) })} />
+      <WebPageCloneModal projectId={projectId} cloneTarget={cloneTarget} onCancel={() => setCloneTarget(null)} onSuccess={() => void queryClient.invalidateQueries({ queryKey: queryKeys.webTesting.pages(projectId) })} />
+      <WebAuthProfileModal open={authModalOpen} projectId={projectId} editingProfile={editingAuth} onCancel={() => { setAuthModalOpen(false); setEditingAuth(null); }} onSuccess={() => void queryClient.invalidateQueries({ queryKey: queryKeys.webTesting.authProfiles(projectId) })} />
     </div>
   );
 }

@@ -1,20 +1,32 @@
 /**
- * 安全测试领域 API：扫描配置、受控扫描触发、漏洞发现查询与人工研判。
+ * 安全测试领域 API：扫描引擎状态、扫描配置 CRUD/克隆、主动扫描审批、执行/取消与漏洞发现研判。
  */
 import { httpClient } from '@/shared/api/httpClient';
-import type { Schemas, SecurityFindingOut, SecurityScanConfigOut } from '@/shared/api/types';
+import type { Schemas, SecurityFindingOut, SecurityScanConfigOut, TestRunOut } from '@/shared/api/types';
+
+export type SecurityEnginesStatusOut = Schemas['SecurityEnginesStatusOut'];
 
 export const securityTestingApi = {
+  getEnginesStatus: (projectId: number) =>
+    httpClient.get<SecurityEnginesStatusOut>(`/projects/${projectId}/security-testing/engines`).then((r) => r.data),
   listScans: (projectId: number) =>
     httpClient.get<SecurityScanConfigOut[]>(`/projects/${projectId}/security-scans`).then((r) => r.data),
   createScan: (projectId: number, body: Schemas['SecurityScanConfigCreate']) =>
     httpClient.post<SecurityScanConfigOut>(`/projects/${projectId}/security-scans`, body).then((r) => r.data),
   updateScan: (projectId: number, configId: number, body: Schemas['SecurityScanConfigUpdate']) =>
     httpClient.patch<SecurityScanConfigOut>(`/projects/${projectId}/security-scans/${configId}`, body).then((r) => r.data),
+  cloneScan: (projectId: number, configId: number, body?: Schemas['SecurityScanConfigCloneRequest'] | null) =>
+    httpClient.post<SecurityScanConfigOut>(`/projects/${projectId}/security-scans/${configId}/clone`, body ?? null).then((r) => r.data),
+  approveActiveScan: (projectId: number, configId: number, body: Schemas['ActiveScanApprovalRequest']) =>
+    httpClient
+      .post<SecurityScanConfigOut>(`/projects/${projectId}/security-scans/${configId}/approve-active`, body)
+      .then((r) => r.data),
   deleteScan: (projectId: number, configId: number) =>
     httpClient.delete<void>(`/projects/${projectId}/security-scans/${configId}`).then(() => undefined),
   executeScan: (projectId: number, configId: number) =>
-    httpClient.post(`/projects/${projectId}/security-scans/${configId}/execute`).then((r) => r.data),
+    httpClient.post<TestRunOut>(`/projects/${projectId}/security-scans/${configId}/execute`).then((r) => r.data),
+  cancelRun: (projectId: number, runId: number) =>
+    httpClient.post<Record<string, unknown>>(`/projects/${projectId}/security-scans/runs/${runId}/cancel`).then((r) => r.data),
   listFindings: (projectId: number) =>
     httpClient.get<SecurityFindingOut[]>(`/projects/${projectId}/security-findings`).then((r) => r.data),
   getDefectDraft: (projectId: number, findingId: number) =>

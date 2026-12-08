@@ -1,22 +1,25 @@
 /**
  * Agent 团队全生命周期治理页（/admin/teams 及项目设置页嵌入复用）：
- * 支持新建/编辑团队、复制、启停、配置校验、版本发布与历史回滚、受控删除。
+ * 支持新建/编辑团队、复制、启停、配置校验、依赖引用与模型链诊断、版本发布回滚及安全删除。
  */
 import {
   CheckCircleOutlined,
   CopyOutlined,
   DeleteOutlined,
+  DeploymentUnitOutlined,
   EditOutlined,
   HistoryOutlined,
   PlusOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, App, Button, Card, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Modal, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import { adminAiApi } from '../api/adminAiApi';
 import { teamsApi, type AgentTeamOut, type AgentTeamPayload, type TeamValidateResult } from '../api/teamsApi';
 import { ConfigRevisionsDrawer } from '../components/ConfigRevisionsDrawer';
+import { TeamDeleteModal } from '../components/TeamDeleteModal';
 import { TeamEditorModal } from '../components/TeamEditorModal';
+import { TeamReferencesDrawer } from '../components/TeamReferencesDrawer';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { PageHeader } from '@/shared/components/PageHeader';
 import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
@@ -58,6 +61,8 @@ function TeamsManagementBody({
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingTeam, setEditingTeam] = useState<AgentTeamOut | null>(null);
   const [revisionTeam, setRevisionTeam] = useState<AgentTeamOut | null>(null);
+  const [refsTeam, setRefsTeam] = useState<AgentTeamOut | null>(null);
+  const [deleteTeamTarget, setDeleteTeamTarget] = useState<AgentTeamOut | null>(null);
   const [validateResult, setValidateResult] = useState<{ team: AgentTeamOut; res: TeamValidateResult } | null>(null);
 
   const teamsQuery = useQuery({
@@ -110,17 +115,7 @@ function TeamsManagementBody({
     onError: (err) => message.error(getErrorMessage(err, '校验团队配置失败')),
   });
 
-  const deleteMutation = useMutation({
-    mutationFn: (teamId: number) => teamsApi.deleteTeam(projectId, teamId),
-    onSuccess: () => {
-      message.success('团队已受控删除');
-      refreshTeams();
-    },
-    onError: (err) => message.error(getErrorMessage(err, '删除团队失败')),
-  });
-
   const teams = teamsQuery.data ?? [];
-
   const openCreate = () => {
     setEditingTeam(null);
     setEditorOpen(true);
@@ -140,7 +135,7 @@ function TeamsManagementBody({
       ) : (
         <PageHeader
           title="Agent 团队"
-          subtitle={`当前项目：${projectName} · 角色模型策略、并发预算上限、校验与不可变版本回滚`}
+          subtitle={`当前项目：${projectName} · 角色模型策略、依赖引用诊断与不可变版本回滚`}
           extra={
             <Space>
               <Select
@@ -194,45 +189,25 @@ function TeamsManagementBody({
                 width: 170,
                 render: (_, r) => `${r.max_concurrency} 并发 · ${r.max_nodes} 节点 · ${r.max_rework_rounds} 轮`,
               },
-              {
-                title: '超时上限',
-                width: 110,
-                render: (_, r) => `${r.timeout_seconds}s`,
-              },
+              { title: '超时上限', width: 100, render: (_, r) => `${r.timeout_seconds}s` },
               {
                 title: '启用',
                 width: 75,
                 render: (_, r) => (
-                  <Switch
-                    size="small"
-                    checked={r.enabled}
-                    loading={toggleMutation.isPending}
-                    onChange={(enabled) => toggleMutation.mutate({ id: r.id, enabled })}
-                  />
+                  <Switch size="small" checked={r.enabled} loading={toggleMutation.isPending} onChange={(enabled) => toggleMutation.mutate({ id: r.id, enabled })} />
                 ),
               },
               {
                 title: '操作',
-                width: 310,
+                width: 370,
                 render: (_, r) => (
                   <Space size={2} wrap>
-                    <Button size="small" type="link" icon={<EditOutlined />} onClick={() => { setEditingTeam(r); setEditorOpen(true); }}>
-                      编辑
-                    </Button>
-                    <Button size="small" type="link" icon={<CopyOutlined />} onClick={() => copyMutation.mutate(r.id)}>
-                      复制
-                    </Button>
-                    <Button size="small" type="link" icon={<CheckCircleOutlined />} onClick={() => validateMutation.mutate(r)}>
-                      校验
-                    </Button>
-                    <Button size="small" type="link" icon={<HistoryOutlined />} onClick={() => setRevisionTeam(r)}>
-                      版本
-                    </Button>
-                    <Popconfirm title={`确认删除团队「${r.name}」？`} onConfirm={() => deleteMutation.mutate(r.id)}>
-                      <Button size="small" type="link" danger icon={<DeleteOutlined />}>
-                        删除
-                      </Button>
-                    </Popconfirm>
+                    <Button size="small" type="link" icon={<DeploymentUnitOutlined />} onClick={() => setRefsTeam(r)}>依赖诊断</Button>
+                    <Button size="small" type="link" icon={<EditOutlined />} onClick={() => { setEditingTeam(r); setEditorOpen(true); }}>编辑</Button>
+                    <Button size="small" type="link" icon={<CopyOutlined />} loading={copyMutation.isPending} onClick={() => copyMutation.mutate(r.id)}>复制</Button>
+                    <Button size="small" type="link" icon={<CheckCircleOutlined />} loading={validateMutation.isPending} onClick={() => validateMutation.mutate(r)}>校验</Button>
+                    <Button size="small" type="link" icon={<HistoryOutlined />} onClick={() => setRevisionTeam(r)}>版本</Button>
+                    <Button size="small" type="link" danger icon={<DeleteOutlined />} onClick={() => setDeleteTeamTarget(r)}>删除</Button>
                   </Space>
                 ),
               },
@@ -246,13 +221,11 @@ function TeamsManagementBody({
         editingTeam={editingTeam}
         agents={agentsQuery.data ?? []}
         loading={saveMutation.isPending}
-        onCancel={() => {
-          setEditorOpen(false);
-          setEditingTeam(null);
-        }}
+        onCancel={() => { setEditorOpen(false); setEditingTeam(null); }}
         onSubmit={(payload) => saveMutation.mutate(payload)}
       />
-
+      <TeamReferencesDrawer projectId={projectId} team={refsTeam} agents={agentsQuery.data ?? []} onClose={() => setRefsTeam(null)} />
+      <TeamDeleteModal projectId={projectId} team={deleteTeamTarget} onClose={() => setDeleteTeamTarget(null)} onDeleted={refreshTeams} />
       <ConfigRevisionsDrawer
         open={Boolean(revisionTeam)}
         title={`团队版本管理 · ${revisionTeam?.name ?? ''}`}
@@ -272,11 +245,7 @@ function TeamsManagementBody({
       >
         {validateResult ? (
           <Space direction="vertical" className="atp-full-width" size={10}>
-            <Alert
-              type={validateResult.res.valid ? 'success' : 'error'}
-              showIcon
-              message={validateResult.res.valid ? '配置校验通过，可用于协作任务编排' : '配置校验未通过，请修复以下问题'}
-            />
+            <Alert type={validateResult.res.valid ? 'success' : 'error'} showIcon message={validateResult.res.valid ? '配置校验通过，可用于协作任务编排' : '配置校验未通过，请修复以下问题'} />
             {validateResult.res.errors.map((err, i) => <Alert key={`e-${i}`} type="error" message={err} />)}
             {validateResult.res.warnings.map((w, i) => <Alert key={`w-${i}`} type="warning" message={w} />)}
           </Space>

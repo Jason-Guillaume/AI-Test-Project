@@ -8,6 +8,7 @@ import { Alert, App, Button, Popconfirm, Select, Space, Switch, Table, Tag, Tool
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ASSET_TYPE_OPTIONS, executionApi, type ExecutionLinkOut } from '@/domains/test-management/api/executionApi';
+import { CaseApiLinksBar } from '@/domains/test-management/components/CaseApiLinksBar';
 import { getErrorMessage, httpClient } from '@/shared/api/httpClient';
 import { RemoteResourceSelect } from '@/shared/components/RemoteResourceSelect';
 
@@ -71,8 +72,10 @@ export function CaseExecutionLinksPanel({ projectId, caseId }: { projectId: numb
   const links = useQuery({ queryKey: key, queryFn: () => executionApi.listLinks(projectId, caseId) });
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: key });
+    void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'case-api-links', caseId] });
     void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'case-history', caseId] });
     void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'test-cases'] });
+    void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'api-linked-cases'] });
   };
   const create = useMutation({
     mutationFn: (assetId: number) =>
@@ -95,6 +98,7 @@ export function CaseExecutionLinksPanel({ projectId, caseId }: { projectId: numb
 
   return (
     <Space direction="vertical" style={{ width: '100%' }} size={12}>
+      <CaseApiLinksBar projectId={projectId} caseId={caseId} />
       <Alert type="info" showIcon message="仅「完整覆盖」且满足全部「必选」绑定可判定通过；部分覆盖不会误判为完整通过，修改绑定不会追溯改写历史结果。" />
       <Space wrap>
         <Select<AssetType> style={{ width: 150 }} value={assetType} onChange={setAssetType} options={[...ASSET_TYPE_OPTIONS]} aria-label="资产类型" />
