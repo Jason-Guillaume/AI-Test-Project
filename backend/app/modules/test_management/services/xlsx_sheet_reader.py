@@ -1,10 +1,10 @@
-"""通用 XLSX 工作表读取：表头行自动探测、首行示例值提取与多工作表限流合并读取。
+"""通用 XLSX 工作表读取：逐表表头行探测、合并单元格向下补齐、首行示例值提取与多工作表限流读取。
 
 本模块只做与业务字段无关的纯读取；别名表由调用方注入，避免与解析服务形成循环依赖。
 """
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,6 +17,7 @@ SAMPLE_SCAN_ROWS = 5
 SAMPLE_MAX_CHARS = 60
 
 RawRow = tuple[int, dict[str, str]]
+CellRange = tuple[int, int, int, int]  # (min_row, min_col, max_row, max_col), 1-based
 
 
 @dataclass
@@ -98,21 +99,65 @@ def deduplicate_headers(raw_headers: Sequence[str]) -> list[str]:
     return result
 
 
+def _build_vertical_merge_index(
+    merged_ranges: Sequence[CellRange] | None, *, header_row: int, max_row_bound: int
+) -> tuple[set[tuple[int, int]], dict[int, list[tuple[int, tuple[int, int]]]]]:
+    """为表头下方数据区的纵向合并单元格构建流式补齐索引，限制展开行数防止极端大范围耗尽内存。"""
+    anchors: set[tuple[int, int]] = set()
+    fills_by_row: dict[int, list[tuple[int, tuple[int, int]]]] = {}
+    if not merged_ranges:
+        return anchors, fills_by_row
+    for min_r, min_c, max_r, max_c in merged_ranges:
+        if min_r <= header_row or max_r <= min_r:
+            continue
+        anchor = (min_r, min_c)
+        anchors.add(anchor)
+        capped_max_r = min(max_r, max_row_bound)
+        for r in range(min_r, capped_max_r + 1):
+            for c in range(min_c, max_c + 1):
+                if r == min_r and c == min_c:
+                    continue
+                fills_by_row.setdefault(r, []).append((c, anchor))
+    return anchors, fills_by_row
+
+
 def read_sheet_rows(
-    ws: Any, *, header_row: int, max_rows: int, row_limit: int
+    ws: Any,
+    *,
+    header_row: int,
+    max_rows: int,
+    row_limit: int,
+    merged_ranges: Sequence[CellRange] | None = None,
 ) -> tuple[list[str], list[RawRow]]:
-    """以指定行作表头，从下一行起流式读取非空数据行；超过剩余配额立即中止。"""
+    """以指定行作表头流式读取非空数据行，自动补齐数据区纵向合并单元格并跳过纯空行。"""
     headers: list[str] = []
     rows: list[RawRow] = []
+    anchors, fills_by_row = _build_vertical_merge_index(
+        merged_ranges, header_row=header_row, max_row_bound=header_row + max(max_rows, 0) + 500
+    )
+    anchor_values: dict[tuple[int, int], str] = {}
+
     for idx, values in enumerate(ws.iter_rows(min_row=header_row, values_only=True), start=header_row):
         if idx == header_row:
             headers = deduplicate_headers([_cell_text(v) for v in values])
             continue
+        raw_texts = ["" if val is None else str(val) for val in values]
+        if anchors:
+            for col_i, text in enumerate(raw_texts, start=1):
+                if (idx, col_i) in anchors:
+                    anchor_values[(idx, col_i)] = text
+        # 仅当原始行存在至少一个非空单元格时才应用纵向合并补齐，绝不把纯空行伪造成数据行
+        if not any(t.strip() for t in raw_texts):
+            continue
+        fill_map = dict(fills_by_row.get(idx, ()))
         row_dict: dict[str, str] = {}
         for col_i, header in enumerate(headers):
-            if header:
-                val = values[col_i] if col_i < len(values) else None
-                row_dict[header] = "" if val is None else str(val)
+            if not header:
+                continue
+            val_text = raw_texts[col_i] if col_i < len(raw_texts) else ""
+            if not val_text.strip() and (col_i + 1) in fill_map:
+                val_text = anchor_values.get(fill_map[col_i + 1], "")
+            row_dict[header] = val_text
         if any(v.strip() for v in row_dict.values()):
             rows.append((idx, row_dict))
             if len(rows) > max_rows:
@@ -139,9 +184,12 @@ def read_sheet(
     aliases: Collection[str],
     max_rows: int,
     row_limit: int,
+    merged_ranges: Sequence[CellRange] | None = None,
 ) -> SheetData:
     row = header_row or detect_header_row(_scan_header_candidates(ws), aliases)
-    headers, rows = read_sheet_rows(ws, header_row=row, max_rows=max_rows, row_limit=row_limit)
+    headers, rows = read_sheet_rows(
+        ws, header_row=row, max_rows=max_rows, row_limit=row_limit, merged_ranges=merged_ranges
+    )
     return SheetData(sheet_name, row, headers, rows, extract_sample_values(headers, rows))
 
 
@@ -168,14 +216,24 @@ def read_sheets(
     header_row: int | None,
     aliases: Collection[str],
     row_limit: int,
+    sheet_header_rows: Mapping[str, int] | None = None,
+    merged_ranges_by_sheet: Mapping[str, Sequence[CellRange]] | None = None,
 ) -> list[SheetData]:
-    """逐个读取选中工作表，累计行数共享同一上限。"""
+    """逐个读取选中工作表，支持逐表独立表头行与合并单元格补齐，累计行数共享同一上限。"""
     sheets: list[SheetData] = []
     total = 0
+    per_sheet_hdr = sheet_header_rows or {}
+    merged_map = merged_ranges_by_sheet or {}
     for name in sheet_names:
+        effective_header_row = per_sheet_hdr.get(name) or header_row
         data = read_sheet(
-            wb[name], name, header_row=header_row, aliases=aliases,
-            max_rows=row_limit - total, row_limit=row_limit,
+            wb[name],
+            name,
+            header_row=effective_header_row,
+            aliases=aliases,
+            max_rows=row_limit - total,
+            row_limit=row_limit,
+            merged_ranges=merged_map.get(name),
         )
         total += len(data.rows)
         sheets.append(data)

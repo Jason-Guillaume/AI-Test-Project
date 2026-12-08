@@ -84,9 +84,12 @@ class ImportExportService:
         sheet_name: str | None = None,
         sheet_names: list[str] | None = None,
         header_row: int | None = None,
+        sheet_header_rows: dict[str, int] | None = None,
+        sheet_field_mappings: dict[str, dict[str, str]] | None = None,
         use_sheet_as_suite: bool = True,
         default_case_type: str = "manual",
         auto_bind_api: bool = False,
+        duplicate_strategy: str = "skip",
     ) -> ImportPreviewOut:
         return ImportConfirmService.preview_import(
             db,
@@ -99,9 +102,12 @@ class ImportExportService:
             sheet_name=sheet_name,
             sheet_names=sheet_names,
             header_row=header_row,
+            sheet_header_rows=sheet_header_rows,
+            sheet_field_mappings=sheet_field_mappings,
             use_sheet_as_suite=use_sheet_as_suite,
             default_case_type=default_case_type,
             auto_bind_api=auto_bind_api,
+            duplicate_strategy=duplicate_strategy,
         )
 
     @staticmethod
@@ -120,9 +126,12 @@ class ImportExportService:
         sheet_name: str | None = None,
         sheet_names: list[str] | None = None,
         header_row: int | None = None,
+        sheet_header_rows: dict[str, int] | None = None,
+        sheet_field_mappings: dict[str, dict[str, str]] | None = None,
         use_sheet_as_suite: bool = True,
         default_case_type: str = "manual",
         auto_bind_api: bool = False,
+        preview_digest: str | None = None,
     ) -> ImportConfirmOut:
         return ImportConfirmService.confirm_import(
             db,
@@ -138,9 +147,12 @@ class ImportExportService:
             sheet_name=sheet_name,
             sheet_names=sheet_names,
             header_row=header_row,
+            sheet_header_rows=sheet_header_rows,
+            sheet_field_mappings=sheet_field_mappings,
             use_sheet_as_suite=use_sheet_as_suite,
             default_case_type=default_case_type,
             auto_bind_api=auto_bind_api,
+            preview_digest=preview_digest,
         )
 
     @staticmethod

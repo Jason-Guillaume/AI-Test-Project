@@ -6,6 +6,23 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.modules.test_management.schemas.api_matching import (
+    ApiCandidateOut,
+    ApiCasesLinkMutationOut,
+    ApiCasesRebindRequest,
+    ApiCasesUnbindRequest,
+    ApiLinkSummaryOut,
+    AutoBindApisOut,
+    AutoBindApisPreviewOut,
+    AutoBindApisRequest,
+    AutoBindCandidateOut,
+    AutoBindFailureItem,
+    CaseApiRebindRequest,
+    LinkedCaseItemOut,
+    SelectedApiBinding,
+    TestCaseApiLinksOut,
+)
+
 
 class TestCaseCreate(BaseModel):
     suite_id: int | None = None
@@ -74,24 +91,6 @@ class TestCaseBatchUpdate(BaseModel):
     review_status: Literal["draft", "approved", "rejected"] | None = None
     tags: list[str] | None = None
     archive: bool | None = None
-
-
-class AutoBindApisRequest(BaseModel):
-    case_ids: list[int] | None = None
-    suite_id: int | None = None
-    include_descendants: bool = True
-    api_definition_id: int | None = None
-    set_case_type_api: bool = True
-    overwrite_existing: bool = False
-
-
-class AutoBindApisOut(BaseModel):
-    scanned: int = 0
-    matched: int = 0
-    updated: int = 0
-    already_bound: int = 0
-    unmatched: int = 0
-    ambiguous: int = 0
 
 
 class TestCaseBatchDelete(BaseModel):
@@ -190,11 +189,29 @@ class ImportRowPreview(BaseModel):
     mapped_test_point_id: int | None = None
     mapped_api_definition_id: int | None = None
     mapped_api_label: str = ""
+    api_method: str = ""
+    api_path: str = ""
+    api_link_unresolved: bool = False
     valid: bool = True
     errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     duplicate_case_id: int | None = None
     duplicate_reason: str = ""
+
+
+class ImportSheetPreviewOut(BaseModel):
+    """单个工作表的表头、示例值、映射与行数校验汇总。"""
+
+    sheet_name: str
+    header_row: int = 1
+    headers: list[str] = Field(default_factory=list)
+    sample_values: dict[str, str] = Field(default_factory=dict)
+    applied_mapping: dict[str, str] = Field(default_factory=dict)
+    missing_required_fields: list[str] = Field(default_factory=list)
+    total_rows: int = 0
+    valid_rows: int = 0
+    invalid_rows: int = 0
+    duplicate_rows: int = 0
 
 
 class ImportPreviewOut(BaseModel):
@@ -203,12 +220,16 @@ class ImportPreviewOut(BaseModel):
     selected_sheet: str | None = None
     selected_sheets: list[str] = Field(default_factory=list)
     header_row: int = 1
+    sheet_previews: list[ImportSheetPreviewOut] = Field(default_factory=list)
     is_native_format: bool = False
     lossy_warning: str | None = None
     detected_headers: list[str] = Field(default_factory=list)
     sample_values: dict[str, str] = Field(default_factory=dict)
     applied_mapping: dict[str, str] = Field(default_factory=dict)
     missing_required_fields: list[str] = Field(default_factory=list)
+    preview_digest: str = ""
+    duplicate_strategy: str = "skip"
+    unresolved_api_links: int = 0
     total_rows: int
     valid_rows: int
     invalid_rows: int
@@ -229,5 +250,40 @@ class ImportConfirmOut(BaseModel):
     suites_created: int
     failed: int
     partial_success: bool
+    preview_digest: str = ""
     created_case_ids: list[int] = Field(default_factory=list)
     errors: list[dict[str, Any]] = Field(default_factory=list)
+    skipped_items: list[dict[str, Any]] = Field(default_factory=list)
+
+
+__all__ = [
+    "ApiCandidateOut",
+    "ApiCasesLinkMutationOut",
+    "ApiCasesRebindRequest",
+    "ApiCasesUnbindRequest",
+    "ApiLinkSummaryOut",
+    "AutoBindApisOut",
+    "AutoBindApisPreviewOut",
+    "AutoBindApisRequest",
+    "AutoBindCandidateOut",
+    "AutoBindFailureItem",
+    "CaseApiRebindRequest",
+    "ExportCountOut",
+    "ImportConfirmOut",
+    "ImportPreviewOut",
+    "ImportRowPreview",
+    "ImportSheetPreviewOut",
+    "LinkedCaseItemOut",
+    "SelectedApiBinding",
+    "TestCaseApiLinksOut",
+    "TestCaseBatchDelete",
+    "TestCaseBatchUpdate",
+    "TestCaseCloneRequest",
+    "TestCaseCreate",
+    "TestCaseDiffOut",
+    "TestCaseFieldDiff",
+    "TestCaseOut",
+    "TestCaseReviewRequest",
+    "TestCaseRevisionOut",
+    "TestCaseUpdate",
+]

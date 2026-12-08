@@ -108,15 +108,23 @@ def prefix_suite_path(suite_path: str, prefix: str) -> str:
     return f"{prefix}{SUITE_PATH_SEPARATOR}{suite_path}"
 
 
-def parse_json_cell(raw: str, expected_type: type, default: Any) -> Any:
+def parse_json_cell(
+    raw: str, expected_type: type, default: Any, *, field_label: str = "", warnings: list[str] | None = None
+) -> Any:
     text = (raw or "").strip()
     if not text:
         return default
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError:
+        if warnings is not None and field_label:
+            warnings.append(f"{field_label} 不是合法 JSON，已按空值处理")
         return default
-    return parsed if isinstance(parsed, expected_type) else default
+    if not isinstance(parsed, expected_type):
+        if warnings is not None and field_label:
+            warnings.append(f"{field_label} JSON 类型不匹配，已按空值处理")
+        return default
+    return parsed
 
 
 def validate_row_fields(title: str, raw_type: str, raw_priority: str) -> list[str]:
@@ -235,6 +243,30 @@ def resolve_association_links(
     return req_id, point_id, warnings
 
 
+def _resolve_portable_api_link(
+    api_matcher: ApiDefinitionMatcher | None,
+    *,
+    api_method: str,
+    api_path: str,
+    warnings: list[str],
+) -> tuple[int | None, str, bool]:
+    """按便携接口键（api_method + api_path）在当前项目解析目标接口，跨项目缺失时显式标记未解析。"""
+    if not api_path:
+        return None, "", False
+    label = f"{api_method} {api_path}".strip()
+    if api_matcher is None:
+        warnings.append(f"未在当前项目找到便携关联接口「{label}」，导入后将保留用例但不自动绑定接口")
+        return None, "", True
+    hits, _ = api_matcher.lookup_route(api_method or None, api_path)
+    if len(hits) == 1:
+        return hits[0].id, hits[0].label, False
+    if len(hits) > 1:
+        warnings.append(f"便携接口关联「{label}」在当前项目匹配到多个候选接口，导入后将不自动绑定")
+        return None, "", True
+    warnings.append(f"未在当前项目找到便携关联接口「{label}」，导入后将保留用例但不自动绑定接口")
+    return None, "", True
+
+
 def _match_import_row_api(
     api_matcher: ApiDefinitionMatcher | None,
     *,
@@ -242,15 +274,22 @@ def _match_import_row_api(
     preconditions: str,
     steps: list[dict[str, Any]],
     warnings: list[str],
-) -> tuple[int | None, str]:
-    if api_matcher is None:
-        return None, ""
-    api_ref, api_ambiguous = api_matcher.match_case(title=title, preconditions=preconditions, steps=steps)
-    if api_ref is not None:
-        return api_ref.id, api_ref.label
-    if api_ambiguous:
+    api_method: str = "",
+    api_path: str = "",
+    auto_bind_api: bool = False,
+) -> tuple[int | None, str, bool]:
+    if api_path:
+        return _resolve_portable_api_link(api_matcher, api_method=api_method, api_path=api_path, warnings=warnings)
+    if not auto_bind_api or api_matcher is None:
+        return None, "", False
+    res = api_matcher.match_case_detailed(title=title, preconditions=preconditions, steps=steps)
+    if res.api_ref is not None and res.evidence_tier != "precondition":
+        return res.api_ref.id, res.api_ref.label, False
+    if res.is_ambiguous:
         warnings.append("提取到的接口路径在项目接口目录中存在多个候选，导入后将不自动绑定接口")
-    return None, ""
+    elif res.api_ref is not None and res.evidence_tier == "precondition":
+        warnings.append("仅在前置条件中检测到接口路径，为防误绑登录/准备接口已跳过自动绑定")
+    return None, "", False
 
 
 def build_preview_item(
@@ -271,6 +310,7 @@ def build_preview_item(
     suite_prefix: str = "",
     default_case_type: str = "manual",
     api_matcher: ApiDefinitionMatcher | None = None,
+    auto_bind_api: bool = False,
 ) -> ImportRowPreview:
     norm = normalize_import_row(raw, applied)
     title = norm.get("title", "").strip()
@@ -281,6 +321,8 @@ def build_preview_item(
     import_key = norm.get("import_key", "").strip()
     req_key = norm.get("requirement_key", "").strip()
     point_title = norm.get("test_point_title", "").strip()
+    api_method = norm.get("api_method", "").strip().upper()
+    api_path = norm.get("api_path", "").strip()
 
     errors = validate_row_fields(title, raw_type, raw_priority)
     dup_case_id, dup_reason = detect_row_duplicate(
@@ -300,9 +342,18 @@ def build_preview_item(
         if import_key and import_key in native_steps_by_key
         else parse_steps(norm.get("steps", ""), norm.get("step_expected", ""))
     )
-    mapped_api_id, mapped_api_label = _match_import_row_api(
-        api_matcher, title=title, preconditions=norm.get("preconditions", ""), steps=steps, warnings=warnings
+    mapped_api_id, mapped_api_label, api_unresolved = _match_import_row_api(
+        api_matcher,
+        title=title,
+        preconditions=norm.get("preconditions", ""),
+        steps=steps,
+        warnings=warnings,
+        api_method=api_method,
+        api_path=api_path,
+        auto_bind_api=auto_bind_api,
     )
+    test_data = parse_json_cell(norm.get("test_data_json", ""), dict, {}, field_label="测试数据", warnings=warnings)
+    assertions = parse_json_cell(norm.get("assertions_json", ""), list, [], field_label="断言配置", warnings=warnings)
     return ImportRowPreview(
         row=row_num, sheet_name=sheet_name,
         suite_path=prefix_suite_path(norm.get("suite_path", "").strip(), suite_prefix),
@@ -310,12 +361,12 @@ def build_preview_item(
         priority=raw_priority if raw_priority in VALID_PRIORITIES else "P2",
         category=norm.get("category", "").strip() or "functional",
         preconditions=norm.get("preconditions", ""), steps=steps,
-        test_data=parse_json_cell(norm.get("test_data_json", ""), dict, {}),
-        assertions=parse_json_cell(norm.get("assertions_json", ""), list, []),
+        test_data=test_data, assertions=assertions,
         expected_result=norm.get("expected_result", ""), tags=parse_tags(norm.get("tags", "")),
         external_id=external_id, requirement_key=req_key, test_point_title=point_title,
         mapped_requirement_id=mapped_req_id, mapped_test_point_id=mapped_point_id,
         mapped_api_definition_id=mapped_api_id, mapped_api_label=mapped_api_label,
+        api_method=api_method, api_path=api_path, api_link_unresolved=api_unresolved,
         valid=len(errors) == 0, errors=errors, warnings=warnings,
         duplicate_case_id=dup_case_id, duplicate_reason=dup_reason,
     )

@@ -5,7 +5,7 @@ import csv
 import io
 import json
 import zipfile
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -14,6 +14,7 @@ import openpyxl
 
 from app.core.errors import AppError
 from app.modules.test_management.models import TestCase
+from app.modules.test_management.services.import_sheet_mapper import extract_merged_ranges_by_sheet
 from app.modules.test_management.services.xlsx_sheet_reader import (
     SheetData,
     merge_headers,
@@ -52,6 +53,8 @@ NATIVE_CASE_HEADERS = [
     "version",
     "test_data_json",
     "assertions_json",
+    "api_method",
+    "api_path",
 ]
 
 NATIVE_STEP_HEADERS = ["import_key", "step_order", "action", "expected", "data_ref"]
@@ -144,6 +147,8 @@ def _append_case_and_steps(
     suite_path: str,
     req_key: str,
     point_title: str,
+    api_method: str = "",
+    api_path: str = "",
 ) -> int:
     import_key = case.external_id.strip() if case.external_id and case.external_id.strip() else f"CASE-{case.id}"
     _write_text_row(
@@ -155,6 +160,8 @@ def _append_case_and_steps(
             case.external_id or "", req_key, point_title, case.review_status, str(case.version),
             json.dumps(case.test_data or {}, ensure_ascii=False) if case.test_data else "",
             json.dumps(case.assertions or [], ensure_ascii=False) if case.assertions else "",
+            api_method,
+            api_path,
         ],
     )
     for idx, st in enumerate(case.steps or [], start=1):
@@ -183,6 +190,7 @@ def build_native_xlsx(
     scope_summary: str = "all",
     requirement_keys: dict[int, str] | None = None,
     point_titles: dict[int, str] | None = None,
+    api_links: dict[int, tuple[str, str]] | None = None,
 ) -> bytes:
     """生成版本化双表原生 XLSX（Cases + Steps + Meta），所有文本单元强制纯文本防公式注入。"""
     wb = openpyxl.Workbook()
@@ -197,17 +205,16 @@ def build_native_xlsx(
 
     req_map = requirement_keys or {}
     point_map = point_titles or {}
+    api_map = api_links or {}
     case_row, step_row = 2, 2
     for case in cases:
+        api_method, api_path = api_map.get(case.api_definition_id, ("", "")) if case.api_definition_id else ("", "")
         step_row = _append_case_and_steps(
-            ws_cases,
-            ws_steps,
-            case,
-            case_row=case_row,
-            step_row=step_row,
+            ws_cases, ws_steps, case, case_row=case_row, step_row=step_row,
             suite_path=suite_paths.get(case.suite_id, "") if case.suite_id else "",
             req_key=req_map.get(case.requirement_id, "") if case.requirement_id else "",
             point_title=point_map.get(case.test_point_id, "") if case.test_point_id else "",
+            api_method=api_method, api_path=api_path,
         )
         case_row += 1
 
@@ -239,22 +246,9 @@ def build_template_xlsx() -> bytes:
         ws_cases,
         2,
         [
-            "TC-DEMO-001",
-            "核心交易/下单",
-            "正常创建订单并扣减库存",
-            "manual",
-            "functional",
-            "P0",
-            "商品库存 >= 10，用户已登录",
-            "订单创建成功并返回订单号，库存准确扣减",
-            "smoke,order",
-            "TC-DEMO-001",
-            "",
-            "",
-            "draft",
-            "1",
-            "",
-            "",
+            "TC-DEMO-001", "核心交易/下单", "正常创建订单并扣减库存", "manual", "functional", "P0",
+            "商品库存 >= 10，用户已登录", "订单创建成功并返回订单号，库存准确扣减", "smoke,order",
+            "TC-DEMO-001", "", "", "draft", "1", "", "", "", "",
         ],
     )
     _write_text_row(ws_steps, 1, NATIVE_STEP_HEADERS)
@@ -271,19 +265,14 @@ def build_template_csv() -> bytes:
     """生成 UTF-8 BOM 标准 CSV 用例导入模板。"""
     sio = io.StringIO()
     writer = csv.writer(sio)
-    writer.writerow(["套件", "标题", "类型", "分类", "优先级", "前置条件", "测试步骤", "步骤预期", "预期结果", "标签", "外部编号"])
     writer.writerow([
-        "核心交易/下单",
-        "正常创建订单并扣减库存",
-        "manual",
-        "functional",
-        "P0",
-        "商品库存充足且已登录",
-        "选择商品加入购物车\n提交订单并支付",
-        "购物车数量加一\n返回订单编号",
-        "订单创建成功且库存扣减",
-        "smoke,order",
-        "TC-CSV-001",
+        "套件", "标题", "类型", "分类", "优先级", "前置条件", "测试步骤", "步骤预期",
+        "预期结果", "标签", "外部编号", "接口方法", "接口路径",
+    ])
+    writer.writerow([
+        "核心交易/下单", "正常创建订单并扣减库存", "manual", "functional", "P0",
+        "商品库存充足且已登录", "选择商品加入购物车\n提交订单并支付", "购物车数量加一\n返回订单编号",
+        "订单创建成功且库存扣减", "smoke,order", "TC-CSV-001", "", "",
     ])
     return sio.getvalue().encode("utf-8-sig")
 
@@ -356,11 +345,13 @@ def parse_xlsx_workbook(
     sheet_name: str | None = None,
     sheet_names: Sequence[str] | None = None,
     header_row: int | None = None,
+    sheet_header_rows: Mapping[str, int] | None = None,
     header_aliases: Collection[str] = (),
 ) -> XlsxParseResult:
-    """安全解析原生双表或普通 XLSX（只读流式、禁执行公式、支持多工作表与表头行探测）。"""
+    """安全解析原生双表或普通 XLSX（只读流式、禁执行公式、支持逐表独立表头行与合并单元格）。"""
     validate_upload_limits(payload)
     validate_zip_archive(payload, label="Excel")
+    merged_ranges = extract_merged_ranges_by_sheet(payload)
     try:
         wb = openpyxl.load_workbook(io.BytesIO(payload), data_only=True, read_only=True)
     except Exception as exc:  # noqa: BLE001
@@ -377,10 +368,14 @@ def parse_xlsx_workbook(
             sheet_name=sheet_name, sheet_names=sheet_names, aliases=aliases,
         )
         use_native = native_detected and targets == [CASES_SHEET]
-        # 原生双表固定首行表头，忽略手工行号
         sheets = read_sheets(
-            wb, targets, header_row=1 if use_native else header_row,
-            aliases=aliases, row_limit=MAX_IMPORT_ROWS,
+            wb,
+            targets,
+            header_row=1 if use_native else header_row,
+            sheet_header_rows=None if use_native else sheet_header_rows,
+            aliases=aliases,
+            row_limit=MAX_IMPORT_ROWS,
+            merged_ranges_by_sheet=None if use_native else merged_ranges,
         )
         return XlsxParseResult(
             available_sheets=available,

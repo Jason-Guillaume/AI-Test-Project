@@ -385,13 +385,15 @@ def test_api_matcher_edge_cases_overwrite_dedup_sort_and_unlink(client: TestClie
         json={"external_id": "TC-20261208001", "title": "已绑他表用例", "case_type": "manual", "api_definition_id": api_other["id"]},
     ).json()
 
-    # 单接口扫描：仅匹配 api_order_get，绝不篡改已绑 api_other 的用例类型
+    # 单接口扫描：全项目索引保留竞争接口，仅匹配无歧义的 c_param；多接口步骤 c_multi_api 判为歧义不误绑，且不篡改已绑 api_other 的用例类型
     r_single = client.post(
         f"/api/v1/projects/{pid}/test-cases/auto-bind-apis", headers=h,
         json={"api_definition_id": api_order_get["id"], "set_case_type_api": True},
     )
-    assert r_single.status_code == 200 and r_single.json()["matched"] == 2  # c_param + c_multi_api (单接口索引下只含 order)
+    assert r_single.status_code == 200
+    assert r_single.json()["matched"] == 1 and r_single.json()["ambiguous"] == 1
     assert client.get(f"/api/v1/projects/{pid}/test-cases/{c_param['id']}", headers=h).json()["api_definition_id"] == api_order_get["id"]
+    assert client.get(f"/api/v1/projects/{pid}/test-cases/{c_multi_api['id']}", headers=h).json()["api_definition_id"] is None
     assert client.get(f"/api/v1/projects/{pid}/test-cases/{c_other_bound['id']}", headers=h).json()["case_type"] == "manual"
     # 全项目扫描：POST /api/v1/users/list 不降级错绑到 GET 接口
     r_all = client.post(
