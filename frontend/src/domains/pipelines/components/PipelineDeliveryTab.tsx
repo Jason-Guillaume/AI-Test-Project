@@ -2,7 +2,7 @@
  * 流水线 Allure 报告与飞书通知配置/投递审计标签页（支持直接新建与测试项目级飞书通知渠道）。
  */
 import { CopyOutlined, DownloadOutlined, EyeOutlined, LinkOutlined, PlusOutlined, ReloadOutlined, SaveOutlined, SendOutlined } from '@ant-design/icons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Col, Form, InputNumber, Modal, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { pipelinesApi } from '@/domains/pipelines/api/pipelinesApi';
@@ -12,6 +12,9 @@ import { queryKeys } from '@/shared/api/queryKeys';
 import type { PipelineOut, Schemas } from '@/shared/api/types';
 import { EmptyState } from '@/shared/components/StateViews';
 import { formatDateTime, safeJsonStringify } from '@/shared/lib/formatters';
+
+// 服务端分页每页条数（总数取自服务端，不在截断数据上做前端分页）
+const LIST_PAGE_SIZE = 10;
 
 interface PipelineDeliveryTabProps {
   projectId: number;
@@ -37,10 +40,13 @@ export function PipelineDeliveryTab({ projectId, pipeline, runs, channels }: Pip
     });
   }, [pipeline, form]);
 
+  const [deliveryPage, setDeliveryPage] = useState(1);
+  useEffect(() => setDeliveryPage(1), [pipeline?.id]);
   const deliveriesQuery = useQuery({
-    queryKey: ['pipeline-deliveries', projectId, pipeline?.id],
-    queryFn: () => pipelinesApi.listDeliveries(projectId, pipeline?.id),
+    queryKey: ['pipeline-deliveries', projectId, pipeline?.id, deliveryPage],
+    queryFn: () => pipelinesApi.listDeliveries(projectId, pipeline?.id, deliveryPage, LIST_PAGE_SIZE),
     enabled: Boolean(projectId && pipeline?.id),
+    placeholderData: keepPreviousData,
   });
 
   const saveMutation = useMutation({
@@ -195,13 +201,13 @@ export function PipelineDeliveryTab({ projectId, pipeline, runs, channels }: Pip
           />
         </Card>
 
-        <Card size="small" title={`飞书投递记录 (${deliveriesQuery.data?.length ?? 0})`} style={{ marginTop: 12 }}>
+        <Card size="small" title={`飞书投递记录 (${deliveriesQuery.data?.total ?? 0})`} style={{ marginTop: 12 }}>
           <Table
             size="small"
             rowKey="id"
-            pagination={{ pageSize: 5 }}
+            pagination={{ current: deliveryPage, pageSize: LIST_PAGE_SIZE, total: deliveriesQuery.data?.total ?? 0, onChange: setDeliveryPage, showSizeChanger: false }}
             loading={deliveriesQuery.isFetching}
-            dataSource={deliveriesQuery.data ?? []}
+            dataSource={deliveriesQuery.data?.items ?? []}
             columns={[
               { title: 'Run', dataIndex: 'pipeline_run_id', width: 70, render: (v: number | null) => (v ? `#${v}` : '-') },
               { title: '状态', dataIndex: 'status', width: 100, render: (v: string) => <Tag color={v === 'sent' ? 'green' : v === 'uncertain' ? 'orange' : 'red'}>{v}</Tag> },

@@ -30,6 +30,10 @@ export const agentWorkbenchApi = {
   ) => streamSsePost(`/projects/${projectId}/agent-sessions/${sessionId}/stream`, body, onEvent, signal),
   listApprovals: (projectId: number) =>
     httpClient.get<ApprovalOut[]>(`/projects/${projectId}/agent-approvals`).then((r) => r.data),
+  listUnlinkedApprovalsPaged: (projectId: number, params: { status?: string; keyword?: string; page: number; page_size: number }) =>
+    httpClient
+      .get<Schemas['ApprovalPageOut']>(`/projects/${projectId}/agent-approvals/paged`, { params })
+      .then((r) => r.data),
   decideApproval: (projectId: number, approvalId: number, approve: boolean) =>
     httpClient
       .post<ApprovalOut>(`/projects/${projectId}/agent-approvals/${approvalId}/decide`, { approve })

@@ -27,7 +27,9 @@ Work was split into non-overlapping file ownership per author (see `findings-tra
 
 1. **Legacy session Skill slicing (A2)**: `run_persistence.assemble_system_prompt` still sliced `markdown_content[:3000]`. It now calls `skill_budget_loader.load_skills_within_budget`, which trims by tokens and appends an explicit truncation marker. Skills skipped for budget stay in the on-demand index. Test: `backend/tests/agents/test_session_skill_budget.py`.
 2. **Workbench task list (B7)**: `AgentWorkbenchPage` loaded `listTasks(limit=100)` and filtered on the client, so the count and search only covered the first 100 tasks. The new `WorkbenchTaskList` uses `GET .../superagent/tasks/paged` with server keyword search, server `total`, and "load more". The default active task comes from a `page_size=1` query, independent of the search box.
-3. **Stale test**: `test_f2_mcp_local_policy_overrides_advisory_readonly_hint` unpacked two values after `resolve_mcp_tool_policy` gained `timeout_seconds`. The test now unpacks and asserts the 30 s default.
+3. **Human Inbox (B7)**: the page loaded up to 200 inbox items and 100 tool approvals, then filtered by status, type and keyword in the browser, so filters and the pending count ignored older rows. New `GET .../superagent/inbox/paged` and `GET .../agent-approvals/paged` (`inbox_router.py`, `inbox_service.py`) filter in SQL, return `total` and an unfiltered `pending_total`, and the approvals route excludes approvals already linked to an inbox item. Keyword `%`/`_` are escaped. The page uses `useHumanInboxLists` with per-list pagination. Tests: `backend/tests/agents/test_inbox_paging.py`.
+4. **Pipeline schedule events and Feishu deliveries (B7)**: both tabs paged 5 rows at a time on the client over the latest 30 events / 50 deliveries. New `.../schedule-events/paged` and `.../pipeline-deliveries/paged` share the existing query code and return `PaginatedResponse`; the tabs show server totals. Tests: `backend/tests/test_pipeline_list_paging.py`.
+5. **Stale test**: `test_f2_mcp_local_policy_overrides_advisory_readonly_hint` unpacked two values after `resolve_mcp_tool_policy` gained `timeout_seconds`. The test now unpacks and asserts the 30 s default.
 
 ## 3. Dependencies and Licenses
 
@@ -39,7 +41,8 @@ Work was split into non-overlapping file ownership per author (see `findings-tra
 
 | Item | Status | Reason |
 | :--- | :--- | :--- |
-| `HumanInboxPage` list `limit` without total | Deferred (P2) | Small bounded list; not in the P0/P1 set |
-| Pipeline run/delivery logs, report trend `limit` caps | Deferred (P2) | Outside the named B7 lists |
+| Report trend `limit` (default 20, max 100) | Kept by design | It is the chart window of the latest N points, not a list with missing rows |
+| Pipeline run list `limit=50` (run history and "已发布 Allure 在线报告" table) | Open (P2) | Same client-pagination pattern; not yet converted |
+| Old list routes (`/superagent/inbox`, `/agent-approvals`, `/schedule-events`, `/pipeline-deliveries`) | Kept | Additive compatibility; no frontend caller uses them for the inbox or pipeline tabs any more |
 | External (server-side) Nginx SSE config | BLOCKED | Not in the repository; see `server-acceptance.md` |
 | Browser journeys and screenshots | NOT TESTED | See `test-results.md` |

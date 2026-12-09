@@ -4042,6 +4042,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/pipelines/{pipeline_id}/schedule-events/paged": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Pipeline Schedule Events Paged */
+        get: operations["list_pipeline_schedule_events_paged_api_v1_projects__project_id__pipelines__pipeline_id__schedule_events_paged_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/pipeline-runs/{pipeline_run_id}/card-preview": {
         parameters: {
             query?: never;
@@ -4085,6 +4102,23 @@ export interface paths {
         };
         /** List Pipeline Deliveries */
         get: operations["list_pipeline_deliveries_api_v1_projects__project_id__pipeline_deliveries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/pipeline-deliveries/paged": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Pipeline Deliveries Paged */
+        get: operations["list_pipeline_deliveries_paged_api_v1_projects__project_id__pipeline_deliveries_paged_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5990,6 +6024,40 @@ export interface paths {
         put?: never;
         /** Stream Conversation Message */
         post: operations["stream_conversation_message_api_v1_projects__project_id__superagent_conversations__session_id__messages_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/superagent/inbox/paged": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Inbox Paged */
+        get: operations["list_inbox_paged_api_v1_projects__project_id__superagent_inbox_paged_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/agent-approvals/paged": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Unlinked Approvals Paged */
+        get: operations["list_unlinked_approvals_paged_api_v1_projects__project_id__agent_approvals_paged_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8045,6 +8113,19 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** ApprovalPageOut */
+        ApprovalPageOut: {
+            /** Items */
+            items: components["schemas"]["ApprovalOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Pending Total */
+            pending_total: number;
         };
         /** ApprovalReapplyRequest */
         ApprovalReapplyRequest: {
@@ -11150,6 +11231,19 @@ export interface components {
              */
             created_at: string;
         };
+        /** HumanRequestPageOut */
+        HumanRequestPageOut: {
+            /** Items */
+            items: components["schemas"]["HumanRequestOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Pending Total */
+            pending_total: number;
+        };
         /** HumanRequestRespond */
         HumanRequestRespond: {
             /**
@@ -13739,6 +13833,28 @@ export interface components {
         PaginatedResponse_OrganizationOut_: {
             /** Items */
             items?: components["schemas"]["OrganizationOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** PaginatedResponse[PipelineDeliveryOut] */
+        PaginatedResponse_PipelineDeliveryOut_: {
+            /** Items */
+            items?: components["schemas"]["PipelineDeliveryOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** PaginatedResponse[PipelineScheduleEventOut] */
+        PaginatedResponse_PipelineScheduleEventOut_: {
+            /** Items */
+            items?: components["schemas"]["PipelineScheduleEventOut"][];
             /** Total */
             total: number;
             /** Page */
@@ -27913,6 +28029,41 @@ export interface operations {
             };
         };
     };
+    list_pipeline_schedule_events_paged_api_v1_projects__project_id__pipelines__pipeline_id__schedule_events_paged_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                pipeline_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResponse_PipelineScheduleEventOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     preview_run_feishu_card_api_v1_projects__project_id__pipeline_runs__pipeline_run_id__card_preview_get: {
         parameters: {
             query?: never;
@@ -27999,6 +28150,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PipelineDeliveryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_pipeline_deliveries_paged_api_v1_projects__project_id__pipeline_deliveries_paged_get: {
+        parameters: {
+            query?: {
+                pipeline_id?: number | null;
+                pipeline_run_id?: number | null;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResponse_PipelineDeliveryOut_"];
                 };
             };
             /** @description Validation Error */
@@ -32686,6 +32873,79 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_inbox_paged_api_v1_projects__project_id__superagent_inbox_paged_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                request_type?: string | null;
+                keyword?: string;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HumanRequestPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_unlinked_approvals_paged_api_v1_projects__project_id__agent_approvals_paged_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                keyword?: string;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalPageOut"];
+                };
             };
             /** @description Validation Error */
             422: {

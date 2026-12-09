@@ -13,6 +13,7 @@ import type {
   ArtifactRevision,
   HumanDecision,
   HumanRequest,
+  HumanRequestPage,
   PlanEdgeSpec,
   PlanNodeSpec,
   PlanReviseResponse,
@@ -143,12 +144,12 @@ export const superagentApi = {
       )
       .then((r) => r.data),
 
-  listInbox: (
+  listInboxPaged: (
     projectId: number,
-    params?: { task_id?: number; status?: string; request_type?: string },
+    params: { status?: string; request_type?: string; keyword?: string; page: number; page_size: number },
   ) =>
     httpClient
-      .get<HumanRequest[]>(`/projects/${projectId}/superagent/inbox`, { params })
+      .get<HumanRequestPage>(`/projects/${projectId}/superagent/inbox/paged`, { params })
       .then((r) => r.data),
 
   respondInbox: (

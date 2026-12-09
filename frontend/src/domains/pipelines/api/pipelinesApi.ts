@@ -113,9 +113,12 @@ export const pipelinesApi = {
     httpClient.get<Schemas['RunnerPreflightOut']>(`/projects/${projectId}/pipelines/runner-preflight`).then((r) => r.data),
   previewCron: (projectId: number, body: Schemas['CronPreviewRequest']) =>
     httpClient.post<Schemas['CronPreviewResponse']>(`/projects/${projectId}/pipelines/cron-preview`, body).then((r) => r.data),
-  listScheduleEvents: (projectId: number, pipelineId: number) =>
+  listScheduleEvents: (projectId: number, pipelineId: number, page: number, pageSize: number) =>
     httpClient
-      .get<Schemas['PipelineScheduleEventOut'][]>(`/projects/${projectId}/pipelines/${pipelineId}/schedule-events`)
+      .get<Schemas['PaginatedResponse_PipelineScheduleEventOut_']>(
+        `/projects/${projectId}/pipelines/${pipelineId}/schedule-events/paged`,
+        { params: { page, page_size: pageSize } },
+      )
       .then((r) => r.data),
 
   // 触发、运行历史、日志与重跑
@@ -154,10 +157,10 @@ export const pipelinesApi = {
     httpClient
       .get<Schemas['PipelineCardPreviewOut']>(`/projects/${projectId}/pipeline-runs/${runId}/card-preview`)
       .then((r) => r.data),
-  listDeliveries: (projectId: number, pipelineId?: number) =>
+  listDeliveries: (projectId: number, pipelineId: number | undefined, page: number, pageSize: number) =>
     httpClient
-      .get<Schemas['PipelineDeliveryOut'][]>(`/projects/${projectId}/pipeline-deliveries`, {
-        params: pipelineId ? { pipeline_id: pipelineId } : undefined,
+      .get<Schemas['PaginatedResponse_PipelineDeliveryOut_']>(`/projects/${projectId}/pipeline-deliveries/paged`, {
+        params: { pipeline_id: pipelineId, page, page_size: pageSize },
       })
       .then((r) => r.data),
   resendDelivery: (projectId: number, deliveryId: number) =>

@@ -2,7 +2,7 @@
  * 流水线定时调度配置标签页：支持 IANA 时区、5 段 Cron 实时服务端预览、防重叠策略与调度审计记录。
  */
 import { ClockCircleOutlined, SaveOutlined } from '@ant-design/icons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Col, Form, Input, InputNumber, List, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { pipelinesApi } from '@/domains/pipelines/api/pipelinesApi';
@@ -11,6 +11,9 @@ import { queryKeys } from '@/shared/api/queryKeys';
 import type { PipelineOut, Schemas } from '@/shared/api/types';
 import { EmptyState } from '@/shared/components/StateViews';
 import { formatDateTime } from '@/shared/lib/formatters';
+
+// 服务端分页每页条数（总数取自服务端，不在截断数据上做前端分页）
+const LIST_PAGE_SIZE = 10;
 
 interface PipelineScheduleTabProps {
   projectId: number;
@@ -45,10 +48,13 @@ export function PipelineScheduleTab({ projectId, pipeline, environments }: Pipel
     });
   }, [pipeline, form]);
 
+  const [eventsPage, setEventsPage] = useState(1);
+  useEffect(() => setEventsPage(1), [pipeline?.id]);
   const eventsQuery = useQuery({
-    queryKey: ['pipeline-schedule-events', projectId, pipeline?.id],
-    queryFn: () => pipelinesApi.listScheduleEvents(projectId, pipeline!.id),
+    queryKey: ['pipeline-schedule-events', projectId, pipeline?.id, eventsPage],
+    queryFn: () => pipelinesApi.listScheduleEvents(projectId, pipeline!.id, eventsPage, LIST_PAGE_SIZE),
     enabled: Boolean(projectId && pipeline?.id),
+    placeholderData: keepPreviousData,
   });
 
   const previewMutation = useMutation({
@@ -175,13 +181,13 @@ export function PipelineScheduleTab({ projectId, pipeline, environments }: Pipel
           )}
         </Card>
 
-        <Card size="small" title={`调度触发与跳过审计 (${eventsQuery.data?.length ?? 0})`} style={{ marginTop: 12 }}>
+        <Card size="small" title={`调度触发与跳过审计 (${eventsQuery.data?.total ?? 0})`} style={{ marginTop: 12 }}>
           <Table
             size="small"
             rowKey="id"
-            pagination={{ pageSize: 5 }}
+            pagination={{ current: eventsPage, pageSize: LIST_PAGE_SIZE, total: eventsQuery.data?.total ?? 0, onChange: setEventsPage, showSizeChanger: false }}
             loading={eventsQuery.isFetching}
-            dataSource={eventsQuery.data ?? []}
+            dataSource={eventsQuery.data?.items ?? []}
             columns={[
               { title: '计划时刻', dataIndex: 'scheduled_for', width: 150, render: (v: string) => formatDateTime(v) },
               {

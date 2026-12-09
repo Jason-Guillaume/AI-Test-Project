@@ -18,6 +18,7 @@ from app.modules.agents.event_store import (
     serialize_event_envelope,
     stream_task_events_sse,
 )
+from app.modules.agents.inbox_router import inbox_router
 from app.modules.agents.supervisor_stream import stream_supervisor
 from app.modules.agents.task_control_service import _load_task_checked
 from app.modules.agents.task_orchestrator import TaskOrchestrator
@@ -41,6 +42,7 @@ superagent_router = APIRouter()
 superagent_router.include_router(team_router)
 superagent_router.include_router(artifact_router)
 superagent_router.include_router(conversation_router)
+superagent_router.include_router(inbox_router)
 
 _TASK_SORT_COLUMNS = {
     "id": SuperAgentTask.id,

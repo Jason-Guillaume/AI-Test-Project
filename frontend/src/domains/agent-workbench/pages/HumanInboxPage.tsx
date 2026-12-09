@@ -1,17 +1,18 @@
 /**
  * 人工介入待处理事项页（/workspace/ai/inbox）：
  * 统一聚合 SuperAgent Inbox（plan_confirm / missing_input / risk_approval / artifact_review）
- * 与传统 Agent 会话工具审批（agent-approvals），支持按类型/状态筛选、提交缺失规则、审批与跳转产物/原任务。
+ * 与传统 Agent 会话工具审批（agent-approvals），筛选与分页均在服务端完成，支持提交缺失规则、审批与跳转产物/原任务。
  */
 import { ReloadOutlined } from '@ant-design/icons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Input, Segmented, Select, Space, Tag } from 'antd';
-import { useMemo, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { App, Button, Card, Input, Pagination, Segmented, Select, Space, Tag } from 'antd';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { agentWorkbenchApi } from '../api/agentWorkbenchApi';
 import { superagentApi, type HumanDecision } from '../api/superagentApi';
 import { ApprovalCardList } from '../components/ApprovalCardList';
 import { HumanRequestCard } from '../components/HumanRequestCard';
+import { INBOX_PAGE_SIZE, useHumanInboxLists } from '../hooks/useHumanInboxLists';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import { PageHeader } from '@/shared/components/PageHeader';
@@ -28,27 +29,23 @@ function HumanInboxBody({ projectId }: { projectId: number }) {
   const { message } = App.useApp();
   const client = useQueryClient();
   const navigate = useNavigate();
-  const [statusFilter, setStatusFilter] = useState<string>('pending');
-  const [typeFilter, setTypeFilter] = useState<string>('all');
-  const [keyword, setKeyword] = useState('');
   const [respondingId, setRespondingId] = useState<number | null>(null);
+  const lists = useHumanInboxLists(projectId);
+  const { inboxQuery, approvalsQuery } = lists;
 
-  const inboxQuery = useQuery({
-    queryKey: ['superagent', projectId, 'inbox'],
-    queryFn: () => superagentApi.listInbox(projectId),
-  });
-  const approvalsQuery = useQuery({
-    queryKey: queryKeys.agentWorkbench.approvals(projectId),
-    queryFn: () => agentWorkbenchApi.listApprovals(projectId),
-  });
+  async function invalidateLists() {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ['superagent', projectId, 'inbox'] }),
+      client.invalidateQueries({ queryKey: queryKeys.agentWorkbench.approvals(projectId) }),
+    ]);
+  }
 
   const decideLegacy = useMutation({
     mutationFn: ({ id, approve }: { id: number; approve: boolean }) =>
       agentWorkbenchApi.decideApproval(projectId, id, approve),
     onSuccess: () => {
       message.success('工具审批决策已落库生效');
-      void client.invalidateQueries({ queryKey: queryKeys.agentWorkbench.approvals(projectId) });
-      void client.invalidateQueries({ queryKey: ['superagent', projectId, 'inbox'] });
+      void invalidateLists();
     },
     onError: (cause) => message.error(getErrorMessage(cause)),
   });
@@ -67,10 +64,7 @@ function HumanInboxBody({ projectId }: { projectId: number }) {
         comment: comment ?? '',
       });
       message.success('人工介入决策已提交生效');
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ['superagent', projectId, 'inbox'] }),
-        client.invalidateQueries({ queryKey: queryKeys.agentWorkbench.approvals(projectId) }),
-      ]);
+      await invalidateLists();
     } catch (cause) {
       message.error(getErrorMessage(cause));
     } finally {
@@ -86,33 +80,13 @@ function HumanInboxBody({ projectId }: { projectId: number }) {
     navigate(`/workspace/ai/workbench/${taskId}${qs ? `?${qs}` : ''}`);
   }
 
-  const linkedApprovalIds = useMemo(
-    () => new Set((inboxQuery.data ?? []).map((x) => x.approval_id).filter((id): id is number => Boolean(id))),
-    [inboxQuery.data],
-  );
-
-  const kw = keyword.trim().toLowerCase();
-  const inboxItems = (inboxQuery.data ?? []).filter((item) => {
-    const matchStatus = statusFilter === 'all' || item.status === statusFilter;
-    const matchType = typeFilter === 'all' || item.request_type === typeFilter;
-    const matchKw = !kw || `${item.title} ${item.prompt} ${item.requested_by_worker} ${item.impact_summary}`.toLowerCase().includes(kw);
-    return matchStatus && matchType && matchKw;
-  });
-
-  const legacyApprovals = (approvalsQuery.data ?? []).filter((item) => {
-    if (linkedApprovalIds.has(item.id)) return false;
-    const matchType = typeFilter === 'all' || typeFilter === 'tool_approval';
-    const matchStatus = statusFilter === 'all'
-      || (statusFilter === 'approved' ? item.status === 'executed' || item.status === 'approved' : item.status === statusFilter);
-    const matchKw = !kw || `${item.tool_name} ${item.operation_summary}`.toLowerCase().includes(kw);
-    return matchType && matchStatus && matchKw;
-  });
-
-  const totalPending = (inboxQuery.data ?? []).filter((x) => x.status === 'pending').length
-    + (approvalsQuery.data ?? []).filter((x) => !linkedApprovalIds.has(x.id) && x.status === 'pending').length;
-
   if (inboxQuery.isPending && approvalsQuery.isPending) return <LoadingState tip="正在加载待处理事项…" />;
   if (inboxQuery.isError) return <ErrorState error={inboxQuery.error} onRetry={inboxQuery.refetch} />;
+
+  const inboxPage = inboxQuery.data;
+  const approvalPage = approvalsQuery.data;
+  const inboxVisible = lists.showInbox && Boolean(inboxPage?.items.length);
+  const approvalsVisible = lists.showApprovals && Boolean(approvalPage?.items.length);
 
   return (
     <div className="atp-page-shell">
@@ -121,19 +95,18 @@ function HumanInboxBody({ projectId }: { projectId: number }) {
         subtitle="集中处理计划确认、缺失业务规则补充、高风险工具审批与结构化草稿产物审核入库"
         extra={(
           <Space>
-            <Tag color="gold">待处理总计 {totalPending}</Tag>
+            <Tag color="gold">待处理总计 {lists.totalPending ?? '…'}</Tag>
             <Button icon={<ReloadOutlined />} onClick={() => { void inboxQuery.refetch(); void approvalsQuery.refetch(); }}>刷新</Button>
             <Button onClick={() => navigate('/workspace/ai/workbench')}>返回工作台</Button>
           </Space>
         )}
       />
-
       <Card size="small">
         <div className="atp-toolbar">
           <Space wrap size={8}>
             <Segmented
-              value={statusFilter}
-              onChange={(val) => setStatusFilter(String(val))}
+              value={lists.statusFilter}
+              onChange={(val) => lists.setStatusFilter(String(val))}
               options={[
                 { label: '待处理', value: 'pending' },
                 { label: '已通过', value: 'approved' },
@@ -145,8 +118,8 @@ function HumanInboxBody({ projectId }: { projectId: number }) {
               size="small"
               aria-label="筛选事项类型"
               style={{ width: 164 }}
-              value={typeFilter}
-              onChange={setTypeFilter}
+              value={lists.typeFilter}
+              onChange={lists.setTypeFilter}
               options={[
                 { value: 'all', label: '全部类型' },
                 { value: 'plan_confirm', label: '计划确认' },
@@ -159,39 +132,53 @@ function HumanInboxBody({ projectId }: { projectId: number }) {
           </Space>
           <Input.Search
             allowClear
-            placeholder="搜索标题、Worker、规则或工具"
-            style={{ width: 250 }}
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
+            placeholder="搜索标题、Worker、规则或工具（回车检索）"
+            style={{ width: 270 }}
+            onSearch={(v) => lists.setKeyword(v.trim())}
           />
         </div>
-
         <Space direction="vertical" size={12} className="atp-full-width">
-          {typeFilter !== 'tool_approval' && inboxItems.length > 0 ? (
-            inboxItems.map((item) => (
-              <HumanRequestCard
-                key={item.id}
-                item={item}
-                loading={respondingId === item.id}
-                onRespond={handleRespondInbox}
-                onOpenTask={handleOpenTask}
+          {inboxVisible && inboxPage ? (
+            <>
+              {inboxPage.items.map((item) => (
+                <HumanRequestCard
+                  key={item.id}
+                  item={item}
+                  loading={respondingId === item.id}
+                  onRespond={handleRespondInbox}
+                  onOpenTask={handleOpenTask}
+                />
+              ))}
+              <Pagination
+                size="small"
+                align="end"
+                current={lists.inboxPage}
+                pageSize={INBOX_PAGE_SIZE}
+                total={inboxPage.total}
+                showTotal={(total) => `共 ${total} 项`}
+                onChange={lists.setInboxPage}
               />
-            ))
+            </>
           ) : null}
-
-          {legacyApprovals.length > 0 ? (
-            <Card size="small" title={`关联会话工具审批 (${legacyApprovals.length})`}>
+          {approvalsVisible && approvalPage ? (
+            <Card size="small" title={`关联会话工具审批 (${approvalPage.total})`}>
               <ApprovalCardList
-                approvals={legacyApprovals}
+                approvals={approvalPage.items}
                 loading={decideLegacy.isPending}
                 onDecide={(id, approve) => decideLegacy.mutate({ id, approve })}
               />
+              <Pagination
+                size="small"
+                align="end"
+                current={lists.approvalPage}
+                pageSize={INBOX_PAGE_SIZE}
+                total={approvalPage.total}
+                onChange={lists.setApprovalPage}
+              />
             </Card>
           ) : null}
-
-          {inboxItems.length === 0 && legacyApprovals.length === 0 ? (
-            <EmptyState description="当前筛选条件下暂无待处理事项" />
-          ) : null}
+          {approvalsQuery.isError ? <ErrorState error={approvalsQuery.error} onRetry={approvalsQuery.refetch} /> : null}
+          {!inboxVisible && !approvalsVisible ? <EmptyState description="当前筛选条件下暂无待处理事项" /> : null}
         </Space>
       </Card>
     </div>

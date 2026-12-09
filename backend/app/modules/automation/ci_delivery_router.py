@@ -6,12 +6,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context, require_project_role
 from app.core.errors import AppError
+from app.core.pagination import PaginatedResponse
 from app.modules.automation.models import Pipeline, PipelineRun, PipelineScheduleEvent
 from app.modules.automation.pipeline_delivery import (
     build_public_allure_url,
@@ -105,16 +106,39 @@ def list_pipeline_schedule_events(
     db: Session = Depends(get_db),
 ) -> list[PipelineScheduleEventOut]:
     require_project_role(db, auth, project_id, min_role="viewer")
-    rows = db.scalars(
-        select(PipelineScheduleEvent)
-        .where(
-            PipelineScheduleEvent.project_id == project_id,
-            PipelineScheduleEvent.pipeline_id == pipeline_id,
-        )
-        .order_by(PipelineScheduleEvent.id.desc())
-        .limit(limit)
-    ).all()
+    rows = db.scalars(_schedule_events_stmt(project_id, pipeline_id).order_by(PipelineScheduleEvent.id.desc()).limit(limit)).all()
     return [PipelineScheduleEventOut.model_validate(r) for r in rows]
+
+
+def _schedule_events_stmt(project_id: int, pipeline_id: int) -> Select[Any]:
+    return select(PipelineScheduleEvent).where(
+        PipelineScheduleEvent.project_id == project_id, PipelineScheduleEvent.pipeline_id == pipeline_id,
+    )
+
+
+def _paged(db: Session, stmt: Select[Any], order_col: Any, page: int, page_size: int) -> tuple[list[Any], int]:
+    """按 ID 倒序稳定分页，并返回同一筛选条件下的服务端总数。"""
+    total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    rows = db.scalars(stmt.order_by(order_col.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    return list(rows), total
+
+
+@router.get(
+    "/projects/{project_id}/pipelines/{pipeline_id}/schedule-events/paged",
+    response_model=PaginatedResponse[PipelineScheduleEventOut],
+)
+def list_pipeline_schedule_events_paged(
+    project_id: int,
+    pipeline_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PaginatedResponse[PipelineScheduleEventOut]:
+    require_project_role(db, auth, project_id, min_role="viewer")
+    rows, total = _paged(db, _schedule_events_stmt(project_id, pipeline_id), PipelineScheduleEvent.id, page, page_size)
+    items = [PipelineScheduleEventOut.model_validate(r) for r in rows]
+    return PaginatedResponse(items=items, total=total, page=page, page_size=page_size)
 
 
 @router.get("/projects/{project_id}/pipeline-runs/{pipeline_run_id}/card-preview", response_model=PipelineCardPreviewOut)
@@ -177,17 +201,39 @@ def list_pipeline_deliveries(
     db: Session = Depends(get_db),
 ) -> list[PipelineDeliveryOut]:
     require_project_role(db, auth, project_id, min_role="viewer")
+    stmt = _deliveries_stmt(project_id, pipeline_id, pipeline_run_id)
+    rows = db.scalars(stmt.order_by(NotificationDelivery.id.desc()).limit(limit)).all()
+    return [PipelineDeliveryOut.model_validate(r) for r in rows]
+
+
+def _deliveries_stmt(project_id: int, pipeline_id: int | None, pipeline_run_id: int | None) -> Select[Any]:
     stmt = select(NotificationDelivery).where(
         NotificationDelivery.project_id == project_id,
         NotificationDelivery.pipeline_run_id.is_not(None),
     )
     if pipeline_run_id is not None:
-        stmt = stmt.where(NotificationDelivery.pipeline_run_id == pipeline_run_id)
-    elif pipeline_id is not None:
+        return stmt.where(NotificationDelivery.pipeline_run_id == pipeline_run_id)
+    if pipeline_id is not None:
         run_ids = select(PipelineRun.id).where(PipelineRun.pipeline_id == pipeline_id, PipelineRun.project_id == project_id)
-        stmt = stmt.where(NotificationDelivery.pipeline_run_id.in_(run_ids))
-    rows = db.scalars(stmt.order_by(NotificationDelivery.id.desc()).limit(limit)).all()
-    return [PipelineDeliveryOut.model_validate(r) for r in rows]
+        return stmt.where(NotificationDelivery.pipeline_run_id.in_(run_ids))
+    return stmt
+
+
+@router.get("/projects/{project_id}/pipeline-deliveries/paged", response_model=PaginatedResponse[PipelineDeliveryOut])
+def list_pipeline_deliveries_paged(
+    project_id: int,
+    pipeline_id: int | None = Query(default=None),
+    pipeline_run_id: int | None = Query(default=None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PaginatedResponse[PipelineDeliveryOut]:
+    require_project_role(db, auth, project_id, min_role="viewer")
+    stmt = _deliveries_stmt(project_id, pipeline_id, pipeline_run_id)
+    rows, total = _paged(db, stmt, NotificationDelivery.id, page, page_size)
+    items = [PipelineDeliveryOut.model_validate(r) for r in rows]
+    return PaginatedResponse(items=items, total=total, page=page, page_size=page_size)
 
 
 @router.post("/projects/{project_id}/pipeline-deliveries/{delivery_id}/resend", response_model=PipelineDeliveryOut)

@@ -123,6 +123,14 @@ export interface HumanRequest {
   created_at: string;
 }
 
+/** 服务端分页的人工介入事项；pending_total 为不受当前筛选影响的项目待处理总数。 */
+export interface HumanRequestPage {
+  items: HumanRequest[];
+  total: number;
+  page: number;
+  page_size: number;
+  pending_total: number;
+}
 export interface CommittedRecordRef {
   item_id?: string;
   idempotent_reused?: boolean;
