@@ -2958,6 +2958,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/allure-reports/paged": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Allure Versions Paged */
+        get: operations["list_allure_versions_paged_api_v1_projects__project_id__allure_reports_paged_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/allure-reports/upload": {
         parameters: {
             query?: never;
@@ -3173,6 +3190,23 @@ export interface paths {
         };
         /** List Notification Deliveries */
         get: operations["list_notification_deliveries_api_v1_projects__project_id__notification_deliveries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/notification-deliveries/paged": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Notification Deliveries Paged */
+        get: operations["list_notification_deliveries_paged_api_v1_projects__project_id__notification_deliveries_paged_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3506,6 +3540,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/data-factory/bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Data Asset Bindings */
+        get: operations["list_data_asset_bindings_api_v1_projects__project_id__data_factory_bindings_get"];
+        put?: never;
+        /** Create Data Asset Binding */
+        post: operations["create_data_asset_binding_api_v1_projects__project_id__data_factory_bindings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/data-factory/bindings/{binding_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Data Asset Binding */
+        delete: operations["delete_data_asset_binding_api_v1_projects__project_id__data_factory_bindings__binding_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/web-testing/runtime": {
         parameters: {
             query?: never;
@@ -3675,6 +3744,179 @@ export interface paths {
         /** Review Web Draft */
         post: operations["review_web_draft_api_v1_projects__project_id__web_testing_drafts__case_id__review_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/web-testing/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Web Runs Paged */
+        get: operations["list_web_runs_paged_api_v1_projects__project_id__web_testing_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/web-assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Web Assets */
+        get: operations["list_web_assets_api_v1_projects__project_id__web_assets_get"];
+        put?: never;
+        /** Create Web Asset */
+        post: operations["create_web_asset_api_v1_projects__project_id__web_assets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/web-assets/{asset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Web Asset */
+        get: operations["get_web_asset_api_v1_projects__project_id__web_assets__asset_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Web Asset */
+        patch: operations["update_web_asset_api_v1_projects__project_id__web_assets__asset_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/web-assets/{asset_id}/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clone Web Asset */
+        post: operations["clone_web_asset_api_v1_projects__project_id__web_assets__asset_id__clone_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/web-assets/{asset_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive Web Asset */
+        post: operations["archive_web_asset_api_v1_projects__project_id__web_assets__asset_id__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/web-assets/{asset_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Web Asset */
+        post: operations["restore_web_asset_api_v1_projects__project_id__web_assets__asset_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/web-assets/{asset_id}/references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Web Asset References */
+        get: operations["get_web_asset_references_api_v1_projects__project_id__web_assets__asset_id__references_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/web-assets/{asset_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Web Asset Runs Paged */
+        get: operations["list_web_asset_runs_paged_api_v1_projects__project_id__web_assets__asset_id__runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/web-assets/{asset_id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Web Asset Links */
+        get: operations["list_web_asset_links_api_v1_projects__project_id__web_assets__asset_id__links_get"];
+        put?: never;
+        /** Bind Web Asset Link */
+        post: operations["bind_web_asset_link_api_v1_projects__project_id__web_assets__asset_id__links_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/web-assets/{asset_id}/links/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unbind Web Asset Link */
+        delete: operations["unbind_web_asset_link_api_v1_projects__project_id__web_assets__asset_id__links__link_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4454,6 +4696,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/pipeline-runs/paged": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Pipeline Runs Paged */
+        get: operations["list_pipeline_runs_paged_api_v1_projects__project_id__pipeline_runs_paged_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/pipeline-runs/{pipeline_run_id}": {
         parameters: {
             query?: never;
@@ -4660,6 +4919,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/security-scans/runs/{run_id}/retest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retest Security Scan Run */
+        post: operations["retest_security_scan_run_api_v1_projects__project_id__security_scans_runs__run_id__retest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/security-findings": {
         parameters: {
             query?: never;
@@ -4705,6 +4981,23 @@ export interface paths {
         put?: never;
         /** Review Finding */
         post: operations["review_finding_api_v1_projects__project_id__security_findings__finding_id__review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/security-findings/{finding_id}/retest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retest Security Finding */
+        post: operations["retest_security_finding_api_v1_projects__project_id__security_findings__finding_id__retest_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5976,6 +6269,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/superagent/conversations/{session_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Conversation Events
+         * @description 查询会话级或指定轮次的持久化活动时间线（带项目与归属权限校验，旧轮次返回 history_available=false）。
+         */
+        get: operations["get_project_conversation_events_api_v1_projects__project_id__superagent_conversations__session_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/superagent/conversations/{session_id}/turns/{client_message_id}": {
         parameters: {
             query?: never;
@@ -5985,6 +6298,46 @@ export interface paths {
         };
         /** Get Project Conversation Turn */
         get: operations["get_project_conversation_turn_api_v1_projects__project_id__superagent_conversations__session_id__turns__client_message_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/superagent/conversations/{session_id}/turns/{client_message_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Conversation Turn Events
+         * @description 按轮次查询持久化事件投影，缺少持久化事件的旧轮次明确返回 history_available=false。
+         */
+        get: operations["get_project_conversation_turn_events_api_v1_projects__project_id__superagent_conversations__session_id__turns__client_message_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/superagent/conversations/{session_id}/turns/{client_message_id}/events/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream Project Conversation Turn Events
+         * @description 轮次断线游标重连 SSE 流：返回当前状态快照并续接增量事件，游标过期触发快照重置。
+         */
+        get: operations["stream_project_conversation_turn_events_api_v1_projects__project_id__superagent_conversations__session_id__turns__client_message_id__events_stream_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6024,6 +6377,86 @@ export interface paths {
         put?: never;
         /** Stream Conversation Message */
         post: operations["stream_conversation_message_api_v1_projects__project_id__superagent_conversations__session_id__messages_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/superagent/context/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Scope
+         * @description 服务端权威范围解析预览：返回真实 matched/rejected/stale/excluded 计数与分片估算，绝不复制完整契约或密钥。
+         */
+        post: operations["preview_scope_api_v1_projects__project_id__superagent_context_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/superagent/context/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read Scope Details
+         * @description 按页读取清单资产脱敏详情，并在读取阶段再次校验项目权限与服务端实时版本。
+         */
+        post: operations["read_scope_details_api_v1_projects__project_id__superagent_context_details_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/superagent/tasks/{task_id}/partitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Task Partitions
+         * @description 查询任务的分片执行列表、逐资产状态账本（分页）与确定性合并覆盖率报告。
+         */
+        get: operations["get_task_partitions_api_v1_projects__project_id__superagent_tasks__task_id__partitions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/superagent/tasks/{task_id}/partitions/retry-failed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Task Failed Partitions
+         * @description 仅重试失败分片并保留成功分片与既有产物，随后重新拉起后台 DAG 调度器。
+         */
+        post: operations["retry_task_failed_partitions_api_v1_projects__project_id__superagent_tasks__task_id__partitions_retry_failed_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7259,6 +7692,10 @@ export interface components {
             report_id?: number | null;
             /** Run Id */
             run_id?: number | null;
+            /** Pipeline Id */
+            pipeline_id?: number | null;
+            /** Environment Id */
+            environment_id?: number | null;
             /** Version No */
             version_no: number;
             /** Source Type */
@@ -7284,6 +7721,22 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Report Title
+             * @default
+             */
+            report_title: string;
+            /**
+             * View Url
+             * @default
+             */
+            view_url: string;
+            /** Share Token */
+            share_token?: string | null;
+            /** Share Url */
+            share_url?: string | null;
+            /** Share Expires At */
+            share_expires_at?: string | null;
         };
         /** ApiAssertionRule */
         ApiAssertionRule: {
@@ -8392,6 +8845,8 @@ export interface components {
             preview_digest: string;
             /** Failures */
             failures?: components["schemas"]["AutoBindFailureItem"][];
+            /** Results */
+            results?: components["schemas"]["AutoBindItemResult"][];
         };
         /**
          * AutoBindApisPreviewOut
@@ -8433,6 +8888,8 @@ export interface components {
              * @default
              */
             preview_digest: string;
+            /** Preview Expires At */
+            preview_expires_at?: string | null;
             /** Candidates */
             candidates?: components["schemas"]["AutoBindCandidateOut"][];
         };
@@ -8562,6 +9019,33 @@ export interface components {
             code: string;
             /** Reason */
             reason: string;
+        };
+        /**
+         * AutoBindItemResult
+         * @description 批量绑定确认阶段逐条执行结果（applied/unchanged/skipped/failed）。
+         */
+        AutoBindItemResult: {
+            /** Case Id */
+            case_id: number;
+            /** Api Definition Id */
+            api_definition_id?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "applied" | "unchanged" | "skipped" | "failed";
+            /**
+             * Code
+             * @default
+             */
+            code: string;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /** Case Version */
+            case_version?: number | null;
         };
         /**
          * AutomationAliasRequest
@@ -9707,6 +10191,66 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * ContextScopeDetailsRequest
+         * @description 分页读取清单资产详情请求体（支持传入 page_context 或已签发 manifest entries）。
+         */
+        ContextScopeDetailsRequest: {
+            /** Page Context */
+            page_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Entries */
+            entries?: {
+                [key: string]: unknown;
+            }[];
+            /** Expected Revisions */
+            expected_revisions?: {
+                [key: string]: unknown;
+            } | null;
+            /** Resource Type */
+            resource_type?: string | null;
+            /**
+             * Page
+             * @default 1
+             */
+            page: number;
+            /**
+             * Page Size
+             * @default 50
+             */
+            page_size: number;
+            /**
+             * Hard Limit
+             * @default 5000
+             */
+            hard_limit: number;
+        };
+        /**
+         * ContextScopePreviewRequest
+         * @description 资源范围预览请求体（兼容前端 ContextPickerPopover 组装的 page_context 结构）。
+         */
+        ContextScopePreviewRequest: {
+            /** Page Context */
+            page_context?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Max Scope
+             * @default 200
+             */
+            max_scope: number;
+            /**
+             * Hard Limit
+             * @default 5000
+             */
+            hard_limit: number;
+            /**
+             * Partition Token Budget
+             * @default 12000
+             */
+            partition_token_budget: number;
+        };
         /** ContractCaseResult */
         ContractCaseResult: {
             /** Operation */
@@ -10035,6 +10579,76 @@ export interface components {
             total_user_count?: number | null;
             /** Admin User Count */
             admin_user_count?: number | null;
+        };
+        /**
+         * DataAssetBindingCreate
+         * @description 绑定数据模板或数据池到测试用例或业务场景。
+         */
+        DataAssetBindingCreate: {
+            /**
+             * Asset Kind
+             * @enum {string}
+             */
+            asset_kind: "template" | "pool";
+            /** Asset Id */
+            asset_id: number;
+            /**
+             * Target Type
+             * @enum {string}
+             */
+            target_type: "test_case" | "business_scenario";
+            /** Target Id */
+            target_id: number;
+            /**
+             * Param Alias
+             * @default
+             */
+            param_alias: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** DataAssetBindingOut */
+        DataAssetBindingOut: {
+            /** Id */
+            id: number;
+            /** Project Id */
+            project_id: number;
+            /** Asset Kind */
+            asset_kind: string;
+            /** Asset Id */
+            asset_id: number;
+            /**
+             * Asset Name
+             * @default
+             */
+            asset_name: string;
+            /** Target Type */
+            target_type: string;
+            /** Target Id */
+            target_id: number;
+            /**
+             * Target Title
+             * @default
+             */
+            target_title: string;
+            /**
+             * Param Alias
+             * @default
+             */
+            param_alias: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** DataHistoryOut */
         DataHistoryOut: {
@@ -10895,7 +11509,7 @@ export interface components {
              * Asset Type
              * @enum {string}
              */
-            asset_type: "api_definition" | "scenario" | "web_case" | "pipeline" | "security_scan" | "automation_test";
+            asset_type: "api_definition" | "scenario" | "web_case" | "web_ui_asset" | "pipeline" | "security_scan" | "automation_test";
             /** Asset Id */
             asset_id: number;
             /**
@@ -11343,6 +11957,8 @@ export interface components {
              * @default
              */
             preview_digest: string;
+            /** Preview Expires At */
+            preview_expires_at?: string | null;
             /**
              * Duplicate Strategy
              * @default skip
@@ -13616,6 +14232,8 @@ export interface components {
             project_id: number;
             /** Channel Id */
             channel_id?: number | null;
+            /** Pipeline Run Id */
+            pipeline_run_id?: number | null;
             /** Event Type */
             event_type: string;
             /** Payload Preview */
@@ -13624,8 +14242,20 @@ export interface components {
             status: string;
             /** Http Status */
             http_status?: number | null;
+            /**
+             * Business Message
+             * @default
+             */
+            business_message: string;
+            /**
+             * Attempt Count
+             * @default 1
+             */
+            attempt_count: number;
             /** Error Message */
             error_message: string;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -13763,6 +14393,17 @@ export interface components {
             /** Page Size */
             page_size: number;
         };
+        /** PaginatedResponse[AllureVersionOut] */
+        PaginatedResponse_AllureVersionOut_: {
+            /** Items */
+            items?: components["schemas"]["AllureVersionOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
         /** PaginatedResponse[ApiDefinitionOut] */
         PaginatedResponse_ApiDefinitionOut_: {
             /** Items */
@@ -13818,6 +14459,17 @@ export interface components {
             /** Page Size */
             page_size: number;
         };
+        /** PaginatedResponse[NotificationDeliveryOut] */
+        PaginatedResponse_NotificationDeliveryOut_: {
+            /** Items */
+            items?: components["schemas"]["NotificationDeliveryOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
         /** PaginatedResponse[NotificationOut] */
         PaginatedResponse_NotificationOut_: {
             /** Items */
@@ -13844,6 +14496,17 @@ export interface components {
         PaginatedResponse_PipelineDeliveryOut_: {
             /** Items */
             items?: components["schemas"]["PipelineDeliveryOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** PaginatedResponse[PipelineRunOut] */
+        PaginatedResponse_PipelineRunOut_: {
+            /** Items */
+            items?: components["schemas"]["PipelineRunOut"][];
             /** Total */
             total: number;
             /** Page */
@@ -13960,6 +14623,36 @@ export interface components {
             page: number;
             /** Page Size */
             page_size: number;
+        };
+        /** PaginatedResponse[WebUiAssetOut] */
+        PaginatedResponse_WebUiAssetOut_: {
+            /** Items */
+            items?: components["schemas"]["WebUiAssetOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** PaginatedResponse[WebUiAssetRunOut] */
+        PaginatedResponse_WebUiAssetRunOut_: {
+            /** Items */
+            items?: components["schemas"]["WebUiAssetRunOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /**
+         * PartitionRetryRequest
+         * @description 失败分片重试请求体（留空则自动重试全部失败分片）。
+         */
+        PartitionRetryRequest: {
+            /** Partition Ids */
+            partition_ids?: string[] | null;
         };
         /** PipelineCardPreviewOut */
         PipelineCardPreviewOut: {
@@ -14281,6 +14974,11 @@ export interface components {
             project_id: number;
             /** Pipeline Id */
             pipeline_id: number;
+            /**
+             * Pipeline Name
+             * @default
+             */
+            pipeline_name: string;
             /** Local Project Id */
             local_project_id?: number | null;
             /** Job Id */
@@ -15991,6 +16689,25 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * SecurityFindingRetestOut
+         * @description 针对单条历史安全发现的快捷重测结果（含是否仍检出与修复判定）。
+         */
+        SecurityFindingRetestOut: {
+            run: components["schemas"]["TestRunOut"];
+            /** Finding Id */
+            finding_id: number;
+            /** Source Run Id */
+            source_run_id: number;
+            /** Scan Config Id */
+            scan_config_id: number;
+            /** Check Types Used */
+            check_types_used: string[];
+            /** Still Present */
+            still_present: boolean;
+            /** Remediated */
+            remediated: boolean;
+        };
         /** SecurityScanConfigCloneRequest */
         SecurityScanConfigCloneRequest: {
             /** Name */
@@ -17666,7 +18383,7 @@ export interface components {
         };
         /**
          * WebExecuteRequest
-         * @description Web UI 执行请求，支持直接执行步骤或执行已审核的正式 Web 用例。
+         * @description Web UI 执行请求，支持直接执行步骤、可复用步骤资产或已审核的正式 Web 用例。
          */
         WebExecuteRequest: {
             /**
@@ -17676,6 +18393,8 @@ export interface components {
             name: string;
             /** Case Id */
             case_id?: number | null;
+            /** Asset Id */
+            asset_id?: number | null;
             /**
              * Start Url
              * @default
@@ -17863,6 +18582,238 @@ export interface components {
             } | null;
             /** Description */
             description?: string | null;
+        };
+        /**
+         * WebUiAssetBindCaseRequest
+         * @description 将 Web UI 步骤资产绑定到业务测试用例的请求（默认仅部分覆盖，不自动宣称全量通过）。
+         */
+        WebUiAssetBindCaseRequest: {
+            /** Case Id */
+            case_id: number;
+            /**
+             * Coverage Role
+             * @default partial
+             * @enum {string}
+             */
+            coverage_role: "full" | "partial";
+            /**
+             * Is Required
+             * @default false
+             */
+            is_required: boolean;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** WebUiAssetBoundCaseRef */
+        WebUiAssetBoundCaseRef: {
+            /** Link Id */
+            link_id: number;
+            /** Case Id */
+            case_id: number;
+            /** Case Title */
+            case_title: string;
+            /** Case Version */
+            case_version: number;
+            /** Coverage Role */
+            coverage_role: string;
+            /** Is Required */
+            is_required: boolean;
+            /** Status */
+            status: string;
+        };
+        /** WebUiAssetCloneRequest */
+        WebUiAssetCloneRequest: {
+            /** Name */
+            name?: string | null;
+        };
+        /**
+         * WebUiAssetCreate
+         * @description 创建可复用 Web UI 步骤资产请求。
+         */
+        WebUiAssetCreate: {
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Start Url
+             * @default
+             */
+            start_url: string;
+            /** Steps Json */
+            steps_json?: {
+                [key: string]: unknown;
+            }[];
+            /** Page Object Ids */
+            page_object_ids?: number[];
+            /** Auth Profile Id */
+            auth_profile_id?: number | null;
+        };
+        /** WebUiAssetOut */
+        WebUiAssetOut: {
+            /** Id */
+            id: number;
+            /** Project Id */
+            project_id: number;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Start Url */
+            start_url: string;
+            /** Steps Json */
+            steps_json: {
+                [key: string]: unknown;
+            }[];
+            /** Page Object Ids */
+            page_object_ids: number[];
+            /** Auth Profile Id */
+            auth_profile_id?: number | null;
+            /** Version */
+            version: number;
+            /** Is Archived */
+            is_archived: boolean;
+            /** Archived At */
+            archived_at?: string | null;
+            /** Created By */
+            created_by?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** WebUiAssetRecentRunRef */
+        WebUiAssetRecentRunRef: {
+            /** Run Id */
+            run_id: number;
+            /** Name */
+            name: string;
+            /** Status */
+            status: string;
+            /** Environment Id */
+            environment_id?: number | null;
+            /**
+             * Is Draft Debug
+             * @default false
+             */
+            is_draft_debug: boolean;
+            /** Asset Version */
+            asset_version?: number | null;
+            /** Screenshot Artifact Ids */
+            screenshot_artifact_ids?: number[];
+            /** Trace Artifact Ids */
+            trace_artifact_ids?: number[];
+            /** Artifact Ids */
+            artifact_ids?: number[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * WebUiAssetReferencesOut
+         * @description Web UI 步骤资产引用影响分析结果。
+         */
+        WebUiAssetReferencesOut: {
+            /** Asset Id */
+            asset_id: number;
+            /** Bound Case Count */
+            bound_case_count: number;
+            /** Active Link Count */
+            active_link_count: number;
+            /** Recent Run Count */
+            recent_run_count: number;
+            /** Can Delete */
+            can_delete: boolean;
+            /** Bound Cases */
+            bound_cases?: components["schemas"]["WebUiAssetBoundCaseRef"][];
+            /** Recent Runs */
+            recent_runs?: components["schemas"]["WebUiAssetRecentRunRef"][];
+        };
+        /**
+         * WebUiAssetRunOut
+         * @description Web UI 步骤资产或调试运行历史项（含步骤快照、截图与 Trace 产物引用）。
+         */
+        WebUiAssetRunOut: {
+            /** Run Id */
+            run_id: number;
+            /** Name */
+            name: string;
+            /** Status */
+            status: string;
+            /**
+             * Browser
+             * @default chromium
+             */
+            browser: string;
+            /** Environment Id */
+            environment_id?: number | null;
+            /** Asset Id */
+            asset_id?: number | null;
+            /** Asset Version */
+            asset_version?: number | null;
+            /**
+             * Is Draft Debug
+             * @default false
+             */
+            is_draft_debug: boolean;
+            /** Steps Snapshot */
+            steps_snapshot?: {
+                [key: string]: unknown;
+            }[];
+            /** Screenshot Artifact Ids */
+            screenshot_artifact_ids?: number[];
+            /** Trace Artifact Ids */
+            trace_artifact_ids?: number[];
+            /** Artifact Ids */
+            artifact_ids?: number[];
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * WebUiAssetUpdate
+         * @description 更新可复用 Web UI 步骤资产请求（携带 version / expected_version 乐观锁）。
+         */
+        WebUiAssetUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Start Url */
+            start_url?: string | null;
+            /** Steps Json */
+            steps_json?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Page Object Ids */
+            page_object_ids?: number[] | null;
+            /** Auth Profile Id */
+            auth_profile_id?: number | null;
+            /** Version */
+            version?: number | null;
+            /** Expected Version */
+            expected_version?: number | null;
         };
         /** WorkerRunOut */
         WorkerRunOut: {
@@ -25443,6 +26394,48 @@ export interface operations {
             };
         };
     };
+    list_allure_versions_paged_api_v1_projects__project_id__allure_reports_paged_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                report_id?: number | null;
+                pipeline_id?: number | null;
+                run_id?: number | null;
+                source_type?: string | null;
+                include_cleaned?: boolean;
+                date_from?: string | null;
+                date_to?: string | null;
+                keyword?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResponse_AllureVersionOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     upload_allure_archive_api_v1_projects__project_id__allure_reports_upload_post: {
         parameters: {
             query?: never;
@@ -25927,6 +26920,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotificationDeliveryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_notification_deliveries_paged_api_v1_projects__project_id__notification_deliveries_paged_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                channel_id?: number | null;
+                status?: string | null;
+                event_type?: string | null;
+                date_from?: string | null;
+                date_to?: string | null;
+                keyword?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResponse_NotificationDeliveryOut_"];
                 };
             };
             /** @description Validation Error */
@@ -26659,6 +27692,107 @@ export interface operations {
             };
         };
     };
+    list_data_asset_bindings_api_v1_projects__project_id__data_factory_bindings_get: {
+        parameters: {
+            query?: {
+                asset_kind?: ("template" | "pool") | null;
+                asset_id?: number | null;
+                target_type?: ("test_case" | "business_scenario") | null;
+                target_id?: number | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAssetBindingOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_data_asset_binding_api_v1_projects__project_id__data_factory_bindings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataAssetBindingCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAssetBindingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_data_asset_binding_api_v1_projects__project_id__data_factory_bindings__binding_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                binding_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_web_runtime_status_api_v1_projects__project_id__web_testing_runtime_get: {
         parameters: {
             query?: never;
@@ -27109,6 +28243,451 @@ export interface operations {
                 "application/json": components["schemas"]["WebDraftReviewRequest"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_web_runs_paged_api_v1_projects__project_id__web_testing_runs_get: {
+        parameters: {
+            query?: {
+                asset_id?: number | null;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResponse_WebUiAssetRunOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_web_assets_api_v1_projects__project_id__web_assets_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                keyword?: string | null;
+                include_archived?: boolean;
+                is_archived?: boolean | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResponse_WebUiAssetOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_web_asset_api_v1_projects__project_id__web_assets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebUiAssetCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebUiAssetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_web_asset_api_v1_projects__project_id__web_assets__asset_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                asset_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebUiAssetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_web_asset_api_v1_projects__project_id__web_assets__asset_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                asset_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebUiAssetUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebUiAssetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clone_web_asset_api_v1_projects__project_id__web_assets__asset_id__clone_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                asset_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WebUiAssetCloneRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebUiAssetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_web_asset_api_v1_projects__project_id__web_assets__asset_id__archive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                asset_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebUiAssetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_web_asset_api_v1_projects__project_id__web_assets__asset_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                asset_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebUiAssetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_web_asset_references_api_v1_projects__project_id__web_assets__asset_id__references_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                asset_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebUiAssetReferencesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_web_asset_runs_paged_api_v1_projects__project_id__web_assets__asset_id__runs_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                asset_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResponse_WebUiAssetRunOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_web_asset_links_api_v1_projects__project_id__web_assets__asset_id__links_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                asset_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionLinkOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bind_web_asset_link_api_v1_projects__project_id__web_assets__asset_id__links_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                asset_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebUiAssetBindCaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionLinkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unbind_web_asset_link_api_v1_projects__project_id__web_assets__asset_id__links__link_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                asset_id: number;
+                link_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -28984,6 +30563,45 @@ export interface operations {
             };
         };
     };
+    list_pipeline_runs_paged_api_v1_projects__project_id__pipeline_runs_paged_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                pipeline_id?: number | null;
+                status?: string | null;
+                date_from?: string | null;
+                date_to?: string | null;
+                keyword?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResponse_PipelineRunOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_pipeline_run_api_v1_projects__project_id__pipeline_runs__pipeline_run_id__get: {
         parameters: {
             query?: never;
@@ -29461,6 +31079,42 @@ export interface operations {
             };
         };
     };
+    retest_security_scan_run_api_v1_projects__project_id__security_scans_runs__run_id__retest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SecurityExecuteRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_findings_api_v1_projects__project_id__security_findings_get: {
         parameters: {
             query?: {
@@ -29551,6 +31205,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SecurityFindingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retest_security_finding_api_v1_projects__project_id__security_findings__finding_id__retest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                finding_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SecurityExecuteRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityFindingRetestOut"];
                 };
             };
             /** @description Validation Error */
@@ -32783,6 +34473,47 @@ export interface operations {
             };
         };
     };
+    get_project_conversation_events_api_v1_projects__project_id__superagent_conversations__session_id__events_get: {
+        parameters: {
+            query?: {
+                turn_id?: number | null;
+                client_message_id?: string | null;
+                include_task_events?: boolean;
+                after_id?: number;
+                before_id?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                session_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_project_conversation_turn_api_v1_projects__project_id__superagent_conversations__session_id__turns__client_message_id__get: {
         parameters: {
             query?: never;
@@ -32806,6 +34537,80 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_conversation_turn_events_api_v1_projects__project_id__superagent_conversations__session_id__turns__client_message_id__events_get: {
+        parameters: {
+            query?: {
+                include_task_events?: boolean;
+                after_id?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                session_id: number;
+                client_message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_project_conversation_turn_events_api_v1_projects__project_id__superagent_conversations__session_id__turns__client_message_id__events_stream_get: {
+        parameters: {
+            query?: {
+                after_id?: number;
+            };
+            header?: {
+                "Last-Event-ID"?: string | null;
+            };
+            path: {
+                project_id: number;
+                session_id: number;
+                client_message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -32873,6 +34678,156 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_scope_api_v1_projects__project_id__superagent_context_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContextScopePreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_scope_details_api_v1_projects__project_id__superagent_context_details_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContextScopeDetailsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_task_partitions_api_v1_projects__project_id__superagent_tasks__task_id__partitions_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_task_failed_partitions_api_v1_projects__project_id__superagent_tasks__task_id__partitions_retry_failed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PartitionRetryRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
             };
             /** @description Validation Error */
             422: {

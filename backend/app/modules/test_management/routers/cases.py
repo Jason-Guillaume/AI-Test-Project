@@ -210,15 +210,28 @@ async def import_cases_excel(
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> dict[str, int]:
+    payload = await file.read()
+    filename = file.filename or "import.xlsx"
+    # 旧入口严格遵循预览摘要契约，禁止绕过批量导入确认门禁
+    preview = ImportExportService.preview_import(
+        db,
+        auth,
+        project_id,
+        filename=filename,
+        payload=payload,
+        file_format="xlsx",
+        duplicate_strategy="create_new",
+    )
     res = ImportExportService.confirm_import(
         db,
         auth,
         project_id,
-        filename=file.filename or "import.xlsx",
-        payload=await file.read(),
+        filename=filename,
+        payload=payload,
         file_format="xlsx",
         duplicate_strategy="create_new",
         partial_success=True,
+        preview_digest=preview.preview_digest,
     )
     return {"imported": res.created}
 

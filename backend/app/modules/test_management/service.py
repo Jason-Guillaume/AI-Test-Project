@@ -50,6 +50,16 @@ class TestManagementService:
 
     @staticmethod
     def import_cases_excel(db: Session, auth: AuthContext, project_id: int, content: bytes) -> dict[str, int]:
+        # 旧入口同样遵循预览摘要契约：先签发受限作用域 preview_digest，再原子确认导入
+        preview = ImportExportService.preview_import(
+            db,
+            auth,
+            project_id,
+            filename="legacy.xlsx",
+            payload=content,
+            file_format="xlsx",
+            duplicate_strategy="create_new",
+        )
         res = ImportExportService.confirm_import(
             db,
             auth,
@@ -59,5 +69,6 @@ class TestManagementService:
             file_format="xlsx",
             duplicate_strategy="create_new",
             partial_success=True,
+            preview_digest=preview.preview_digest,
         )
         return {"imported": res.created}

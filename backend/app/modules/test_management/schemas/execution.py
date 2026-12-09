@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-AssetType = Literal["api_definition", "scenario", "web_case", "pipeline", "security_scan", "automation_test"]
+AssetType = Literal["api_definition", "scenario", "web_case", "web_ui_asset", "pipeline", "security_scan", "automation_test"]
 CoverageRole = Literal["full", "partial"]
 
 

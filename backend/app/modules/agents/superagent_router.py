@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context, require_project_role
 from app.modules.agents.artifact_router import artifact_router
+from app.modules.agents.context_scope_router import context_scope_router
 from app.modules.agents.conversation_router import conversation_router
 from app.modules.agents.event_store import (
     list_task_events,
@@ -42,6 +43,7 @@ superagent_router = APIRouter()
 superagent_router.include_router(team_router)
 superagent_router.include_router(artifact_router)
 superagent_router.include_router(conversation_router)
+superagent_router.include_router(context_scope_router)
 superagent_router.include_router(inbox_router)
 
 _TASK_SORT_COLUMNS = {

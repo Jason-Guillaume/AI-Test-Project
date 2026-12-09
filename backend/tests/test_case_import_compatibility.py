@@ -80,6 +80,13 @@ def _post(client: TestClient, path: str, h: dict[str, str], payload: bytes, data
     return client.post(path, headers=h, files={"file": ("cases.xlsx", payload, XLSX_MIME)}, data=data or {})
 
 
+def _auto_bind_with_preview(client: TestClient, pid: int, h: dict[str, str], body: dict):
+    prev = client.post(f"/api/v1/projects/{pid}/test-cases/auto-bind-apis/preview", headers=h, json=body)
+    if prev.status_code != 200:
+        return prev
+    return client.post(f"/api/v1/projects/{pid}/test-cases/auto-bind-apis", headers=h, json={**body, "preview_digest": prev.json()["preview_digest"]})
+
+
 def test_cover_sheet_auto_detects_business_sheet_and_header_row_without_400(client: TestClient) -> None:
     h, pid = _setup_project(client, "imp-cover", "IMPC")
     payload = _build_workbook()
@@ -102,7 +109,7 @@ def test_non_case_sheet_previews_with_missing_title_but_confirm_rejects(client: 
     prev = _post(client, f"/api/v1/projects/{pid}/test-cases/import/preview", h, payload, {"sheet_name": "审查快照"})
     assert prev.status_code == 200, prev.text
     assert prev.json()["missing_required_fields"] == ["title"] and prev.json()["selected_sheet"] == "审查快照"
-    conf = _post(client, f"/api/v1/projects/{pid}/test-cases/import/confirm", h, payload, {"sheet_name": "审查快照"})
+    conf = _post(client, f"/api/v1/projects/{pid}/test-cases/import/confirm", h, payload, {"sheet_name": "审查快照", "preview_digest": prev.json()["preview_digest"]})
     assert conf.status_code == 400 and conf.json()["code"] == "MISSING_TITLE_COLUMN"
 
 
@@ -166,7 +173,7 @@ def test_multi_sheet_merge_uses_sheet_as_suite_and_enforces_row_limit(client: Te
     assert by_title["编辑客户 - 正常请求"]["sheet_name"] == "客户资料"
     assert by_title["生成邀请码 - 正常请求"]["suite_path"] == "邀请码/邀请/生成"
 
-    conf = _post(client, f"/api/v1/projects/{pid}/test-cases/import/confirm", h, payload, form)
+    conf = _post(client, f"/api/v1/projects/{pid}/test-cases/import/confirm", h, payload, {**form, "preview_digest": data["preview_digest"]})
     assert conf.status_code == 200, conf.text
     assert conf.json()["created"] == 3 and conf.json()["suites_created"] == 4
     tree = client.get(f"/api/v1/projects/{pid}/test-suites/tree", headers=h).json()
@@ -235,9 +242,13 @@ def test_duplicate_headers_single_alias_cover_and_multisheet_error_sheet_name(cl
     assert merged["items"][0]["preconditions"] == "[备注] 第一列备注\n[备注 (2)] 第二列备注"
 
     # 2. 多表部分成功导入时，errors 保留 sheet_name 便于精准定位
+    ms_form = {"sheet_names": json.dumps(["订单用例", "支付用例"], ensure_ascii=False)}
+    ms_prev = _post(client, f"/api/v1/projects/{pid}/test-cases/import/preview", h, buf.getvalue(), ms_form)
+    assert ms_prev.status_code == 200, ms_prev.text
     conf = _post(client, f"/api/v1/projects/{pid}/test-cases/import/confirm", h, buf.getvalue(), {
-        "sheet_names": json.dumps(["订单用例", "支付用例"], ensure_ascii=False),
+        **ms_form,
         "partial_success": "true",
+        "preview_digest": ms_prev.json()["preview_digest"],
     })
     assert conf.status_code == 200, conf.text
     errs = conf.json()["errors"]
@@ -284,7 +295,7 @@ def test_natural_external_id_sort_import_auto_bind_and_batch_api_match(client: T
     assert p_items[0]["case_type"] == "api" and p_items[0]["mapped_api_definition_id"] == api_edit["id"]
     assert "POST /api/tc-001" in p_items[0]["mapped_api_label"]
 
-    conf = _post(client, f"/api/v1/projects/{pid}/test-cases/import/confirm", h, payload, form)
+    conf = _post(client, f"/api/v1/projects/{pid}/test-cases/import/confirm", h, payload, {**form, "preview_digest": prev.json()["preview_digest"]})
     assert conf.status_code == 200 and conf.json()["created"] == 2
 
     linked_edit = client.get(
@@ -323,10 +334,8 @@ def test_natural_external_id_sort_import_auto_bind_and_batch_api_match(client: T
     assert [c["external_id"] for c in desc] == ["TC-002", "TC-001", "API-008-21", "API-008-10", "API-008-2", None]
 
     # 3. 已有未绑定用例按单个接口自动匹配绑定，并自动归类为 api
-    auto_res = client.post(
-        f"/api/v1/projects/{pid}/test-cases/auto-bind-apis",
-        headers=h,
-        json={"api_definition_id": api_create["id"], "set_case_type_api": True},
+    auto_res = _auto_bind_with_preview(
+        client, pid, h, {"api_definition_id": api_create["id"], "set_case_type_api": True},
     )
     assert auto_res.status_code == 200, auto_res.text
     body = auto_res.json()
@@ -386,9 +395,8 @@ def test_api_matcher_edge_cases_overwrite_dedup_sort_and_unlink(client: TestClie
     ).json()
 
     # 单接口扫描：全项目索引保留竞争接口，仅匹配无歧义的 c_param；多接口步骤 c_multi_api 判为歧义不误绑，且不篡改已绑 api_other 的用例类型
-    r_single = client.post(
-        f"/api/v1/projects/{pid}/test-cases/auto-bind-apis", headers=h,
-        json={"api_definition_id": api_order_get["id"], "set_case_type_api": True},
+    r_single = _auto_bind_with_preview(
+        client, pid, h, {"api_definition_id": api_order_get["id"], "set_case_type_api": True},
     )
     assert r_single.status_code == 200
     assert r_single.json()["matched"] == 1 and r_single.json()["ambiguous"] == 1
@@ -396,9 +404,8 @@ def test_api_matcher_edge_cases_overwrite_dedup_sort_and_unlink(client: TestClie
     assert client.get(f"/api/v1/projects/{pid}/test-cases/{c_multi_api['id']}", headers=h).json()["api_definition_id"] is None
     assert client.get(f"/api/v1/projects/{pid}/test-cases/{c_other_bound['id']}", headers=h).json()["case_type"] == "manual"
     # 全项目扫描：POST /api/v1/users/list 不降级错绑到 GET 接口
-    r_all = client.post(
-        f"/api/v1/projects/{pid}/test-cases/auto-bind-apis", headers=h,
-        json={"case_ids": [c_post_only["id"]], "set_case_type_api": True},
+    r_all = _auto_bind_with_preview(
+        client, pid, h, {"case_ids": [c_post_only["id"]], "set_case_type_api": True},
     )
     assert r_all.status_code == 200 and r_all.json()["matched"] == 0
     assert client.get(f"/api/v1/projects/{pid}/test-cases/{c_post_only['id']}", headers=h).json()["api_definition_id"] is None
@@ -407,13 +414,12 @@ def test_api_matcher_edge_cases_overwrite_dedup_sort_and_unlink(client: TestClie
         f"/api/v1/projects/{pid}/test-cases", headers=h,
         json={"title": "多接口未绑", "steps": [{"order": 1, "action": "GET /api/v1/orders/1"}, {"order": 2, "action": "POST /api/v1/other"}]},
     ).json()
-    r_amb = client.post(
-        f"/api/v1/projects/{pid}/test-cases/auto-bind-apis", headers=h,
-        json={"case_ids": [c_multi_fresh["id"]]},
+    r_amb = _auto_bind_with_preview(
+        client, pid, h, {"case_ids": [c_multi_fresh["id"]]},
     )
     assert r_amb.status_code == 200 and r_amb.json()["ambiguous"] == 1 and r_amb.json()["matched"] == 0
     # 传入不存在接口 ID 应返回 404
-    assert client.post(f"/api/v1/projects/{pid}/test-cases/auto-bind-apis", headers=h, json={"api_definition_id": 999999}).status_code == 404
+    assert _auto_bind_with_preview(client, pid, h, {"api_definition_id": 999999}).status_code == 404
 
     # 2. 11 位数字与纯空白串自然排序（9999999999 < 10000000000 < 20261208001，纯空白串置后）
     asc = client.get(f"/api/v1/projects/{pid}/test-cases", headers=h, params={"sort_by": "external_id", "sort_order": "asc"}).json()["items"]
@@ -427,10 +433,17 @@ def test_api_matcher_edge_cases_overwrite_dedup_sort_and_unlink(client: TestClie
         "DUP-1,同批覆盖用例,GET /api/v1/users/list\n"
         "DUP-1,同批覆盖用例,GET /api/v1/users/list\n"
     ).encode("utf-8-sig")
+    dup_data = {"duplicate_strategy": "overwrite", "default_case_type": "api", "auto_bind_api": "true"}
+    prev_dup = client.post(
+        f"/api/v1/projects/{pid}/test-cases/import/preview", headers=h,
+        files={"file": ("dup_api.csv", csv_dup, "text/csv")},
+        data=dup_data,
+    )
+    assert prev_dup.status_code == 200, prev_dup.text
     conf_dup = client.post(
         f"/api/v1/projects/{pid}/test-cases/import/confirm", headers=h,
         files={"file": ("dup_api.csv", csv_dup, "text/csv")},
-        data={"duplicate_strategy": "overwrite", "default_case_type": "api", "auto_bind_api": "true"},
+        data={**dup_data, "preview_digest": prev_dup.json()["preview_digest"]},
     )
     assert conf_dup.status_code == 200, conf_dup.text
     assert conf_dup.json()["created"] == 1 and conf_dup.json()["updated"] == 1
@@ -458,9 +471,8 @@ def test_api_matcher_edge_cases_overwrite_dedup_sort_and_unlink(client: TestClie
             ],
         },
     ).json()
-    r_primary = client.post(
-        f"/api/v1/projects/{pid}/test-cases/auto-bind-apis", headers=h,
-        json={"case_ids": [c_explicit_primary["id"]], "set_case_type_api": True},
+    r_primary = _auto_bind_with_preview(
+        client, pid, h, {"case_ids": [c_explicit_primary["id"]], "set_case_type_api": True},
     )
     assert r_primary.status_code == 200 and r_primary.json()["matched"] == 1
     assert client.get(f"/api/v1/projects/{pid}/test-cases/{c_explicit_primary['id']}", headers=h).json()["api_definition_id"] == api_users_get["id"]
