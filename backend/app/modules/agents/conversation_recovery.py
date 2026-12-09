@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -20,7 +21,20 @@ from app.core.database import SessionLocal
 from app.core.deps import AuthContext, resolve_project_context
 from app.core.errors import AppError
 from app.modules.agents.closure_models import SuperAgentIdempotencyRecord
+from app.modules.agents.conversation_reconcile import (
+    find_committed_turn_task as _find_committed_turn_task,
+)
+from app.modules.agents.conversation_reconcile import (
+    reconcile_expired_turn_record,
+)
+from app.modules.agents.conversation_signal_bus import (
+    clear_turn_cancel_signal,
+    read_turn_cancel_signal,
+    write_turn_cancel_signal,
+)
+from app.modules.agents.conversation_stream_hub import conversation_turn_hub
 from app.modules.agents.conversation_turns import (
+    ACTIVE_TURN_STATUSES,
     TURN_LEASE_SECONDS,
     ValidatedRouteHandoff,
     _serialize_turn_record,
@@ -29,32 +43,59 @@ from app.modules.agents.conversation_turns import (
     compute_policy_fingerprint,
     turn_operation_name,
 )
+from app.modules.agents.event_store import emit_event
 from app.modules.agents.models import AgentMessage, AgentSession
 from app.modules.agents.task_orchestrator import TaskOrchestrator
 from app.modules.agents.team_service import TeamGovernanceService, snapshot_team_config
-from app.modules.agents.toolset_builder import mark_session_cancelled
-from app.modules.agents.workspace_models import SuperAgentTask
 
 _TURN_CANCEL_LOCK = threading.Lock()
 _CANCELLED_TURNS: set[int] = set()
+_LAST_DB_CANCEL_CHECK: dict[int, float] = {}
 
 
 def mark_turn_cancelled(turn_id: int) -> None:
-    """标记指定轮次已被用户停止回复。"""
+    """标记指定轮次已被用户停止回复，并同步写入带 TTL 的 Redis 取消信号。"""
+    tid = int(turn_id)
     with _TURN_CANCEL_LOCK:
-        _CANCELLED_TURNS.add(int(turn_id))
+        _CANCELLED_TURNS.add(tid)
+    write_turn_cancel_signal(tid)
 
 
 def clear_turn_cancelled(turn_id: int) -> None:
-    """清除指定轮次的停止回复内存标记。"""
+    """清除指定轮次的停止回复内存与 Redis 标记。"""
+    tid = int(turn_id)
     with _TURN_CANCEL_LOCK:
-        _CANCELLED_TURNS.discard(int(turn_id))
+        _CANCELLED_TURNS.discard(tid)
+        _LAST_DB_CANCEL_CHECK.pop(tid, None)
+    clear_turn_cancel_signal(tid)
 
 
 def is_turn_cancelled(turn_id: int) -> bool:
-    """检查指定轮次是否已收到停止回复信号。"""
+    """检查指定轮次是否已收到停止回复信号（内存 -> Redis -> 节流 DB 降级）。"""
+    tid = int(turn_id)
     with _TURN_CANCEL_LOCK:
-        return int(turn_id) in _CANCELLED_TURNS
+        if tid in _CANCELLED_TURNS:
+            return True
+    redis_flag = read_turn_cancel_signal(tid)
+    if redis_flag is True:
+        with _TURN_CANCEL_LOCK:
+            _CANCELLED_TURNS.add(tid)
+        return True
+    if redis_flag is False:
+        return False
+    now_mono = time.monotonic()
+    with _TURN_CANCEL_LOCK:
+        last_chk = _LAST_DB_CANCEL_CHECK.get(tid, 0.0)
+        if now_mono - last_chk < 0.5:
+            return False
+        _LAST_DB_CANCEL_CHECK[tid] = now_mono
+    with SessionLocal() as side:
+        status_val = side.scalar(select(SuperAgentIdempotencyRecord.status).where(SuperAgentIdempotencyRecord.id == tid))
+    if status_val == "cancelled":
+        with _TURN_CANCEL_LOCK:
+            _CANCELLED_TURNS.add(tid)
+        return True
+    return False
 
 
 def cancel_conversation_turn(
@@ -89,22 +130,26 @@ def cancel_conversation_turn(
         raise AppError(404, "CONVERSATION_TURN_NOT_FOUND", "未找到对应的消息轮次记录")
     if rec.status == "completed":
         return {**_serialize_turn_record(rec, session_id), "cancelled": False, "already_completed": True}
-    if rec.status in {"pending", "running"}:
-        mark_turn_cancelled(rec.id)
-        mark_session_cancelled(session_id)
+    if rec.status in ACTIVE_TURN_STATUSES:
         snap = dict(rec.response_json or {})
-        snap.update(
-            {
-                "phase": "cancelled",
-                "error_code": "SESSION_CANCELLED",
-                "error_message": "用户已停止当前回复",
-            }
+        snap.update({
+            "phase": "cancelled", "error_code": "SESSION_CANCELLED",
+            "error_message": "用户已停止当前回复", "cancelled_at": datetime.now(UTC).isoformat(),
+        })
+        rec.status, rec.lease_expires_at, rec.response_json = "cancelled", None, snap
+        emit_event(
+            db, project_id=project_id, session_id=session_id, turn_id=rec.id,
+            client_message_id=rec.idempotency_key, correlation_id=f"corr_{session_id}_{rec.id}",
+            event_family="turn.cancelled",
+            payload={
+                "turn_id": rec.id, "client_message_id": rec.idempotency_key,
+                "phase": "cancelled", "reason": "explicit_user_cancel", "message": "用户已停止当前回复",
+            },
         )
-        rec.status = "cancelled"
-        rec.lease_expires_at = None
-        rec.response_json = snap
         db.commit()
         db.refresh(rec)
+        mark_turn_cancelled(rec.id)
+        conversation_turn_hub.notify_cancelled(rec.id)
         return {**_serialize_turn_record(rec, session_id), "cancelled": True, "already_completed": False}
     return {
         **_serialize_turn_record(rec, session_id),
@@ -127,13 +172,14 @@ def renew_conversation_turn_lease(
         rec = side.scalar(
             select(SuperAgentIdempotencyRecord).where(SuperAgentIdempotencyRecord.id == record_id).with_for_update()
         )
-        if rec is None or rec.status != "running":
+        if rec is None or rec.status not in ACTIVE_TURN_STATUSES:
             return False
         snap = dict(rec.response_json or {})
         if snap.get("attempt_token") != attempt_token:
             return False
         if rec.lease_expires_at is not None and rec.lease_expires_at <= now:
             return False
+        rec.status = "running"
         rec.lease_expires_at = now + timedelta(seconds=extend_seconds)
         side.commit()
         return True
@@ -150,7 +196,7 @@ def checkpoint_conversation_turn(
     rec = db.scalar(
         select(SuperAgentIdempotencyRecord).where(SuperAgentIdempotencyRecord.id == record_id).with_for_update()
     )
-    if rec is None or rec.status != "running":
+    if rec is None or rec.status not in ACTIVE_TURN_STATUSES:
         return False
     snap = dict(rec.response_json or {})
     if attempt_token and snap.get("attempt_token") != attempt_token:
@@ -177,35 +223,6 @@ def assert_and_checkpoint_turn(
         if is_turn_cancelled(turn_id):
             raise AppError(409, "SESSION_CANCELLED", "用户已停止当前回复")
         raise AppError(409, "CONVERSATION_TURN_STALE", "本轮执行租约已失效并被新请求接管，已丢弃过期执行结果")
-
-
-def _find_committed_turn_task(
-    db: Session,
-    *,
-    project_id: int,
-    actor_user_id: int,
-    session_id: int,
-    client_message_id: str,
-) -> SuperAgentTask | None:
-    """按会话作用域化的确定性任务幂等键查找已提交任务（用于创建任务后崩溃恢复）。"""
-    task_key = build_turn_task_idempotency_key(session_id, client_message_id)
-    idem = db.scalar(
-        select(SuperAgentIdempotencyRecord).where(
-            SuperAgentIdempotencyRecord.project_id == project_id,
-            SuperAgentIdempotencyRecord.actor_user_id == actor_user_id,
-            SuperAgentIdempotencyRecord.operation == "superagent.task.create",
-            SuperAgentIdempotencyRecord.idempotency_key == task_key,
-        )
-    )
-    if idem is None:
-        return None
-    return db.scalar(
-        select(SuperAgentTask).where(
-            SuperAgentTask.id == idem.resource_id,
-            SuperAgentTask.project_id == project_id,
-            SuperAgentTask.session_id == session_id,
-        )
-    )
 
 
 def _recover_pending_handoff(
@@ -356,3 +373,16 @@ def recover_committed_turn_outcome(
             page_ctx=page_ctx, payload=payload, message=message, snap=snap, detail=detail,
         )
     return None
+
+
+__all__ = [
+    "assert_and_checkpoint_turn",
+    "cancel_conversation_turn",
+    "checkpoint_conversation_turn",
+    "clear_turn_cancelled",
+    "is_turn_cancelled",
+    "mark_turn_cancelled",
+    "reconcile_expired_turn_record",
+    "recover_committed_turn_outcome",
+    "renew_conversation_turn_lease",
+]

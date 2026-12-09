@@ -281,10 +281,16 @@ def _execute_conversation_turn_body(
             res = TaskOrchestrator.chat_with_supervisor(
                 db, auth, project_id, active_task.id, message=message, page_context=payload.get("page_context"), stream=stream, record_user=False
             )
+            assert_and_checkpoint_turn(
+                db, turn_id, attempt_token,
+                updates={"assistant_message_id": res.get("message_id"), "checkpoint_reply": res.get("reply"), "checkpoint_kind": "answer"},
+            )
+            db.commit()
             return {"session_id": sess.id, "task_id": active_task.id, "task_created": False, **res}
 
     if mode in {"execute", "plan_first"}:
         assert_and_checkpoint_turn(db, turn_id, attempt_token, updates={"checkpoint_kind": "task_create"})
+        db.commit()
         created = TaskOrchestrator.create_task(
             db, auth, project_id,
             _build_conversation_task_body(sess, message, mode, payload, turn_idempotency_key=build_turn_task_idempotency_key(sess.id, client_message_id)),

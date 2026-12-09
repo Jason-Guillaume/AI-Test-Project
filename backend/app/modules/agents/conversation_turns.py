@@ -29,6 +29,8 @@ from app.modules.agents.models import AgentMessage, AgentSession
 
 TURN_LEASE_SECONDS = 180
 TURN_TTL_HOURS = 24
+ACTIVE_TURN_STATUSES: frozenset[str] = frozenset({"accepted", "queued", "running", "pending", "waiting_approval"})
+TERMINAL_TURN_STATUSES: frozenset[str] = frozenset({"completed", "failed", "cancelled"})
 
 
 @dataclass(frozen=True)
@@ -124,22 +126,29 @@ def validate_route_handoff_binding(
     return None
 
 
-def _serialize_turn_record(rec: SuperAgentIdempotencyRecord, session_id: int) -> dict[str, Any]:
+def _serialize_turn_record(
+    rec: SuperAgentIdempotencyRecord,
+    session_id: int,
+    *,
+    latest_event_id: int | None = None,
+    history_available: bool | None = None,
+) -> dict[str, Any]:
     snap = dict(rec.response_json or {})
-    return {
-        "client_message_id": rec.idempotency_key,
-        "session_id": session_id,
-        "phase": rec.status,
+    out: dict[str, Any] = {
+        "turn_id": rec.id, "client_message_id": rec.idempotency_key, "session_id": session_id,
+        "phase": rec.status, "attempt_epoch": int(snap.get("attempt_epoch") or 1),
         "user_message_id": snap.get("user_message_id") or rec.resource_id,
         "assistant_message_id": snap.get("assistant_message_id"),
-        "task_id": snap.get("task_id"),
-        "task_phase": snap.get("task_phase"),
-        "task_created": bool(snap.get("task_created")),
-        "reply": snap.get("reply"),
-        "error_code": snap.get("error_code"),
-        "error_message": snap.get("error_message"),
+        "task_id": snap.get("task_id"), "task_phase": snap.get("task_phase"),
+        "task_created": bool(snap.get("task_created")), "reply": snap.get("reply"),
+        "error_code": snap.get("error_code"), "error_message": snap.get("error_message"),
         "result": snap.get("result"),
     }
+    if latest_event_id is not None:
+        out["latest_event_id"] = latest_event_id
+    if history_available is not None:
+        out["history_available"] = history_available
+    return out
 
 
 def _handle_existing_turn(
@@ -154,24 +163,28 @@ def _handle_existing_turn(
         raise AppError(409, "IDEMPOTENCY_CONFLICT", "同一 client_message_id 不能用于不同消息内容或设置")
     snap = dict(rec.response_json or {})
     if rec.status == "completed" and snap.get("result"):
-        reused = {
-            **snap["result"],
-            "client_message_id": rec.idempotency_key,
-            "turn_phase": "completed",
-            "idempotent_reused": True,
-        }
-        return rec, reused
-    if rec.status in {"pending", "running"} and rec.lease_expires_at and rec.lease_expires_at > now:
+        return rec, {**snap["result"], "turn_id": rec.id, "client_message_id": rec.idempotency_key, "turn_phase": "completed", "idempotent_reused": True}
+    if rec.status in ACTIVE_TURN_STATUSES and rec.lease_expires_at and rec.lease_expires_at > now:
         return rec, {
-            "session_id": session_id,
-            "client_message_id": rec.idempotency_key,
-            "turn_phase": rec.status,
-            "idempotent_reused": True,
+            "turn_id": rec.id, "session_id": session_id, "client_message_id": rec.idempotency_key,
+            "turn_phase": rec.status, "idempotent_reused": True,
             "user_message_id": snap.get("user_message_id") or rec.resource_id,
-            "task_id": snap.get("task_id"),
-            "reply": snap.get("reply") or "",
+            "task_id": snap.get("task_id"), "reply": snap.get("reply") or "",
         }
-    # 失败、取消或过期租约轮次：原子递增 attempt_epoch 并颁发新围栏令牌，保留检查点以便恢复
+    if rec.status in ACTIVE_TURN_STATUSES:
+        from app.modules.agents.conversation_recovery import reconcile_expired_turn_record
+
+        reconciled = reconcile_expired_turn_record(db, rec, session_id=session_id, allow_single_takeover=True)
+        if reconciled is not None:
+            return rec, reconciled
+    elif rec.status == "failed" and snap.get("error_code") == "TURN_LEASE_EXPIRED_RECONCILED":
+        return rec, {
+            "turn_id": rec.id, "session_id": session_id, "client_message_id": rec.idempotency_key,
+            "turn_phase": "failed", "idempotent_reused": True, "reconciled": True,
+            "user_message_id": snap.get("user_message_id") or rec.resource_id,
+            "error_code": snap.get("error_code"), "error_message": snap.get("error_message"),
+        }
+    # 失败、取消或首次过期租约轮次：原子递增 attempt_epoch 并颁发新围栏令牌，保留检查点以便恢复
     rec.status = "running"
     rec.lease_expires_at = now + timedelta(seconds=TURN_LEASE_SECONDS)
     rec.expires_at = now + timedelta(hours=TURN_TTL_HOURS)
@@ -179,8 +192,8 @@ def _handle_existing_turn(
         "phase": "running",
         "attempt_epoch": int(snap.get("attempt_epoch") or 0) + 1,
         "attempt_token": uuid.uuid4().hex,
-        "error_code": None,
-        "error_message": None,
+        "reconciliation_count": int(snap.get("reconciliation_count") or 0) + (1 if snap.get("phase") in ACTIVE_TURN_STATUSES else 0),
+        "error_code": None, "error_message": None,
     })
     rec.response_json = snap
     db.commit()
@@ -293,7 +306,7 @@ def begin_conversation_turn(
         select(SuperAgentIdempotencyRecord).where(
             SuperAgentIdempotencyRecord.project_id == project_id,
             SuperAgentIdempotencyRecord.operation == op,
-            SuperAgentIdempotencyRecord.status.in_(["pending", "running"]),
+            SuperAgentIdempotencyRecord.status.in_(ACTIVE_TURN_STATUSES),
             SuperAgentIdempotencyRecord.lease_expires_at > now,
         )
     )
@@ -377,4 +390,7 @@ def get_conversation_turn_status(
     )
     if rec is None:
         raise AppError(404, "CONVERSATION_TURN_NOT_FOUND", "未找到对应的消息轮次记录")
-    return _serialize_turn_record(rec, session_id)
+    from app.modules.agents.conversation_event_history import summarize_turn_event_history
+
+    latest_id, history_available = summarize_turn_event_history(db, project_id=project_id, session_id=session_id, turn_id=rec.id)
+    return _serialize_turn_record(rec, session_id, latest_event_id=latest_id, history_available=history_available)
