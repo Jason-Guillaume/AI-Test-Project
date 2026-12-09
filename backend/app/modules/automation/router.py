@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.database import SessionLocal, get_db
 from app.core.deps import AuthContext, get_auth_context, require_project_role
 from app.core.errors import AppError
+from app.core.pagination import PaginatedResponse
 from app.core.storage import resolve_artifact_path
 from app.modules.automation.ci_delivery_router import router as ci_delivery_router
 from app.modules.automation.models import PipelineRun, PipelineStepRun
@@ -233,6 +234,33 @@ def list_pipeline_runs(
     db: Session = Depends(get_db),
 ) -> list[PipelineRunOut]:
     return AutomationService.list_pipeline_runs(db, auth, project_id, pipeline_id=pipeline_id, limit=limit)
+
+
+@router.get("/projects/{project_id}/pipeline-runs/paged", response_model=PaginatedResponse[PipelineRunOut])
+def list_pipeline_runs_paged(
+    project_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    pipeline_id: int | None = Query(default=None),
+    status: str | None = Query(default=None),
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    keyword: str | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PaginatedResponse[PipelineRunOut]:
+    return AutomationService.list_pipeline_runs_paged(
+        db,
+        auth,
+        project_id,
+        page=page,
+        page_size=page_size,
+        pipeline_id=pipeline_id,
+        status=status,
+        date_from=date_from,
+        date_to=date_to,
+        keyword=keyword,
+    )
 
 
 @router.get("/projects/{project_id}/pipeline-runs/{pipeline_run_id}", response_model=PipelineRunOut)

@@ -83,9 +83,13 @@ class NotificationDeliveryOut(BaseModel):
     id: int
     project_id: int
     channel_id: int | None = None
+    pipeline_run_id: int | None = None
     event_type: str
     payload_preview: str
     status: str
     http_status: int | None = None
+    business_message: str = ""
+    attempt_count: int = 1
     error_message: str
+    last_attempt_at: datetime | None = None
     created_at: datetime

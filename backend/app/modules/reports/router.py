@@ -182,6 +182,39 @@ def list_allure_versions(
     return AllureReportService.list_versions(db, auth, project_id, report_id=report_id)
 
 
+@router.get("/projects/{project_id}/allure-reports/paged", response_model=PaginatedResponse[AllureVersionOut])
+def list_allure_versions_paged(
+    project_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    report_id: int | None = Query(default=None),
+    pipeline_id: int | None = Query(default=None),
+    run_id: int | None = Query(default=None),
+    source_type: str | None = Query(default=None),
+    include_cleaned: bool = Query(default=True),
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    keyword: str | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PaginatedResponse[AllureVersionOut]:
+    return AllureReportService.list_versions_paged(
+        db,
+        auth,
+        project_id,
+        page=page,
+        page_size=page_size,
+        report_id=report_id,
+        pipeline_id=pipeline_id,
+        run_id=run_id,
+        source_type=source_type,
+        include_cleaned=include_cleaned,
+        date_from=date_from,
+        date_to=date_to,
+        keyword=keyword,
+    )
+
+
 @router.post("/projects/{project_id}/allure-reports/upload", response_model=AllureVersionOut, status_code=status.HTTP_201_CREATED)
 async def upload_allure_archive(
     project_id: int,

@@ -141,6 +141,8 @@ class AllureVersionOut(BaseModel):
     project_id: int
     report_id: int | None = None
     run_id: int | None = None
+    pipeline_id: int | None = None
+    environment_id: int | None = None
     version_no: int
     source_type: str
     results_artifact_id: int | None = None
@@ -151,6 +153,11 @@ class AllureVersionOut(BaseModel):
     is_cleaned: bool
     cleaned_at: datetime | None = None
     created_at: datetime
+    report_title: str = ""
+    view_url: str = ""
+    share_token: str | None = None
+    share_url: str | None = None
+    share_expires_at: datetime | None = None
 
 
 class AllureCleanupRequest(BaseModel):

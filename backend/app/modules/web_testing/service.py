@@ -19,7 +19,13 @@ from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.execution.schemas import TestRunOut
 from app.modules.system.service import record_audit
-from app.modules.web_testing import asset_service, execution_service, explore_service
+from app.modules.web_testing import (
+    asset_service,
+    execution_service,
+    explore_service,
+    step_asset_links,
+    step_asset_service,
+)
 from app.modules.web_testing.asset_service import (
     build_variables as _build_variables,
 )
@@ -193,6 +199,7 @@ class WebTestingService:
         start_url: str = "",
         steps: list[dict[str, Any]] | None = None,
         case_id: int | None = None,
+        asset_id: int | None = None,
         browser: str = "chromium",
         headless: bool = True,
         viewport_width: int = 1280,
@@ -214,6 +221,7 @@ class WebTestingService:
             start_url=start_url,
             steps=steps,
             case_id=case_id,
+            asset_id=asset_id,
             browser=browser,
             headless=headless,
             viewport_width=viewport_width,
@@ -243,3 +251,15 @@ class WebTestingService:
         db: Session, auth: AuthContext, project_id: int, case_id: int, body: WebDraftReviewRequest
     ) -> dict[str, Any]:
         return explore_service.review_draft_case(db, auth, project_id, case_id, body)
+
+    list_web_assets = staticmethod(step_asset_service.list_web_assets)
+    get_web_asset = staticmethod(step_asset_service.get_web_asset)
+    create_web_asset = staticmethod(step_asset_service.create_web_asset)
+    update_web_asset = staticmethod(step_asset_service.update_web_asset)
+    clone_web_asset = staticmethod(step_asset_service.clone_web_asset)
+    set_web_asset_archive_state = staticmethod(step_asset_service.set_web_asset_archive_state)
+    get_web_asset_references = staticmethod(step_asset_links.get_web_asset_references)
+    list_web_asset_runs = staticmethod(step_asset_links.list_web_asset_runs)
+    list_web_asset_links = staticmethod(step_asset_links.list_web_asset_links)
+    bind_web_asset_to_case = staticmethod(step_asset_links.bind_web_asset_to_case)
+    unbind_web_asset_from_case = staticmethod(step_asset_links.unbind_web_asset_from_case)

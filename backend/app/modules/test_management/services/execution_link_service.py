@@ -22,6 +22,7 @@ from app.modules.test_management.schemas.execution import ExecutionLinkCreate, E
 
 _PIPELINES = table("pipelines", column("id"), column("project_id"), column("name"), column("archived_at"), column("published_version"))
 _SECURITY = table("security_scan_configs", column("id"), column("project_id"), column("name"))
+_WEB_UI_ASSETS = table("web_ui_assets", column("id"), column("project_id"), column("name"), column("version"), column("is_archived"))
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,11 @@ def _security(db: Session, pid: int, ids: list[int]) -> dict[int, AssetSummary]:
     return {r.id: AssetSummary(r.id, r.name, "", True) for r in rows}
 
 
+def _web_ui_asset(db: Session, pid: int, ids: list[int]) -> dict[int, AssetSummary]:
+    rows = db.execute(select(_WEB_UI_ASSETS).where(_WEB_UI_ASSETS.c.project_id == pid, _WEB_UI_ASSETS.c.id.in_(ids))).all()
+    return {r.id: AssetSummary(r.id, r.name, str(r.version), not bool(r.is_archived)) for r in rows}
+
+
 def _automation(db: Session, pid: int, ids: list[int]) -> dict[int, AssetSummary]:
     rows = db.scalars(select(AutomationTest).where(AutomationTest.project_id == pid, AutomationTest.id.in_(ids))).all()
     return {
@@ -79,6 +85,7 @@ ASSET_TYPES: dict[str, AssetTypeSpec] = {
     "api_definition": AssetTypeSpec("接口", "api", _api),
     "scenario": AssetTypeSpec("业务场景", "scenario", _scenario),
     "web_case": AssetTypeSpec("Web UI 用例", "dedicated", _web_case),
+    "web_ui_asset": AssetTypeSpec("Web UI 步骤资产", "dedicated", _web_ui_asset),
     "pipeline": AssetTypeSpec("脚本流水线", "dedicated", _pipeline),
     "security_scan": AssetTypeSpec("安全扫描配置", "dedicated", _security),
     "automation_test": AssetTypeSpec("代码自动化测试", "evidence", _automation),

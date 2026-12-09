@@ -3,12 +3,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Response, status
+from fastapi import APIRouter, Body, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context
+from app.core.pagination import PaginatedResponse
 from app.modules.execution.schemas import TestRunOut
+from app.modules.test_management.schemas.execution import ExecutionLinkOut
 from app.modules.web_testing.schemas import (
     WebAuthProfileCreate,
     WebAuthProfileOut,
@@ -22,6 +24,13 @@ from app.modules.web_testing.schemas import (
     WebPageObjectCreate,
     WebPageObjectOut,
     WebPageObjectUpdate,
+    WebUiAssetBindCaseRequest,
+    WebUiAssetCloneRequest,
+    WebUiAssetCreate,
+    WebUiAssetOut,
+    WebUiAssetReferencesOut,
+    WebUiAssetRunOut,
+    WebUiAssetUpdate,
 )
 from app.modules.web_testing.service import WebTestingService
 
@@ -155,6 +164,7 @@ def execute_web_ui(
         start_url=body.start_url,
         steps=body.steps,
         case_id=body.case_id,
+        asset_id=body.asset_id,
         browser=body.browser,
         headless=body.headless,
         viewport_width=body.viewport_width,
@@ -199,3 +209,158 @@ def review_web_draft(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     return WebTestingService.review_draft_case(db, auth, project_id, case_id, body)
+
+
+@router.get("/projects/{project_id}/web-testing/runs", response_model=PaginatedResponse[WebUiAssetRunOut])
+def list_web_runs_paged(
+    project_id: int,
+    asset_id: int | None = Query(default=None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PaginatedResponse[WebUiAssetRunOut]:
+    return WebTestingService.list_web_asset_runs(
+        db, auth, project_id, asset_id=asset_id, page=page, page_size=page_size
+    )
+
+
+@router.get("/projects/{project_id}/web-assets", response_model=PaginatedResponse[WebUiAssetOut])
+def list_web_assets(
+    project_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    keyword: str | None = Query(default=None),
+    include_archived: bool = Query(default=False),
+    is_archived: bool | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PaginatedResponse[WebUiAssetOut]:
+    return WebTestingService.list_web_assets(
+        db, auth, project_id, page=page, page_size=page_size, keyword=keyword,
+        include_archived=include_archived, is_archived=is_archived,
+    )
+
+
+@router.post("/projects/{project_id}/web-assets", response_model=WebUiAssetOut, status_code=status.HTTP_201_CREATED)
+def create_web_asset(
+    project_id: int,
+    body: WebUiAssetCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebUiAssetOut:
+    return WebUiAssetOut.model_validate(WebTestingService.create_web_asset(db, auth, project_id, body))
+
+
+@router.get("/projects/{project_id}/web-assets/{asset_id}", response_model=WebUiAssetOut)
+def get_web_asset(
+    project_id: int,
+    asset_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebUiAssetOut:
+    return WebUiAssetOut.model_validate(WebTestingService.get_web_asset(db, auth, project_id, asset_id))
+
+
+@router.patch("/projects/{project_id}/web-assets/{asset_id}", response_model=WebUiAssetOut)
+def update_web_asset(
+    project_id: int,
+    asset_id: int,
+    body: WebUiAssetUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebUiAssetOut:
+    return WebUiAssetOut.model_validate(WebTestingService.update_web_asset(db, auth, project_id, asset_id, body))
+
+
+@router.post("/projects/{project_id}/web-assets/{asset_id}/clone", response_model=WebUiAssetOut, status_code=status.HTTP_201_CREATED)
+def clone_web_asset(
+    project_id: int,
+    asset_id: int,
+    body: WebUiAssetCloneRequest | None = Body(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebUiAssetOut:
+    return WebUiAssetOut.model_validate(
+        WebTestingService.clone_web_asset(db, auth, project_id, asset_id, new_name=body.name if body else None)
+    )
+
+
+@router.post("/projects/{project_id}/web-assets/{asset_id}/archive", response_model=WebUiAssetOut)
+def archive_web_asset(
+    project_id: int,
+    asset_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebUiAssetOut:
+    return WebUiAssetOut.model_validate(
+        WebTestingService.set_web_asset_archive_state(db, auth, project_id, asset_id, archive=True)
+    )
+
+
+@router.post("/projects/{project_id}/web-assets/{asset_id}/restore", response_model=WebUiAssetOut)
+def restore_web_asset(
+    project_id: int,
+    asset_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebUiAssetOut:
+    return WebUiAssetOut.model_validate(
+        WebTestingService.set_web_asset_archive_state(db, auth, project_id, asset_id, archive=False)
+    )
+
+
+@router.get("/projects/{project_id}/web-assets/{asset_id}/references", response_model=WebUiAssetReferencesOut)
+def get_web_asset_references(
+    project_id: int,
+    asset_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> WebUiAssetReferencesOut:
+    return WebTestingService.get_web_asset_references(db, auth, project_id, asset_id)
+
+
+@router.get("/projects/{project_id}/web-assets/{asset_id}/runs", response_model=PaginatedResponse[WebUiAssetRunOut])
+def list_web_asset_runs_paged(
+    project_id: int,
+    asset_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PaginatedResponse[WebUiAssetRunOut]:
+    return WebTestingService.list_web_asset_runs(
+        db, auth, project_id, asset_id=asset_id, page=page, page_size=page_size
+    )
+
+
+@router.get("/projects/{project_id}/web-assets/{asset_id}/links", response_model=list[ExecutionLinkOut])
+def list_web_asset_links(
+    project_id: int,
+    asset_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[ExecutionLinkOut]:
+    return WebTestingService.list_web_asset_links(db, auth, project_id, asset_id)
+
+
+@router.post("/projects/{project_id}/web-assets/{asset_id}/links", response_model=ExecutionLinkOut, status_code=status.HTTP_201_CREATED)
+def bind_web_asset_link(
+    project_id: int,
+    asset_id: int,
+    body: WebUiAssetBindCaseRequest,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> ExecutionLinkOut:
+    return WebTestingService.bind_web_asset_to_case(db, auth, project_id, asset_id, body)
+
+
+@router.delete("/projects/{project_id}/web-assets/{asset_id}/links/{link_id}")
+def unbind_web_asset_link(
+    project_id: int,
+    asset_id: int,
+    link_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return WebTestingService.unbind_web_asset_from_case(db, auth, project_id, asset_id, link_id)

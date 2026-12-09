@@ -1,12 +1,15 @@
 """飞书机器人业务通知渠道 CRUD 与投递历史查询服务。"""
 from __future__ import annotations
 
-from sqlalchemy import select
+from datetime import UTC, datetime, time
+
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.crypto import encrypt_secret
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.core.pagination import PaginatedResponse
 from app.modules.notifications.models import NotificationChannel, NotificationDelivery
 from app.modules.notifications.sanitizer import mask_webhook_url
 from app.modules.notifications.schemas import (
@@ -16,6 +19,25 @@ from app.modules.notifications.schemas import (
     NotificationDeliveryOut,
 )
 from app.modules.system.service import record_audit
+
+
+def _escape_like(keyword: str) -> str:
+    escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _parse_date_bound(raw: str | None, *, end_of_day: bool) -> datetime | None:
+    if not raw or not raw.strip():
+        return None
+    text = raw.strip()
+    try:
+        if len(text) == 10 and text[4] == "-" and text[7] == "-":
+            d = datetime.strptime(text, "%Y-%m-%d").date()
+            return datetime.combine(d, time.max if end_of_day else time.min, tzinfo=UTC)
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    except ValueError as exc:
+        raise AppError(422, "INVALID_DATE_FILTER", f"日期筛选格式无效：{raw}") from exc
 
 
 def _to_channel_out(ch: NotificationChannel) -> NotificationChannelOut:
@@ -152,7 +174,59 @@ class NotificationChannelMixin:
         rows = db.scalars(
             select(NotificationDelivery)
             .where(NotificationDelivery.project_id == project_id)
-            .order_by(NotificationDelivery.id.desc())
+            .order_by(NotificationDelivery.created_at.desc(), NotificationDelivery.id.desc())
             .limit(limit)
         ).all()
         return [NotificationDeliveryOut.model_validate(row) for row in rows]
+
+    @staticmethod
+    def list_deliveries_paged(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        channel_id: int | None = None,
+        status: str | None = None,
+        event_type: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        keyword: str | None = None,
+    ) -> PaginatedResponse[NotificationDeliveryOut]:
+        require_project_role(db, auth, project_id, min_role="viewer")
+        stmt = select(NotificationDelivery).where(NotificationDelivery.project_id == project_id)
+        if channel_id is not None:
+            stmt = stmt.where(NotificationDelivery.channel_id == channel_id)
+        if status and status.strip():
+            stmt = stmt.where(NotificationDelivery.status == status.strip())
+        if event_type and event_type.strip():
+            stmt = stmt.where(NotificationDelivery.event_type == event_type.strip())
+        start_dt = _parse_date_bound(date_from, end_of_day=False)
+        end_dt = _parse_date_bound(date_to, end_of_day=True)
+        if start_dt is not None:
+            stmt = stmt.where(NotificationDelivery.created_at >= start_dt)
+        if end_dt is not None:
+            stmt = stmt.where(NotificationDelivery.created_at <= end_dt)
+        if keyword and keyword.strip():
+            pat = _escape_like(keyword.strip())
+            stmt = stmt.where(
+                or_(
+                    NotificationDelivery.payload_preview.ilike(pat, escape="\\"),
+                    NotificationDelivery.error_message.ilike(pat, escape="\\"),
+                    NotificationDelivery.business_message.ilike(pat, escape="\\"),
+                    NotificationDelivery.event_type.ilike(pat, escape="\\"),
+                )
+            )
+        total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+        rows = db.scalars(
+            stmt.order_by(NotificationDelivery.created_at.desc(), NotificationDelivery.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).all()
+        return PaginatedResponse(
+            items=[NotificationDeliveryOut.model_validate(row) for row in rows],
+            total=total,
+            page=page,
+            page_size=page_size,
+        )
