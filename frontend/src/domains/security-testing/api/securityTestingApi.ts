@@ -5,6 +5,7 @@ import { httpClient } from '@/shared/api/httpClient';
 import type { Schemas, SecurityFindingOut, SecurityScanConfigOut, TestRunOut } from '@/shared/api/types';
 
 export type SecurityEnginesStatusOut = Schemas['SecurityEnginesStatusOut'];
+export type SecurityFindingRetestOut = Schemas['SecurityFindingRetestOut'];
 
 export const securityTestingApi = {
   getEnginesStatus: (projectId: number) =>
@@ -27,6 +28,10 @@ export const securityTestingApi = {
     httpClient.post<TestRunOut>(`/projects/${projectId}/security-scans/${configId}/execute`).then((r) => r.data),
   cancelRun: (projectId: number, runId: number) =>
     httpClient.post<Record<string, unknown>>(`/projects/${projectId}/security-scans/runs/${runId}/cancel`).then((r) => r.data),
+  retestRun: (projectId: number, runId: number) =>
+    httpClient.post<TestRunOut>(`/projects/${projectId}/security-scans/runs/${runId}/retest`).then((r) => r.data),
+  retestFinding: (projectId: number, findingId: number) =>
+    httpClient.post<SecurityFindingRetestOut>(`/projects/${projectId}/security-findings/${findingId}/retest`).then((r) => r.data),
   listFindings: (projectId: number) =>
     httpClient.get<SecurityFindingOut[]>(`/projects/${projectId}/security-findings`).then((r) => r.data),
   getDefectDraft: (projectId: number, findingId: number) =>

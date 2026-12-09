@@ -84,8 +84,8 @@ export function decodeFolderScopeMeta(ref: ContextReferenceItem): FolderScopeMet
 
 /** 将前端 PageContextState + extra_refs（含目录作用域）+ 知识检索设置组装为后端 page_context 负载。 */
 export function buildScopedPageContext(
-  context: PageContextState,
-  settings?: ComposerAdvancedSettings,
+  context: Pick<PageContextState, 'extra_refs'> & Partial<PageContextState>,
+  settings?: Partial<ComposerAdvancedSettings>,
 ): Record<string, unknown> {
   const scopes: TypedScopePayload[] = [];
   const plainRefs: ContextReferenceItem[] = [];
@@ -109,7 +109,7 @@ export function buildScopedPageContext(
     ...context,
     extra_refs: plainRefs,
     ...(scopes.length > 0 ? { scopes } : {}),
-    ...(settings ? knowledgeContextFields(settings) : {}),
+    ...(settings ? knowledgeContextFields(settings as ComposerAdvancedSettings) : {}),
   };
 }
 

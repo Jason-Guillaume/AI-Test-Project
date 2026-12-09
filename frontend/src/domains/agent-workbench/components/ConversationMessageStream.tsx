@@ -33,6 +33,7 @@ interface ConversationMessageStreamProps {
   nonStreamingNotice?: string | null;
   fallbackNotice?: string | null;
   liveActivities?: LiveActivityItem[];
+  historicalActivitiesByMessageId?: Record<number, LiveActivityItem[]>;
   pendingUserText?: string;
   task?: SuperAgentTask;
   latestPlan?: PlanRevision;
@@ -52,6 +53,7 @@ interface ConversationMessageStreamProps {
 export function ConversationMessageStream({
   messages, hasMore = false, loadingEarlier = false, earlierError = null, onLoadEarlier,
   streaming, streamDraft, nonStreamingNotice, fallbackNotice, liveActivities = [],
+  historicalActivitiesByMessageId = {},
   pendingUserText, task, latestPlan, workers = [],
   humanRequests = [], confirmingPlan, respondingReqId, onConfirmPlan, onRespondHuman,
   onPauseTask, onOpenWorkspaceTab, compact = false,
@@ -112,6 +114,7 @@ export function ConversationMessageStream({
         const citations = Array.isArray(msg.structured_output?.citations)
           ? (msg.structured_output.citations as Array<Record<string, unknown>>)
           : [];
+        const histActivities = !isUser ? (historicalActivitiesByMessageId[msg.id] ?? []) : [];
         return (
           <div key={msg.id} className="atp-chat-turn" data-role={isUser ? 'user' : 'assistant'}>
             <div className="atp-chat-meta">
@@ -121,6 +124,9 @@ export function ConversationMessageStream({
               ) : null}
             </div>
             <div className="atp-chat-bubble" data-role={isUser ? 'user' : 'assistant'}>
+              {histActivities.length > 0 ? (
+                <AgentActivityTimeline items={histActivities} compact={compact} />
+              ) : null}
               <MarkdownViewer content={msg.content} />
               {citations.length > 0 ? (
                 <Space wrap size={4} style={{ marginTop: 8 }}>

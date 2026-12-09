@@ -33,6 +33,7 @@ from gate_checks import (  # noqa: E402
     compare_openapi_specs,
     detect_backend_module_cycles,
     detect_frontend_cycles,
+    validate_alembic_revisions,
     validate_exceptions_registry,
     validate_formal_path_name,
     validate_python_function_lengths,
@@ -114,9 +115,10 @@ def check_naming_and_size() -> tuple[bool, str]:
         if rel.startswith(("backend/app/", "scripts/")) and rel.endswith(".py") and not rel.startswith(fn_exc_prefixes):
             violations.extend(validate_python_function_lengths(rel, text, max_lines=80))
 
+    violations.extend(validate_alembic_revisions(BACKEND_DIR / "alembic" / "versions"))
     if violations:
         return False, "\n".join(violations)
-    return True, "文件命名、物理行数、函数长度与豁免表检查全部通过"
+    return True, "文件命名、物理行数、函数长度、Alembic 版本号与豁免表检查全部通过"
 
 
 def check_dead_imports_and_syntax() -> tuple[bool, str]:

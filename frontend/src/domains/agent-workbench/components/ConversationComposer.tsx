@@ -34,6 +34,10 @@ function formatFriendlyError(error: { code: string; message: string }): string {
       return '当前对话已有另一轮回复正在执行，请稍候完成后再发送，或刷新同步最新进度。';
     case 'IDEMPOTENCY_CONFLICT':
       return '检测到重复提交的内容冲突，已自动拦截，请确认草稿后重新发送。';
+    case 'TURN_LEASE_EXPIRED_RECONCILED':
+      return '后端执行进程曾异常中断，已自动收敛本轮状态。请核对已产生的结果后再决定是否重新发起，避免重复执行外部副作用工具。';
+    case 'CONVERSATION_TURN_STALE':
+      return '本轮执行租约已过期，请刷新会话核对当前状态后再重试。';
     default:
       return error.message;
   }

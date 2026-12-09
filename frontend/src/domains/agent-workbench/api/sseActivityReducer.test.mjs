@@ -4,6 +4,7 @@ import {
   INITIAL_STREAM_DRAFT_STATE,
   reconcileStreamDraft,
   reduceLiveActivity,
+  reduceLiveActivityDedup,
 } from './sseActivityReducer.ts';
 import { dedupSortTaskEvents, extractNumericCursor, parseSseStream } from './sseFrameParser.ts';
 
@@ -160,4 +161,33 @@ test('dedupSortTaskEvents 与 extractNumericCursor 严格按单调游标去重�
   );
   assert.deepEqual(fresh.map((e) => e.id), [11, 12]);
   assert.equal(nextCursor, 12);
+});
+
+test('reconcileStreamDraft 与 reduceLiveActivityDedup 正确处理 turn.snapshot、cursor.expired、task.created 与事件去重', () => {
+  let state = INITIAL_STREAM_DRAFT_STATE;
+  state = reconcileStreamDraft(state, 'turn.snapshot', { reply: '恢复的半截内容', reset: true });
+  assert.equal(state.text, '恢复的半截内容');
+
+  state = reconcileStreamDraft(state, 'cursor.expired', { requested_after_id: 1, latest_event_id: 20 });
+  assert.equal(state.text, '');
+
+  const seen = new Set();
+  const base = {
+    project_id: 1, task_id: 9, session_id: 2, worker_run_id: null, job_id: null, trace_id: '', timestamp: null,
+  };
+  let items = [];
+  const toolEv = {
+    ...base, event_id: 'evt_50', id: 50, event_type: 'tool.started', event_family: 'tool',
+    payload: { call_id: 'c-1', tool_name: 'mcp_search', tool_source: 'mcp' },
+  };
+  items = reduceLiveActivityDedup(items, toolEv, seen);
+  items = reduceLiveActivityDedup(items, toolEv, seen); // 重连重复推送应去重
+  assert.equal(items.length, 1);
+  assert.equal(items[0].badge, 'MCP');
+
+  items = reduceLiveActivityDedup(items, {
+    ...base, event_id: 'evt_51', id: 51, event_type: 'task.created', event_family: 'delegation',
+    payload: { task_id: 9, title: '接口覆盖分析' },
+  }, seen);
+  assert.equal(items.some((x) => x.key === 'task:9' && x.badge === '任务委派'), true);
 });

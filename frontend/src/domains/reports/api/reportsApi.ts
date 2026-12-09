@@ -37,4 +37,20 @@ export const reportsApi = {
     httpClient.get<PublicReport>(`/public/reports/${token}`).then((r) => r.data),
   listRunResults: (projectId: number, runId: number) =>
     httpClient.get<TestResultOut[]>(`/projects/${projectId}/test-runs/${runId}/results`).then((r) => r.data),
+  listAllureVersionsPaged: (
+    projectId: number,
+    params?: {
+      page?: number;
+      page_size?: number;
+      report_id?: number;
+      pipeline_id?: number;
+      run_id?: number;
+      source_type?: string;
+      include_cleaned?: boolean;
+      keyword?: string;
+    },
+  ) =>
+    httpClient
+      .get<Schemas['PaginatedResponse_AllureVersionOut_']>(`/projects/${projectId}/allure-reports/paged`, { params })
+      .then((r) => r.data),
 };

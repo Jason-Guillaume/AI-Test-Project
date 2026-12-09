@@ -101,6 +101,11 @@ export function reconcileStreamDraft(
       nonStreamingNotice: null,
     };
   }
+  if (eventType === 'cursor.expired') return { ...INITIAL_STREAM_DRAFT_STATE };
+  if (eventType === 'turn.snapshot') {
+    const snapReply = typeof payload.reply === 'string' ? payload.reply : '';
+    return { ...state, text: payload.reset === true ? snapReply : (snapReply || state.text), nonStreamingNotice: null };
+  }
   if (eventType === 'session.message.completed') {
     const full = typeof payload.cumulative_text === 'string' ? payload.cumulative_text : state.text;
     return { ...state, text: full, nonStreamingNotice: null };
@@ -219,6 +224,14 @@ function reduceToolAndDelegationEvent(
       badge: type.replace('worker.', ''), detail: p, timestamp: ts,
     });
   }
+  if (type === 'task.created') {
+    const tid = ev.task_id ?? num(p.task_id) ?? ev.event_id;
+    return upsertActivity(items, {
+      key: `task:${tid}`, kind: 'delegation', status: 'success', title: `任务委派 · #${tid}`,
+      description: str(p.title, str(p.task_phase, '已创建多 Agent 协作任务')), badge: '任务委派', detail: p, timestamp: ts,
+    });
+  }
+  if (type === 'turn.cancelled') return items.map((item) => (item.status === 'pending' ? { ...item, status: 'error', description: '已由用户主动停止' } : item));
   if (type === 'approval.required' || type === 'human.input.required') {
     return upsertActivity(items, {
       key: `human:${String(ev.event_id)}`, kind: 'human', status: 'pending',
@@ -263,4 +276,17 @@ export function reduceLiveActivity(
     return items.map((item) => (item.kind === 'model' && item.status === 'pending' ? { ...item, status: 'success', description: '响应已完成' } : item));
   }
   return items;
+}
+
+/** 带持久化 event_id 去重的活动归约，避免断线重连回放与实时推送产生重复活动项。 */
+export function reduceLiveActivityDedup(
+  items: LiveActivityItem[],
+  envelope: SuperAgentEventEnvelope,
+  seenEventIds: Set<string>,
+): LiveActivityItem[] {
+  const isEphemeral = envelope.persisted === false || envelope.event_type === 'session.message.delta';
+  const key = !isEphemeral && envelope.event_id ? String(envelope.event_id) : '';
+  if (key && seenEventIds.has(key)) return items;
+  if (key) seenEventIds.add(key);
+  return reduceLiveActivity(items, envelope);
 }

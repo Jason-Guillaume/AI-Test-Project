@@ -130,6 +130,21 @@ export const pipelinesApi = {
         params: pipelineId ? { pipeline_id: pipelineId } : undefined,
       })
       .then((r) => r.data),
+  listRunsPaged: (
+    projectId: number,
+    params?: {
+      pipeline_id?: number;
+      status?: string;
+      keyword?: string;
+      date_from?: string;
+      date_to?: string;
+      page?: number;
+      page_size?: number;
+    },
+  ) =>
+    httpClient
+      .get<Schemas['PaginatedResponse_PipelineRunOut_']>(`/projects/${projectId}/pipeline-runs/paged`, { params })
+      .then((r) => r.data),
   getRun: (projectId: number, runId: number) =>
     httpClient.get<Schemas['PipelineRunOut']>(`/projects/${projectId}/pipeline-runs/${runId}`).then((r) => r.data),
   rerun: (projectId: number, runId: number, useLatestCommit = false) =>
@@ -157,11 +172,34 @@ export const pipelinesApi = {
     httpClient
       .get<Schemas['PipelineCardPreviewOut']>(`/projects/${projectId}/pipeline-runs/${runId}/card-preview`)
       .then((r) => r.data),
-  listDeliveries: (projectId: number, pipelineId: number | undefined, page: number, pageSize: number) =>
+  listDeliveries: (
+    projectId: number,
+    pipelineId: number | undefined,
+    page: number,
+    pageSize: number,
+    pipelineRunId?: number,
+  ) =>
     httpClient
       .get<Schemas['PaginatedResponse_PipelineDeliveryOut_']>(`/projects/${projectId}/pipeline-deliveries/paged`, {
-        params: { pipeline_id: pipelineId, page, page_size: pageSize },
+        params: { pipeline_id: pipelineId, pipeline_run_id: pipelineRunId, page, page_size: pageSize },
       })
+      .then((r) => r.data),
+  listNotificationDeliveriesPaged: (
+    projectId: number,
+    params?: {
+      page?: number;
+      page_size?: number;
+      channel_id?: number;
+      status?: string;
+      event_type?: string;
+      keyword?: string;
+    },
+  ) =>
+    httpClient
+      .get<Schemas['PaginatedResponse_NotificationDeliveryOut_']>(
+        `/projects/${projectId}/notification-deliveries/paged`,
+        { params },
+      )
       .then((r) => r.data),
   resendDelivery: (projectId: number, deliveryId: number) =>
     httpClient
@@ -169,6 +207,22 @@ export const pipelinesApi = {
       .then((r) => r.data),
   listAllureVersions: (projectId: number) =>
     httpClient.get<Schemas['AllureVersionOut'][]>(`/projects/${projectId}/allure-reports`).then((r) => r.data),
+  listAllureVersionsPaged: (
+    projectId: number,
+    params?: {
+      page?: number;
+      page_size?: number;
+      report_id?: number;
+      pipeline_id?: number;
+      run_id?: number;
+      source_type?: string;
+      include_cleaned?: boolean;
+      keyword?: string;
+    },
+  ) =>
+    httpClient
+      .get<Schemas['PaginatedResponse_AllureVersionOut_']>(`/projects/${projectId}/allure-reports/paged`, { params })
+      .then((r) => r.data),
   downloadAllureVersion: (projectId: number, versionId: number) =>
     httpClient
       .get<Blob>(`/projects/${projectId}/allure-reports/${versionId}/download`, { responseType: 'blob' })

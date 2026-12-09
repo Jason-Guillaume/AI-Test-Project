@@ -8,6 +8,7 @@ import {
   EditOutlined,
   PlayCircleOutlined,
   PlusOutlined,
+  RedoOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -53,6 +54,7 @@ export function SecurityTestingPage() {
   const [executingId, setExecutingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [convertingId, setConvertingId] = useState<number | null>(null);
+  const [retestingFindingId, setRetestingFindingId] = useState<number | null>(null);
 
   const targetsQuery = useQuery({
     queryKey: queryKeys.projects.targets(projectId ?? 0),
@@ -130,6 +132,19 @@ export function SecurityTestingPage() {
     onSettled: () => setConvertingId(null),
   });
 
+  const retestFindingMutation = useMutation({
+    mutationFn: (findingId: number) => {
+      setRetestingFindingId(findingId);
+      return securityTestingApi.retestFinding(projectId!, findingId);
+    },
+    onSuccess: (res) => {
+      message.success(res.still_present ? `复测完成（Run #${res.run.id}）：漏洞仍存在` : `复测完成（Run #${res.run.id}）：漏洞已修复`);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.securityTesting.findings(projectId!) });
+    },
+    onError: (e) => message.error(getErrorMessage(e, '复测失败')),
+    onSettled: () => setRetestingFindingId(null),
+  });
+
   if (!projectId) return <ProjectRequiredState />;
 
   const renderScansTab = () => {
@@ -194,10 +209,11 @@ export function SecurityTestingPage() {
           { title: '研判状态', dataIndex: 'review_status', width: 105, render: (v: string) => <StatusTag value={v} /> },
           {
             title: '操作',
-            width: 175,
+            width: 245,
             render: (_, r) => (
               <Space size={4}>
                 <Button size="small" type="link" onClick={() => setActiveFinding(r)}>查看研判</Button>
+                <Button size="small" type="link" icon={<RedoOutlined />} loading={retestFindingMutation.isPending && retestingFindingId === r.id} onClick={() => retestFindingMutation.mutate(r.id)}>复测</Button>
                 <Button size="small" type="link" icon={<BugOutlined />} loading={convertToDefectMutation.isPending && convertingId === r.id} onClick={() => convertToDefectMutation.mutate(r.id)}>转缺陷</Button>
               </Space>
             ),

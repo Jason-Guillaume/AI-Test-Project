@@ -186,11 +186,18 @@ def test_u2_case_native_xlsx_lossless_roundtrip_and_formula_safety(client: TestC
     wb = openpyxl.load_workbook(io.BytesIO(exp.content), data_only=False)
     assert set(wb.sheetnames) >= {"Cases", "Steps", "Meta"}
 
+    prev_rt = client.post(
+        f"/api/v1/projects/{p2}/test-cases/import/preview",
+        headers=h2,
+        files={"file": ("roundtrip.xlsx", exp.content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        data={"duplicate_strategy": "skip", "partial_success": "true"},
+    )
+    assert prev_rt.status_code == 200
     conf = client.post(
         f"/api/v1/projects/{p2}/test-cases/import/confirm",
         headers=h2,
         files={"file": ("roundtrip.xlsx", exp.content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
-        data={"duplicate_strategy": "skip", "partial_success": "true"},
+        data={"duplicate_strategy": "skip", "partial_success": "true", "preview_digest": prev_rt.json()["preview_digest"]},
     )
     assert conf.status_code == 200 and conf.json()["created"] == 1
 
@@ -236,7 +243,7 @@ def test_u2_case_legacy_xlsx_and_security_rejections(client: TestClient) -> None
         f"/api/v1/projects/{pid}/test-cases/import/confirm",
         headers=h,
         files={"file": ("multi.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
-        data={"sheet_name": "用例清单", "duplicate_strategy": "skip", "partial_success": "true"},
+        data={"sheet_name": "用例清单", "duplicate_strategy": "skip", "partial_success": "true", "preview_digest": prev.json()["preview_digest"]},
     )
     assert conf.status_code == 200 and conf.json()["created"] == 1
     item = client.get(f"/api/v1/projects/{pid}/test-cases", headers=h).json()["items"][0]
@@ -284,11 +291,19 @@ def test_u3_scale_pagination_archived_cases_tree_counts_and_sql_budget(client: T
     assert root_node["children"][0]["api_count"] == 3
 
     csv_lines = ["标题,优先级"] + [f"规模用例-{i:03d},P2" for i in range(106)]
+    csv_bytes = "\n".join(csv_lines).encode("utf-8")
+    prev_scale = client.post(
+        f"/api/v1/projects/{pid}/test-cases/import/preview",
+        headers=h,
+        files={"file": ("scale.csv", csv_bytes, "text/csv")},
+        data={"duplicate_strategy": "create_new", "partial_success": "true"},
+    )
+    assert prev_scale.status_code == 200
     conf = client.post(
         f"/api/v1/projects/{pid}/test-cases/import/confirm",
         headers=h,
-        files={"file": ("scale.csv", "\n".join(csv_lines).encode("utf-8"), "text/csv")},
-        data={"duplicate_strategy": "create_new", "partial_success": "true"},
+        files={"file": ("scale.csv", csv_bytes, "text/csv")},
+        data={"duplicate_strategy": "create_new", "partial_success": "true", "preview_digest": prev_scale.json()["preview_digest"]},
     )
     assert conf.status_code == 200 and conf.json()["created"] == 106
     first_id = client.get(f"/api/v1/projects/{pid}/test-cases", headers=h, params={"page": 1, "page_size": 10}).json()["items"][0]["id"]

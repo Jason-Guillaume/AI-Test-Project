@@ -153,7 +153,11 @@ function SuperAgentPanelBody({ projectId, projectName, organizationId }: { proje
           <ConversationMessageStream
             compact messages={messages} hasMore={conv.hasMoreMessages} loadingEarlier={conv.loadingEarlier}
             earlierError={conv.earlierError} onLoadEarlier={conv.loadEarlierMessages}
-            streaming={conv.streaming} streamDraft={conv.streamDraft} pendingUserText={conv.pendingUserText}
+            streaming={conv.streaming} streamDraft={conv.streamDraft}
+            nonStreamingNotice={conv.nonStreamingNotice} fallbackNotice={conv.fallbackNotice}
+            liveActivities={conv.liveActivities}
+            historicalActivitiesByMessageId={conv.historicalActivitiesByMessageId}
+            pendingUserText={conv.pendingUserText}
             task={detail?.task} latestPlan={detail?.plans[0]} workers={detail?.workers} humanRequests={detail?.human_requests}
             confirmingPlan={actions.confirmingPlan} respondingReqId={actions.respondingReqId}
             onConfirmPlan={(ver) => void actions.confirmPlan(ver)} onRespondHuman={actions.respondHuman}

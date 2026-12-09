@@ -17,6 +17,7 @@ import type {
 } from '../api/superagentApi';
 import { ArtifactReviewPanel } from './ArtifactReviewPanel';
 import { TaskPageContextView, TaskTraceView } from './TaskContextAndTraceTabs';
+import { TaskPartitionsPanel } from './TaskPartitionsPanel';
 import { TaskPlanDagView } from './TaskPlanDagView';
 import { WorkerExecutionPanel } from './WorkerExecutionPanel';
 import { StatusTag } from '@/shared/components/StatusTag';
@@ -106,43 +107,16 @@ export function WorkbenchRightPane({
               <Tag>并发 ≤ {task.max_concurrency}</Tag>
             </Space>
             <Space wrap size={6}>
-              <Button
-                size="small"
-                icon={<PauseCircleOutlined />}
-                loading={taskActionBusy}
-                disabled={!canPause}
-                onClick={() => confirmControl('pause')}
-              >
+              <Button size="small" icon={<PauseCircleOutlined />} loading={taskActionBusy} disabled={!canPause} onClick={() => confirmControl('pause')}>
                 {isPauseRequested ? '暂停请求中…' : '暂停'}
               </Button>
-              <Button
-                size="small"
-                type="primary"
-                ghost
-                icon={<PlayCircleOutlined />}
-                loading={taskActionBusy}
-                disabled={!canResume}
-                onClick={() => confirmControl('resume')}
-              >
+              <Button size="small" type="primary" ghost icon={<PlayCircleOutlined />} loading={taskActionBusy} disabled={!canResume} onClick={() => confirmControl('resume')}>
                 恢复
               </Button>
-              <Button
-                size="small"
-                danger
-                icon={<StopOutlined />}
-                loading={taskActionBusy}
-                disabled={!canCancel}
-                onClick={() => confirmControl('cancel')}
-              >
+              <Button size="small" danger icon={<StopOutlined />} loading={taskActionBusy} disabled={!canCancel} onClick={() => confirmControl('cancel')}>
                 取消
               </Button>
-              <Button
-                size="small"
-                icon={<RedoOutlined />}
-                loading={taskActionBusy}
-                disabled={!canRecover}
-                onClick={() => confirmControl('recover')}
-              >
+              <Button size="small" icon={<RedoOutlined />} loading={taskActionBusy} disabled={!canRecover} onClick={() => confirmControl('recover')}>
                 重启恢复
               </Button>
             </Space>
@@ -215,6 +189,18 @@ export function WorkbenchRightPane({
                   selectedArtifactId={selectedArtifactId}
                   onSelectArtifact={onSelectArtifact}
                   onArtifactChanged={onRefreshAll}
+                />
+              ),
+            },
+            {
+              key: 'partitions',
+              label: '分片与覆盖',
+              children: (
+                <TaskPartitionsPanel
+                  projectId={projectId}
+                  taskId={task.id}
+                  onSelectArtifact={(aid) => { onSelectArtifact(aid); onTabChange('artifacts'); }}
+                  onRefreshAll={onRefreshAll}
                 />
               ),
             },

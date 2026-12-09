@@ -1,12 +1,13 @@
 /**
  * 报告中心页面：历史通过率趋势图（ECharts）、报告列表、失败用例下钻、Allure 报告入口与公开分享。
  */
-import { LinkOutlined, ShareAltOutlined } from '@ant-design/icons';
+import { HistoryOutlined, LinkOutlined, ShareAltOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Descriptions, Drawer, Select, Space, Table, Tag } from 'antd';
 import type * as echarts from 'echarts';
 import { useEffect, useMemo, useState } from 'react';
 import { reportsApi } from '@/domains/reports/api/reportsApi';
+import { AllureVersionsDrawer } from '@/domains/reports/components/AllureVersionsDrawer';
 import { getErrorMessage, httpClient } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import type { ReportOut } from '@/shared/api/types';
@@ -23,6 +24,7 @@ export function ReportsPage() {
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
   const [activeReport, setActiveReport] = useState<ReportOut | null>(null);
+  const [allureDrawerOpen, setAllureDrawerOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [reportType, setReportType] = useState<string | undefined>(undefined);
@@ -46,8 +48,8 @@ export function ReportsPage() {
   const handleOpenAllureOnline = async (reportId: number) => {
     try {
       const share = await reportsApi.share(projectId!, reportId);
-      const versionsResp = await httpClient.get<{ id: number }[]>(`/projects/${projectId}/allure-reports`, { params: { report_id: reportId } });
-      const latest = versionsResp.data[0];
+      const versionsResp = await reportsApi.listAllureVersionsPaged(projectId!, { report_id: reportId, page: 1, page_size: 1 });
+      const latest = versionsResp.items?.[0];
       if (!latest) { message.warning('该报告暂无可在线查看的 Allure 静态版本'); return; }
       window.open(`${window.location.origin}/api/v1/public/reports/${share.share_token}/allure/${latest.id}/view/index.html`, '_blank', 'noopener,noreferrer');
     } catch (cause) { message.error(getErrorMessage(cause, '打开在线 Allure 报告失败')); }
@@ -151,7 +153,9 @@ export function ReportsPage() {
         size="small"
         title={`测试报告列表 (${listQuery.data?.total ?? 0})`}
         extra={
-          <Select
+          <Space>
+            <Button size="small" icon={<HistoryOutlined />} onClick={() => setAllureDrawerOpen(true)}>Allure 版本分页</Button>
+            <Select
             allowClear
             size="small"
             placeholder="按报告类型筛选"
@@ -171,6 +175,7 @@ export function ReportsPage() {
               { value: 'manual', label: '手工测试' },
             ]}
           />
+          </Space>
         }
       >
         <Table
@@ -275,6 +280,7 @@ export function ReportsPage() {
           </Space>
         ) : null}
       </Drawer>
+      <AllureVersionsDrawer projectId={projectId} open={allureDrawerOpen} onClose={() => setAllureDrawerOpen(false)} />
     </div>
   );
 }

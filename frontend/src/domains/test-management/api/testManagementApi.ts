@@ -107,19 +107,8 @@ export const testManagementApi = {
     httpClient.post<TestCaseOut>(`/projects/${projectId}/test-cases/${caseId}/restore`).then((r) => r.data),
   batchUpdateCases: (projectId: number, body: Schemas['TestCaseBatchUpdate']) =>
     httpClient.post(`/projects/${projectId}/test-cases/batch-update`, body).then((r) => r.data),
-  autoBindApis: (projectId: number, body: Partial<Schemas['AutoBindApisRequest']>) =>
-    httpClient.post<Schemas['AutoBindApisOut']>(`/projects/${projectId}/test-cases/auto-bind-apis`, body).then((r) => r.data),
   batchDeleteCases: (projectId: number, caseIds: number[]) =>
     httpClient.post(`/projects/${projectId}/test-cases/batch-delete`, { case_ids: caseIds }).then((r) => r.data),
-  importCasesExcel: (projectId: number, file: File) => {
-    const form = new FormData();
-    form.append('file', file);
-    return httpClient
-      .post(`/projects/${projectId}/test-cases/import-excel`, form, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      })
-      .then((r) => r.data);
-  },
   exportCasesExcel: (projectId: number) =>
     httpClient.get<Blob>(`/projects/${projectId}/test-cases/export-excel`, { responseType: 'blob' }).then((r) => r.data),
   countExportCases: (

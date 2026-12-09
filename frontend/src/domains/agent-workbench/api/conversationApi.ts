@@ -83,9 +83,11 @@ export interface ConversationSendPayload {
 }
 
 export interface ConversationTurnStatusResponse {
+  turn_id?: number | null;
   client_message_id: string;
   session_id: number;
-  phase: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | string;
+  phase: 'pending' | 'accepted' | 'queued' | 'running' | 'waiting_approval' | 'completed' | 'failed' | 'cancelled' | string;
+  attempt_epoch?: number;
   user_message_id?: number | null;
   assistant_message_id?: number | null;
   task_id?: number | null;
@@ -94,6 +96,8 @@ export interface ConversationTurnStatusResponse {
   reply?: string | null;
   error_code?: string | null;
   error_message?: string | null;
+  latest_event_id?: number | null;
+  history_available?: boolean;
   result?: ConversationStreamDone | null;
 }
 

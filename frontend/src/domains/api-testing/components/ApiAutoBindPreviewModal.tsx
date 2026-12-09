@@ -135,7 +135,7 @@ export function ApiAutoBindPreviewModal({ projectId, open, scope, onClose, onApp
     } catch (err) {
       const status = axios.isAxiosError(err) ? err.response?.status : undefined;
       const msg = getErrorMessage(err, '自动绑定确认失败');
-      if (status === 409) setConflictMsg(`${msg}。请点击「重新预览」获取最新匹配快照后再确认。`);
+      if (status === 409 || status === 400) setConflictMsg(`${msg}。请点击「重新预览」获取最新匹配快照后再确认。`);
       else setError(err);
     } finally {
       setConfirming(false);
@@ -159,7 +159,7 @@ export function ApiAutoBindPreviewModal({ projectId, open, scope, onClose, onApp
             <Button
               type="primary"
               loading={confirming}
-              disabled={loading || Boolean(error) || Boolean(conflictMsg) || selectedBindings.length === 0}
+              disabled={loading || Boolean(error) || Boolean(conflictMsg) || !preview?.preview_digest || selectedBindings.length === 0}
               onClick={() => void handleConfirm()}
             >
               确认应用 ({selectedBindings.length})

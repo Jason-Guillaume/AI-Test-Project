@@ -170,7 +170,7 @@ export function useCaseImportQueue(projectId: number, defaultSuiteId?: number) {
       if (seq !== requestSeqRef.current) return;
       const status = axios.isAxiosError(err) ? err.response?.status : undefined;
       const msg = getErrorMessage(err, '确认导入失败');
-      if (status === 409) {
+      if (status === 409 || (status === 400 && (msg.includes('摘要') || msg.includes('预览') || msg.includes('digest')))) {
         setDigestConflictMsg(msg);
         updateFileStatus(activeItem.uid, 'pending', '预览快照已过期，需重新预览');
       } else {

@@ -322,7 +322,7 @@ def test_version_consistency_batch_ops_recycle_bin_and_multi_format_import_expor
         f"/api/v1/projects/{pid}/test-cases/import/confirm",
         headers=h,
         files={"file": ("orders.csv", io.BytesIO(csv_content), "text/csv")},
-        data={"file_format": "csv", "field_mapping": mapping, "duplicate_strategy": "skip", "partial_success": "true"},
+        data={"file_format": "csv", "field_mapping": mapping, "duplicate_strategy": "skip", "partial_success": "true", "preview_digest": p_data["preview_digest"]},
     )
     assert part_imp.status_code == 200, part_imp.text
     c_data = part_imp.json()

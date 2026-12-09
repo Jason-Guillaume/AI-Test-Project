@@ -41,7 +41,7 @@ def test_database_governance_physical_vs_orm_exact_match() -> None:
     assert (physical_tables - pending_archive_drop_tables) == orm_tables, (
         f"物理表与 ORM 不一致：diff={(physical_tables - pending_archive_drop_tables) ^ orm_tables}"
     )
-    assert len(physical_tables) == 99  # +3：加密执行快照、操作所有权围栏、显式证据审核记录
+    assert len(physical_tables) == 101  # +2：Web UI 步骤资产、数据工厂资产绑定
     assert fk_count >= 50
     assert idx_count >= 80
 

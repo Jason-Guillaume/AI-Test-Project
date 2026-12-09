@@ -2,8 +2,8 @@
  * Agent 团队新建与编辑弹窗组件：
  * 配置角色绑定、Supervisor/Planner/Reviewer 模型路由策略、并发、Token/成本预算、超时、最大节点与返修轮次。
  */
-import { Col, Form, Input, InputNumber, Modal, Row, Select, Switch } from 'antd';
-import { useEffect } from 'react';
+import { Alert, Col, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Tag } from 'antd';
+import { useEffect, useMemo } from 'react';
 import { CHAT_ROUTING_TAG_OPTIONS } from '../api/adminAiApi';
 import type { AgentTeamOut, AgentTeamPayload, RoleModelPolicy } from '../api/teamsApi';
 import type { AgentConfigOut } from '@/shared/api/types';
@@ -27,8 +27,20 @@ interface TeamFormValues {
   max_rework_rounds: number;
   enabled: boolean;
   is_default: boolean;
+  team_allowed_tools?: string[];
+  team_denied_tools?: string[];
   change_note?: string;
 }
+
+const SUPERVISOR_READONLY_TOOLS = [
+  'query_project_summary',
+  'query_apis',
+  'query_test_cases',
+  'query_defects',
+  'query_reports',
+  'search_knowledge',
+  'read_manifest_details',
+];
 
 const DEFAULT_VALUES: Partial<TeamFormValues> = {
   supervisor_tag: 'fast_chat',
@@ -91,13 +103,37 @@ export function TeamEditorModal({
       max_rework_rounds: editingTeam.max_rework_rounds,
       enabled: editingTeam.enabled,
       is_default: editingTeam.is_default,
+      team_allowed_tools: Array.isArray(editingTeam.approval_rules_json?.allowed_tools)
+        ? (editingTeam.approval_rules_json.allowed_tools as string[])
+        : [],
+      team_denied_tools: Array.isArray(editingTeam.approval_rules_json?.denied_tools)
+        ? (editingTeam.approval_rules_json.denied_tools as string[])
+        : [],
       change_note: '',
     });
   }, [open, editingTeam, form]);
 
+  const watchedSupervisorId = Form.useWatch('supervisor_agent_id', form);
+  const watchedAllowed = Form.useWatch('team_allowed_tools', form);
+  const watchedDenied = Form.useWatch('team_denied_tools', form);
+
+  const effectiveTools = useMemo(() => {
+    const sup = agents.find((a) => a.id === watchedSupervisorId);
+    const agentAllowed = sup?.allowed_tools?.length ? sup.allowed_tools : SUPERVISOR_READONLY_TOOLS;
+    const teamAllow = watchedAllowed && watchedAllowed.length > 0 ? new Set(watchedAllowed) : null;
+    const teamDeny = new Set(watchedDenied ?? []);
+    return agentAllowed.filter((t) => (!teamAllow || teamAllow.has(t)) && !teamDeny.has(t));
+  }, [agents, watchedAllowed, watchedDenied, watchedSupervisorId]);
+
   const agentOptions = agents.map((a) => ({ value: a.id, label: `${a.name} (${a.slug})` }));
 
   const handleFinish = (v: TeamFormValues) => {
+    const baseRules = { ...(editingTeam?.approval_rules_json ?? {}) };
+    if (v.team_allowed_tools && v.team_allowed_tools.length > 0) baseRules.allowed_tools = v.team_allowed_tools;
+    else delete baseRules.allowed_tools;
+    if (v.team_denied_tools && v.team_denied_tools.length > 0) baseRules.denied_tools = v.team_denied_tools;
+    else delete baseRules.denied_tools;
+
     onSubmit({
       name: v.name.trim(),
       slug: editingTeam ? undefined : v.slug?.trim() || null,
@@ -111,6 +147,7 @@ export function TeamEditorModal({
         planner: { routing_tag: v.planner_tag || 'reasoning' },
         reviewer: { routing_tag: v.reviewer_tag || 'review' },
       },
+      approval_rules_json: baseRules,
       max_concurrency: v.max_concurrency,
       cost_budget_usd: 0,
       timeout_seconds: v.timeout_seconds,
@@ -167,6 +204,29 @@ export function TeamEditorModal({
           <Col span={6}><Form.Item name="max_nodes" label="最大节点数 (1~50)"><InputNumber min={1} max={50} precision={0} className="atp-full-width" /></Form.Item></Col>
           <Col span={6}><Form.Item name="max_rework_rounds" label="最大返修轮次 (0~5)"><InputNumber min={0} max={5} precision={0} className="atp-full-width" /></Form.Item></Col>
         </Row>
+        <Row gutter={12}>
+          <Col span={12}>
+            <Form.Item name="team_allowed_tools" label="团队允许工具白名单（留空不收紧）">
+              <Select mode="tags" allowClear placeholder="输入或选择允许的工具名" options={SUPERVISOR_READONLY_TOOLS.map((t) => ({ value: t, label: t }))} />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item name="team_denied_tools" label="团队显式禁用工具">
+              <Select mode="tags" allowClear placeholder="输入或选择禁用的工具名" options={SUPERVISOR_READONLY_TOOLS.map((t) => ({ value: t, label: t }))} />
+            </Form.Item>
+          </Col>
+        </Row>
+        <Alert
+          type={effectiveTools.length > 0 ? 'info' : 'warning'}
+          showIcon
+          style={{ marginBottom: 12 }}
+          message={`Supervisor 有效工具交集预览（${effectiveTools.length} 项，运行期仍叠加用户角色与只读策略）`}
+          description={
+            effectiveTools.length > 0 ? (
+              <Space wrap size={4}>{effectiveTools.map((t) => <Tag key={t} color="cyan" style={{ margin: 0 }}>{t}</Tag>)}</Space>
+            ) : '当前 Agent 与团队策略交集为空，Supervisor 将仅保留纯对话能力。'
+          }
+        />
         <Row gutter={12}>
           <Col span={6}><Form.Item name="enabled" label="启用团队" valuePropName="checked"><Switch /></Form.Item></Col>
           <Col span={6}><Form.Item name="is_default" label="设为默认" valuePropName="checked"><Switch /></Form.Item></Col>

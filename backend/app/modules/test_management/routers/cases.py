@@ -363,33 +363,24 @@ def diff_case_revisions(
 
 @router.post("/projects/{project_id}/test-cases/{case_id}/rollback/{target_version}", response_model=TestCaseOut)
 def rollback_case(
-    project_id: int,
-    case_id: int,
-    target_version: int,
-    auth: AuthContext = Depends(get_auth_context),
-    db: Session = Depends(get_db),
+    project_id: int, case_id: int, target_version: int,
+    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
 ) -> TestCaseOut:
     return CaseService.rollback_case(db, auth, project_id, case_id, target_version)
 
 
 @router.post("/projects/{project_id}/test-cases/{case_id}/clone", response_model=TestCaseOut, status_code=status.HTTP_201_CREATED)
 def clone_case(
-    project_id: int,
-    case_id: int,
-    body: TestCaseCloneRequest,
-    auth: AuthContext = Depends(get_auth_context),
-    db: Session = Depends(get_db),
+    project_id: int, case_id: int, body: TestCaseCloneRequest,
+    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
 ) -> TestCaseOut:
     return CaseService.clone_case(db, auth, project_id, case_id, body)
 
 
 @router.post("/projects/{project_id}/test-cases/{case_id}/review", response_model=TestCaseOut)
 def review_case(
-    project_id: int,
-    case_id: int,
-    body: TestCaseReviewRequest,
-    auth: AuthContext = Depends(get_auth_context),
-    db: Session = Depends(get_db),
+    project_id: int, case_id: int, body: TestCaseReviewRequest,
+    auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
 ) -> TestCaseOut:
     return CaseService.review_case(db, auth, project_id, case_id, body)
 

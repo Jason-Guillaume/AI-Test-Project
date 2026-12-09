@@ -3,7 +3,7 @@
  * 所有子查询均严格按 pipelineId 过滤，绝不混入项目内其他流水线记录。
  */
 import { ArrowLeftOutlined, CopyOutlined, UndoOutlined } from '@ant-design/icons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, App, Button, Card, Space, Table, Tabs, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import { pipelinesApi } from '@/domains/pipelines/api/pipelinesApi';
@@ -39,13 +39,27 @@ export function PipelineDetailView({
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState(initialTab || 'overview');
   const [editorDirty, setEditorDirty] = useState(false);
+  const [runsPage, setRunsPage] = useState(1);
+  const [runsPageSize, setRunsPageSize] = useState(20);
+  const [runStatusFilter, setRunStatusFilter] = useState<string | undefined>(undefined);
+  const [runKeyword, setRunKeyword] = useState('');
 
   const runsQuery = useQuery({
-    queryKey: ['project', projectId, 'pipeline-runs', pipelineId],
-    queryFn: () => pipelinesApi.listRuns(projectId, pipelineId),
-    refetchInterval: (q) => (q.state.data?.some((r) => ['queued', 'running'].includes(r.status)) ? 2000 : false),
+    queryKey: ['project', projectId, 'pipeline-runs', pipelineId, runsPage, runsPageSize, runStatusFilter, runKeyword],
+    queryFn: () =>
+      pipelinesApi.listRunsPaged(projectId, {
+        pipeline_id: pipelineId,
+        page: runsPage,
+        page_size: runsPageSize,
+        status: runStatusFilter,
+        keyword: runKeyword.trim() || undefined,
+      }),
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) => (q.state.data?.items?.some((r) => ['queued', 'running'].includes(r.status)) ? 2000 : false),
     enabled: Boolean(projectId && pipelineId),
   });
+  const runsItems = runsQuery.data?.items ?? [];
+  const runsTotal = runsQuery.data?.total ?? 0;
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.list(projectId) });
@@ -142,7 +156,7 @@ export function PipelineDetailView({
             {
               key: 'overview',
               label: '概览',
-              children: <PipelineOverviewTab projectId={projectId} pipeline={pipeline} runs={runsQuery.data ?? []} environments={environments} onOpenRun={onOpenRun} />,
+              children: <PipelineOverviewTab projectId={projectId} pipeline={pipeline} runs={runsItems} environments={environments} onOpenRun={onOpenRun} />,
             },
             {
               key: 'workflow',
@@ -178,10 +192,16 @@ export function PipelineDetailView({
             },
             {
               key: 'runs',
-              label: `运行历史 (${runsQuery.data?.length ?? 0})`,
+              label: `运行历史 (${runsTotal})`,
               children: runsQuery.isError ? <ErrorState error={runsQuery.error} onRetry={runsQuery.refetch} /> : (
                 <PipelineRunsTable
-                  items={runsQuery.data ?? []} loading={runsQuery.isFetching} onInspect={onOpenRun}
+                  items={runsItems} loading={runsQuery.isFetching}
+                  page={runsPage} pageSize={runsPageSize} total={runsTotal}
+                  statusFilter={runStatusFilter} keyword={runKeyword}
+                  onPageChange={(p, ps) => { setRunsPage(p); setRunsPageSize(ps); }}
+                  onStatusFilterChange={(st) => { setRunStatusFilter(st); setRunsPage(1); }}
+                  onKeywordChange={(kw) => { setRunKeyword(kw); setRunsPage(1); }}
+                  onInspect={onOpenRun}
                   onCancel={(jobId) => cancelJob.mutate(jobId)} onRerun={(id) => { if (!rerun.isPending) rerun.mutate(id); }}
                   onOpenAllure={(id) => void openRunAllure(id)}
                 />
@@ -190,7 +210,7 @@ export function PipelineDetailView({
             {
               key: 'delivery',
               label: 'Allure 与通知',
-              children: <PipelineDeliveryTab projectId={projectId} pipeline={pipeline} runs={runsQuery.data ?? []} channels={channels} />,
+              children: <PipelineDeliveryTab projectId={projectId} pipeline={pipeline} runs={runsItems} channels={channels} />,
             },
           ]}
         />

@@ -67,7 +67,7 @@ export function TestCaseImportModal({ projectId, open, suites, defaultSuiteId, o
               )}
               <Button
                 type="primary" loading={q.busy}
-                disabled={q.digestStale || Boolean(q.digestConflictMsg) || !q.preview || q.preview.total_rows === 0 || (!q.partialSuccess && q.preview.invalid_rows > 0)}
+                disabled={q.digestStale || Boolean(q.digestConflictMsg) || !q.preview?.preview_digest || q.preview.total_rows === 0 || (!q.partialSuccess && q.preview.invalid_rows > 0)}
                 onClick={() => void q.runConfirm()}
               >
                 确认导入

@@ -43,9 +43,9 @@ export function TaskPageContextView({ task }: { task: SuperAgentTask }) {
       />
       {narrowingWarning ? (
         <Alert
-          type="warning"
+          type="info"
           showIcon
-          message={String(ctx.narrowing_message || `已按单轮上限截断，省略 ${omittedCount} 项资产；建议缩小目录或筛选条件。`)}
+          message={String(ctx.narrowing_message || `超出单轮内联上限的 ${omittedCount} 项资产已纳入 Manifest 分片账本，请在「分片与覆盖」标签查看完整进度与重试失败分片。`)}
         />
       ) : null}
       {Boolean(ctx.stale_warning) ? (

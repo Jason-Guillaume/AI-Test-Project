@@ -161,3 +161,60 @@ def compare_openapi_specs(live_spec: dict[str, Any], frontend_spec_path: Path) -
         if live_methods != fe_methods:
             diffs.append(f"[OpenAPI 方法不一致] {path}: 后端={sorted(live_methods)} 前端={sorted(fe_methods)}")
     return diffs
+
+
+def validate_alembic_revisions(versions_dir: Path, max_length: int = 32) -> list[str]:
+    """校验 Alembic 迁移版本号长度（<=32）、唯一性、依赖完整性与单 head 约束。"""
+    if not versions_dir.is_dir():
+        return [f"[缺少迁移目录] {versions_dir}"]
+
+    revisions: dict[str, str] = {}
+    down_refs: list[tuple[str, str]] = []
+    errors: list[str] = []
+
+    for py_file in sorted(versions_dir.glob("*.py")):
+        if py_file.name == "__init__.py":
+            continue
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        rev: str | None = None
+        down: str | tuple[str, ...] | None = None
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id == "revision":
+                        rev = ast.literal_eval(node.value)
+                    elif isinstance(target, ast.Name) and target.id == "down_revision":
+                        down = ast.literal_eval(node.value)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+                if node.target.id == "revision":
+                    rev = ast.literal_eval(node.value)
+                elif node.target.id == "down_revision":
+                    down = ast.literal_eval(node.value)
+
+        if not isinstance(rev, str) or not rev.strip():
+            errors.append(f"[Alembic 缺少 revision] {py_file.name}")
+            continue
+        if len(rev) > max_length:
+            errors.append(f"[Alembic revision 超 {max_length} 字符] {py_file.name}: {rev!r} ({len(rev)} 字符)")
+        if rev in revisions:
+            errors.append(f"[Alembic revision 重复] {rev!r} 同时存在于 {revisions[rev]} 与 {py_file.name}")
+        else:
+            revisions[rev] = py_file.name
+
+        if isinstance(down, str):
+            down_refs.append((py_file.name, down))
+        elif isinstance(down, (tuple, list)):
+            for item in down:
+                if isinstance(item, str):
+                    down_refs.append((py_file.name, item))
+
+    referenced: set[str] = set()
+    for fname, ref in down_refs:
+        referenced.add(ref)
+        if ref not in revisions:
+            errors.append(f"[Alembic down_revision 悬空] {fname} 引用了不存在的 {ref!r}")
+
+    heads = sorted(set(revisions.keys()) - referenced)
+    if len(heads) != 1:
+        errors.append(f"[Alembic 非单一 head] 当前 heads={heads}")
+    return errors

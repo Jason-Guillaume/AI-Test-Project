@@ -204,6 +204,8 @@ export interface SuperAgentEventEnvelope {
   event_id: number | string;
   id: number;
   sequence?: number;
+  cursor?: number | null;
+  persisted?: boolean;
   event_type: string;
   event_family: string;
   project_id: number;

@@ -6,6 +6,8 @@ import type { DataPoolOut, DataTemplateOut, Schemas } from '@/shared/api/types';
 
 export type DataTemplatePreviewOut = Schemas['DataTemplatePreviewOut'];
 export type DataHistoryOut = Schemas['DataHistoryOut'];
+export type DataAssetBindingOut = Schemas['DataAssetBindingOut'];
+export type DataAssetBindingCreate = Schemas['DataAssetBindingCreate'];
 
 export interface DataTemplatePreviewPayload {
   count?: number;
@@ -52,4 +54,15 @@ export const dataFactoryApi = {
       .then((r) => r.data),
   listHistory: (projectId: number) =>
     httpClient.get<DataHistoryOut[]>(`/projects/${projectId}/data-factory/history`).then((r) => r.data),
+  listBindings: (
+    projectId: number,
+    params?: { asset_kind?: 'template' | 'pool'; asset_id?: number; target_type?: 'test_case' | 'business_scenario'; target_id?: number },
+  ) =>
+    httpClient
+      .get<DataAssetBindingOut[]>(`/projects/${projectId}/data-factory/bindings`, { params })
+      .then((r) => r.data),
+  createBinding: (projectId: number, body: DataAssetBindingCreate) =>
+    httpClient.post<DataAssetBindingOut>(`/projects/${projectId}/data-factory/bindings`, body).then((r) => r.data),
+  deleteBinding: (projectId: number, bindingId: number) =>
+    httpClient.delete<{ deleted: number }>(`/projects/${projectId}/data-factory/bindings/${bindingId}`).then((r) => r.data),
 };

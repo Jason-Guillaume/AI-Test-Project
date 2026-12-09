@@ -5,7 +5,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "create_web_ui_assets_and_data_bindings"
+revision = "add_web_assets_and_bindings"
 down_revision = "harden_execution_security"
 branch_labels = None
 depends_on = None

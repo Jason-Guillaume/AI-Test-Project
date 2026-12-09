@@ -6,10 +6,11 @@
 import { PlusOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import { Badge, Button, Divider, Popover, Segmented, Select, Space, Tag, Typography } from 'antd';
-import { useEffect, useState } from 'react';
-import { encodeFolderScopeRef, hydratePickerDraft } from '../api/contextScopeHelpers';
+import { useEffect, useMemo, useState } from 'react';
+import { buildScopedPageContext, encodeFolderScopeRef, hydratePickerDraft } from '../api/contextScopeHelpers';
 import { ContextPickerApiTab, type SelectedFolderEntry } from './ContextPickerApiTab';
 import { ContextPickerAssetList, FLAT_ASSET_SPECS, type FlatAssetKind } from './ContextPickerAssetList';
+import { ContextScopePreviewBar } from './ContextScopePreviewBar';
 import type { KnowledgeRetrievalMode } from './ConversationSettingsPopover';
 import { httpClient } from '@/shared/api/httpClient';
 import type { ContextReferenceItem } from '@/shared/context/PageContext';
@@ -124,6 +125,17 @@ export function ContextPickerPopover({
   }
 
   const totalSelectedCount = draftRefs.size + draftFolders.size;
+  const previewPageContext = useMemo(() => {
+    if (totalSelectedCount === 0) return null;
+    const exclList = Array.from(excludedApiIds);
+    const refs: ContextReferenceItem[] = [
+      ...draftRefs.values(),
+      ...Array.from(draftFolders.values()).map((folder) =>
+        encodeFolderScopeRef({ projectId, folderId: folder.id, folderName: folder.name, recursive, excludeIds: exclList }),
+      ),
+    ];
+    return buildScopedPageContext({ extra_refs: refs }, { knowledgeRetrieval: draftKbMode, knowledgeScopeIds: draftKbIds });
+  }, [draftFolders, draftKbIds, draftKbMode, draftRefs, excludedApiIds, projectId, recursive, totalSelectedCount]);
 
   const content = (
     <Space direction="vertical" size={10} style={{ width: category === 'api_definition' ? 600 : 480, maxWidth: '88vw' }}>
@@ -187,6 +199,8 @@ export function ContextPickerPopover({
           />
         ) : null}
       </div>
+
+      <ContextScopePreviewBar projectId={projectId} pageContext={previewPageContext} enabled={open} />
 
       <div
         style={{

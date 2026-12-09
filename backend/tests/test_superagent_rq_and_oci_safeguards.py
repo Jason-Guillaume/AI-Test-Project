@@ -27,12 +27,15 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 def _find_cached_digest_image() -> str | None:
     if not shutil.which("docker"):
         return None
-    proc = subprocess.run(
-        ["docker", "images", "--digests", "--format", "{{.Repository}}@{{.Digest}}"],
-        capture_output=True,
-        text=True,
-        timeout=5,
-    )
+    try:
+        proc = subprocess.run(
+            ["docker", "images", "--digests", "--format", "{{.Repository}}@{{.Digest}}"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
     if proc.returncode != 0:
         return None
     for line in proc.stdout.splitlines():

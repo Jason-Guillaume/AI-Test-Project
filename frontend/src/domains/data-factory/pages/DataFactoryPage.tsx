@@ -8,6 +8,7 @@ import {
   DownloadOutlined,
   EditOutlined,
   EyeOutlined,
+  LinkOutlined,
   PlusOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
@@ -15,6 +16,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Dropdown, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from 'antd';
 import { useMemo, useState } from 'react';
 import { dataFactoryApi } from '@/domains/data-factory/api/dataFactoryApi';
+import { DataAssetBindingsDrawer, type BindingAssetTarget } from '@/domains/data-factory/components/DataAssetBindingsDrawer';
 import { DataFactoryHistoryTab } from '@/domains/data-factory/components/DataFactoryHistoryTab';
 import { DataPoolImportModal } from '@/domains/data-factory/components/DataPoolImportModal';
 import { DataRulePreviewTab } from '@/domains/data-factory/components/DataRulePreviewTab';
@@ -43,6 +45,7 @@ export function DataFactoryPage() {
   const [editingTemplate, setEditingTemplate] = useState<DataTemplateOut | null>(null);
   const [cloneTarget, setCloneTarget] = useState<DataTemplateOut | null>(null);
   const [previewTemplate, setPreviewTemplate] = useState<DataTemplateOut | null>(null);
+  const [bindingAsset, setBindingAsset] = useState<BindingAssetTarget | null>(null);
   const [cleaningPoolId, setCleaningPoolId] = useState<number | null>(null);
   const [deletingTemplateId, setDeletingTemplateId] = useState<number | null>(null);
   const [poolForm] = Form.useForm();
@@ -157,6 +160,7 @@ export function DataFactoryPage() {
             width: 195,
             render: (_, r) => (
               <Space size={4}>
+                <Button size="small" type="link" icon={<LinkOutlined />} onClick={() => setBindingAsset({ kind: 'pool', id: r.id, name: r.name })}>关联</Button>
                 <Dropdown
                   menu={{
                     items: [
@@ -209,6 +213,7 @@ export function DataFactoryPage() {
             render: (_, tpl) => (
               <Space size={4}>
                 <Button size="small" type="link" icon={<EyeOutlined />} onClick={() => setPreviewTemplate(tpl)}>预览</Button>
+                <Button size="small" type="link" icon={<LinkOutlined />} onClick={() => setBindingAsset({ kind: 'template', id: tpl.id, name: tpl.name })}>关联</Button>
                 <Button size="small" type="link" icon={<EditOutlined />} onClick={() => { setEditingTemplate(tpl); setTemplateModalOpen(true); }}>编辑</Button>
                 <Button size="small" type="link" icon={<CopyOutlined />} onClick={() => setCloneTarget(tpl)}>克隆</Button>
                 <Popconfirm title="确认删除此数据模板？" onConfirm={() => deleteTemplateMutation.mutate(tpl.id)}>
@@ -261,6 +266,7 @@ export function DataFactoryPage() {
       <DataTemplateFormModal open={templateModalOpen} projectId={projectId} editingTemplate={editingTemplate} onCancel={() => { setTemplateModalOpen(false); setEditingTemplate(null); }} onSuccess={() => { void queryClient.invalidateQueries({ queryKey: queryKeys.dataFactory.templates(projectId) }); invalidateHistory(); }} />
       <DataTemplateCloneModal projectId={projectId} cloneTarget={cloneTarget} onCancel={() => setCloneTarget(null)} onSuccess={() => { void queryClient.invalidateQueries({ queryKey: queryKeys.dataFactory.templates(projectId) }); invalidateHistory(); }} />
       <DataTemplatePreviewDrawer projectId={projectId} template={previewTemplate} onClose={() => setPreviewTemplate(null)} />
+      <DataAssetBindingsDrawer projectId={projectId} asset={bindingAsset} onClose={() => setBindingAsset(null)} />
     </div>
   );
 }

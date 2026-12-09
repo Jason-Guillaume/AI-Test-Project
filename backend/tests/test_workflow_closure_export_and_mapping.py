@@ -65,6 +65,7 @@ def test_native_xlsx_portable_requirement_and_point_mapping(client: TestClient) 
     preview = client.post(
         f"/api/v1/projects/{pid_b}/test-cases/import/preview", headers=h,
         files={"file": ("cases.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        data={"duplicate_strategy": "create_new"},
     )
     assert preview.status_code == 200, preview.text
     pbody = preview.json()
@@ -78,7 +79,7 @@ def test_native_xlsx_portable_requirement_and_point_mapping(client: TestClient) 
     confirmed = client.post(
         f"/api/v1/projects/{pid_b}/test-cases/import/confirm", headers=h,
         files={"file": ("cases.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
-        data={"duplicate_strategy": "create_new"},
+        data={"duplicate_strategy": "create_new", "preview_digest": pbody["preview_digest"]},
     )
     assert confirmed.status_code == 200, confirmed.text
     imported_id = confirmed.json()["created_case_ids"][0]

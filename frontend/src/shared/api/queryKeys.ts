@@ -57,6 +57,16 @@ export const queryKeys = {
     logs: (projectId: number) => ['project', projectId, 'mock-logs'] as const,
   },
   webTesting: {
+    assets: (projectId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'web-assets', params ?? {}] as const,
+    assetRuns: (projectId: number, assetId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'web-assets', assetId, 'runs', params ?? {}] as const,
+    assetLinks: (projectId: number, assetId: number) =>
+      ['project', projectId, 'web-assets', assetId, 'links'] as const,
+    assetReferences: (projectId: number, assetId: number) =>
+      ['project', projectId, 'web-assets', assetId, 'references'] as const,
+    runs: (projectId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'web-testing-runs', params ?? {}] as const,
     pages: (projectId: number) => ['project', projectId, 'web-pages'] as const,
     authProfiles: (projectId: number) => ['project', projectId, 'web-auth-profiles'] as const,
   },
