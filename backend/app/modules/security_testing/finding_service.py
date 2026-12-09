@@ -1,6 +1,7 @@
 """安全发现指纹去重、脱敏证据归档、缺陷草稿生成与人工复核转缺陷服务。"""
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any
 
@@ -111,6 +112,12 @@ def _save_scan_artifacts(
     return artifact_ids
 
 
+def finding_key_hash(title: str, cwe_id: str, url: str) -> str:
+    """计算安全发现的稳定脱敏指纹哈希（用于重测验证是否消除）。"""
+    raw = f"{title.strip().lower()}|{cwe_id.strip().lower()}|{url.strip().lower()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def _persist_unique_findings(
     db: Session,
     *,
@@ -174,6 +181,7 @@ def finalize_scan_findings_and_report(
         persisted_findings=persisted_findings,
     )
     risk_breakdown = {lvl: sum(1 for f in persisted_findings if f.risk_level == lvl) for lvl in _RISK_ORDER}
+    detected_hashes = sorted({finding_key_hash(c.title, c.cwe_id, c.url) for c in all_candidates})
     ExecutionService.finalize_run(
         db,
         run,
@@ -187,6 +195,7 @@ def finalize_scan_findings_and_report(
             "requests_sent": requests_sent,
             "artifact_ids": artifact_ids,
             "elapsed_ms": elapsed_ms,
+            "detected_key_hashes": detected_hashes,
         },
     )
     if scan_outcome == "cancelled":

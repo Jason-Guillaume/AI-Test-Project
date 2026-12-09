@@ -115,3 +115,28 @@ class DataHistoryOut(BaseModel):
     summary: str
     detail: dict[str, Any] | None = None
     created_at: datetime
+
+
+class DataAssetBindingCreate(BaseModel):
+    """绑定数据模板或数据池到测试用例或业务场景。"""
+
+    asset_kind: Literal["template", "pool"]
+    asset_id: int = Field(..., ge=1)
+    target_type: Literal["test_case", "business_scenario"]
+    target_id: int = Field(..., ge=1)
+    param_alias: str = Field(default="", max_length=80)
+    note: str = Field(default="", max_length=255)
+
+
+class DataAssetBindingOut(BaseModel):
+    id: int
+    project_id: int
+    asset_kind: str
+    asset_id: int
+    asset_name: str = ""
+    target_type: str
+    target_id: int
+    target_title: str = ""
+    param_alias: str = ""
+    note: str = ""
+    created_at: datetime

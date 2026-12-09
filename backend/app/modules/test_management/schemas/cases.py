@@ -17,6 +17,7 @@ from app.modules.test_management.schemas.api_matching import (
     AutoBindApisRequest,
     AutoBindCandidateOut,
     AutoBindFailureItem,
+    AutoBindItemResult,
     CaseApiRebindRequest,
     LinkedCaseItemOut,
     SelectedApiBinding,
@@ -228,6 +229,7 @@ class ImportPreviewOut(BaseModel):
     applied_mapping: dict[str, str] = Field(default_factory=dict)
     missing_required_fields: list[str] = Field(default_factory=list)
     preview_digest: str = ""
+    preview_expires_at: str | None = None
     duplicate_strategy: str = "skip"
     unresolved_api_links: int = 0
     total_rows: int
@@ -267,6 +269,7 @@ __all__ = [
     "AutoBindApisRequest",
     "AutoBindCandidateOut",
     "AutoBindFailureItem",
+    "AutoBindItemResult",
     "CaseApiRebindRequest",
     "ExportCountOut",
     "ImportConfirmOut",

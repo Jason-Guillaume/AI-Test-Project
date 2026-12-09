@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.modules.execution.schemas import TestRunOut
+
 ScanMode = Literal["passive", "active"]
 RiskLevel = Literal["critical", "high", "medium", "low", "info"]
 SecurityCheckType = Literal[
@@ -126,3 +128,15 @@ class SecurityEnginesStatusOut(BaseModel):
 
     engines: dict[str, dict[str, Any]]
     active_runs: list[int]
+
+
+class SecurityFindingRetestOut(BaseModel):
+    """针对单条历史安全发现的快捷重测结果（含是否仍检出与修复判定）。"""
+
+    run: TestRunOut
+    finding_id: int
+    source_run_id: int
+    scan_config_id: int
+    check_types_used: list[str]
+    still_present: bool
+    remediated: bool

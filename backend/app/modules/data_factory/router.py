@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context, require_project_role
 from app.modules.data_factory.schemas import (
+    DataAssetBindingCreate,
+    DataAssetBindingOut,
     DataHistoryOut,
     DataPoolGenerateRequest,
     DataPoolImportRequest,
@@ -220,3 +222,39 @@ def list_data_factory_history(
     db: Session = Depends(get_db),
 ) -> list[DataHistoryOut]:
     return DataFactoryService.list_history(db, auth, project_id)
+
+
+@router.get("/projects/{project_id}/data-factory/bindings", response_model=list[DataAssetBindingOut])
+def list_data_asset_bindings(
+    project_id: int,
+    asset_kind: Literal["template", "pool"] | None = Query(default=None),
+    asset_id: int | None = Query(default=None),
+    target_type: Literal["test_case", "business_scenario"] | None = Query(default=None),
+    target_id: int | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[DataAssetBindingOut]:
+    return DataFactoryService.list_bindings(
+        db, auth, project_id, asset_kind=asset_kind, asset_id=asset_id, target_type=target_type, target_id=target_id
+    )
+
+
+@router.post("/projects/{project_id}/data-factory/bindings", response_model=DataAssetBindingOut, status_code=status.HTTP_201_CREATED)
+def create_data_asset_binding(
+    project_id: int,
+    body: DataAssetBindingCreate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> DataAssetBindingOut:
+    return DataFactoryService.create_binding(db, auth, project_id, body)
+
+
+@router.delete("/projects/{project_id}/data-factory/bindings/{binding_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_data_asset_binding(
+    project_id: int,
+    binding_id: int,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> Response:
+    DataFactoryService.delete_binding(db, auth, project_id, binding_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

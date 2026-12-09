@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.modules.data_factory import binding_service
 from app.modules.data_factory.generators import generate_batch_records, generate_value
 from app.modules.data_factory.models import DataTemplate
 from app.modules.data_factory.pool_service import (
@@ -82,3 +83,6 @@ class DataFactoryService:
     cleanup_pool = staticmethod(cleanup_pool)
     resolve_dataset_references = staticmethod(resolve_dataset_references)
     list_history = staticmethod(list_history)
+    list_bindings = staticmethod(binding_service.list_bindings)
+    create_binding = staticmethod(binding_service.create_binding)
+    delete_binding = staticmethod(binding_service.delete_binding)

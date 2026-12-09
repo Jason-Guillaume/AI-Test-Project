@@ -298,6 +298,7 @@ class PipelineRunOut(BaseModel):
     id: int
     project_id: int
     pipeline_id: int
+    pipeline_name: str = ""
     local_project_id: int | None = None
     job_id: int
     test_run_id: int

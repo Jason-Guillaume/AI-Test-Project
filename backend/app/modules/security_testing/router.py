@@ -16,6 +16,7 @@ from app.modules.security_testing.schemas import (
     SecurityEnginesStatusOut,
     SecurityExecuteRequest,
     SecurityFindingOut,
+    SecurityFindingRetestOut,
     SecurityScanConfigCloneRequest,
     SecurityScanConfigCreate,
     SecurityScanConfigOut,
@@ -127,6 +128,17 @@ def cancel_security_scan_run(
     return SecurityTestingService.cancel_run(db, auth, project_id, run_id)
 
 
+@router.post("/projects/{project_id}/security-scans/runs/{run_id}/retest", response_model=TestRunOut)
+def retest_security_scan_run(
+    project_id: int,
+    run_id: int,
+    body: SecurityExecuteRequest | None = Body(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> TestRunOut:
+    return SecurityTestingService.retest_scan_run(db, auth, project_id, run_id, override=body)
+
+
 @router.get("/projects/{project_id}/security-findings", response_model=list[SecurityFindingOut])
 def list_findings(
     project_id: int,
@@ -174,3 +186,14 @@ def review_finding(
         assignee_user_id=body.assignee_user_id,
     )
     return SecurityFindingOut.model_validate(finding)
+
+
+@router.post("/projects/{project_id}/security-findings/{finding_id}/retest", response_model=SecurityFindingRetestOut)
+def retest_security_finding(
+    project_id: int,
+    finding_id: int,
+    body: SecurityExecuteRequest | None = Body(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> SecurityFindingRetestOut:
+    return SecurityTestingService.retest_finding(db, auth, project_id, finding_id, override=body)

@@ -17,12 +17,13 @@ from app.modules.execution.schemas import TestRunOut
 from app.modules.execution.service import ExecutionService
 from app.modules.reports.models import Report
 from app.modules.system.service import record_audit
-from app.modules.test_management.models import TestCase
 from app.modules.web_testing.asset_service import (
     build_variables,
     check_web_target_authorized,
     expand_common_actions,
     load_auth_storage_state,
+    resolve_execution_source,
+    sanitize_steps_snapshot,
     upsert_auth_profile,
 )
 from app.modules.web_testing.browser_runtime import (
@@ -42,42 +43,6 @@ class _PreparedExecution:
     env_headers: dict[str, str]
     storage_state: dict[str, Any] | None
     page_objects_map: dict[str, dict[str, Any]]
-
-
-def _resolve_case_context(
-    db: Session,
-    project_id: int,
-    *,
-    case_id: int | None,
-    name: str,
-    steps: list[dict[str, Any]] | None,
-    test_data: dict[str, Any] | None,
-    allow_draft_debug: bool,
-) -> tuple[str, list[dict[str, Any]], dict[str, Any], int | None]:
-    merged_data = dict(test_data or {})
-    raw_steps = list(steps or [])
-    run_title = name.strip()
-    case_version: int | None = None
-    if case_id is not None:
-        case = db.scalar(
-            select(TestCase).where(
-                TestCase.id == case_id,
-                TestCase.project_id == project_id,
-                TestCase.deleted_at.is_(None),
-            )
-        )
-        if case is None:
-            raise AppError(404, "TEST_CASE_NOT_FOUND", "关联 Web 测试用例不存在")
-        if case.case_type != "web":
-            raise AppError(400, "INVALID_CASE_TYPE", "仅支持执行 case_type=web 的测试用例")
-        if case.review_status != "approved" and not allow_draft_debug:
-            raise AppError(403, "DRAFT_CASE_NOT_APPROVED", "草稿用例未经人工审核通过，禁止作为正式用例执行")
-        run_title = run_title or case.title
-        case_version = case.version
-        merged_data = {**(case.test_data or {}), **merged_data}
-        if not raw_steps:
-            raw_steps = list(case.steps or [])
-    return run_title or "Web UI 执行", raw_steps, merged_data, case_version
 
 
 def _prepare_execution(
@@ -195,6 +160,7 @@ def _save_execution_artifacts(
 
 def _build_web_metrics(
     *, project_id: int, run_id: int, env_id: int | None, case_id: int | None, case_version: int | None,
+    asset_id: int | None, asset_version: int | None, allow_draft_debug: bool,
     browser: str, outcome: WebExecutionOutcome, artifact_ids: list[int],
 ) -> dict[str, Any]:
     base = {
@@ -202,21 +168,33 @@ def _build_web_metrics(
         "console_error_count": len(outcome.console_errors), "blocked_request_count": len(outcome.blocked_requests),
         "resources_reclaimed": outcome.resources_reclaimed,
     }
+    # 仅已审核正式 web_case 的非草稿运行可视为完整覆盖；步骤资产或调试运行一律记为 partial，防误标全量业务覆盖
+    if asset_id is not None:
+        a_type, a_id, a_rev = "web_ui_asset", asset_id, str(asset_version or "")
+        role, ident = "partial", f"web_ui_asset:{asset_id}"
+    elif case_id is not None:
+        a_type, a_id, a_rev = "web_case", case_id, str(case_version) if case_version is not None else ""
+        role, ident = ("partial" if allow_draft_debug else "full"), f"web_case:{case_id}"
+    else:
+        a_type, a_id, a_rev = None, None, ""
+        role, ident = "partial", f"web_run:{run_id}"
     envelope = build_evidence_envelope(
         project_id=project_id, run_id=run_id, case_key=f"TC-{case_id}" if case_id else "",
-        case_version=case_version, asset_type="web_case" if case_id else None, asset_id=case_id,
-        asset_revision=str(case_version) if case_version is not None else "", coverage_role="full",
-        environment_id=env_id, test_identity=f"web_case:{case_id}" if case_id else f"web_run:{run_id}",
+        case_version=case_version, asset_type=a_type, asset_id=a_id,
+        asset_revision=a_rev, coverage_role=role,
+        environment_id=env_id, test_identity=ident,
         provenance="web_ui", evidence_scope="web_ui_case", artifact_ids=artifact_ids,
-        extra={"browser": browser, "final_url": outcome.final_url},
+        extra={"browser": browser, "final_url": outcome.final_url, "is_draft_debug": allow_draft_debug},
     )
     return attach_evidence_envelope(base, envelope)
 
 
 def _persist_execution_outcome(
     db: Session, auth: AuthContext, org_id: int, project_id: int, *,
-    job: Job, run: TestRun, case_id: int | None, case_version: int | None, run_title: str,
-    browser: str, rendered_steps: list[dict[str, Any]], save_auth_profile_name: str | None, outcome: WebExecutionOutcome,
+    job: Job, run: TestRun, case_id: int | None, case_version: int | None,
+    asset_id: int | None, asset_version: int | None, allow_draft_debug: bool,
+    run_title: str, browser: str, rendered_steps: list[dict[str, Any]],
+    save_auth_profile_name: str | None, outcome: WebExecutionOutcome,
 ) -> TestRunOut:
     saved_auth_id = _save_captured_auth_profile(
         db, auth, org_id, project_id, outcome=outcome, rendered_steps=rendered_steps,
@@ -231,13 +209,15 @@ def _persist_execution_outcome(
     artifact_ids = _save_execution_artifacts(db, project_id=project_id, run_id=run.id, result_id=res.id, outcome=outcome)
     res.metrics_json = _build_web_metrics(
         project_id=project_id, run_id=run.id, env_id=run.environment_id, case_id=case_id,
-        case_version=case_version, browser=browser, outcome=outcome, artifact_ids=artifact_ids,
+        case_version=case_version, asset_id=asset_id, asset_version=asset_version,
+        allow_draft_debug=allow_draft_debug, browser=browser, outcome=outcome, artifact_ids=artifact_ids,
     )
     ExecutionService.finalize_run(
         db, run, summary_extra={
             "browser": browser, "artifact_ids": artifact_ids, "saved_auth_profile_id": saved_auth_id,
             "resources_reclaimed": outcome.resources_reclaimed, "blocked_requests_count": len(outcome.blocked_requests),
-            "execution_outcome": outcome.status,
+            "execution_outcome": outcome.status, "asset_id": asset_id, "asset_version": asset_version,
+            "is_draft_debug": allow_draft_debug, "steps_snapshot": sanitize_steps_snapshot(rendered_steps),
         },
     )
     if outcome.status == "cancelled":
@@ -261,6 +241,7 @@ def _create_web_job_and_run(
     plan: _PreparedExecution,
     browser: str,
     case_id: int | None,
+    asset_id: int | None,
     environment_id: int | None,
     max_duration_seconds: int,
 ) -> tuple[Job, TestRun]:
@@ -270,7 +251,7 @@ def _create_web_job_and_run(
         project_id=project_id,
         job_type="web",
         user_id=auth.user_id,
-        payload={"start_url": plan.start_url, "browser": browser, "case_id": case_id},
+        payload={"start_url": plan.start_url, "browser": browser, "case_id": case_id, "asset_id": asset_id},
         timeout_seconds=max_duration_seconds,
     )
     run = ExecutionService.create_run(
@@ -296,6 +277,7 @@ def execute_web_steps(
     start_url: str = "",
     steps: list[dict[str, Any]] | None = None,
     case_id: int | None = None,
+    asset_id: int | None = None,
     browser: str = "chromium",
     headless: bool = True,
     viewport_width: int = 1280,
@@ -309,18 +291,19 @@ def execute_web_steps(
     record_trace: bool = True,
     allow_draft_debug: bool = False,
 ) -> TestRunOut:
-    """通过唯一 Playwright 执行内核运行受控 UI 步骤或已审核正式 Web 用例。"""
+    """通过唯一 Playwright 执行内核运行受控 UI 步骤、步骤资产或已审核正式 Web 用例。"""
     org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
-    run_title, raw_steps, merged_data, case_version = _resolve_case_context(
-        db, project_id, case_id=case_id, name=name, steps=steps, test_data=test_data, allow_draft_debug=allow_draft_debug
+    src = resolve_execution_source(
+        db, project_id, case_id=case_id, asset_id=asset_id, name=name, start_url=start_url,
+        steps=steps, auth_profile_id=auth_profile_id, test_data=test_data, allow_draft_debug=allow_draft_debug,
     )
     plan = _prepare_execution(
-        db, project_id, run_title=run_title, start_url=start_url, raw_steps=raw_steps,
-        merged_data=merged_data, environment_id=environment_id, auth_profile_id=auth_profile_id,
+        db, project_id, run_title=src.run_title, start_url=src.start_url, raw_steps=src.raw_steps,
+        merged_data=src.merged_data, environment_id=environment_id, auth_profile_id=src.auth_profile_id,
     )
     job, run = _create_web_job_and_run(
-        db, auth, org_id=org_id, project_id=project_id, plan=plan,
-        browser=browser, case_id=case_id, environment_id=environment_id, max_duration_seconds=max_duration_seconds,
+        db, auth, org_id=org_id, project_id=project_id, plan=plan, browser=browser,
+        case_id=case_id, asset_id=asset_id, environment_id=environment_id, max_duration_seconds=max_duration_seconds,
     )
     should_capture_auth = bool(save_auth_profile_name) or any(
         st.get("action") == "save_auth_state" for st in plan.rendered_steps
@@ -334,8 +317,10 @@ def execute_web_steps(
         record_trace=record_trace, capture_auth_state=should_capture_auth,
     )
     return _persist_execution_outcome(
-        db, auth, org_id, project_id, job=job, run=run, case_id=case_id, case_version=case_version, run_title=plan.run_title,
-        browser=browser, rendered_steps=plan.rendered_steps, save_auth_profile_name=save_auth_profile_name, outcome=outcome,
+        db, auth, org_id, project_id, job=job, run=run, case_id=case_id, case_version=src.case_version,
+        asset_id=asset_id, asset_version=src.asset_version, allow_draft_debug=allow_draft_debug,
+        run_title=plan.run_title, browser=browser, rendered_steps=plan.rendered_steps,
+        save_auth_profile_name=save_auth_profile_name, outcome=outcome,
     )
 
 

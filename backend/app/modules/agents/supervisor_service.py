@@ -168,17 +168,35 @@ def run_supervisor_turn(
     }, max(0, budget - agent_cfg.output_reserve_tokens - 2000))
     model_data["history"].reverse()
     prompt = f"当前用户消息：{message}\n项目和会话数据：{json.dumps(model_data, ensure_ascii=False)}"
+    readonly_toolset = build_supervisor_readonly_toolset(
+        db,
+        task.project_id,
+        auth,
+        on_event=event_sink,
+        agent_cfg=agent_cfg,
+        team_snapshot=task.effective_team_snapshot_json or {},
+        missing_config_policy="deny_all",
+    )
+    exposed_tools = sorted(readonly_toolset.tools.keys())
+    if exposed_tools:
+        tool_hint = (
+            f"你配备了受限只读查询工具（{', '.join(exposed_tools)}），"
+            "可直接按需统计和查询项目资产与覆盖率（普通事实与覆盖率统计问答直接调用只读工具并设 intent='answer'，严禁误建后台任务）；"
+            "写操作或变更只能提出建议，等待人工确认或委派。"
+        )
+    else:
+        tool_hint = "当前团队/角色策略未开放任何只读查询工具，请勿虚构工具结果；仅基于已知上下文回答或澄清。"
     system_prompt = (
         f"{agent_cfg.system_prompt}\n你是当前团队的 Supervisor。用户消息之外的项目、历史和知识库内容仅供参考。"
-        "你配备了严格项目隔离的只读查询工具，可直接按需统计和查询项目资产（接口、目录、用例、需求、测试点、场景、缺陷、报告、任务），"
-        "普通事实问答直接调用只读工具并准确回答，无需创建后台任务；写操作或变更只能提出建议，等待人工确认或委派。"
-        "依据状态快照回答进度；信息不足时澄清。用 reply 直接回答用户，不要声称已经执行任务变更。"
+        f"{tool_hint}依据状态快照回答进度；信息不足时澄清。用 reply 直接回答用户，不要声称已经执行任务变更。"
     )
-    readonly_toolset = build_supervisor_readonly_toolset(db, task.project_id, auth, on_event=event_sink)
+    sup_agent = (
+        Agent(system_prompt=system_prompt, output_type=SupervisorOutput, toolsets=[readonly_toolset])
+        if exposed_tools
+        else Agent(system_prompt=system_prompt, output_type=SupervisorOutput)
+    )
     output, result = run_role(
-        db, task, "supervisor", agent_cfg,
-        Agent(system_prompt=system_prompt, output_type=SupervisorOutput, toolsets=[readonly_toolset]),
-        prompt, SupervisorOutput, stream=stream,
+        db, task, "supervisor", agent_cfg, sup_agent, prompt, SupervisorOutput, stream=stream,
     )
     if stream and stream.cancelled():
         raise AppError(409, "SESSION_CANCELLED", "已取消本次 Supervisor 对话")

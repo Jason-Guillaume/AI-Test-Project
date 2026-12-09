@@ -1,13 +1,15 @@
 """流水线触发执行、从失败步骤重跑、运行历史与步骤日志查询服务。"""
 from __future__ import annotations
 
+from datetime import UTC, datetime, time
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.core.pagination import PaginatedResponse
 from app.modules.automation.dag import (
     ValidatedPipelineDAG,
     compute_rerun_step_keys,
@@ -37,74 +39,79 @@ from app.modules.execution.service import ExecutionService
 from app.modules.system.service import record_audit
 
 
+def _escape_like(keyword: str) -> str:
+    escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _parse_date_bound(raw: str | None, *, end_of_day: bool) -> datetime | None:
+    if not raw or not raw.strip():
+        return None
+    text = raw.strip()
+    try:
+        if len(text) == 10 and text[4] == "-" and text[7] == "-":
+            parsed_date = datetime.strptime(text, "%Y-%m-%d").date()
+            return datetime.combine(parsed_date, time.max if end_of_day else time.min, tzinfo=UTC)
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    except ValueError as exc:
+        raise AppError(422, "INVALID_DATE_FILTER", f"日期筛选格式无效：{raw}") from exc
+
+
+def to_pipeline_run_out_batch(db: Session, runs: list[PipelineRun]) -> list[PipelineRunOut]:
+    """批量组装 PipelineRunOut（固定查询次数，避免分页列表 N+1）。"""
+    if not runs:
+        return []
+    run_ids = [r.id for r in runs]
+    pipe_ids = list({r.pipeline_id for r in runs})
+    pipe_names = dict(db.execute(select(Pipeline.id, Pipeline.name).where(Pipeline.id.in_(pipe_ids))).all())
+    steps_by_run: dict[int, list[PipelineStepRunOut]] = {rid: [] for rid in run_ids}
+    for s in db.scalars(
+        select(PipelineStepRun).where(PipelineStepRun.pipeline_run_id.in_(run_ids)).order_by(PipelineStepRun.id.asc())
+    ).all():
+        steps_by_run[s.pipeline_run_id].append(PipelineStepRunOut.model_validate(s))
+    result: list[PipelineRunOut] = []
+    for run in runs:
+        out = PipelineRunOut.model_validate(run)
+        out.pipeline_name = str(pipe_names.get(run.pipeline_id) or "")
+        out.steps = steps_by_run.get(run.id, [])
+        result.append(out)
+    return result
+
+
 def to_pipeline_run_out(db: Session, run: PipelineRun) -> PipelineRunOut:
-    step_rows = db.scalars(
-        select(PipelineStepRun)
-        .where(PipelineStepRun.pipeline_run_id == run.id)
-        .order_by(PipelineStepRun.id.asc())
-    ).all()
-    out = PipelineRunOut.model_validate(run)
-    out.steps = [PipelineStepRunOut.model_validate(s) for s in step_rows]
-    return out
+    return to_pipeline_run_out_batch(db, [run])[0]
 
 
 def _load_version_dag(
     db: Session, pipe: Pipeline, version_num: int
 ) -> tuple[str, str, Any, list[PipelineStepSpec], ValidatedPipelineDAG]:
     ver = db.scalar(
-        select(PipelineVersion).where(
-            PipelineVersion.pipeline_id == pipe.id,
-            PipelineVersion.version_number == version_num,
-        )
+        select(PipelineVersion).where(PipelineVersion.pipeline_id == pipe.id, PipelineVersion.version_number == version_num)
     )
     def_format = ver.definition_format if ver else pipe.definition_format
     def_yaml = ver.definition_yaml if ver else pipe.definition_yaml
     def_json = ver.definition_json if ver else pipe.definition_json
-    steps = parse_pipeline_definition(
-        definition_format=def_format,
-        definition_yaml=def_yaml,
-        definition_json=def_json,
-    )
-    dag = validate_pipeline_dag(steps)
-    return def_format, def_yaml, def_json, steps, dag
+    steps = parse_pipeline_definition(definition_format=def_format, definition_yaml=def_yaml, definition_json=def_json)
+    return def_format, def_yaml, def_json, steps, validate_pipeline_dag(steps)
 
 
 def _populate_step_runs_and_payload(
-    db: Session,
-    *,
-    pipe_id: int,
-    p_run_id: int,
-    test_run_id: int,
-    job: Job,
-    steps: list[PipelineStepSpec],
-    def_format: str,
-    def_yaml: str,
-    def_json: Any,
-    rerun_keys: set[str] | None,
-    carried_outputs: dict[str, dict[str, Any]] | None,
+    db: Session, *, pipe_id: int, p_run_id: int, test_run_id: int, job: Job, steps: list[PipelineStepSpec],
+    def_format: str, def_yaml: str, def_json: Any, rerun_keys: set[str] | None, carried_outputs: dict[str, dict[str, Any]] | None,
 ) -> None:
     outputs = carried_outputs or {}
     for step in steps:
         reused = rerun_keys is not None and step.id not in rerun_keys
-        db.add(
-            PipelineStepRun(
-                pipeline_run_id=p_run_id,
-                step_key=step.id,
-                name=step.name or step.id,
-                command=" ".join(step.command) if isinstance(step.command, list) else step.command,
-                depends_on=list(step.depends_on),
-                status="succeeded" if reused else "queued",
-                output_vars=outputs.get(step.id, {}) if reused else {},
-                error_message="复用前次成功结果" if reused else "",
-            )
-        )
+        db.add(PipelineStepRun(
+            pipeline_run_id=p_run_id, step_key=step.id, name=step.name or step.id,
+            command=" ".join(step.command) if isinstance(step.command, list) else step.command,
+            depends_on=list(step.depends_on), status="succeeded" if reused else "queued",
+            output_vars=outputs.get(step.id, {}) if reused else {}, error_message="复用前次成功结果" if reused else "",
+        ))
     payload: dict[str, Any] = {
-        "pipeline_id": pipe_id,
-        "pipeline_run_id": p_run_id,
-        "test_run_id": test_run_id,
-        "definition_format": def_format,
-        "definition_yaml": def_yaml,
-        "definition_json": def_json,
+        "pipeline_id": pipe_id, "pipeline_run_id": p_run_id, "test_run_id": test_run_id,
+        "definition_format": def_format, "definition_yaml": def_yaml, "definition_json": def_json,
     }
     if rerun_keys is not None:
         payload["rerun_step_keys"] = sorted(rerun_keys)
@@ -113,31 +120,12 @@ def _populate_step_runs_and_payload(
 
 
 def _create_pipeline_run_records(
-    db: Session,
-    *,
-    org_id: int,
-    project_id: int,
-    pipe: Pipeline,
-    local_project_id: int | None,
-    job: Job,
-    user_id: int | None,
-    version_num: int,
-    run_name: str,
-    trigger_source: str,
-    branch: str,
-    environment_id: int | None = None,
-    repository_id: int | None = None,
-    requested_commit_sha: str = "",
-    schedule_occurrence_key: str | None = None,
-    scheduled_for: Any = None,
-    merged_params: dict[str, Any],
-    steps: list[PipelineStepSpec],
-    def_format: str,
-    def_yaml: str,
-    def_json: Any,
-    parent_run_id: int | None = None,
-    rerun_keys: set[str] | None = None,
-    carried_outputs: dict[str, dict[str, Any]] | None = None,
+    db: Session, *, org_id: int, project_id: int, pipe: Pipeline, local_project_id: int | None,
+    job: Job, user_id: int | None, version_num: int, run_name: str, trigger_source: str, branch: str,
+    environment_id: int | None = None, repository_id: int | None = None, requested_commit_sha: str = "",
+    schedule_occurrence_key: str | None = None, scheduled_for: Any = None,
+    merged_params: dict[str, Any], steps: list[PipelineStepSpec], def_format: str, def_yaml: str, def_json: Any,
+    parent_run_id: int | None = None, rerun_keys: set[str] | None = None, carried_outputs: dict[str, dict[str, Any]] | None = None,
 ) -> PipelineRun:
     test_run = ExecutionService.create_run(
         db, org_id=org_id, project_id=project_id, run_type="pipeline", name=run_name, user_id=user_id, job_id=job.id
@@ -258,17 +246,11 @@ class PipelineRunService:
 
     @staticmethod
     def rerun_from_failed(
-        db: Session,
-        auth: AuthContext,
-        project_id: int,
-        pipeline_run_id: int,
-        req: PipelineRerunRequest,
+        db: Session, auth: AuthContext, project_id: int, pipeline_run_id: int, req: PipelineRerunRequest
     ) -> PipelineRunOut:
         """从失败步骤重新执行：跳过前次已成功步骤，仅重跑失败步骤及其下游依赖。"""
         org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
-        prev_run = db.scalar(
-            select(PipelineRun).where(PipelineRun.id == pipeline_run_id, PipelineRun.project_id == project_id)
-        )
+        prev_run = db.scalar(select(PipelineRun).where(PipelineRun.id == pipeline_run_id, PipelineRun.project_id == project_id))
         if prev_run is None:
             raise AppError(404, "PIPELINE_RUN_NOT_FOUND", "历史执行记录不存在")
         pipe = db.get(Pipeline, prev_run.pipeline_id)
@@ -283,43 +265,21 @@ class PipelineRunService:
             raise AppError(400, "NO_FAILED_STEPS", "前次执行所有步骤均已成功，无需从失败步骤重跑")
 
         job, _ = execution_engine.submit_job(
-            db,
-            org_id=org_id,
-            project_id=project_id,
-            job_type="pipeline",
-            user_id=auth.user_id,
-            payload={},
-            priority=req.priority,
-            is_idempotent=pipe.is_idempotent,
-            max_retries=pipe.max_retries,
-            timeout_seconds=pipe.timeout_seconds,
-            require_approval=bool(pipe.require_approval or dag.requires_approval),
+            db, org_id=org_id, project_id=project_id, job_type="pipeline", user_id=auth.user_id, payload={},
+            priority=req.priority, is_idempotent=pipe.is_idempotent, max_retries=pipe.max_retries,
+            timeout_seconds=pipe.timeout_seconds, require_approval=bool(pipe.require_approval or dag.requires_approval),
             auto_dispatch=False,
         )
         pinned_sha = "" if req.use_latest_commit else (prev_run.resolved_commit_sha or prev_run.requested_commit_sha or "")
         new_run = _create_pipeline_run_records(
-            db,
-            org_id=org_id,
-            project_id=project_id,
-            pipe=pipe,
-            local_project_id=prev_run.local_project_id,
-            job=job,
-            user_id=auth.user_id,
-            version_num=prev_run.version_number,
-            run_name=f"{pipe.name} v{prev_run.version_number} 重跑 (#{prev_run.id})",
-            trigger_source="rerun",
-            branch=prev_run.branch,
-            environment_id=prev_run.environment_id,
-            repository_id=prev_run.repository_id or pipe.repository_id,
-            requested_commit_sha=pinned_sha,
-            merged_params={**(prev_run.params_json or {}), **(req.params or {})},
-            steps=steps,
-            def_format=def_format,
-            def_yaml=def_yaml,
-            def_json=def_json,
-            parent_run_id=prev_run.id,
-            rerun_keys=rerun_keys,
-            carried_outputs=carried_outputs,
+            db, org_id=org_id, project_id=project_id, pipe=pipe, local_project_id=prev_run.local_project_id,
+            job=job, user_id=auth.user_id, version_num=prev_run.version_number,
+            run_name=f"{pipe.name} v{prev_run.version_number} 重跑 (#{prev_run.id})", trigger_source="rerun",
+            branch=prev_run.branch, environment_id=prev_run.environment_id,
+            repository_id=prev_run.repository_id or pipe.repository_id, requested_commit_sha=pinned_sha,
+            merged_params={**(prev_run.params_json or {}), **(req.params or {})}, steps=steps,
+            def_format=def_format, def_yaml=def_yaml, def_json=def_json, parent_run_id=prev_run.id,
+            rerun_keys=rerun_keys, carried_outputs=carried_outputs,
         )
         db.commit()
         db.refresh(new_run)
@@ -335,8 +295,42 @@ class PipelineRunService:
         stmt = select(PipelineRun).where(PipelineRun.project_id == project_id)
         if pipeline_id is not None:
             stmt = stmt.where(PipelineRun.pipeline_id == pipeline_id)
-        rows = db.scalars(stmt.order_by(PipelineRun.id.desc()).limit(limit)).all()
-        return [to_pipeline_run_out(db, r) for r in rows]
+        rows = list(db.scalars(stmt.order_by(PipelineRun.created_at.desc(), PipelineRun.id.desc()).limit(limit)).all())
+        return to_pipeline_run_out_batch(db, rows)
+
+    @staticmethod
+    def list_pipeline_runs_paged(
+        db: Session, auth: AuthContext, project_id: int, *,
+        page: int = 1, page_size: int = 20, pipeline_id: int | None = None,
+        status: str | None = None, date_from: str | None = None,
+        date_to: str | None = None, keyword: str | None = None,
+    ) -> PaginatedResponse[PipelineRunOut]:
+        require_project_role(db, auth, project_id, min_role="viewer")
+        stmt = select(PipelineRun).where(PipelineRun.project_id == project_id)
+        if pipeline_id is not None:
+            stmt = stmt.where(PipelineRun.pipeline_id == pipeline_id)
+        if status and status.strip():
+            statuses = [s.strip() for s in status.split(",") if s.strip()]
+            stmt = stmt.where(PipelineRun.status.in_(statuses) if len(statuses) > 1 else PipelineRun.status == statuses[0])
+        start_dt, end_dt = _parse_date_bound(date_from, end_of_day=False), _parse_date_bound(date_to, end_of_day=True)
+        if start_dt is not None:
+            stmt = stmt.where(PipelineRun.created_at >= start_dt)
+        if end_dt is not None:
+            stmt = stmt.where(PipelineRun.created_at <= end_dt)
+        if keyword and keyword.strip():
+            pat = _escape_like(keyword.strip())
+            pipe_ids = select(Pipeline.id).where(Pipeline.project_id == project_id, Pipeline.name.ilike(pat, escape="\\"))
+            stmt = stmt.where(or_(
+                PipelineRun.branch.ilike(pat, escape="\\"),
+                PipelineRun.error_message.ilike(pat, escape="\\"),
+                PipelineRun.trigger_source.ilike(pat, escape="\\"),
+                PipelineRun.pipeline_id.in_(pipe_ids),
+            ))
+        total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+        rows = list(db.scalars(
+            stmt.order_by(PipelineRun.created_at.desc(), PipelineRun.id.desc()).offset((page - 1) * page_size).limit(page_size)
+        ).all())
+        return PaginatedResponse(items=to_pipeline_run_out_batch(db, rows), total=total, page=page, page_size=page_size)
 
     @staticmethod
     def get_pipeline_run(db: Session, auth: AuthContext, project_id: int, pipeline_run_id: int) -> PipelineRunOut:

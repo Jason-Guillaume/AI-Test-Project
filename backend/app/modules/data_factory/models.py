@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -43,4 +43,28 @@ class DataPool(Base):
     records_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="ready")  # ready/cleaned
     cleaned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class DataAssetBinding(Base):
+    """数据模板/数据池与测试用例/业务场景的绑定关系表。"""
+
+    __tablename__ = "data_asset_bindings"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id", "asset_kind", "asset_id", "target_type", "target_id",
+            name="uq_data_asset_binding",
+        ),
+        Index("ix_data_asset_bindings_target", "project_id", "target_type", "target_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    asset_kind: Mapped[str] = mapped_column(String(24), nullable=False)  # template / pool
+    asset_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    target_type: Mapped[str] = mapped_column(String(32), nullable=False)  # test_case / business_scenario
+    target_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    param_alias: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    note: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

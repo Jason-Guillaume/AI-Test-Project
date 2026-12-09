@@ -90,6 +90,7 @@ class AutoBindApisPreviewOut(BaseModel):
     ambiguous: int = 0
     precondition_only: int = 0
     preview_digest: str = ""
+    preview_expires_at: str | None = None
     candidates: list[AutoBindCandidateOut] = Field(default_factory=list)
 
 
@@ -100,6 +101,17 @@ class AutoBindFailureItem(BaseModel):
     api_definition_id: int | None = None
     code: str
     reason: str
+
+
+class AutoBindItemResult(BaseModel):
+    """批量绑定确认阶段逐条执行结果（applied/unchanged/skipped/failed）。"""
+
+    case_id: int
+    api_definition_id: int | None = None
+    status: Literal["applied", "unchanged", "skipped", "failed"]
+    code: str = ""
+    reason: str = ""
+    case_version: int | None = None
 
 
 class AutoBindApisOut(BaseModel):
@@ -116,6 +128,7 @@ class AutoBindApisOut(BaseModel):
     failed: int = 0
     preview_digest: str = ""
     failures: list[AutoBindFailureItem] = Field(default_factory=list)
+    results: list[AutoBindItemResult] = Field(default_factory=list)
 
 
 class TestCaseApiLinksOut(BaseModel):

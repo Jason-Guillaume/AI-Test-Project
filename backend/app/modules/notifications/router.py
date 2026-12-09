@@ -121,3 +121,35 @@ def list_notification_deliveries(
     db: Session = Depends(get_db),
 ) -> list[NotificationDeliveryOut]:
     return NotificationService.list_deliveries(db, auth, project_id, limit=limit)
+
+
+@router.get(
+    "/projects/{project_id}/notification-deliveries/paged",
+    response_model=PaginatedResponse[NotificationDeliveryOut],
+)
+def list_notification_deliveries_paged(
+    project_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    channel_id: int | None = Query(default=None),
+    status: str | None = Query(default=None),
+    event_type: str | None = Query(default=None),
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    keyword: str | None = Query(default=None),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> PaginatedResponse[NotificationDeliveryOut]:
+    return NotificationService.list_deliveries_paged(
+        db,
+        auth,
+        project_id,
+        page=page,
+        page_size=page_size,
+        channel_id=channel_id,
+        status=status,
+        event_type=event_type,
+        date_from=date_from,
+        date_to=date_to,
+        keyword=keyword,
+    )

@@ -17,7 +17,7 @@ from app.core.deps import AuthContext, require_project_role
 from app.modules.defects.schemas import DefectOut
 from app.modules.execution.schemas import TestRunOut
 from app.modules.projects.models import Credential
-from app.modules.security_testing import config_service, finding_service, scan_executor
+from app.modules.security_testing import config_service, finding_service, retest_service, scan_executor
 from app.modules.security_testing.finding_service import deduplicate_candidates as _deduplicate_candidates
 from app.modules.security_testing.guardrails import validate_active_scan_boundary
 from app.modules.security_testing.models import SecurityFinding, SecurityScanConfig
@@ -27,6 +27,7 @@ from app.modules.security_testing.schemas import (
     SecurityDefectDraftOut,
     SecurityEnginesStatusOut,
     SecurityExecuteRequest,
+    SecurityFindingRetestOut,
     SecurityScanConfigUpdate,
 )
 from app.modules.security_testing.zap_client import validate_local_zap_url
@@ -169,3 +170,23 @@ class SecurityTestingService:
             defect_severity=defect_severity,
             assignee_user_id=assignee_user_id,
         )
+
+    @staticmethod
+    def retest_scan_run(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        run_id: int,
+        override: SecurityExecuteRequest | None = None,
+    ) -> TestRunOut:
+        return retest_service.retest_scan_run(db, auth, project_id, run_id, override=override)
+
+    @staticmethod
+    def retest_finding(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        finding_id: int,
+        override: SecurityExecuteRequest | None = None,
+    ) -> SecurityFindingRetestOut:
+        return retest_service.retest_finding(db, auth, project_id, finding_id, override=override)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
@@ -11,11 +12,12 @@ from sqlalchemy.orm import Session
 from app.core.crypto import decrypt_secret, encrypt_secret
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.core.redaction import redact_sensitive_data
 from app.modules.projects.models import AuthorizedTarget, Environment
 from app.modules.system.service import record_audit
-from app.modules.test_management.models import BusinessScenario
+from app.modules.test_management.models import BusinessScenario, TestCase
 from app.modules.web_testing.browser_runtime import ALLOWED_WEB_ACTIONS
-from app.modules.web_testing.models import WebAuthProfile, WebPageObject
+from app.modules.web_testing.models import WebAuthProfile, WebPageObject, WebUiAsset
 from app.modules.web_testing.schemas import WebPageObjectUpdate
 
 
@@ -286,3 +288,90 @@ def delete_auth_profile(db: Session, auth: AuthContext, project_id: int, profile
     )
     db.delete(prof)
     db.commit()
+
+
+@dataclass
+class ExecutionSource:
+    """Web UI 执行输入上下文（兼容正式用例、可复用步骤资产与调试步骤）。"""
+
+    run_title: str
+    start_url: str
+    raw_steps: list[dict[str, Any]]
+    merged_data: dict[str, Any]
+    auth_profile_id: int | None
+    case_version: int | None
+    asset_version: int | None
+
+
+def sanitize_steps_snapshot(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """对运行快照中的敏感步骤值与凭据字段脱敏，防明文密码落库。"""
+    sanitized: list[dict[str, Any]] = []
+    for st in steps:
+        row = dict(st)
+        if row.get("sensitive"):
+            row["value"] = "******"
+        sanitized.append(redact_sensitive_data(row, strict_header_mode=True))
+    return sanitized
+
+
+def resolve_execution_source(
+    db: Session,
+    project_id: int,
+    *,
+    case_id: int | None,
+    asset_id: int | None,
+    name: str,
+    start_url: str,
+    steps: list[dict[str, Any]] | None,
+    auth_profile_id: int | None,
+    test_data: dict[str, Any] | None,
+    allow_draft_debug: bool,
+) -> ExecutionSource:
+    merged_data = dict(test_data or {})
+    raw_steps = list(steps or [])
+    run_title = name.strip()
+    eff_start_url = start_url
+    eff_auth_id = auth_profile_id
+    case_version: int | None = None
+    asset_version: int | None = None
+    if asset_id is not None:
+        asset = db.scalar(select(WebUiAsset).where(WebUiAsset.id == asset_id, WebUiAsset.project_id == project_id))
+        if asset is None:
+            raise AppError(404, "WEB_ASSET_NOT_FOUND", "Web UI 步骤资产不存在")
+        if asset.is_archived and not allow_draft_debug:
+            raise AppError(409, "WEB_ASSET_ARCHIVED", "已归档 Web UI 资产禁止直接正式执行")
+        run_title = run_title or asset.name
+        asset_version = asset.version
+        eff_start_url = eff_start_url or asset.start_url
+        if eff_auth_id is None:
+            eff_auth_id = asset.auth_profile_id
+        if not raw_steps:
+            raw_steps = list(asset.steps_json or [])
+    if case_id is not None:
+        case = db.scalar(
+            select(TestCase).where(
+                TestCase.id == case_id,
+                TestCase.project_id == project_id,
+                TestCase.deleted_at.is_(None),
+            )
+        )
+        if case is None:
+            raise AppError(404, "TEST_CASE_NOT_FOUND", "关联 Web 测试用例不存在")
+        if case.case_type != "web":
+            raise AppError(400, "INVALID_CASE_TYPE", "仅支持执行 case_type=web 的测试用例")
+        if case.review_status != "approved" and not allow_draft_debug:
+            raise AppError(403, "DRAFT_CASE_NOT_APPROVED", "草稿用例未经人工审核通过，禁止作为正式用例执行")
+        run_title = run_title or case.title
+        case_version = case.version
+        merged_data = {**(case.test_data or {}), **merged_data}
+        if not raw_steps:
+            raw_steps = list(case.steps or [])
+    return ExecutionSource(
+        run_title=run_title or "Web UI 执行",
+        start_url=eff_start_url,
+        raw_steps=raw_steps,
+        merged_data=merged_data,
+        auth_profile_id=eff_auth_id,
+        case_version=case_version,
+        asset_version=asset_version,
+    )

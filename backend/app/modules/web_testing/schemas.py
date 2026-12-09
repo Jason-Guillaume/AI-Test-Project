@@ -141,10 +141,11 @@ class WebStepSpec(BaseModel):
 
 
 class WebExecuteRequest(BaseModel):
-    """Web UI 执行请求，支持直接执行步骤或执行已审核的正式 Web 用例。"""
+    """Web UI 执行请求，支持直接执行步骤、可复用步骤资产或已审核的正式 Web 用例。"""
 
     name: str = Field(default="", max_length=200)
     case_id: int | None = None
+    asset_id: int | None = None
     start_url: str = ""
     steps: list[dict[str, Any]] = Field(default_factory=list)
     browser: BrowserEngine = "chromium"
@@ -162,8 +163,8 @@ class WebExecuteRequest(BaseModel):
 
     @model_validator(mode="after")
     def _check_target_or_case(self) -> WebExecuteRequest:
-        if self.case_id is None and not self.start_url:
-            raise ValueError("未指定 case_id 时必须提供 start_url")
+        if self.case_id is None and self.asset_id is None and not self.start_url:
+            raise ValueError("未指定 case_id 或 asset_id 时必须提供 start_url")
         return self
 
 
@@ -207,3 +208,113 @@ class WebBrowserStatusOut(BaseModel):
     browsers: dict[str, dict[str, Any]]
     active_runs: list[int]
     max_concurrency: int
+
+
+class WebUiAssetCreate(BaseModel):
+    """创建可复用 Web UI 步骤资产请求。"""
+
+    name: str = Field(..., min_length=1, max_length=160)
+    description: str = ""
+    start_url: str = Field(default="", max_length=1000)
+    steps_json: list[dict[str, Any]] = Field(default_factory=list)
+    page_object_ids: list[int] = Field(default_factory=list)
+    auth_profile_id: int | None = None
+
+
+class WebUiAssetUpdate(BaseModel):
+    """更新可复用 Web UI 步骤资产请求（携带 version / expected_version 乐观锁）。"""
+
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = None
+    start_url: str | None = Field(default=None, max_length=1000)
+    steps_json: list[dict[str, Any]] | None = None
+    page_object_ids: list[int] | None = None
+    auth_profile_id: int | None = None
+    version: int | None = Field(default=None, ge=1)
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+class WebUiAssetCloneRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+
+
+class WebUiAssetOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    project_id: int
+    name: str
+    description: str
+    start_url: str
+    steps_json: list[dict[str, Any]]
+    page_object_ids: list[int]
+    auth_profile_id: int | None = None
+    version: int
+    is_archived: bool
+    archived_at: datetime | None = None
+    created_by: int | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class WebUiAssetBoundCaseRef(BaseModel):
+    link_id: int
+    case_id: int
+    case_title: str
+    case_version: int
+    coverage_role: str
+    is_required: bool
+    status: str
+
+
+class WebUiAssetRecentRunRef(BaseModel):
+    run_id: int
+    name: str
+    status: str
+    environment_id: int | None = None
+    is_draft_debug: bool = False
+    asset_version: int | None = None
+    screenshot_artifact_ids: list[int] = Field(default_factory=list)
+    trace_artifact_ids: list[int] = Field(default_factory=list)
+    artifact_ids: list[int] = Field(default_factory=list)
+    created_at: datetime
+
+
+class WebUiAssetReferencesOut(BaseModel):
+    """Web UI 步骤资产引用影响分析结果。"""
+
+    asset_id: int
+    bound_case_count: int
+    active_link_count: int
+    recent_run_count: int
+    can_delete: bool
+    bound_cases: list[WebUiAssetBoundCaseRef] = Field(default_factory=list)
+    recent_runs: list[WebUiAssetRecentRunRef] = Field(default_factory=list)
+
+
+class WebUiAssetBindCaseRequest(BaseModel):
+    """将 Web UI 步骤资产绑定到业务测试用例的请求（默认仅部分覆盖，不自动宣称全量通过）。"""
+
+    case_id: int = Field(..., ge=1)
+    coverage_role: Literal["full", "partial"] = "partial"
+    is_required: bool = False
+    note: str = Field(default="", max_length=255)
+
+
+class WebUiAssetRunOut(BaseModel):
+    """Web UI 步骤资产或调试运行历史项（含步骤快照、截图与 Trace 产物引用）。"""
+
+    run_id: int
+    name: str
+    status: str
+    browser: str = "chromium"
+    environment_id: int | None = None
+    asset_id: int | None = None
+    asset_version: int | None = None
+    is_draft_debug: bool = False
+    steps_snapshot: list[dict[str, Any]] = Field(default_factory=list)
+    screenshot_artifact_ids: list[int] = Field(default_factory=list)
+    trace_artifact_ids: list[int] = Field(default_factory=list)
+    artifact_ids: list[int] = Field(default_factory=list)
+    duration_ms: int = 0
+    created_at: datetime
