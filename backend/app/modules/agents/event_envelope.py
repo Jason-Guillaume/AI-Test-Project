@@ -32,6 +32,8 @@ _EXACT_FAMILY_MAP: dict[str, str] = {
     "task.completed": "completion",
     "task.failed": "completion",
     "task.cancelled": "completion",
+    "turn.cancelled": "completion",
+    "turn.snapshot": "system",
     "error": "system",
 }
 
@@ -60,8 +62,13 @@ EPHEMERAL_EVENT_TYPES: frozenset[str] = frozenset(
         "model.thinking.delta",
         "stream.heartbeat",
         "session.non_streaming",
+        "cursor.expired",
+        "turn.snapshot",
     }
 )
+
+# 严禁向客户端、日志或事件表发射的推理/敏感原始事件类型
+SUPPRESSED_EVENT_TYPES: frozenset[str] = frozenset({"model.thinking.delta"})
 
 
 def resolve_event_family(event_type: str) -> str:
@@ -113,6 +120,7 @@ def build_event_envelope(
     task_id: int | None = None,
     worker_id: int | None = None,
     attempt_id: str | None = None,
+    call_id: str | None = None,
     correlation_id: str = "",
     payload: dict[str, Any] | None = None,
     timestamp: str | None = None,
@@ -121,6 +129,8 @@ def build_event_envelope(
     trace_id: str = "",
     job_id: int | None = None,
     job_event_id: int | None = None,
+    persisted: bool | None = None,
+    cursor: int | None = None,
     bound_tool_summaries: bool = False,
     compat_fields: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -136,17 +146,25 @@ def build_event_envelope(
         scope = turn_id if turn_id is not None else (session_id if session_id is not None else (task_id or 0))
         resolved_event_id = f"eph_{scope}_{sequence}"
 
+    is_persisted = bool(isinstance(event_id, int)) if persisted is None else bool(persisted)
+    resolved_cursor = cursor if cursor is not None else (int(event_id) if is_persisted and isinstance(event_id, int) else None)
+    resolved_call_id = call_id or (
+        str(safe_payload["call_id"]) if isinstance(safe_payload.get("call_id"), str) and safe_payload["call_id"] else None
+    )
     numeric_id = event_id if isinstance(event_id, int) else sequence
     envelope: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "event_id": resolved_event_id,
         "sequence": int(sequence),
+        "cursor": resolved_cursor,
+        "persisted": is_persisted,
         "project_id": int(project_id),
         "session_id": session_id,
         "turn_id": turn_id,
         "task_id": task_id,
         "worker_id": worker_id,
         "attempt_id": attempt_id,
+        "call_id": resolved_call_id,
         "timestamp": resolved_ts,
         "event_family": resolve_event_family(event_type),
         "event_type": event_type,
@@ -200,6 +218,7 @@ class TurnSseEmitter:
         self.turn_id = turn_id
         self.correlation_id = f"corr_{session_id}_{turn_id}"
         self.seq = 0
+        self.last_persisted_id = 0
 
     def frame(
         self,
@@ -210,8 +229,32 @@ class TurnSseEmitter:
         compat_fields: dict[str, Any] | None = None,
         task_id: int | None = None,
         attempt_id: str | None = None,
+        call_id: str | None = None,
+        persisted_event_id: int | None = None,
     ) -> str:
         self.seq += 1
+        if persisted_event_id is not None and int(persisted_event_id) > 0:
+            pid = int(persisted_event_id)
+            self.last_persisted_id = max(self.last_persisted_id, pid)
+            envelope = build_event_envelope(
+                event_type=event_type,
+                project_id=self.project_id,
+                session_id=self.session_id,
+                turn_id=self.turn_id,
+                task_id=task_id,
+                sequence=pid,
+                event_id=pid,
+                cursor=pid,
+                persisted=True,
+                attempt_id=attempt_id,
+                call_id=call_id,
+                correlation_id=self.correlation_id,
+                payload=payload,
+                compat_fields=compat_fields,
+            )
+            return format_sse_event(event_name, envelope, event_id=pid)
+
+        sse_id = self.last_persisted_id if self.last_persisted_id > 0 else self.seq
         envelope = build_event_envelope(
             event_type=event_type,
             project_id=self.project_id,
@@ -219,12 +262,15 @@ class TurnSseEmitter:
             turn_id=self.turn_id,
             task_id=task_id,
             sequence=self.seq,
+            persisted=False,
+            cursor=None,
             attempt_id=attempt_id,
+            call_id=call_id,
             correlation_id=self.correlation_id,
             payload=payload,
             compat_fields=compat_fields,
         )
-        return format_sse_event(event_name, envelope, event_id=self.seq)
+        return format_sse_event(event_name, envelope, event_id=sse_id)
 
 
 def iter_replayed_turn_frames(
@@ -236,6 +282,7 @@ def iter_replayed_turn_frames(
 ) -> list[str]:
     """构建幂等重放轮次的统一 SSE 帧序列。"""
     accepted = {
+        "turn_id": emitter.turn_id,
         "client_message_id": client_msg_id,
         "user_message_id": user_msg_id,
         "phase": replayed.get("turn_phase", "completed"),
@@ -263,11 +310,13 @@ def iter_replayed_turn_frames(
         frames.append(
             emitter.frame("task_created", "task.created", task_info, compat_fields=task_info, task_id=replayed["task_id"])
         )
+    last_id = replayed.get("latest_event_id") or (emitter.last_persisted_id if emitter.last_persisted_id > 0 else emitter.seq + 1)
     done_payload = {
         "turn_id": emitter.turn_id,
+        "client_message_id": client_msg_id,
         "task_id": replayed.get("task_id"),
         "phase": replayed.get("turn_phase", "completed"),
-        "last_event_id": emitter.seq + 1,
+        "last_event_id": last_id,
     }
     frames.append(
         emitter.frame("done", "stream.done", done_payload, compat_fields=replayed, task_id=replayed.get("task_id"))

@@ -1,7 +1,8 @@
 """基于 Pydantic AI 2.77.0 原生 `run_stream_events` 的角色流式执行器。
 
 核心职责：
-- 使用 `agent.run_stream_events` 提取真实的增量文本块（`TextPartDelta` 与结构化输出工具增量 JSON 解析），绝不模拟打字机；
+- 使用 `agent.run_stream_events` 提取真实的增量文本块（`TextPartDelta` 与结构化输出工具增量 JSON 的 `reply` 字段），绝不模拟打字机；
+- 严格脱敏与隔离（E2）：彻底丢弃 `ThinkingPart` / `ThinkingPartDelta`，绝不暴露原始推理文本或半截结构化 JSON；
 - 模型不支持流式（`supports_streaming=False` 或 `stream_function is None`）时显式发射 `session.non_streaming` 状态事件；
 - 在未由 `toolset_builder` 包装去重的情况下转发实时 `FunctionToolCallEvent` / `FunctionToolResultEvent`，避免重复事件；
 - 支持按取消信号在流式与非流式调用中及时中止。
@@ -46,11 +47,14 @@ class RoleStream:
     on_delta: Callable[[dict[str, Any]], None] | None = None
     turn_id: int | None = None
     attempt_prefix: str = ""
+    emit_text_deltas: bool = True
     emitted_tool_call_ids: set[str] = field(default_factory=set)
     emitted_terminal_tool_call_ids: set[str] = field(default_factory=set)
 
     def emit(self, event_type: str, payload: dict[str, Any]) -> None:
-        """向事件下沉通道发送统一事件，并记录外部已发射的工具调用 ID 以防重复转发。"""
+        """向事件下沉通道发送统一事件（屏蔽推理文本事件），并记录外部已发射的工具调用 ID 以防重复转发。"""
+        if event_type == "model.thinking.delta":
+            return
         if event_type in {"tool.started", "tool.completed", "tool.failed", "tool.timeout"}:
             call_id = payload.get("call_id")
             if isinstance(call_id, str) and call_id:
@@ -71,6 +75,8 @@ class _AttemptStreamState:
     emitted_reply: str = ""
     output_tool_indices: set[int] = field(default_factory=set)
     output_tool_buffers: dict[int, str] = field(default_factory=dict)
+    json_text_indices: set[int] = field(default_factory=set)
+    text_buffers: dict[int, str] = field(default_factory=dict)
     tool_started_at: dict[str, float] = field(default_factory=dict)
     forwarded_tool_calls: set[str] = field(default_factory=set)
 
@@ -95,12 +101,21 @@ def _collect_function_tool_names(agent: Agent) -> set[str]:
     return names
 
 
+def _looks_like_structured_json_prefix(text: str) -> bool:
+    stripped = text.lstrip()
+    return stripped.startswith("{") or stripped.startswith("[") or stripped.startswith("```")
+
+
 def _extract_partial_reply(raw_json: str) -> str | None:
     """使用 pydantic_core 部分 JSON 解析提取结构化输出工具中的实时 `reply` 字符串。"""
-    if not raw_json or '"reply"' not in raw_json:
+    cleaned = raw_json.strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        cleaned = "\n".join(lines[1:]) if len(lines) > 1 else ""
+    if not cleaned or '"reply"' not in cleaned:
         return None
     try:
-        parsed = pydantic_core.from_json(raw_json, allow_partial="trailing-strings")
+        parsed = pydantic_core.from_json(cleaned, allow_partial="trailing-strings")
     except ValueError:
         return None
     if isinstance(parsed, dict) and isinstance(parsed.get("reply"), str):
@@ -150,23 +165,9 @@ def _emit_incremental_reply(
     if safe_reply.startswith(state.emitted_reply):
         delta = safe_reply[len(state.emitted_reply) :]
         if delta:
-            _publish_delta(
-                stream,
-                state,
-                delivery_mode="delta",
-                delta_text=delta,
-                cumulative_text=safe_reply,
-                part_index=part_index,
-            )
+            _publish_delta(stream, state, delivery_mode="delta", delta_text=delta, cumulative_text=safe_reply, part_index=part_index)
     else:
-        _publish_delta(
-            stream,
-            state,
-            delivery_mode="cumulative",
-            delta_text="",
-            cumulative_text=safe_reply,
-            part_index=part_index,
-        )
+        _publish_delta(stream, state, delivery_mode="cumulative", delta_text="", cumulative_text=safe_reply, part_index=part_index)
 
 
 def _has_live_toolset(agent: Agent) -> bool:
@@ -189,30 +190,38 @@ def _should_skip_tool_forward(deps: Any, stream: RoleStream, call_id: str, *, li
     return bool(call_id and isinstance(emitted, (set, frozenset)) and call_id in emitted)
 
 
+def _emit_text_or_json_chunk(
+    stream: RoleStream, state: _AttemptStreamState, *, index: int, text: str, allow_detect_json: bool
+) -> None:
+    if not stream.emit_text_deltas or not text:
+        return
+    if index in state.json_text_indices or (allow_detect_json and _looks_like_structured_json_prefix(text)):
+        state.json_text_indices.add(index)
+        buf = state.text_buffers.get(index, "") + text
+        state.text_buffers[index] = buf
+        partial = _extract_partial_reply(buf)
+        if partial:
+            _emit_incremental_reply(stream, state, partial, index)
+        return
+    chunk = redact_sensitive_text(text)
+    _publish_delta(
+        stream, state, delivery_mode="delta", delta_text=chunk,
+        cumulative_text=state.emitted_reply + chunk, part_index=index,
+    )
+
+
 def _handle_part_start(
-    ev: PartStartEvent,
-    stream: RoleStream,
-    state: _AttemptStreamState,
-    function_tool_names: set[str],
+    ev: PartStartEvent, stream: RoleStream, state: _AttemptStreamState, function_tool_names: set[str]
 ) -> None:
     part = ev.part
+    if isinstance(part, ThinkingPart):
+        return  # E2 安全约束：彻底丢弃原始推理文本
     if isinstance(part, TextPart) and part.content:
-        chunk = redact_sensitive_text(part.content)
-        _publish_delta(
-            stream,
-            state,
-            delivery_mode="delta",
-            delta_text=chunk,
-            cumulative_text=state.emitted_reply + chunk,
-            part_index=ev.index,
-        )
-    elif isinstance(part, ThinkingPart) and part.content:
-        stream.emit(
-            "model.thinking.delta",
-            {"delta_text": redact_sensitive_text(part.content), "part_index": ev.index, "attempt_id": state.attempt_id},
-        )
+        _emit_text_or_json_chunk(stream, state, index=ev.index, text=part.content, allow_detect_json=True)
     elif isinstance(part, ToolCallPart) and part.tool_name not in function_tool_names:
         state.output_tool_indices.add(ev.index)
+        if not stream.emit_text_deltas:
+            return
         if isinstance(part.args, dict) and isinstance(part.args.get("reply"), str):
             _emit_incremental_reply(stream, state, part.args["reply"], ev.index)
         elif isinstance(part.args, str):
@@ -224,26 +233,14 @@ def _handle_part_start(
 
 def _handle_part_delta(ev: PartDeltaEvent, stream: RoleStream, state: _AttemptStreamState) -> None:
     delta = ev.delta
+    if isinstance(delta, ThinkingPartDelta):
+        return  # E2 安全约束：彻底丢弃原始推理增量
     if isinstance(delta, TextPartDelta) and delta.content_delta:
-        chunk = redact_sensitive_text(delta.content_delta)
-        _publish_delta(
-            stream,
-            state,
-            delivery_mode="delta",
-            delta_text=chunk,
-            cumulative_text=state.emitted_reply + chunk,
-            part_index=ev.index,
-        )
-    elif isinstance(delta, ThinkingPartDelta) and delta.content_delta:
-        stream.emit(
-            "model.thinking.delta",
-            {
-                "delta_text": redact_sensitive_text(delta.content_delta),
-                "part_index": ev.index,
-                "attempt_id": state.attempt_id,
-            },
-        )
+        can_detect = not state.emitted_reply and ev.index not in state.text_buffers
+        _emit_text_or_json_chunk(stream, state, index=ev.index, text=delta.content_delta, allow_detect_json=can_detect)
     elif isinstance(delta, ToolCallPartDelta) and ev.index in state.output_tool_indices and delta.args_delta:
+        if not stream.emit_text_deltas:
+            return
         buf = state.output_tool_buffers.get(ev.index, "") + delta.args_delta
         state.output_tool_buffers[ev.index] = buf
         partial = _extract_partial_reply(buf)
@@ -272,13 +269,7 @@ def _handle_tool_event(
         stream.emit(
             "tool.started",
             redact_and_bound_payload(
-                {
-                    "call_id": call_id,
-                    "tool_name": tool_name,
-                    "tool_source": tool_source,
-                    "args_summary": raw_args,
-                    "attempt_id": state.attempt_id,
-                },
+                {"call_id": call_id, "tool_name": tool_name, "tool_source": tool_source, "args_summary": raw_args, "attempt_id": state.attempt_id},
                 bound_tool_summaries=True,
             ),
         )
@@ -345,13 +336,9 @@ async def read_role_model_stream(
         stream.emit(
             "model.attempt.started",
             {
-                "role": role,
-                "model_config_id": cfg.id if cfg else None,
-                "model_id": model_id,
-                "provider": provider,
-                "streaming_supported": streaming_supported,
-                "attempt_id": attempt_id,
-                "attempt_no": attempt_no,
+                "role": role, "model_config_id": cfg.id if cfg else None, "model_id": model_id,
+                "provider": provider, "streaming_supported": streaming_supported,
+                "attempt_id": attempt_id, "attempt_no": attempt_no,
             },
         )
 
@@ -359,12 +346,12 @@ async def read_role_model_stream(
         if stream is not None:
             stream.emit(
                 "session.non_streaming",
-                {"reason": "model_capability_disabled", "model_id": model_id, "attempt_id": attempt_id},
+                {"reason": "model_capability_disabled", "role": role, "model_id": model_id, "provider": provider, "attempt_id": attempt_id},
             )
             result = await _await_cancellable(agent.run(prompt, **options), stream.cancelled)
             if stream.first_token_ms is None:
                 stream.first_token_ms = round((time.monotonic() - started) * 1000)
-            if stream.on_delta is None:
+            if stream.emit_text_deltas and stream.on_delta is None:
                 reply = redact_sensitive_text(getattr(result.output, "reply", ""))
                 if reply:
                     stream.on_reply(reply)

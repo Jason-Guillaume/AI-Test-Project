@@ -12,11 +12,13 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.modules.agents.event_envelope import (
+    EPHEMERAL_EVENT_TYPES,
     build_event_envelope,
     format_sse_event,
     redact_and_bound_payload,
@@ -27,6 +29,7 @@ from app.modules.execution.engine import execution_engine
 EVENT_FAMILIES: frozenset[str] = frozenset(
     {
         "turn.accepted",
+        "turn.cancelled",
         "context.resolving",
         "context.resolved",
         "rag.retrieval.started",
@@ -97,6 +100,7 @@ def serialize_event_envelope(ev: SuperAgentEvent) -> dict[str, Any]:
     raw_payload = dict(ev.payload_json or {})
     turn_id = raw_payload.get("turn_id")
     attempt_id = raw_payload.get("attempt_id")
+    call_id = raw_payload.get("call_id")
     if attempt_id is None and ev.worker_run_id is not None and ev.attempt_no is not None:
         attempt_id = f"worker-{ev.worker_run_id}-att-{ev.attempt_no}"
     return build_event_envelope(
@@ -104,11 +108,14 @@ def serialize_event_envelope(ev: SuperAgentEvent) -> dict[str, Any]:
         project_id=ev.project_id,
         sequence=ev.id,
         event_id=ev.id,
+        cursor=ev.id,
+        persisted=True,
         session_id=ev.session_id,
         turn_id=int(turn_id) if isinstance(turn_id, int) else None,
         task_id=ev.task_id,
         worker_id=ev.worker_run_id,
         attempt_id=str(attempt_id) if attempt_id else None,
+        call_id=str(call_id) if isinstance(call_id, str) and call_id else None,
         correlation_id=ev.correlation_id or "",
         payload=raw_payload,
         timestamp=ev.created_at.isoformat() if ev.created_at else None,
@@ -171,13 +178,19 @@ def emit_event(
     plan_version: int | None = None,
     turn_id: int | None = None,
     attempt_id: str | None = None,
+    client_message_id: str | None = None,
+    call_id: str | None = None,
 ) -> SuperAgentEvent:
     """脱敏落库单条里程碑 SuperAgentEvent，并事务性镜像至统一执行层 JobEvent。"""
     safe_payload = redact_and_bound_payload(payload, bound_tool_summaries=event_family.startswith("tool."))
     if turn_id is not None and "turn_id" not in safe_payload:
         safe_payload["turn_id"] = turn_id
+    if client_message_id and "client_message_id" not in safe_payload:
+        safe_payload["client_message_id"] = client_message_id
     if attempt_id and "attempt_id" not in safe_payload:
         safe_payload["attempt_id"] = attempt_id
+    if call_id and "call_id" not in safe_payload:
+        safe_payload["call_id"] = call_id
 
     eff_job, eff_corr, eff_attempt, eff_plan = _resolve_event_lineage(
         db,
@@ -222,19 +235,26 @@ def emit_event(
     return ev
 
 
-def emit_live_milestone_event(db: Session, **kwargs: Any) -> SuperAgentEvent:
-    """优先使用独立短生命周期事务提交实时里程碑事件，避免跨模型/工具 I/O 持有长事务写锁。"""
+def emit_live_milestone_event(db: Session, **kwargs: Any) -> SuperAgentEvent | None:
+    """优先使用独立短事务提交实时里程碑；遇同线程行锁冲突时自动降级到调用方事务，绝不自死锁。"""
+    if kwargs.get("event_family") in EPHEMERAL_EVENT_TYPES:
+        return None
+    from app.modules.agents.models import AgentSession
     from app.modules.agents.workspace_models import SuperAgentWorkerRun
 
-    task_id = kwargs.get("task_id")
-    worker_run_id = kwargs.get("worker_run_id")
-    with Session(bind=db.get_bind(), autocommit=False, autoflush=False, expire_on_commit=False) as event_db:
-        task_ok = task_id is not None and event_db.get(SuperAgentTask, task_id) is not None
-        worker_ok = worker_run_id is None or event_db.get(SuperAgentWorkerRun, worker_run_id) is not None
-        if task_ok and worker_ok:
-            ev = emit_event(event_db, **kwargs)
-            event_db.commit()
-            return ev
+    task_id, session_id, worker_run_id = kwargs.get("task_id"), kwargs.get("session_id"), kwargs.get("worker_run_id")
+    try:
+        with Session(bind=db.get_bind(), autocommit=False, autoflush=False, expire_on_commit=False) as event_db:
+            event_db.execute(text("SET LOCAL lock_timeout = '150ms'"))
+            task_ok = task_id is None or event_db.get(SuperAgentTask, task_id) is not None
+            session_ok = session_id is None or event_db.get(AgentSession, session_id) is not None
+            worker_ok = worker_run_id is None or event_db.get(SuperAgentWorkerRun, worker_run_id) is not None
+            if (task_id is not None or session_id is not None) and task_ok and session_ok and worker_ok:
+                ev = emit_event(event_db, **kwargs)
+                event_db.commit()
+                return ev
+    except DBAPIError:
+        pass
     return emit_event(db, **kwargs)
 
 
@@ -285,12 +305,7 @@ def detect_expired_cursor(db: Session, project_id: int, task_id: int, after_id: 
     if earliest is None or latest is None:
         return {"requested_after_id": requested, "earliest_available_id": 0, "latest_event_id": 0, "action": "snapshot_reset"}
     if requested < int(earliest) or requested > int(latest):
-        return {
-            "requested_after_id": requested,
-            "earliest_available_id": int(earliest),
-            "latest_event_id": int(latest),
-            "action": "snapshot_reset",
-        }
+        return {"requested_after_id": requested, "earliest_available_id": int(earliest), "latest_event_id": int(latest), "action": "snapshot_reset"}
     return None
 
 

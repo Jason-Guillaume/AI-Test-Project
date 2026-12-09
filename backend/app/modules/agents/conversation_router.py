@@ -1,31 +1,33 @@
 """SuperAgent 统一持久会话 REST 与实时 SSE 流式子路由。
 
 提供：
-- 统一事件信封 v1.0 的实时对话 SSE 流（独立 15s 心跳 + 独立 30s 后台租约续期循环）；
+- 统一事件信封 v1.0 的实时对话 SSE 流（命令受理与后台执行解耦，SSE 断连仅释放订阅，独立 15s 心跳 + 独立 30s 租约续期）；
+- 轮次游标断线重连 SSE 流（`GET .../turns/{client_message_id}/events/stream`，支持 `after_id` / `Last-Event-ID` 与快照重置）；
+- 会话/轮次持久化活动历史查询接口（`GET .../events` 与 `GET .../turns/{client_message_id}/events`）；
 - 停止回复端点（`POST .../turns/{client_message_id}/cancel`）；
 - 服务端分页历史会话端点（`GET .../conversations/paged`，并保持旧版 `/conversations` 兼容）。
 """
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Header, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core.database import SessionLocal, get_db
+from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context
-from app.core.errors import AppError
-from app.core.redaction import redact_sensitive_text
+from app.modules.agents.conversation_event_history import (
+    get_conversation_events_history,
+    get_conversation_turn_events_history,
+    load_owned_conversation_turn,
+)
 from app.modules.agents.conversation_recovery import (
     cancel_conversation_turn,
-    clear_turn_cancelled,
-    is_turn_cancelled,
     renew_conversation_turn_lease,
 )
 from app.modules.agents.conversation_service import (
@@ -36,12 +38,12 @@ from app.modules.agents.conversation_service import (
     list_conversation_messages,
     list_conversations,
     list_conversations_paged,
-    send_conversation_message,
     update_conversation,
 )
+from app.modules.agents.conversation_stream_hub import conversation_turn_hub
+from app.modules.agents.conversation_turn_reconnect import stream_turn_reconnect_sse
 from app.modules.agents.event_envelope import TurnSseEmitter, iter_replayed_turn_frames
-from app.modules.agents.role_runtime import RoleStream
-from app.modules.agents.toolset_builder import clear_session_cancelled
+from app.modules.agents.event_store import parse_event_cursor
 from app.modules.agents.workspace_schemas import ConversationPageOut, ConversationTurnCancelOut
 
 conversation_router = APIRouter()
@@ -77,92 +79,6 @@ class ConversationMessageRequest(BaseModel):
     client_message_id: str | None = Field(default=None, max_length=120)
 
 
-@dataclass
-class _TurnRuntimeFlags:
-    """跨工作线程与后台租约续期协程共享的取消/租约失活状态。"""
-
-    turn_id: int
-    cancelled: bool = False
-    lease_lost: bool = False
-
-    def is_stopped(self) -> bool:
-        return self.cancelled or is_turn_cancelled(self.turn_id)
-
-
-def _run_turn_worker(
-    auth: AuthContext,
-    project_id: int,
-    session_id: int,
-    payload: dict[str, Any],
-    accepted_turn: tuple[int, str, int, str],
-    *,
-    flags: _TurnRuntimeFlags,
-    publish: Callable[[str, str, dict[str, Any], dict[str, Any] | None], None],
-    on_finished: Callable[[], None],
-) -> None:
-    """在工作线程中执行单轮对话并推送实时增量/里程碑/完成或错误事件。"""
-    turn_id = accepted_turn[0]
-    stream = RoleStream(
-        on_reply=lambda text: publish(
-            "session.message.delta",
-            "session.message.delta",
-            {"delivery_mode": "cumulative", "delta_text": "", "cumulative_text": text, "part_index": 0, "content_seq": 0},
-            None,
-        ),
-        cancelled=flags.is_stopped,
-        on_event=lambda ev_type, ev_payload: publish(ev_type, ev_type, ev_payload, None),
-        on_delta=lambda delta_payload: publish("session.message.delta", "session.message.delta", delta_payload, None),
-        turn_id=turn_id,
-        attempt_prefix=f"turn-{turn_id}",
-    )
-    try:
-        with SessionLocal() as db:
-            result = send_conversation_message(
-                db, auth, project_id, session_id, payload=payload, stream=stream, accepted_turn=accepted_turn
-            )
-        if result.get("task_created") and result.get("task_id"):
-            task_info = {"task_id": result["task_id"], "task_phase": result.get("task_phase")}
-            publish("task_created", "task.created", task_info, task_info)
-        publish(
-            "done",
-            "stream.done",
-            {"turn_id": turn_id, "task_id": result.get("task_id"), "phase": result.get("turn_phase", "completed")},
-            result,
-        )
-    except AppError as exc:
-        if flags.lease_lost and exc.code == "SESSION_CANCELLED" and not is_turn_cancelled(turn_id):
-            err = {"code": "CONVERSATION_TURN_STALE", "message": "本轮执行租约已失效并被新请求接管，已终止过期计算", "recoverable": False}
-        else:
-            err = {"code": exc.code, "message": exc.message, "recoverable": exc.status_code >= 500}
-        publish("error", "stream.error", err, err)
-    except Exception as exc:  # noqa: BLE001
-        err = {"code": "CONVERSATION_STREAM_FAILED", "message": redact_sensitive_text(str(exc))[:500], "recoverable": True}
-        publish("error", "stream.error", err, err)
-    finally:
-        on_finished()
-
-
-async def _run_lease_renewal_loop(
-    turn_id: int, attempt_token: str, flags: _TurnRuntimeFlags, runner_done: asyncio.Event
-) -> None:
-    """独立后台租约续期循环：静默模型推理或长耗时工具调用期间每 30 秒续期。"""
-    if not attempt_token:
-        return
-    while not runner_done.is_set():
-        try:
-            await asyncio.wait_for(runner_done.wait(), timeout=CONVERSATION_LEASE_RENEW_INTERVAL_SECONDS)
-            return
-        except TimeoutError:
-            if runner_done.is_set() or flags.is_stopped():
-                return
-            ok = await asyncio.to_thread(renew_conversation_turn_lease, turn_id, attempt_token)
-            if not ok:
-                if not is_turn_cancelled(turn_id):
-                    flags.lease_lost = True
-                flags.cancelled = True
-                return
-
-
 async def _stream_conversation_reply(
     auth: AuthContext,
     project_id: int,
@@ -172,52 +88,40 @@ async def _stream_conversation_reply(
     accepted_turn: tuple[int, str, int, str],
     replayed: dict[str, Any] | None,
 ) -> AsyncIterator[str]:
-    turn_id, client_msg_id, user_msg_id, attempt_token = accepted_turn
+    turn_id, client_msg_id, user_msg_id, _attempt_token = accepted_turn
     emitter = TurnSseEmitter(project_id=project_id, session_id=session_id, turn_id=turn_id)
     if replayed is not None:
         for frame in iter_replayed_turn_frames(emitter, client_msg_id=client_msg_id, user_msg_id=user_msg_id, replayed=replayed):
             yield frame
         return
 
-    clear_turn_cancelled(turn_id)
-    clear_session_cancelled(session_id)
-    accepted = {"client_message_id": client_msg_id, "user_message_id": user_msg_id, "phase": "running", "idempotent_reused": False}
-    yield emitter.frame("accepted", "turn.accepted", accepted, compat_fields=accepted)
-
-    loop = asyncio.get_running_loop()
-    queue: asyncio.Queue[tuple[str, str, dict[str, Any], dict[str, Any] | None]] = asyncio.Queue()
-    flags = _TurnRuntimeFlags(turn_id=turn_id)
-    runner_done = asyncio.Event()
-
-    def publish(ev_name: str, ev_type: str, data: dict[str, Any], compat: dict[str, Any] | None = None) -> None:
-        loop.call_soon_threadsafe(queue.put_nowait, (ev_name, ev_type, data, compat))
-
-    runner = asyncio.create_task(
-        asyncio.to_thread(
-            _run_turn_worker, auth, project_id, session_id, payload, accepted_turn,
-            flags=flags, publish=publish, on_finished=lambda: loop.call_soon_threadsafe(runner_done.set),
-        )
+    execution = conversation_turn_hub.ensure_started(
+        auth,
+        project_id,
+        session_id,
+        payload,
+        accepted_turn,
+        lease_renew_interval=CONVERSATION_LEASE_RENEW_INTERVAL_SECONDS,
+        renew_lease_fn=renew_conversation_turn_lease,
     )
-    lease_task = asyncio.create_task(_run_lease_renewal_loop(turn_id, attempt_token, flags, runner_done))
+    loop = asyncio.get_running_loop()
+    channel = execution.subscribe(loop, replay_recent=True)
     try:
         while True:
-            try:
-                ev_name, ev_type, ev_data, compat = await asyncio.wait_for(queue.get(), timeout=CONVERSATION_HEARTBEAT_SECONDS)
-            except TimeoutError:
+            live = await channel.get(timeout=CONVERSATION_HEARTBEAT_SECONDS)
+            if live is None:
+                if execution.finished.is_set():
+                    break
                 yield emitter.frame("stream.heartbeat", "stream.heartbeat", {"server_time": datetime.now(UTC).isoformat()})
                 continue
-            ev_task_id = ev_data.get("task_id") if isinstance(ev_data.get("task_id"), int) else None
-            ev_attempt_id = ev_data.get("attempt_id") if isinstance(ev_data.get("attempt_id"), str) else None
-            yield emitter.frame(ev_name, ev_type, ev_data, compat_fields=compat, task_id=ev_task_id, attempt_id=ev_attempt_id)
-            if ev_name in {"done", "error"}:
+            if live.persisted_id is not None:
+                emitter.last_persisted_id = max(emitter.last_persisted_id, live.persisted_id)
+            yield live.sse_text
+            if live.is_terminal:
                 break
     finally:
-        flags.cancelled = True
-        runner_done.set()
-        lease_task.cancel()
-        await asyncio.gather(lease_task, runner, return_exceptions=True)
-        clear_turn_cancelled(turn_id)
-        clear_session_cancelled(session_id)
+        # E0 核心不变量：SSE 观察者断连仅释放自身订阅，绝不取消后台轮次或停止租约续期
+        execution.unsubscribe(channel)
 
 
 @conversation_router.get("/projects/{project_id}/superagent/conversations")
@@ -284,6 +188,34 @@ def get_project_conversation_messages(
     return list_conversation_messages(db, auth, project_id, session_id, before=before, limit=limit)
 
 
+@conversation_router.get("/projects/{project_id}/superagent/conversations/{session_id}/events")
+def get_project_conversation_events(
+    project_id: int,
+    session_id: int,
+    turn_id: int | None = Query(default=None, ge=1),
+    client_message_id: str | None = Query(default=None, max_length=120),
+    include_task_events: bool = Query(default=True),
+    after_id: int = Query(default=0, ge=0),
+    before_id: int | None = Query(default=None, ge=1),
+    limit: int = Query(default=200, ge=1, le=500),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """查询会话级或指定轮次的持久化活动时间线（带项目与归属权限校验，旧轮次返回 history_available=false）。"""
+    return get_conversation_events_history(
+        db,
+        auth,
+        project_id,
+        session_id,
+        turn_id=turn_id,
+        client_message_id=client_message_id,
+        include_task_events=include_task_events,
+        after_id=after_id,
+        before_id=before_id,
+        limit=limit,
+    )
+
+
 @conversation_router.patch("/projects/{project_id}/superagent/conversations/{session_id}")
 def patch_project_conversation(
     project_id: int,
@@ -307,6 +239,60 @@ def get_project_conversation_turn(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     return get_conversation_turn_status(db, auth, project_id, session_id, client_message_id)
+
+
+@conversation_router.get("/projects/{project_id}/superagent/conversations/{session_id}/turns/{client_message_id}/events")
+def get_project_conversation_turn_events(
+    project_id: int,
+    session_id: int,
+    client_message_id: str,
+    include_task_events: bool = Query(default=True),
+    after_id: int = Query(default=0, ge=0),
+    limit: int = Query(default=200, ge=1, le=500),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """按轮次查询持久化事件投影，缺少持久化事件的旧轮次明确返回 history_available=false。"""
+    return get_conversation_turn_events_history(
+        db,
+        auth,
+        project_id,
+        session_id,
+        client_message_id,
+        include_task_events=include_task_events,
+        after_id=after_id,
+        limit=limit,
+    )
+
+
+@conversation_router.get(
+    "/projects/{project_id}/superagent/conversations/{session_id}/turns/{client_message_id}/events/stream",
+    response_class=StreamingResponse,
+)
+def stream_project_conversation_turn_events(
+    project_id: int,
+    session_id: int,
+    client_message_id: str,
+    after_id: int = Query(default=0, ge=0),
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """轮次断线游标重连 SSE 流：返回当前状态快照并续接增量事件，游标过期触发快照重置。"""
+    rec = load_owned_conversation_turn(db, auth, project_id, session_id, client_message_id)
+    cursor = max(after_id, parse_event_cursor(last_event_id))
+    return StreamingResponse(
+        stream_turn_reconnect_sse(
+            project_id,
+            session_id,
+            rec.id,
+            rec.idempotency_key,
+            after_id=cursor,
+            heartbeat_seconds=CONVERSATION_HEARTBEAT_SECONDS,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @conversation_router.post(

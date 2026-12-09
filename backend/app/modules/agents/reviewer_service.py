@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import difflib
 import json
+from collections.abc import Callable
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -20,9 +21,10 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_data
 from app.modules.agents.artifact_identity import semantic_findings
-from app.modules.agents.event_store import emit_event
+from app.modules.agents.event_envelope import EPHEMERAL_EVENT_TYPES, SUPPRESSED_EVENT_TYPES, build_usage_event_payload
+from app.modules.agents.event_store import emit_event, emit_live_milestone_event
 from app.modules.agents.generated_artifact import validate_script_body
-from app.modules.agents.role_runtime import render_context, resolve_role_agent, run_role
+from app.modules.agents.role_runtime import RoleStream, render_context, resolve_role_agent, run_role
 from app.modules.agents.workspace_models import (
     SuperAgentArtifact,
     SuperAgentArtifactRevision,
@@ -167,10 +169,74 @@ def _run_deterministic_checks(
     }
 
 
+_REVIEWER_LIVE_PERSISTED_EVENTS = frozenset(
+    {
+        "worker.progress",
+        "model.attempt.started",
+        "model.fallback.triggered",
+        "tool.started",
+        "tool.completed",
+        "tool.failed",
+        "tool.timeout",
+        "usage.updated",
+    }
+)
+
+
+def _make_reviewer_event_sink(
+    db: Session,
+    task: SuperAgentTask,
+    artifact: SuperAgentArtifact,
+    *,
+    attempt_id: str,
+    external_on_event: Callable[[str, dict[str, Any]], None] | None = None,
+) -> Callable[[str, dict[str, Any]], None]:
+    """构造 Reviewer 共享脱敏事件槽：同步推送内存回调并实时持久化里程碑事件。"""
+    project_id = task.project_id
+    task_id = task.id
+    session_id = task.session_id
+    worker_run_id = artifact.worker_run_id
+    plan_version = task.current_plan_version
+
+    def _sink(event_type: str, payload: dict[str, Any]) -> None:
+        if event_type in SUPPRESSED_EVENT_TYPES:
+            return
+        enriched = {
+            "role": "reviewer",
+            "artifact_id": artifact.id,
+            "artifact_type": artifact.artifact_type,
+            "revision_no": artifact.current_revision,
+            "attempt_id": attempt_id,
+            **dict(payload or {}),
+        }
+        if external_on_event is not None:
+            external_on_event(event_type, enriched)
+        if task_id and task_id > 0 and event_type in _REVIEWER_LIVE_PERSISTED_EVENTS and event_type not in EPHEMERAL_EVENT_TYPES:
+            emit_live_milestone_event(
+                db,
+                project_id=project_id,
+                task_id=task_id,
+                session_id=session_id,
+                job_id=task.parent_job_id,
+                plan_version=plan_version,
+                attempt_id=attempt_id,
+                event_family=event_type,
+                payload={"worker_run_id": worker_run_id, **enriched} if worker_run_id else enriched,
+            )
+
+    return _sink
+
+
 def _invoke_reviewer_model(
-    db: Session, task: SuperAgentTask, artifact: SuperAgentArtifact, content: dict[str, Any],
+    db: Session,
+    task: SuperAgentTask,
+    artifact: SuperAgentArtifact,
+    content: dict[str, Any],
+    *,
+    attempt_id: str,
+    on_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    """独立 Reviewer 的反馈与确定性规则结果分别持久化。"""
+    """独立 Reviewer 的反馈与确定性规则结果分别持久化，经共享脱敏事件槽发射生命周期与尝试事件。"""
     try:
         cfg = resolve_role_agent(db, task, "reviewer")
         model_agent = Agent(
@@ -184,12 +250,22 @@ def _invoke_reviewer_model(
             {"items": _extract_review_items(content), "sources": artifact.source_refs_json},
             max(0, min(cfg.token_budget, task.token_budget) - cfg.output_reserve_tokens - 1600),
         )
+        stream = RoleStream(
+            on_reply=lambda _text: None,
+            cancelled=lambda: False,
+            on_event=on_event,
+            emit_text_deltas=False,
+            attempt_prefix=attempt_id,
+        )
         output, result = run_role(
             db, task, "reviewer", cfg, model_agent,
             json.dumps({"artifact_type": artifact.artifact_type, **bounded}, ensure_ascii=False),
             ReviewerModelOutput,
+            stream=stream,
         )
         metadata = result.metadata()
+        if on_event is not None:
+            on_event("usage.updated", {"role": "reviewer", **build_usage_event_payload(result)})
         if metadata["provider"] == "test_double":
             return None, {"mode": "deterministic_only", "reason": "test_double"}
         return redact_sensitive_data(output.model_dump(mode="json")), {"mode": "model_reviewed", **metadata}
@@ -247,8 +323,20 @@ class ReviewerService:
     """独立 Reviewer 复审、返修触发与人工终审入队服务。"""
 
     @staticmethod
-    def review_artifact(db: Session, *, task: SuperAgentTask, artifact: SuperAgentArtifact) -> dict[str, Any]:
-        """执行双阶段复审，落库 review_report_json，按上限决定定向返修或交人工终审。"""
+    def review_artifact(
+        db: Session,
+        *,
+        task: SuperAgentTask,
+        artifact: SuperAgentArtifact,
+        on_event: Callable[[str, dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
+        """执行双阶段复审，经共享脱敏事件槽发射复审生命周期事件，按上限决定定向返修或交人工终审。"""
+        attempt_id = f"reviewer-{artifact.id}-rev-{artifact.current_revision}-r{int(task.rework_count or 0) + 1}"
+        reviewer_sink = _make_reviewer_event_sink(db, task, artifact, attempt_id=attempt_id, external_on_event=on_event)
+        reviewer_sink(
+            "worker.progress",
+            {"stage": "review_started", "rework_round": task.rework_count, "message": f"开始独立复审草稿产物：{artifact.title}"},
+        )
         rev = db.scalar(
             select(SuperAgentArtifactRevision).where(
                 SuperAgentArtifactRevision.artifact_id == artifact.id,
@@ -257,7 +345,20 @@ class ReviewerService:
         )
         content = (rev.content_json if rev else None) or {}
         deterministic = _run_deterministic_checks(db, task.project_id, artifact, content)
-        model_review, provenance = _invoke_reviewer_model(db, task, artifact, content)
+        reviewer_sink(
+            "worker.progress",
+            {
+                "stage": "deterministic_checked",
+                "schema_ok": deterministic["schema_ok"],
+                "item_count": deterministic["item_count"],
+                "duplicate_count": len(deterministic["duplicates"]),
+                "warning_count": len(deterministic["warnings"]),
+                "message": "已完成确定性规则与重复度检查",
+            },
+        )
+        model_review, provenance = _invoke_reviewer_model(
+            db, task, artifact, content, attempt_id=attempt_id, on_event=reviewer_sink
+        )
         model_result = model_review or {}
         decision = "needs_rework" if (not deterministic["schema_ok"] or model_result.get("decision") == "needs_rework") else "passed"
         should_rework = decision == "needs_rework" and task.rework_count < task.max_rework_rounds
@@ -274,10 +375,12 @@ class ReviewerService:
         artifact.review_report_json = report
         emit_event(
             db, project_id=task.project_id, task_id=task.id, session_id=task.session_id, worker_run_id=artifact.worker_run_id,
-            event_family="artifact.reviewed",
+            attempt_id=attempt_id, event_family="artifact.reviewed",
             payload={
+                "role": "reviewer", "attempt_id": attempt_id,
                 "artifact_id": artifact.id, "artifact_type": artifact.artifact_type, "revision_no": artifact.current_revision,
                 "review_status": decision, "score": report["score"], "should_rework": should_rework,
+                "deterministic_schema_ok": deterministic["schema_ok"],
                 "reviewer_model": report["reviewer_model"], "reviewer_provider": report["reviewer_provider"],
             },
         )
