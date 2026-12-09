@@ -23,6 +23,7 @@ from app.modules.test_management.services.common import build_case_snapshot
 from app.modules.test_management.services.import_digest_guard import (
     assemble_import_preview_out,
     build_import_preview_items,
+    validate_issued_preview_digest,
     verify_import_preview_digest,
 )
 from app.modules.test_management.services.import_parser_service import (
@@ -163,9 +164,10 @@ def _apply_import_items(
             prefetched = {
                 c.id: c
                 for c in db.scalars(
-                    select(TestCase).where(
-                        TestCase.id.in_(dup_ids), TestCase.project_id == project_id, TestCase.deleted_at.is_(None)
-                    )
+                    select(TestCase)
+                    .where(TestCase.id.in_(dup_ids), TestCase.project_id == project_id, TestCase.deleted_at.is_(None))
+                    .order_by(TestCase.id.asc())
+                    .with_for_update()
                 ).all()
             }
             existing_links = preload_case_execution_link_keys(db, project_id, list(dup_ids))
@@ -234,8 +236,11 @@ class ImportConfirmService:
         auto_bind_api: bool = False,
         duplicate_strategy: str = "skip",
         strict_required: bool = False,
+        actor_user_id: int = 0,
+        lock_for_update: bool = False,
+        issue_token: bool = True,
     ) -> ImportPreviewOut:
-        """解析并校验；支持逐表独立表头行/映射、防漂移预览摘要与无静默跳过错误回报。"""
+        """解析并校验；支持逐表独立表头行/映射、服务端签名预览摘要与无静默跳过错误回报。"""
         fmt = detect_format(filename, file_format)
         source = extract_import_source(
             fmt, payload, sheet_name=sheet_name, sheet_names=sheet_names,
@@ -256,15 +261,21 @@ class ImportConfirmService:
                 "MISSING_TITLE_COLUMN",
                 f"导入工作表（{sheet_label}）缺少标题列（title / name / 标题），请检查表头或逐表字段映射",
             )
-        items = [] if all_missing_title else build_import_preview_items(
-            db, project_id, source, sheet_mappings, file_format=fmt,
-            use_sheet_as_suite=use_sheet_as_suite, default_case_type=default_case_type, auto_bind_api=auto_bind_api,
-        )
+        if all_missing_title:
+            items, case_versions, api_versions = [], [], []
+        else:
+            items, case_versions, api_versions = build_import_preview_items(
+                db, project_id, source, sheet_mappings, file_format=fmt,
+                use_sheet_as_suite=use_sheet_as_suite, default_case_type=default_case_type,
+                auto_bind_api=auto_bind_api, lock_for_update=lock_for_update,
+            )
         return assemble_import_preview_out(
-            project_id=project_id, payload=payload, file_format=fmt, source=source,
-            sheet_mappings=sheet_mappings, items=items, use_sheet_as_suite=use_sheet_as_suite,
-            default_case_type=default_case_type, auto_bind_api=auto_bind_api,
-            duplicate_strategy=duplicate_strategy,
+            project_id=project_id, actor_user_id=actor_user_id, payload=payload, file_format=fmt,
+            source=source, sheet_mappings=sheet_mappings, items=items,
+            use_sheet_as_suite=use_sheet_as_suite, default_case_type=default_case_type,
+            auto_bind_api=auto_bind_api, duplicate_strategy=duplicate_strategy,
+            existing_case_versions=case_versions, resolved_api_versions=api_versions,
+            issue_token=issue_token,
         )
 
     @staticmethod
@@ -296,7 +307,7 @@ class ImportConfirmService:
             sheet_names=sheet_names, header_row=header_row, sheet_header_rows=sheet_header_rows,
             sheet_field_mappings=sheet_field_mappings, use_sheet_as_suite=use_sheet_as_suite,
             default_case_type=default_case_type, auto_bind_api=auto_bind_api,
-            duplicate_strategy=duplicate_strategy,
+            duplicate_strategy=duplicate_strategy, actor_user_id=auth.user_id, issue_token=True,
         )
 
     @staticmethod
@@ -322,8 +333,8 @@ class ImportConfirmService:
         auto_bind_api: bool = False,
         preview_digest: str | None = None,
     ) -> ImportConfirmOut:
-        """执行多格式导入：校验防漂移摘要、逐表字段映射、重复策略及部分成功策略。"""
-        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
+        """执行多格式导入：强制校验服务端签名摘要、加锁复核权限与版本漂移并在单事务内落库。"""
+        require_project_role(db, auth, project_id, min_role="tester")
         if duplicate_strategy not in {"skip", "overwrite", "create_new"}:
             raise AppError(400, "INVALID_DUPLICATE_STRATEGY", "duplicate_strategy 仅支持 skip/overwrite/create_new")
         if default_suite_id is not None and not db.scalar(
@@ -332,44 +343,50 @@ class ImportConfirmService:
             )
         ):
             raise AppError(404, "SUITE_NOT_FOUND", "默认测试套件不存在")
-
-        preview = ImportConfirmService.parse_and_validate(
-            db, project_id, filename=filename, payload=payload,
-            file_format=file_format, field_mapping=field_mapping, sheet_name=sheet_name,
-            sheet_names=sheet_names, header_row=header_row, sheet_header_rows=sheet_header_rows,
-            sheet_field_mappings=sheet_field_mappings, use_sheet_as_suite=use_sheet_as_suite,
-            default_case_type=default_case_type, auto_bind_api=auto_bind_api,
-            duplicate_strategy=duplicate_strategy, strict_required=True,
+        issued = validate_issued_preview_digest(
+            preview_digest, purpose="case_import", project_id=project_id, actor_user_id=auth.user_id,
+            required_code="IMPORT_PREVIEW_DIGEST_REQUIRED", invalid_code="IMPORT_PREVIEW_DIGEST_INVALID",
+            expired_code="IMPORT_PREVIEW_DIGEST_EXPIRED", mismatch_code="IMPORT_PREVIEW_DIGEST_MISMATCH",
+            label="导入",
         )
-        verify_import_preview_digest(preview_digest, preview.preview_digest)
-        if not partial_success and preview.invalid_rows > 0:
-            raise AppError(
-                400,
-                "IMPORT_VALIDATION_FAILED",
-                f"导入校验失败：存在 {preview.invalid_rows} 行非法数据，已按非部分成功策略中止导入",
+        try:
+            preview = ImportConfirmService.parse_and_validate(
+                db, project_id, filename=filename, payload=payload,
+                file_format=file_format, field_mapping=field_mapping, sheet_name=sheet_name,
+                sheet_names=sheet_names, header_row=header_row, sheet_header_rows=sheet_header_rows,
+                sheet_field_mappings=sheet_field_mappings, use_sheet_as_suite=use_sheet_as_suite,
+                default_case_type=default_case_type, auto_bind_api=auto_bind_api,
+                duplicate_strategy=duplicate_strategy, strict_required=True,
+                actor_user_id=auth.user_id, lock_for_update=True, issue_token=False,
             )
-
-        created, updated, skipped, suites_created, created_ids, errors, skipped_items = _apply_import_items(
-            db, project_id=project_id, items=preview.items, file_format=preview.file_format,
-            duplicate_strategy=duplicate_strategy, default_suite_id=default_suite_id, user_id=auth.user_id,
-        )
-        record_audit(
-            db,
-            action="test_case.import",
-            resource_type="test_case",
-            resource_id=project_id,
-            summary=f"{preview.file_format.upper()} 导入用例：新增 {created}，更新 {updated}，跳过 {skipped}，失败 {len(errors)}",
-            actor_user_id=auth.user_id,
-            actor_username=auth.username,
-            organization_id=org_id,
-            project_id=project_id,
-        )
-        db.commit()
+            org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
+            verify_import_preview_digest(
+                issued.digest, preview.preview_digest, project_id=project_id, actor_user_id=auth.user_id
+            )
+            if not partial_success and preview.invalid_rows > 0:
+                raise AppError(
+                    400,
+                    "IMPORT_VALIDATION_FAILED",
+                    f"导入校验失败：存在 {preview.invalid_rows} 行非法数据，已按非部分成功策略中止导入",
+                )
+            created, updated, skipped, suites_created, created_ids, errors, skipped_items = _apply_import_items(
+                db, project_id=project_id, items=preview.items, file_format=preview.file_format,
+                duplicate_strategy=duplicate_strategy, default_suite_id=default_suite_id, user_id=auth.user_id,
+            )
+            record_audit(
+                db, action="test_case.import", resource_type="test_case", resource_id=project_id,
+                summary=f"{preview.file_format.upper()} 导入用例：新增 {created}，更新 {updated}，跳过 {skipped}，失败 {len(errors)}",
+                actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id,
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
         return ImportConfirmOut(
             file_format=preview.file_format, total_rows=preview.total_rows,
             created=created, updated=updated, skipped=skipped,
             suites_created=suites_created, failed=len(errors),
-            partial_success=partial_success, preview_digest=preview.preview_digest,
+            partial_success=partial_success, preview_digest=issued.digest,
             created_case_ids=created_ids, errors=errors, skipped_items=skipped_items,
         )
 

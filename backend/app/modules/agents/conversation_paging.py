@@ -21,10 +21,11 @@ from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_text
 from app.modules.agents.context_manager import estimate_tokens_marked
 from app.modules.agents.context_resolver import resolve_page_context
-from app.modules.agents.models import AgentMessage, AgentSession, AgentSkill, ModelConfig
+from app.modules.agents.models import AgentConfig, AgentMessage, AgentSession, AgentSkill, ModelConfig
 from app.modules.agents.skill_manager import SkillManagerService
-from app.modules.agents.team_service import TeamGovernanceService
+from app.modules.agents.team_service import TeamGovernanceService, snapshot_team_config
 from app.modules.agents.workspace_models import (
+    AgentTeam,
     SuperAgentHumanRequest,
     SuperAgentTask,
     SuperAgentWorkerRun,
@@ -318,21 +319,45 @@ def update_conversation(
 
 
 def resolve_supervisor_readonly_toolsets(
-    db: Session, auth: AuthContext, project_id: int, *, on_event: Callable[[str, dict[str, Any]], None] | None = None
+    db: Session,
+    auth: AuthContext,
+    project_id: int,
+    *,
+    on_event: Callable[[str, dict[str, Any]], None] | None = None,
+    agent_cfg: Any | None = None,
+    team_snapshot: dict[str, Any] | None = None,
+    allowed_tools: list[str] | None = None,
 ) -> list[Any]:
-    """安全探测并挂载只读 Supervisor 工具集（与 author-a-context 零耦合集成）。"""
-    try:
-        from app.modules.agents import supervisor_tools
-    except ImportError:
-        return []
-    builder = getattr(supervisor_tools, "build_supervisor_readonly_toolset", None)
-    if not callable(builder):
-        return []
-    try:
-        toolset = builder(db, project_id, auth, on_event=on_event)
-    except TypeError:
-        toolset = builder(db, project_id, auth)
-    return [toolset] if toolset is not None else []
+    """按完整解析链路（Agent/Team allowlist ∩ 用户权限 ∩ 项目范围 ∩ 本地策略）挂载 Supervisor 只读工具集。"""
+    from app.modules.agents.supervisor_tools import build_supervisor_readonly_toolset
+
+    resolved_agent = agent_cfg
+    resolved_snap = team_snapshot
+    if resolved_agent is None and resolved_snap is None:
+        team = db.scalar(
+            select(AgentTeam)
+            .where(AgentTeam.project_id == project_id, AgentTeam.deleted_at.is_(None), AgentTeam.enabled.is_(True))
+            .order_by(AgentTeam.is_default.desc(), AgentTeam.id.asc())
+        )
+        if team is None or team.supervisor_agent_id is None:
+            return []
+        resolved_snap = snapshot_team_config(db, project_id, team)
+        resolved_agent = db.scalar(
+            select(AgentConfig).where(
+                AgentConfig.id == team.supervisor_agent_id,
+                AgentConfig.project_id == project_id,
+                AgentConfig.deleted_at.is_(None),
+                AgentConfig.enabled.is_(True),
+            )
+        )
+        if resolved_agent is None:
+            return []
+    toolset = build_supervisor_readonly_toolset(
+        db, project_id, auth, on_event=on_event,
+        agent_cfg=resolved_agent, team_snapshot=resolved_snap,
+        allowed_tools=allowed_tools, missing_config_policy="deny_all",
+    )
+    return [toolset] if toolset.tools else []
 
 
 def emit_session_skill_diagnostics(
