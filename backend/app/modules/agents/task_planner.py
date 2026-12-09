@@ -8,10 +8,12 @@ from typing import Any
 from pydantic import ValidationError
 from pydantic_ai import Agent, ModelRetry
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.config import settings
 from app.core.deps import PROJECT_ROLE_RANK, AuthContext
 from app.core.errors import AppError
+from app.modules.agents.context_partitioner import build_partitioned_plan
 from app.modules.agents.event_store import emit_live_milestone_event
 from app.modules.agents.plan_validator import (
     ROLE_TEMPLATES,
@@ -27,6 +29,7 @@ from app.modules.agents.tool_registry import PLATFORM_TOOLS
 from app.modules.agents.workspace_models import SuperAgentTask
 
 _MODEL_INPUTS = {"query", "instruction", "skip_artifact"}
+_PARTITION_INPUTS = {"partition_id", "partition_index", "partition_refs", "manifest_digest", "is_partition_merge"}
 _TEST_INPUTS = {"work_delay_ms", "simulate_model_error", "simulate_error_attempts", "simulate_error_until_attempt",
                 "simulate_hard_failure", "simulate_hard_failure_attempts", "simulate_hard_failure_reason"}
 
@@ -54,7 +57,7 @@ def _validate_plan(plan: StructuredTaskPlan, task: SuperAgentTask, user_role: st
         if getattr(plan.budget, key) > getattr(budget, key):
             errors.append(f"计划预算 {key} 超出本任务上限")
     for node in plan.nodes:
-        if from_model and set(node.inputs) - _MODEL_INPUTS:
+        if from_model and set(node.inputs) - (_MODEL_INPUTS | _PARTITION_INPUTS):
             errors.append(f"节点 {node.node_key} 包含不受支持的模型输入字段")
         if settings.ENVIRONMENT != "test" and set(node.inputs) & _TEST_INPUTS:
             errors.append(f"节点 {node.node_key} 包含仅供测试的控制字段")
@@ -123,69 +126,140 @@ def _build_worker_assignments(plan: StructuredTaskPlan, goal: str, *, indetermin
     return assignments
 
 
+def _generate_partitioned_plan(
+    db: Session,
+    task: SuperAgentTask,
+    *,
+    goal: str,
+    user_role: str,
+    manifest: dict[str, Any],
+    next_version: int,
+    attempt_id: str,
+    planner_sink: Callable[[str, dict[str, Any]], None],
+) -> tuple[StructuredTaskPlan, dict[str, Any]]:
+    """大范围授权清单走确定性分片 DAG 编排，绝不抽样截断或遗漏任意已选资产。"""
+    plan, partition_state = build_partitioned_plan(manifest, goal=goal, budget=_task_budget(task))
+    errors = _validate_plan(plan, task, user_role, from_model=False)
+    errors.extend(reject_unapproved_mcp(db, task.project_id, plan.nodes))
+    if errors:
+        raise AppError(422, "PLAN_VALIDATION_FAILED", f"分片计划校验未通过：{'；'.join(errors)}")
+    _normalize_edges(plan)
+    task.page_context_json = {**(task.page_context_json or {}), "partition_state": partition_state}
+    flag_modified(task, "page_context_json")
+    assignments = _build_worker_assignments(plan, goal, indeterminate=False)
+    planner_sink(
+        "worker.progress",
+        {
+            "stage": "plan_validated",
+            "plan_source": "deterministic_partitioner",
+            "node_count": len(plan.nodes),
+            "partition_count": partition_state["total_partitions"],
+            "total_assets": partition_state["total_assets"],
+            "selection_digest": partition_state["selection_digest"],
+            "worker_assignments": assignments,
+            "indeterminate": False,
+            "progress": 100,
+            "fallback_used": False,
+            "message": f"已完成确定性分片计划 v{next_version} 校验，共拆分 {partition_state['total_partitions']} 个分片覆盖全部 {partition_state['total_assets']} 项资产",
+        },
+    )
+    return plan, {
+        "source": "deterministic_partitioner",
+        "plan_version": next_version,
+        "attempt_id": attempt_id,
+        "fallback_used": False,
+        "indeterminate_progress": False,
+        "partitioned": True,
+        "partition_count": partition_state["total_partitions"],
+        "total_assets": partition_state["total_assets"],
+        "selection_digest": partition_state["selection_digest"],
+        "worker_assignments": assignments,
+    }
+
+
+def _generate_manual_plan(
+    db: Session,
+    task: SuperAgentTask,
+    *,
+    goal: str,
+    user_role: str,
+    custom_nodes: list[dict[str, Any]],
+    custom_edges: list[dict[str, Any]] | None,
+    next_version: int,
+    attempt_id: str,
+    indeterminate: bool,
+    planner_sink: Callable[[str, dict[str, Any]], None],
+) -> tuple[StructuredTaskPlan, dict[str, Any]]:
+    normalized_nodes = [
+        ({**item, "tool_scope_explicit": True} if isinstance(item, dict) and "tool_scope" in item and "tool_scope_explicit" not in item else item)
+        for item in custom_nodes
+    ]
+    try:
+        plan = StructuredTaskPlan(goal=goal, nodes=normalized_nodes, edges=custom_edges or [], budget=_task_budget(task))
+    except ValidationError as exc:
+        raise AppError(422, "PLAN_VALIDATION_FAILED", "手工计划字段不符合结构化契约") from exc
+    errors = _validate_plan(plan, task, user_role, from_model=False)
+    errors.extend(reject_unapproved_mcp(db, task.project_id, plan.nodes))
+    if errors:
+        raise AppError(422, "PLAN_VALIDATION_FAILED", f"计划校验未通过：{'；'.join(errors)}")
+    _normalize_edges(plan)
+    assignments = _build_worker_assignments(plan, goal, indeterminate=indeterminate)
+    meta = {
+        "source": "manual", "plan_version": next_version, "attempt_id": attempt_id,
+        "fallback_used": False, "indeterminate_progress": indeterminate, "worker_assignments": assignments,
+    }
+    planner_sink(
+        "worker.progress",
+        {
+            "stage": "plan_validated", "plan_source": "manual", "node_count": len(plan.nodes),
+            "worker_assignments": assignments, "indeterminate": indeterminate,
+            "progress": None if indeterminate else 100, "fallback_used": False,
+            "message": f"已完成计划 v{next_version} 校验，共分配 {len(plan.nodes)} 个执行节点",
+        },
+    )
+    return plan, meta
+
+
 def generate_structured_plan(
     db: Session, auth: AuthContext, task: SuperAgentTask, *, goal: str, user_role: str,
     custom_nodes: list[dict[str, Any]] | None = None, custom_edges: list[dict[str, Any]] | None = None,
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> tuple[StructuredTaskPlan, dict[str, Any]]:
-    """模型输出由 SDK 校验与有限修复，客户端计划走相同的确定性校验，并发射结构化规划时间线事件。"""
+    """模型输出由 SDK 校验与有限修复，客户端计划走相同的确定性校验，大范围清单走确定性分片编排。"""
     next_version = int(task.current_plan_version or 0) + 1
     attempt_id = f"planner-{task.id or 0}-v{next_version}-att-1"
     planner_sink = _make_planner_event_sink(db, task, plan_version=next_version, attempt_id=attempt_id, on_event=on_event)
-    selected_count = len((task.page_context_json or {}).get("resolved_resources") or [])
+    page_ctx = task.page_context_json or {}
+    manifest = page_ctx.get("manifest") or page_ctx.get("selection_manifest")
+    manifest_matched = int((manifest or {}).get("counts", {}).get("matched") or 0)
+    selected_count = manifest_matched or len(page_ctx.get("resolved_resources") or [])
     indeterminate = selected_count == 0
-    plan_source = "manual" if custom_nodes is not None else "model"
+    needs_partition = bool(
+        custom_nodes is None
+        and isinstance(manifest, dict)
+        and manifest.get("requires_partitioning")
+        and manifest.get("entries")
+    )
+    plan_source = "manual" if custom_nodes is not None else ("deterministic_partitioner" if needs_partition else "model")
 
     planner_sink(
         "worker.progress",
         {
-            "stage": "planner_started",
-            "plan_source": plan_source,
-            "goal": goal[:240],
-            "indeterminate": True,
-            "progress": None,
-            "message": "正在分析任务目标并拆解多 Agent 执行计划",
+            "stage": "planner_started", "plan_source": plan_source, "goal": goal[:240],
+            "indeterminate": True, "progress": None, "message": "正在分析任务目标并拆解多 Agent 执行计划",
         },
     )
 
-    if custom_nodes is not None:
-        normalized_nodes = [
-            ({**item, "tool_scope_explicit": True} if isinstance(item, dict) and "tool_scope" in item and "tool_scope_explicit" not in item else item)
-            for item in custom_nodes
-        ]
-        try:
-            plan = StructuredTaskPlan(goal=goal, nodes=normalized_nodes, edges=custom_edges or [], budget=_task_budget(task))
-        except ValidationError as exc:
-            raise AppError(422, "PLAN_VALIDATION_FAILED", "手工计划字段不符合结构化契约") from exc
-        errors = _validate_plan(plan, task, user_role, from_model=False)
-        errors.extend(reject_unapproved_mcp(db, task.project_id, plan.nodes))
-        if errors:
-            raise AppError(422, "PLAN_VALIDATION_FAILED", f"计划校验未通过：{'；'.join(errors)}")
-        _normalize_edges(plan)
-        assignments = _build_worker_assignments(plan, goal, indeterminate=indeterminate)
-        meta = {
-            "source": "manual",
-            "plan_version": next_version,
-            "attempt_id": attempt_id,
-            "fallback_used": False,
-            "indeterminate_progress": indeterminate,
-            "worker_assignments": assignments,
-        }
-        planner_sink(
-            "worker.progress",
-            {
-                "stage": "plan_validated",
-                "plan_source": "manual",
-                "node_count": len(plan.nodes),
-                "worker_assignments": assignments,
-                "indeterminate": indeterminate,
-                "progress": None if indeterminate else 100,
-                "fallback_used": False,
-                "message": f"已完成计划 v{next_version} 校验，共分配 {len(plan.nodes)} 个执行节点",
-            },
+    if needs_partition and isinstance(manifest, dict):
+        return _generate_partitioned_plan(
+            db, task, goal=goal, user_role=user_role, manifest=manifest,
+            next_version=next_version, attempt_id=attempt_id, planner_sink=planner_sink,
         )
-        return plan, meta
-
+    if custom_nodes is not None:
+        return _generate_manual_plan(
+            db, task, goal=goal, user_role=user_role, custom_nodes=custom_nodes, custom_edges=custom_edges,
+            next_version=next_version, attempt_id=attempt_id, indeterminate=indeterminate, planner_sink=planner_sink,
+        )
     return _generate_model_plan(
         db, auth, task, goal, user_role,
         next_version=next_version, attempt_id=attempt_id, indeterminate=indeterminate, planner_sink=planner_sink,

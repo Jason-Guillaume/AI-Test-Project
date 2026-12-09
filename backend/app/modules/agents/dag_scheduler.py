@@ -16,11 +16,18 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.deps import AuthContext
 from app.modules.agents.budget_ledger import merge_budget_ledger
+from app.modules.agents.context_partition_ledger import (
+    mark_partition_outcome,
+    mark_partition_running,
+    merge_partition_outputs,
+    reconcile_partition_versions,
+)
 from app.modules.agents.event_store import emit_event
 from app.modules.agents.review_barrier import has_unsettled_review
 from app.modules.agents.reviewer_service import ReviewerService
@@ -95,6 +102,62 @@ def _review_wave_artifacts(db: Session, task: SuperAgentTask, wave_results: list
     return rework_triggered
 
 
+def _sync_wave_partition_start(
+    db: Session, auth: AuthContext, task: SuperAgentTask, batch: list[SuperAgentWorkerRun]
+) -> None:
+    """波次下发前同步更新分片状态为 running，并复核分片内资产实时权限与版本。"""
+    page_ctx = dict(task.page_context_json or {})
+    p_state = page_ctx.get("partition_state")
+    if not isinstance(p_state, dict) or not p_state.get("partitions"):
+        return
+    part_keys = {p.get("worker_node_key") for p in p_state["partitions"]}
+    touched = False
+    for worker in batch:
+        if worker.node_key not in part_keys:
+            continue
+        reconcile_partition_versions(db, auth, task.project_id, p_state, worker.node_key)
+        mark_partition_running(p_state, worker.node_key, attempt_no=worker.attempt_no)
+        touched = True
+    if touched:
+        page_ctx["partition_state"] = p_state
+        task.page_context_json = page_ctx
+        flag_modified(task, "page_context_json")
+
+
+def _sync_workers_partition_outcomes(
+    task: SuperAgentTask, workers: list[SuperAgentWorkerRun], *, finalize: bool = False
+) -> dict[str, Any] | None:
+    """将已进入终态的分片 Worker 结果同步回逐资产状态账本；终局时执行确定性合并。"""
+    page_ctx = dict(task.page_context_json or {})
+    p_state = page_ctx.get("partition_state")
+    if not isinstance(p_state, dict) or not p_state.get("partitions"):
+        return None
+    part_keys = {p.get("worker_node_key") for p in p_state["partitions"]}
+    terminal_phases = {"completed", "failed", "cancelled", "blocked_by_dependency"}
+    worker_outputs: dict[str, dict[str, Any]] = {}
+    for w in workers:
+        if w.node_key not in part_keys:
+            continue
+        if w.output_json:
+            worker_outputs[w.node_key] = dict(w.output_json)
+        if w.phase in terminal_phases:
+            art_id = (w.output_json or {}).get("artifact_id")
+            mark_partition_outcome(
+                p_state,
+                w.node_key,
+                phase=w.phase,
+                artifact_id=art_id if isinstance(art_id, int) else None,
+                error_reason=w.status_reason or "",
+            )
+    merged = merge_partition_outputs(p_state, worker_outputs=worker_outputs) if finalize else None
+    page_ctx["partition_state"] = p_state
+    if merged is not None:
+        page_ctx["partition_merge"] = merged
+    task.page_context_json = page_ctx
+    flag_modified(task, "page_context_json")
+    return merged
+
+
 def _finalize_dag_outcome(
     db: Session, task: SuperAgentTask, parent_job: Job | None, workers: list[SuperAgentWorkerRun]
 ) -> None:
@@ -123,11 +186,21 @@ def _finalize_dag_outcome(
         db.commit()
         return
 
+    merged = _sync_workers_partition_outcomes(task, workers, finalize=True)
     if all(w.phase == "completed" for w in workers):
-        task.phase, task.status, ev_name, task.status_reason = "completed", "succeeded", "task.completed", "全部 Worker 节点执行完成"
+        task.phase, task.status, ev_name = "completed", "succeeded", "task.completed"
+        task.status_reason = (
+            merged["summary"]
+            if (merged is not None and merged.get("incomplete_coverage"))
+            else "全部 Worker 节点执行完成"
+        )
     elif completed_cnt > 0:
         task.phase, task.status, ev_name = "partially_failed", "failed", "task.failed"
-        task.status_reason = f"部分分支失败（已完成 {completed_cnt}/{len(workers)}，已保留成功分支产物）"
+        task.status_reason = (
+            merged["summary"]
+            if merged is not None
+            else f"部分分支失败（已完成 {completed_cnt}/{len(workers)}，已保留成功分支产物）"
+        )
     else:
         task.phase, task.status, ev_name, task.status_reason = "failed", "failed", "task.failed", "任务执行失败"
 
@@ -135,15 +208,33 @@ def _finalize_dag_outcome(
         parent_job.phase, parent_job.status, parent_job.progress = task.phase, task.status, 100
         parent_job.usage_json, parent_job.finished_at = usage, now
         parent_job.error_message = "" if task.status == "succeeded" else task.status_reason
+    event_payload: dict[str, Any] = {
+        "task_id": task.id,
+        "plan_version": task.current_plan_version,
+        "phase": task.phase,
+        "status_reason": task.status_reason,
+        "completed_nodes": completed_cnt,
+        "total_nodes": len(workers),
+    }
+    if merged is not None:
+        event_payload["partition_coverage"] = {
+            "total_assets": merged["total_assets"],
+            "analyzed_count": merged["analyzed_count"],
+            "failed_count": merged["failed_count"],
+            "stale_count": merged["stale_count"],
+            "skipped_count": merged["skipped_count"],
+            "coverage_ratio": merged["coverage_ratio"],
+            "incomplete_coverage": merged["incomplete_coverage"],
+            "merge_digest": merged["merge_digest"],
+        }
     emit_event(
         db, project_id=task.project_id, task_id=task.id, session_id=task.session_id, job_id=task.parent_job_id,
-        event_family=ev_name,
-        payload={"task_id": task.id, "plan_version": task.current_plan_version, "phase": task.phase, "status_reason": task.status_reason, "completed_nodes": completed_cnt, "total_nodes": len(workers)},
+        event_family=ev_name, payload=event_payload,
     )
     db.commit()
 
 
-def _select_next_wave(db: Session, task_id: int) -> tuple[list[int], int]:
+def _select_next_wave(db: Session, task_id: int, auth: AuthContext | None = None) -> tuple[list[int], int]:
     """扫描下一波次就绪节点与并发槽位；若任务应停止/收尾则返回空列表。"""
     task = db.get(SuperAgentTask, task_id)
     if task is None:
@@ -177,15 +268,30 @@ def _select_next_wave(db: Session, task_id: int) -> tuple[list[int], int]:
     batch = ready[:max_slots]
     for w in batch:
         w.phase = "ready"
+    if auth is not None:
+        _sync_wave_partition_start(db, auth, task, batch)
     db.commit()
     return [w.id for w in batch], max_slots
 
 
 def _run_dag_loop(task_id: int, auth: AuthContext) -> None:
     try:
-        for _ in range(64):
+        with SessionLocal() as init_db:
+            init_task = init_db.get(SuperAgentTask, task_id)
+            worker_cnt = 0
+            if init_task is not None:
+                worker_cnt = len(
+                    init_db.scalars(
+                        select(SuperAgentWorkerRun.id).where(
+                            SuperAgentWorkerRun.task_id == init_task.id,
+                            SuperAgentWorkerRun.plan_version == init_task.current_plan_version,
+                        )
+                    ).all()
+                )
+        max_waves = min(512, max(64, worker_cnt * 4))
+        for _ in range(max_waves):
             with SessionLocal() as db:
-                batch_ids, max_slots = _select_next_wave(db, task_id)
+                batch_ids, max_slots = _select_next_wave(db, task_id, auth=auth)
             if not batch_ids:
                 return
             wave_results: list[dict[str, Any]] = []
@@ -197,6 +303,16 @@ def _run_dag_loop(task_id: int, auth: AuthContext) -> None:
                 task = db.get(SuperAgentTask, task_id)
                 if task is not None:
                     _review_wave_artifacts(db, task, wave_results)
+                    workers = list(
+                        db.scalars(
+                            select(SuperAgentWorkerRun).where(
+                                SuperAgentWorkerRun.task_id == task.id,
+                                SuperAgentWorkerRun.plan_version == task.current_plan_version,
+                            )
+                        ).all()
+                    )
+                    _sync_workers_partition_outcomes(task, workers, finalize=False)
+                    db.commit()
     finally:
         with _SCHEDULER_LOCK:
             if _ACTIVE_TASK_THREADS.get(task_id) is threading.current_thread():

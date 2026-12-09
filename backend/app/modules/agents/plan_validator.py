@@ -36,6 +36,8 @@ IMMUTABLE_WORKER_PHASES: frozenset[str] = frozenset(
     {"running", "completed", "failed", "waiting_input", "waiting_approval", "pause_requested", "paused", "cancelled"}
 )
 
+MAX_PARTITION_DAG_NODES = 128
+
 
 @dataclass(frozen=True)
 class RoleTemplateSpec:
@@ -91,6 +93,8 @@ class PlanNodeSpec(BaseModel):
     is_idempotent: bool = True
     requires_confirmation: bool = False
     produces_artifact_type: str | None = None
+    partition_id: str | None = None
+    is_partition_merge: bool = False
 
 
 class PlanEdgeSpec(BaseModel):
@@ -205,20 +209,28 @@ def validate_task_plan(
     user_role: str,
     max_nodes: int = 12,
     allowed_tools: list[str] | set[str] | None = None,
+    allow_partition_expansion: bool = True,
 ) -> list[str]:
     """执行完整结构化计划门禁校验，返回中文错误列表（空列表表示通过）。"""
     parsed = plan if isinstance(plan, StructuredTaskPlan) else StructuredTaskPlan.model_validate(plan)
     errors: list[str] = []
     if not parsed.nodes:
         return ["执行计划至少需要包含 1 个有效节点"]
-    if len(parsed.nodes) > max_nodes:
-        errors.append(f"执行计划节点数（{len(parsed.nodes)}）超出团队上限（{max_nodes}）")
+    has_partitions = any(node.partition_id for node in parsed.nodes)
+    effective_max_nodes = max(max_nodes, MAX_PARTITION_DAG_NODES) if (has_partitions and allow_partition_expansion) else max_nodes
+    if len(parsed.nodes) > effective_max_nodes:
+        errors.append(f"执行计划节点数（{len(parsed.nodes)}）超出团队上限（{effective_max_nodes}）")
 
     seen_keys: set[str] = set()
+    seen_partitions: set[str] = set()
     for node in parsed.nodes:
         if node.node_key in seen_keys:
             errors.append(f"节点 key 重复：{node.node_key}")
         seen_keys.add(node.node_key)
+        if node.partition_id:
+            if node.partition_id in seen_partitions:
+                errors.append(f"分片 ID 重复：{node.partition_id}")
+            seen_partitions.add(node.partition_id)
 
     deps, graph_errors = _build_dependency_graph(parsed, seen_keys)
     errors.extend(graph_errors)
