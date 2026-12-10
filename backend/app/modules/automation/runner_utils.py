@@ -8,7 +8,9 @@ import signal
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, BinaryIO
 
+_OUTPUT_VAR_PATTERN = re.compile(r"^::set-output\s+name=([A-Za-z0-9_.-]+)::(.*)$")
 _SENSITIVE_KEY_MARKERS = ("TOKEN", "SECRET", "PASSWORD", "PASSWD", "API_KEY", "PRIVATE_KEY", "CREDENTIAL", "AUTH")
 _SECRET_LINE_PATTERNS = (
     re.compile(r"(?i)(password|passwd|secret|token|api[_-]?key|authorization)\s*[:=]\s*([^\s'\"&]+)"),
@@ -136,3 +138,72 @@ def collect_workspace_artifacts(workspace_root: Path, globs: list[str]) -> list[
                     seen.add(resolved)
                     collected.append(resolved)
     return collected
+
+
+def read_available_bytes(fd: int) -> tuple[bytes, bool]:
+    """非阻塞排空当前管道可读字节，返回 (已读字节, 是否到达 EOF)。"""
+    chunks: list[bytes] = []
+    while True:
+        try:
+            data = os.read(fd, 4096)
+        except BlockingIOError:
+            return b"".join(chunks), False
+        if not data:
+            return b"".join(chunks), True
+        chunks.append(data)
+        if len(data) < 4096:
+            return b"".join(chunks), False
+
+
+def write_masked_log_line(
+    line: str,
+    *,
+    secret_values: list[str],
+    output_vars: dict[str, str],
+    log_fp: BinaryIO,
+    hasher: Any,
+) -> int:
+    """脱敏写入单行日志并提取 ::set-output 输出变量。"""
+    clean = mask_sensitive_text(line, secret_values)
+    match_out = _OUTPUT_VAR_PATTERN.match(clean.strip())
+    if match_out:
+        output_vars[match_out.group(1)] = match_out.group(2)
+    raw_bytes = clean.encode()
+    log_fp.write(raw_bytes)
+    hasher.update(raw_bytes)
+    return len(raw_bytes)
+
+
+def flush_complete_lines(
+    pending: str,
+    *,
+    flush_tail: bool,
+    flush_partial: bool = False,
+    secret_guard_len: int = 0,
+    write_line_fn: Callable[[str], int],
+    log_fp: BinaryIO,
+) -> tuple[str, int]:
+    """将缓冲区中的完整行落盘；支持运行中定时刷出未换行实时进度（同时防密钥跨块截断）。"""
+    if not pending:
+        return "", 0
+    written = 0
+    lines = pending.splitlines(keepends=True)
+    tail = ""
+    if lines and not lines[-1].endswith("\n") and not flush_tail:
+        tail = lines.pop()
+    for line in lines:
+        written += write_line_fn(line)
+    if tail and not flush_tail:
+        is_output_directive = tail.lstrip().startswith("::set-output")
+        if len(tail) >= 65536:
+            written += write_line_fn(tail)
+            tail = ""
+        elif flush_partial and not is_output_directive:
+            keep = max(0, secret_guard_len)
+            if len(tail) > keep:
+                emit_part = tail[:-keep] if keep > 0 else tail
+                tail = tail[-keep:] if keep > 0 else ""
+                written += write_line_fn(emit_part)
+    if written:
+        log_fp.flush()
+    return tail, written

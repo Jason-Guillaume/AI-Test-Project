@@ -255,15 +255,23 @@ async def stream_log_sse(
     *,
     storage_path: str,
     is_finished_fn,
+    resolve_storage_path_fn=None,
     offset: int = 0,
     poll_interval: float = 0.25,
-    max_seconds: float = 60.0,
+    max_seconds: float = 3600.0,
 ) -> AsyncIterator[str]:
     """实时 SSE 增量日志流，支持运行中增量读取并在任务结束后优雅关闭。"""
     cursor = max(0, offset)
     elapsed = 0.0
+    current_path = storage_path
     while elapsed < max_seconds:
-        page = read_log_page(storage_path, offset=cursor, limit_bytes=65536)
+        if not current_path and resolve_storage_path_fn is not None:
+            current_path = resolve_storage_path_fn() or ""
+        page = (
+            read_log_page(current_path, offset=cursor, limit_bytes=65536)
+            if current_path
+            else {"offset": cursor, "next_offset": cursor, "total_bytes": 0, "has_more": False, "content": ""}
+        )
         if page["content"]:
             cursor = page["next_offset"]
             yield f"event: log\ndata: {json.dumps(page, ensure_ascii=False)}\n\n"

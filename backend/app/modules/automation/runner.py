@@ -4,9 +4,9 @@
 """
 from __future__ import annotations
 
+import codecs
 import hashlib
 import os
-import re
 import selectors
 import shlex
 import subprocess
@@ -29,17 +29,19 @@ from app.modules.automation.isolation import (
 from app.modules.automation.runner_utils import (
     build_sanitized_env,
     collect_workspace_artifacts,
+    flush_complete_lines,
     make_preexec_limits,
     mask_sensitive_text,
+    read_available_bytes,
     terminate_process_tree,
+    write_masked_log_line,
 )
 from app.modules.automation.workspace import validate_subpath_within_workspace
-
-_OUTPUT_VAR_PATTERN = re.compile(r"^::set-output\s+name=([A-Za-z0-9_.-]+)::(.*)$")
 
 __all__ = [
     "StepExecutionResult",
     "build_sanitized_env",
+    "build_step_log_storage_path",
     "collect_workspace_artifacts",
     "mask_sensitive_text",
     "run_local_command",
@@ -67,9 +69,14 @@ class StepExecutionResult:
     network_isolation_note: str = ""
 
 
-def _prepare_log_file(project_id: int, run_id: int, step_key: str) -> tuple[Path, Path]:
+def build_step_log_storage_path(project_id: int, run_id: int, step_key: str) -> str:
+    """生成单步骤实时日志的确定性相对存储路径，供步骤启动时即刻落库并开放实时查询。"""
     safe_step = "".join(ch for ch in step_key if ch.isalnum() or ch in {"_", "-"}) or "step"
-    rel_log_path = Path(f"project_{project_id}") / "log" / f"run_{run_id}_{safe_step}.log"
+    return (Path(f"project_{project_id}") / "log" / f"run_{run_id}_{safe_step}.log").as_posix()
+
+
+def _prepare_log_file(project_id: int, run_id: int, step_key: str) -> tuple[Path, Path]:
+    rel_log_path = Path(build_step_log_storage_path(project_id, run_id, step_key))
     storage_root = get_storage_root()
     abs_log_path = (storage_root / rel_log_path).resolve()
     if not str(abs_log_path).startswith(str(storage_root)):
@@ -86,26 +93,8 @@ def _build_inner_command(command: str | list[str]) -> list[str]:
     return ["/bin/sh", "-c", command]
 
 
-def _write_log_line(
-    line: str,
-    *,
-    secret_values: list[str],
-    output_vars: dict[str, str],
-    log_fp: BinaryIO,
-    hasher: Any,
-) -> int:
-    clean = mask_sensitive_text(line, secret_values)
-    match_out = _OUTPUT_VAR_PATTERN.match(clean.strip())
-    if match_out:
-        output_vars[match_out.group(1)] = match_out.group(2)
-    raw_bytes = clean.encode()
-    log_fp.write(raw_bytes)
-    hasher.update(raw_bytes)
-    return len(raw_bytes)
-
-
 def _stream_process_output(
-    proc: subprocess.Popen[str],
+    proc: subprocess.Popen[bytes],
     *,
     log_fp: BinaryIO,
     hasher: Any,
@@ -117,14 +106,25 @@ def _stream_process_output(
     on_heartbeat: Callable[[], None] | None,
     terminate_fn: Callable[[], None],
 ) -> tuple[int | None, bool, bool, int]:
-    """非阻塞轮询读取子进程输出，实时落盘脱敏日志并响应超时与取消。"""
+    """非阻塞轮询读取子进程输出，避免无换行进度输出阻塞心跳、取消与超时检测。"""
     sel = selectors.DefaultSelector()
     assert proc.stdout is not None
-    sel.register(proc.stdout, selectors.EVENT_READ)
+    stdout_fd = proc.stdout.fileno()
+    os.set_blocking(stdout_fd, False)
+    sel.register(stdout_fd, selectors.EVENT_READ)
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     cancelled_flag = False
     timed_out_flag = False
     written_bytes = 0
+    pending_line = ""
     last_hb = time.monotonic()
+    last_partial_flush = last_hb
+    secret_guard_len = max((len(s) - 1 for s in secret_values if len(s) >= 4), default=0)
+
+    def _emit_line(line: str) -> int:
+        return write_masked_log_line(
+            line, secret_values=secret_values, output_vars=output_vars, log_fp=log_fp, hasher=hasher
+        )
 
     try:
         while True:
@@ -141,21 +141,35 @@ def _stream_process_output(
                 on_heartbeat()
                 last_hb = now_mono
 
+            eof = False
             if sel.select(timeout=0.1):
-                line = proc.stdout.readline()
-                if line:
-                    written_bytes += _write_log_line(
-                        line, secret_values=secret_values, output_vars=output_vars, log_fp=log_fp, hasher=hasher
+                raw_chunk, eof = read_available_bytes(stdout_fd)
+                if raw_chunk:
+                    pending_line += decoder.decode(raw_chunk)
+                    pending_line, delta = flush_complete_lines(
+                        pending_line, flush_tail=False, write_line_fn=_emit_line, log_fp=log_fp
                     )
-                    log_fp.flush()
-                elif proc.poll() is not None:
-                    break
+                    written_bytes += delta
             elif proc.poll() is not None:
-                for rem in proc.stdout:
-                    written_bytes += _write_log_line(
-                        rem, secret_values=secret_values, output_vars=output_vars, log_fp=log_fp, hasher=hasher
-                    )
-                log_fp.flush()
+                raw_chunk, _ = read_available_bytes(stdout_fd)
+                if raw_chunk:
+                    pending_line += decoder.decode(raw_chunk)
+                eof = True
+
+            if pending_line and not eof and (now_mono - last_partial_flush >= 0.5):
+                pending_line, delta = flush_complete_lines(
+                    pending_line, flush_tail=False, flush_partial=True,
+                    secret_guard_len=secret_guard_len, write_line_fn=_emit_line, log_fp=log_fp,
+                )
+                written_bytes += delta
+                last_partial_flush = now_mono
+
+            if eof:
+                pending_line += decoder.decode(b"", final=True)
+                pending_line, delta = flush_complete_lines(
+                    pending_line, flush_tail=True, write_line_fn=_emit_line, log_fp=log_fp
+                )
+                written_bytes += delta
                 break
 
         exit_code = proc.wait(timeout=5)
@@ -171,11 +185,7 @@ def _stream_process_output(
 
 
 def _resolve_step_status(
-    *,
-    exit_code: int | None,
-    cancelled: bool,
-    timed_out: bool,
-    timeout_seconds: int,
+    *, exit_code: int | None, cancelled: bool, timed_out: bool, timeout_seconds: int
 ) -> tuple[str, str]:
     if cancelled:
         return "cancelled", "步骤收到取消指令，执行进程与隔离环境已终止"
@@ -198,7 +208,7 @@ def _spawn_step_process(
     network_policy: str,
     max_cpu_seconds: int | None,
     max_memory_mb: int | None,
-) -> subprocess.Popen[str]:
+) -> subprocess.Popen[bytes]:
     if isolation.isolation_mode == "container":
         docker_cmd = build_container_command(
             spec=isolation,
@@ -215,8 +225,8 @@ def _spawn_step_process(
             shell=False,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
+            text=False,
+            bufsize=0,
             preexec_fn=os.setsid,
         )
 
@@ -227,15 +237,15 @@ def _spawn_step_process(
         shell=False,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
+        text=False,
+        bufsize=0,
         preexec_fn=make_preexec_limits(max_cpu_seconds, max_memory_mb),
     )
 
 
 def _execute_and_log_step(
     *,
-    proc: subprocess.Popen[str],
+    proc: subprocess.Popen[bytes],
     rel_log_path: Path,
     abs_log_path: Path,
     started_at: datetime,

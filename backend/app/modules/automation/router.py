@@ -335,8 +335,23 @@ def stream_step_logs(
             )
             return s is None or s.status in {"succeeded", "failed", "skipped", "cancelled", "timed_out"}
 
+    def _resolve_storage_path() -> str:
+        with SessionLocal() as sdb:
+            s = sdb.scalar(
+                select(PipelineStepRun.log_storage_path).where(
+                    PipelineStepRun.pipeline_run_id == pipeline_run_id,
+                    PipelineStepRun.step_key == step_key,
+                )
+            )
+            return str(s or "")
+
     return StreamingResponse(
-        stream_log_sse(storage_path=storage_path, is_finished_fn=_is_finished, offset=offset),
+        stream_log_sse(
+            storage_path=storage_path,
+            is_finished_fn=_is_finished,
+            resolve_storage_path_fn=_resolve_storage_path,
+            offset=offset,
+        ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

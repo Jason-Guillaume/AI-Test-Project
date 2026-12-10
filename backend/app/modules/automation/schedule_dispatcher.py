@@ -17,10 +17,11 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
-from app.modules.automation.models import Pipeline, PipelineRun, PipelineScheduleEvent
+from app.modules.automation.models import Pipeline, PipelineRun, PipelineScheduleEvent, PipelineStepRun
 from app.modules.automation.scheduler import resolve_timezone
 from app.modules.automation.schemas import PipelineTriggerRequest
-from app.modules.execution.models import Job
+from app.modules.execution.job_recovery import register_post_recovery_hook
+from app.modules.execution.models import Job, TestRun
 from app.modules.system.models import User
 
 logger = logging.getLogger(__name__)
@@ -107,6 +108,102 @@ def _resolve_service_auth(db: Session, pipe: Pipeline) -> tuple[AuthContext | No
     return auth, ""
 
 
+def _calc_duration_ms(started_at: datetime | None, finished_at: datetime) -> int | None:
+    if started_at is None:
+        return None
+    start_utc = started_at if started_at.tzinfo is not None else started_at.replace(tzinfo=UTC)
+    end_utc = finished_at if finished_at.tzinfo is not None else finished_at.replace(tzinfo=UTC)
+    return max(1, int((end_utc - start_utc).total_seconds() * 1000))
+
+
+def _reconcile_pipeline_step_runs(
+    db: Session, *, pipeline_run_id: int, terminal_status: str, reason: str, finished_at: datetime
+) -> None:
+    steps = db.scalars(select(PipelineStepRun).where(PipelineStepRun.pipeline_run_id == pipeline_run_id)).all()
+    for step in steps:
+        if step.status == "running":
+            step.status = terminal_status
+            step.error_message = step.error_message or reason
+            step.finished_at = step.finished_at or finished_at
+            if not step.duration_ms:
+                step_ms = _calc_duration_ms(step.started_at, step.finished_at)
+                if step_ms is not None:
+                    step.duration_ms = step_ms
+        elif step.status == "queued":
+            step.status = "skipped"
+            step.error_message = step.error_message or "关联任务异常终止，未执行步骤已自动跳过"
+            step.finished_at = step.finished_at or finished_at
+
+
+def reconcile_pipeline_run_with_terminal_job(
+    db: Session,
+    run: PipelineRun,
+    job: Job | None,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """当底层 Job 已终态或缺失时，同步收口 PipelineRun、PipelineStepRun 与关联 TestRun。"""
+    if run.status not in ACTIVE_RUN_STATUSES:
+        return False
+    if job is not None and job.status not in TERMINAL_JOB_STATUSES:
+        return False
+
+    terminal_status = job.status if job is not None else "failed"
+    finished_at = (job.finished_at if job is not None and job.finished_at is not None else None) or now or datetime.now(UTC)
+    reason = run.error_message or (
+        job.error_message if job is not None and job.error_message else "Worker 重启中断，状态已自动同步"
+    )
+
+    run.status = terminal_status
+    run.error_message = reason
+    run.finished_at = run.finished_at or finished_at
+    if not run.duration_ms:
+        calc_ms = _calc_duration_ms(run.started_at, run.finished_at)
+        if calc_ms is not None:
+            run.duration_ms = calc_ms
+
+    _reconcile_pipeline_step_runs(
+        db, pipeline_run_id=run.id, terminal_status=terminal_status, reason=reason, finished_at=finished_at
+    )
+
+    if run.test_run_id:
+        test_run = db.get(TestRun, run.test_run_id)
+        if test_run is not None and test_run.finished_at is None:
+            test_run.status = "cancelled" if terminal_status == "cancelled" else "failed"
+            test_run.finished_at = finished_at
+            if not test_run.duration_ms:
+                tr_ms = _calc_duration_ms(test_run.started_at, finished_at)
+                if tr_ms is not None:
+                    test_run.duration_ms = tr_ms
+            summary = dict(test_run.summary_json or {})
+            summary["status"] = test_run.status
+            summary["error_message"] = reason
+            summary["recovered_from_stale_lease"] = True
+            test_run.summary_json = summary
+    return True
+
+
+def reconcile_orphan_pipeline_runs(
+    db: Session,
+    project_id: int | None = None,
+    now: datetime | None = None,
+) -> int:
+    """扫描并收口底层 Job 已终态但自身仍停留在活跃态的孤儿 PipelineRun。"""
+    stmt = select(PipelineRun).where(PipelineRun.status.in_(ACTIVE_RUN_STATUSES))
+    if project_id is not None:
+        stmt = stmt.where(PipelineRun.project_id == project_id)
+    candidates = db.scalars(stmt).all()
+    count = 0
+    for run in candidates:
+        job = db.get(Job, run.job_id) if run.job_id else None
+        if reconcile_pipeline_run_with_terminal_job(db, run, job, now=now):
+            count += 1
+    return count
+
+
+register_post_recovery_hook(reconcile_orphan_pipeline_runs)
+
+
 def _find_truly_active_run(db: Session, pipeline_id: int) -> PipelineRun | None:
     """查找仍处于活跃态的运行记录；若底层 Job 已终态（如 Worker 重启中断），自动同步收口防永久阻塞。"""
     candidates = db.scalars(
@@ -118,10 +215,7 @@ def _find_truly_active_run(db: Session, pipeline_id: int) -> PipelineRun | None:
     active: PipelineRun | None = None
     for run in candidates:
         job = db.get(Job, run.job_id)
-        if job is None or job.status in TERMINAL_JOB_STATUSES:
-            run.status = job.status if job is not None else "failed"
-            run.error_message = run.error_message or (job.error_message if job and job.error_message else "Worker 重启中断，状态已自动同步")
-            run.finished_at = run.finished_at or datetime.now(UTC)
+        if reconcile_pipeline_run_with_terminal_job(db, run, job):
             reconciled = True
             continue
         if active is None:

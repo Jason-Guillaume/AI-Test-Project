@@ -21,6 +21,7 @@ from app.modules.automation.reporters import (
 from app.modules.automation.runner import (
     StepExecutionResult,
     build_sanitized_env,
+    build_step_log_storage_path,
     run_local_command,
 )
 from app.modules.automation.schemas import PipelineStepSpec
@@ -64,7 +65,9 @@ def mark_steps_skipped(pipeline_run_id: int, step_keys: list[str], reason: str) 
         db.commit()
 
 
-def _mark_step_running(pipeline_run_id: int, step_key: str, rendered_cmd: str | list[str]) -> None:
+def _mark_step_running(
+    project_id: int, pipeline_run_id: int, step_key: str, rendered_cmd: str | list[str]
+) -> None:
     with SessionLocal() as db:
         srow = db.scalar(
             select(PipelineStepRun).where(
@@ -75,6 +78,7 @@ def _mark_step_running(pipeline_run_id: int, step_key: str, rendered_cmd: str | 
         if srow:
             srow.status = "running"
             srow.command = " ".join(rendered_cmd) if isinstance(rendered_cmd, list) else rendered_cmd
+            srow.log_storage_path = build_step_log_storage_path(project_id, pipeline_run_id, step_key)
             srow.started_at = datetime.now(UTC)
             db.commit()
 
@@ -157,7 +161,7 @@ def execute_single_step(
     max_attempts = 1 + max(0, spec.retries)
     last_res: StepExecutionResult | None = None
 
-    _mark_step_running(rt.pipeline_run_id, spec.id, rendered_cmd)
+    _mark_step_running(rt.project_id, rt.pipeline_run_id, spec.id, rendered_cmd)
     ctx.emit_event("step.started", f"开始执行步骤 {spec.name} ({spec.id})", data={"step_key": spec.id})
 
     def _on_pid(pid_val: int) -> None:

@@ -289,5 +289,8 @@ def execute_pipeline_job(job_id: int, ctx: ExecutionContext) -> JobExecutionOutc
         cleanup_isolated_run_dir(checkout.run_dir, snap.source_root or checkout.run_dir.parent)
 
 
-# 向全局统一执行引擎注册原生流水线执行器
+# 向全局统一执行引擎注册原生流水线执行器与僵尸流水线收口钩子
+from app.modules.automation.schedule_dispatcher import reconcile_orphan_pipeline_runs  # noqa: E402
+
 execution_engine.register_handler("pipeline", execute_pipeline_job)
+_ = reconcile_orphan_pipeline_runs

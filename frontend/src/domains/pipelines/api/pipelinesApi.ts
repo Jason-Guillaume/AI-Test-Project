@@ -153,11 +153,11 @@ export const pipelinesApi = {
         use_latest_commit: useLatestCommit,
       })
       .then((r) => r.data),
-  stepLog: (projectId: number, runId: number, step: string, offset: number) =>
+  stepLog: (projectId: number, runId: number, step: string, offset: number, limitBytes = 65536) =>
     httpClient
       .get<Schemas['LogPageOut']>(
         `/projects/${projectId}/pipeline-runs/${runId}/steps/${encodeURIComponent(step)}/logs`,
-        { params: { offset, limit_bytes: 8192 } },
+        { params: { offset, limit_bytes: limitBytes } },
       )
       .then((r) => r.data),
   cancelJob: (projectId: number, jobId: number) =>

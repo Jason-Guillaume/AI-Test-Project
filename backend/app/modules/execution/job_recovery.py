@@ -4,6 +4,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -14,6 +15,15 @@ from app.modules.execution.engine_context import JobExecutionOutcome
 from app.modules.execution.job_submission import get_or_default_quota, record_job_event
 from app.modules.execution.models import ExecutionOperationClaim, Job, TestResult, TestRun
 from app.modules.execution.rq_dispatcher import is_rq_job_active
+
+PostRecoveryHook = Callable[[Session, int | None, datetime], Any]
+_POST_RECOVERY_HOOKS: list[PostRecoveryHook] = []
+
+
+def register_post_recovery_hook(hook: PostRecoveryHook) -> None:
+    """注册租约恢复巡检后的领域收口钩子（避免 execution 反向依赖业务模块）。"""
+    if hook not in _POST_RECOVERY_HOOKS:
+        _POST_RECOVERY_HOOKS.append(hook)
 
 
 def heartbeat_job_record(
@@ -146,10 +156,11 @@ def _recover_single_stale_job(
         )
         return "cancelled"
 
+    if check_rq and is_rq_job_active(job.id):
+        return None
+
     has_ambiguous = _reconcile_dispatched_claims_on_recovery(session, job)
     if job.is_idempotent and not has_ambiguous and job.retry_count < job.max_retries:
-        if check_rq and is_rq_job_active(job.id):
-            return None
         job.status = "queued"
         job.retry_count += 1
         job.worker_id = ""
@@ -211,6 +222,8 @@ def recover_stale_job_records(
             bucket = _recover_single_stale_job(session, job, now=now, check_rq=check_rq)
             if bucket is not None:
                 buckets[bucket].append(job.id)
+        for hook in _POST_RECOVERY_HOOKS:
+            hook(session, project_id, now)
         session.commit()
     finally:
         if owns_session:
@@ -281,21 +294,14 @@ def _claim_single_job(db: Session, job: Job, *, worker_id: str) -> None:
     job.heartbeat_at = now
     job.lease_expires_at = now + timedelta(seconds=job.lease_seconds)
     record_job_event(
-        db,
-        job_id=job.id,
-        project_id=job.project_id,
-        event_type="job.started",
+        db, job_id=job.id, project_id=job.project_id, event_type="job.started",
         message=f"Worker {worker_id} 开始执行任务（尝试 #{job.attempt_no}）",
-        progress=job.progress,
-        data={"worker_id": worker_id, "priority": job.priority, "attempt_no": job.attempt_no},
+        progress=job.progress, data={"worker_id": worker_id, "priority": job.priority, "attempt_no": job.attempt_no},
     )
 
 
 def claim_pending_jobs(
-    *,
-    worker_id: str,
-    max_workers: int,
-    has_handler_fn: Callable[[str], bool],
+    *, worker_id: str, max_workers: int, has_handler_fn: Callable[[str], bool]
 ) -> list[int]:
     """扫描可运行队列：处理依赖失败级联、校验并发配额并原子抢占任务。"""
     claimed_ids: list[int] = []

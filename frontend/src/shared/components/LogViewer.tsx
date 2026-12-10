@@ -4,7 +4,7 @@
  */
 import { CopyOutlined, SearchOutlined } from '@ant-design/icons';
 import { App, Button, Input, Select, Space } from 'antd';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 export interface LogLineItem {
   timestamp?: string;
@@ -22,13 +22,17 @@ const LEVEL_COLORS: Record<string, string> = {
 export function LogViewer({
   lines,
   height = 280,
+  autoFollow = false,
 }: {
   lines: LogLineItem[];
   height?: number;
+  autoFollow?: boolean;
 }) {
   const { message } = App.useApp();
   const [keyword, setKeyword] = useState('');
   const [level, setLevel] = useState<string>('ALL');
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const pinnedBottomRef = useRef(true);
 
   const filtered = useMemo(() => {
     return lines.filter((item) => {
@@ -37,6 +41,20 @@ export function LogViewer({
       return true;
     });
   }, [lines, keyword, level]);
+
+  useEffect(() => {
+    if (!autoFollow || !pinnedBottomRef.current) return;
+    const el = containerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [autoFollow, filtered.length, lines]);
+
+  const handleScroll = () => {
+    const el = containerRef.current;
+    if (!el) return;
+    pinnedBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+  };
 
   const handleCopy = async () => {
     const text = filtered
@@ -81,7 +99,7 @@ export function LogViewer({
           复制日志
         </Button>
       </Space>
-      <div className="atp-log-viewer" style={{ height }}>
+      <div ref={containerRef} onScroll={handleScroll} className="atp-log-viewer" style={{ height }}>
         {filtered.length === 0 ? (
           <div style={{ color: 'var(--atp-muted)' }}>暂无匹配的日志输出</div>
         ) : (
