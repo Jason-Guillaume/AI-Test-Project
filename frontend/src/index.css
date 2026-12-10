@@ -38,13 +38,10 @@ html, body, #root {
 
 .atp-brand { color: var(--atp-text); text-decoration: none; font-size: var(--atp-size-section); white-space: nowrap; flex-shrink: 0; }
 .atp-brand-icon {
-  display: grid;
-  place-items: center;
+  display: block;
   width: var(--atp-space-section);
   height: var(--atp-space-section);
-  background: var(--atp-brandSoft);
-  color: var(--atp-brand);
-  border-radius: var(--atp-radius-lg);
+  flex-shrink: 0;
 }
 
 .atp-space-name {

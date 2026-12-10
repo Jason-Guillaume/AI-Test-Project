@@ -1,12 +1,13 @@
 /**
  * 平台统一登录页面（已关闭自助注册，账号由系统管理后台组织/用户管理统一开通）。
  */
-import { LockOutlined, SafetyCertificateOutlined, UserOutlined } from '@ant-design/icons';
+import { LockOutlined, UserOutlined } from '@ant-design/icons';
 import { App, Button, Card, Form, Input, Typography } from 'antd';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { useAuth } from '@/shared/auth/AuthContext';
+import { BrandMark } from '@/shared/components/BrandMark';
 
 export function LoginPage() {
   const { login } = useAuth();
@@ -34,7 +35,7 @@ export function LoginPage() {
     <div className="atp-login">
       <Card className="atp-login-panel">
         <div className="atp-login-title">
-          <span className="atp-brand-icon"><SafetyCertificateOutlined /></span>
+          <BrandMark />
           <h1>登录 AI-Test</h1>
         </div>
         <Form layout="vertical" onFinish={(v) => void handleLogin(v)}>

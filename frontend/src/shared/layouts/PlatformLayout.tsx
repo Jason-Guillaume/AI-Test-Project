@@ -6,7 +6,6 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   RobotOutlined,
-  SafetyCertificateOutlined,
   SearchOutlined,
   SettingOutlined,
   SyncOutlined,
@@ -17,6 +16,7 @@ import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Link, Outlet, matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { usePlatformTheme } from '@/app/ThemeProvider';
 import { useAuth } from '@/shared/auth/AuthContext';
+import { BrandMark } from '@/shared/components/BrandMark';
 import { ErrorState, LoadingState } from '@/shared/components/StateViews';
 import { SuperAgentPanel } from '@/shared/components/SuperAgentPanel';
 import { usePageContext } from '@/shared/context/PageContext';
@@ -121,7 +121,7 @@ export function PlatformLayout({
     <div className="atp-platform" data-space={space}>
       <header className="atp-topbar">
         <Link to={admin ? '/admin' : '/workspace'} className="atp-brand">
-          <span className="atp-brand-icon"><SafetyCertificateOutlined /></span>
+          <BrandMark />
           <strong>AI-Test</strong>
         </Link>
         <span className="atp-space-name">{spaceName}</span>
