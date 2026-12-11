@@ -7,9 +7,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from playwright.sync_api import BrowserContext, FrameLocator, Locator, Page
+if TYPE_CHECKING:
+    from playwright.sync_api import BrowserContext, FrameLocator, Locator, Page
 
 from app.modules.web_testing.evidence_collector import WebArtifactPayload, WebExecutionOutcome
 from app.modules.web_testing.locator_resolver import endpoint_tuple, resolve_locator

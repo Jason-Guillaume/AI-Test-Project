@@ -41,6 +41,8 @@ from app.modules.execution.models import Job, JobEvent, ProjectExecutionQuota
 from app.modules.execution.rq_dispatcher import (
     enqueue_rq_job,
     resolve_dispatch_mode,
+    rollback_unscheduled_job,
+    set_redis_cancel_flag,
     try_stop_rq_job,
 )
 
@@ -146,6 +148,8 @@ class ExecutionEngine:
         lease_seconds: int = 60,
         require_approval: bool = False,
         auto_dispatch: bool = True,
+        commit: bool = True,
+        initial_status: str | None = None,
     ) -> tuple[Job, bool]:
         """提交任务入队；返回 (job, deduplicated)。"""
         job, deduplicated = submit_job_record(
@@ -164,8 +168,10 @@ class ExecutionEngine:
             timeout_seconds=timeout_seconds,
             lease_seconds=lease_seconds,
             require_approval=require_approval,
+            commit=commit,
+            initial_status=initial_status,
         )
-        if not deduplicated and auto_dispatch and job.status == "queued":
+        if commit and not deduplicated and auto_dispatch and job.status == "queued":
             self.dispatch_pending_jobs()
         return job, deduplicated
 
@@ -206,14 +212,17 @@ class ExecutionEngine:
                 ctx.mark_cancelled_locally()
             hook = self._cancel_hooks.get(job.id)
 
+        if self.dispatch_mode == "rq":
+            # 协作式取消：先写 DB cancel_requested_at 与 Redis 取消标记，由 Worker 优雅终止进程组并清理临时目录；
+            # 超过宽限期仍未退出时再由后台恢复巡检兜底发送 send_stop_job_command。
+            set_redis_cancel_flag(job.id)
+
         if hook is not None:
             try:
                 hook()
             except Exception as exc:  # noqa: BLE001
                 logger.warning("执行任务 #%s 取消钩子异常: %s", job.id, exc)
-        elif self.dispatch_mode == "rq":
-            try_stop_rq_job(job.id)
-        else:
+        elif self.dispatch_mode != "rq":
             mark_orphan_running_cancelled(db, job, reason=reason)
 
         db.refresh(job)
@@ -257,9 +266,15 @@ class ExecutionEngine:
         return check_job_dependencies(db, job)
 
     def _enqueue_claimed_job(self, job_id: int) -> None:
-        """分发已抢占的任务：rq 模式严格入队失败即报错，绝不静默降级本地线程池。"""
+        """分发已抢占的任务：rq 模式防重跳过必须显式回滚 DB，入队失败严禁静默降级本地线程池。"""
         if self.dispatch_mode == "rq":
-            enqueue_rq_job(execute_job_by_id, job_id)
+            enqueued = enqueue_rq_job(execute_job_by_id, job_id)
+            if not enqueued:
+                rollback_unscheduled_job(
+                    job_id,
+                    "RQ 入队因防重校验跳过，已回滚任务状态避免滞留 running",
+                    allow_retry=True,
+                )
             return
         fut = self._pool.submit(self.run_claimed_job, job_id)
         with self._lock:
@@ -283,8 +298,17 @@ class ExecutionEngine:
     def _try_stop_rq_job(job_id: int) -> None:
         try_stop_rq_job(job_id)
 
+    def _trigger_cancel_hook_safe(self, job_id: int) -> None:
+        with self._lock:
+            hook = self._cancel_hooks.get(job_id)
+        if hook is not None:
+            try:
+                hook()
+            except Exception as hook_exc:  # noqa: BLE001
+                logger.warning("任务 #%s 异常收口触发取消钩子失败: %s", job_id, hook_exc)
+
     def run_claimed_job(self, job_id: int) -> str:
-        """在后台 Worker 中执行已抢占的任务，并处理重试、超时、取消与下游唤醒。"""
+        """在后台 Worker 中执行已抢占的任务，并处理重试、超时、取消、BaseException 收口与下游唤醒。"""
         with SessionLocal() as db:
             job = db.get(Job, job_id)
             if job is None:
@@ -317,18 +341,32 @@ class ExecutionEngine:
         with self._lock:
             self._active_contexts[job_id] = ctx
 
+        rethrow_base_exc: BaseException | None = None
         try:
             outcome = handler(job_id, ctx)
         except Exception as exc:  # noqa: BLE001
             logger.exception("执行任务 #%s 抛出未捕获异常", job_id)
             outcome = JobExecutionOutcome(status="failed", error_message=str(exc))
+        except BaseException as exc:  # noqa: BLE001
+            logger.error("执行任务 #%s 捕获中断/超时信号（%s）: %s", job_id, exc.__class__.__name__, exc)
+            self._trigger_cancel_hook_safe(job_id)
+            is_timeout = exc.__class__.__name__ == "JobTimeoutException" or isinstance(exc, TimeoutError)
+            outcome = JobExecutionOutcome(
+                status="timed_out" if is_timeout else "failed",
+                error_message=f"任务执行超时被中断：{exc}" if is_timeout else f"任务执行被系统信号中断：{exc}",
+            )
+            rethrow_base_exc = exc
         finally:
             ctx.unregister_cancel_hook()
             with self._lock:
                 self._active_contexts.pop(job_id, None)
 
         final_status = finalize_job_outcome(job_id, outcome, claim_token=claim_token, attempt_no=attempt_no)
-        self.dispatch_pending_jobs()
+        if rethrow_base_exc is not None:
+            raise rethrow_base_exc
+        # RQ 模式下重试任务置为 retry_pending + next_retry_at，由调度器延迟捞取，避免旧 Job 未退时原地抢占
+        if not (self.dispatch_mode == "rq" and final_status == "retry_pending"):
+            self.dispatch_pending_jobs()
         return final_status
 
 

@@ -1,0 +1,38 @@
+# AI-Test-Project V2 后端核心运行时依赖（API 与 Scheduler 轻量镜像使用）
+# 严禁直接或间接引入 langgraph、jiwer、funasr 或外部 CI SDK
+fastapi>=0.115.0,<1.0
+uvicorn[standard]>=0.32.0,<1.0
+sqlalchemy>=2.0.36,<2.2
+alembic>=1.14.0,<2.0
+psycopg[binary]>=3.2.0,<4.0
+pydantic[email]>=2.10.0,<3.0
+pydantic-settings>=2.7.0,<3.0
+PyJWT>=2.10.0,<3.0
+bcrypt>=4.2.0,<5.0
+cryptography>=43.0.0,<51.0
+httpx>=0.28.0,<1.0
+redis>=5.2.0,<6.0
+python-multipart>=0.0.20,<1.0
+# 核心业务与数据/契约处理依赖（API 进程直接导入使用）
+PyYAML>=6.0,<7.0
+openpyxl>=3.1.0,<4.0
+defusedxml>=0.7.1,<1.0
+Faker>=33.0.0,<50.0
+hypothesis>=6.100.0,<7.0
+polyfactory>=3.0.0,<4.0
+schemathesis>=4.0.0,<5.0
+jsonpath-ng>=1.6.0,<2.0
+jsonschema>=4.20.0,<5.0
+# 原生任务调度与本地流水线依赖（唯一队列 SDK 为 RQ）
+rq>=2.1.0,<4.0
+apscheduler>=3.10.4,<4.0
+croniter>=2.0.0,<7.0
+# Agent（唯一框架 Pydantic AI，含 OpenAI / Anthropic 适配）、MCP 与可观测
+pydantic-ai-slim[openai,anthropic]>=1.0.0
+mcp>=1.0.0
+langfuse>=2.0.0,<6.0
+# 知识库检索（RAG：pgvector + 中文分词 + 多格式文档解析）
+pgvector>=0.3.6,<1.0
+jieba>=0.42.1,<1.0
+pypdf>=5.0.0,<7.0
+python-docx>=1.1.2,<2.0

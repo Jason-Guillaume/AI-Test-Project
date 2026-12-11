@@ -146,11 +146,12 @@ def check_dead_imports_and_syntax() -> tuple[bool, str]:
 
 def check_forbidden_deps_and_licenses() -> tuple[bool, str]:
     errors: list[str] = []
-    req_text = (BACKEND_DIR / "requirements.txt").read_text(encoding="utf-8").lower()
-    active_lines = [ln for ln in req_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-    for dep in FORBIDDEN_DEPS:
-        if any(dep in ln for ln in active_lines):
-            errors.append(f"[禁止依赖] backend/requirements.txt 包含 {dep}")
+    for req_file in sorted(BACKEND_DIR.glob("requirements*.txt")):
+        req_text = req_file.read_text(encoding="utf-8").lower()
+        active_lines = [ln for ln in req_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        for dep in FORBIDDEN_DEPS:
+            if any(dep in ln for ln in active_lines):
+                errors.append(f"[禁止依赖] backend/{req_file.name} 包含 {dep}")
 
     for notice_path in (REPO_ROOT / "THIRD_PARTY_NOTICES.md", REPO_ROOT / "docs" / "source-migration-matrix.md"):
         if not notice_path.is_file():

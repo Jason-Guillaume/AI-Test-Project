@@ -2,7 +2,12 @@
 .venv
 venv
 .pytest_cache
+.ruff_cache
 __pycache__
+**/__pycache__
 *.py[cod]
 *.log
+*.db
+*.sqlite*
+data
 tests

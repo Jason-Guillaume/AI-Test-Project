@@ -3,7 +3,7 @@ import { Button, Drawer, Select, Space, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { pipelinesApi } from '../api/pipelinesApi';
-import { LogViewer } from '@/shared/components/LogViewer';
+import { appendLogChunk, createIncrementalLogBuffer, LogViewer, type IncrementalLogBuffer } from '@/shared/components/LogViewer';
 import { EmptyState, ErrorState, LoadingState } from '@/shared/components/StateViews';
 import { StatusTag } from '@/shared/components/StatusTag';
 import { formatDuration } from '@/shared/lib/formatters';
@@ -12,7 +12,7 @@ const ACTIVE_STATUSES = new Set(['queued', 'running']);
 
 export function JobLogDrawer({ projectId, runId, onClose }: { projectId: number; runId: number; onClose: () => void }) {
   const [selectedStep, setSelectedStep] = useState<string>();
-  const [content, setContent] = useState('');
+  const [logBuffer, setLogBuffer] = useState<IncrementalLogBuffer>(() => createIncrementalLogBuffer());
   const [logError, setLogError] = useState<unknown>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const cursorRef = useRef(0);
@@ -40,14 +40,14 @@ export function JobLogDrawer({ projectId, runId, onClose }: { projectId: number;
 
   const handleReload = useCallback(() => {
     cursorRef.current = 0;
-    setContent('');
+    setLogBuffer(createIncrementalLogBuffer());
     setLogError(null);
     setReloadTick((v) => v + 1);
   }, []);
 
   useEffect(() => {
     cursorRef.current = 0;
-    setContent('');
+    setLogBuffer(createIncrementalLogBuffer());
     setLogError(null);
   }, [projectId, runId, stepKey]);
 
@@ -66,7 +66,9 @@ export function JobLogDrawer({ projectId, runId, onClose }: { projectId: number;
           if (cancelled) return;
           setLogError(null);
           if (page.content) {
-            setContent((prev) => (nextCursor === 0 ? page.content : prev + page.content));
+            const reset = nextCursor === 0;
+            const chunk = page.content;
+            setLogBuffer((prev) => appendLogChunk(reset ? createIncrementalLogBuffer() : prev, chunk));
           }
           nextCursor = page.next_offset;
           cursorRef.current = nextCursor;
@@ -94,8 +96,8 @@ export function JobLogDrawer({ projectId, runId, onClose }: { projectId: number;
   }, [projectId, runId, stepKey, isLive, reloadTick]);
 
   const lines = useMemo(
-    () => content.split(/\r?\n/).filter(Boolean).map((message) => ({ message })),
-    [content],
+    () => (logBuffer.pendingTail ? [...logBuffer.lines, { message: logBuffer.pendingTail }] : logBuffer.lines),
+    [logBuffer],
   );
 
   return (

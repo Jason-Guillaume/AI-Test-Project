@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.modules.execution.models import Job
+from app.modules.execution.rq_dispatcher import is_redis_cancel_flagged
 
 if TYPE_CHECKING:
     from app.modules.execution.engine import ExecutionEngine
@@ -63,6 +64,9 @@ class ExecutionContext:
 
     def is_cancel_requested(self) -> bool:
         if self._cancel_event.is_set():
+            return True
+        if is_redis_cancel_flagged(self.job_id):
+            self._cancel_event.set()
             return True
         with SessionLocal() as db:
             job = db.get(Job, self.job_id)

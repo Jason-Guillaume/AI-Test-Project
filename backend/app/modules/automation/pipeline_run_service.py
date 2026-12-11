@@ -197,7 +197,8 @@ class PipelineRunService:
             priority=req.priority, depends_on_job_ids=req.depends_on_job_ids,
             idempotency_key=req.idempotency_key or req.schedule_occurrence_key,
             is_idempotent=pipe.is_idempotent, max_retries=pipe.max_retries, timeout_seconds=pipe.timeout_seconds,
-            require_approval=bool(pipe.require_approval or dag.requires_approval), auto_dispatch=False,
+            require_approval=bool(pipe.require_approval or dag.requires_approval),
+            auto_dispatch=False, commit=False,
         )
         if deduplicated:
             existing_run = db.scalar(select(PipelineRun).where(PipelineRun.job_id == job.id))
@@ -268,7 +269,7 @@ class PipelineRunService:
             db, org_id=org_id, project_id=project_id, job_type="pipeline", user_id=auth.user_id, payload={},
             priority=req.priority, is_idempotent=pipe.is_idempotent, max_retries=pipe.max_retries,
             timeout_seconds=pipe.timeout_seconds, require_approval=bool(pipe.require_approval or dag.requires_approval),
-            auto_dispatch=False,
+            auto_dispatch=False, commit=False,
         )
         pinned_sha = "" if req.use_latest_commit else (prev_run.resolved_commit_sha or prev_run.requested_commit_sha or "")
         new_run = _create_pipeline_run_records(

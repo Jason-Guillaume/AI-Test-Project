@@ -45,16 +45,30 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
+    modulePreload: {
+      resolveDependencies: (_filename: string, deps: string[]) =>
+        deps.filter(
+          (dep) =>
+            !/(vendor-echarts|vendor-monaco|vendor-xyflow|vendor-antd-pro|vendor-antd-x|vendor-markdown|superagent-panel)/.test(
+              dep,
+            ),
+        ),
+    },
     rollupOptions: {
       output: {
         manualChunks: (id: string) => {
+          if (id.includes('/src/shared/components/SuperAgentPanel')) return 'superagent-panel';
           if (!id.includes('/node_modules/')) return undefined;
           if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'vendor-react';
           if (/\/node_modules\/(react-router|react-router-dom)\//.test(id)) return 'vendor-router';
           if (/\/node_modules\/@tanstack\//.test(id)) return 'vendor-query';
-          if (/\/node_modules\/echarts\//.test(id)) return 'vendor-echarts';
+          if (/\/node_modules\/@ant-design\/pro-/.test(id)) return 'vendor-antd-pro';
+          if (/\/node_modules\/@ant-design\/x\//.test(id)) return 'vendor-antd-x';
+          if (/\/node_modules\/(antd|@ant-design\/icons)\//.test(id)) return 'vendor-antd';
+          if (/\/node_modules\/(echarts|zrender)\//.test(id)) return 'vendor-echarts';
           if (/\/node_modules\/@xyflow\//.test(id)) return 'vendor-xyflow';
           if (/\/node_modules\/(@monaco-editor|monaco-editor)\//.test(id)) return 'vendor-monaco';
+          if (/\/node_modules\/(react-markdown|remark-gfm|unified|micromark|mdast)\//.test(id)) return 'vendor-markdown';
           if (/\/node_modules\/(axios|dayjs)\//.test(id)) return 'vendor-utilities';
           return undefined;
         },

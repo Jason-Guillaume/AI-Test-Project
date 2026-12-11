@@ -7,7 +7,7 @@
 import { MenuFoldOutlined, MenuUnfoldOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Card, Segmented, Space } from 'antd';
-import { useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { agentWorkbenchApi } from '../api/agentWorkbenchApi';
 import { parseDeepLinkContextParams } from '../api/contextScopeHelpers';
@@ -32,6 +32,50 @@ export function AgentWorkbenchPage() {
   return <AgentWorkbenchBody projectId={projectId} projectName={currentProject.name} />;
 }
 
+const WorkbenchConversationTab = memo(function WorkbenchConversationTab({
+  projectId,
+  sessionId,
+  onTotalChange,
+}: {
+  projectId: number;
+  sessionId?: number;
+  onTotalChange: (total: number) => void;
+}) {
+  const navigate = useNavigate();
+  const conv = useConversationSession({ projectId, scopeKey: 'workbench' });
+  useEffect(() => {
+    onTotalChange(conv.conversationsTotal);
+  }, [conv.conversationsTotal, onTotalChange]);
+  return (
+    <ConversationSidebar
+      conversations={conv.conversations}
+      total={conv.conversationsTotal}
+      hasMore={conv.hasMoreConversations}
+      loadingMore={conv.loadingMoreConversations}
+      onLoadMore={conv.loadMoreConversations}
+      loading={conv.conversationsLoading}
+      error={conv.conversationsError}
+      activeSessionId={sessionId ?? conv.activeSessionId}
+      searchText={conv.searchText}
+      includeArchived={conv.includeArchived}
+      onSearchChange={conv.setSearchText}
+      onToggleIncludeArchived={conv.setIncludeArchived}
+      onSelect={(sid) => {
+        const matched = conv.conversations.find((c) => c.id === sid);
+        if (matched?.active_task_id) navigate(`/workspace/ai/workbench/${matched.active_task_id}`);
+        else {
+          conv.setActiveSessionId(sid);
+          navigate('/workspace/ai/new');
+        }
+      }}
+      onCreateNew={() => navigate('/workspace/ai/new')}
+      onRename={conv.renameConversation}
+      onToggleArchive={conv.toggleArchiveConversation}
+      onRetry={() => void conv.refetchConversations()}
+    />
+  );
+});
+
 function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; projectName: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -49,7 +93,7 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
   const [streamNonce, setStreamNonce] = useState(0);
 
   const [tasksTotal, setTasksTotal] = useState<number | null>(null);
-  const conv = useConversationSession({ projectId, scopeKey: 'workbench' });
+  const [conversationsTotal, setConversationsTotal] = useState<number | null>(null);
 
   const parsedRouteId = routeTaskId && /^\d+$/.test(routeTaskId) ? Number(routeTaskId) : undefined;
   // 未指定路由任务时，仅向服务端取最新一条任务作为默认选中项（不受左栏关键词影响）
@@ -143,38 +187,13 @@ function AgentWorkbenchBody({ projectId, projectName }: { projectId: number; pro
           onChange={(v) => setLeftView(v as 'tasks' | 'conversations')}
           options={[
             { label: `任务 (${tasksTotal ?? '…'})`, value: 'tasks' },
-            { label: `对话 (${conv.conversationsTotal})`, value: 'conversations' },
+            { label: `对话${conversationsTotal != null ? ` (${conversationsTotal})` : ''}`, value: 'conversations' },
           ]}
         />
       )}
     >
       {leftView === 'conversations' ? (
-        <ConversationSidebar
-          conversations={conv.conversations}
-          total={conv.conversationsTotal}
-          hasMore={conv.hasMoreConversations}
-          loadingMore={conv.loadingMoreConversations}
-          onLoadMore={conv.loadMoreConversations}
-          loading={conv.conversationsLoading}
-          error={conv.conversationsError}
-          activeSessionId={sessionId ?? conv.activeSessionId}
-          searchText={conv.searchText}
-          includeArchived={conv.includeArchived}
-          onSearchChange={conv.setSearchText}
-          onToggleIncludeArchived={conv.setIncludeArchived}
-          onSelect={(sid) => {
-            const matched = conv.conversations.find((c) => c.id === sid);
-            if (matched?.active_task_id) navigate(`/workspace/ai/workbench/${matched.active_task_id}`);
-            else {
-              conv.setActiveSessionId(sid);
-              navigate('/workspace/ai/new');
-            }
-          }}
-          onCreateNew={() => navigate('/workspace/ai/new')}
-          onRename={conv.renameConversation}
-          onToggleArchive={conv.toggleArchiveConversation}
-          onRetry={() => void conv.refetchConversations()}
-        />
+        <WorkbenchConversationTab projectId={projectId} sessionId={sessionId} onTotalChange={setConversationsTotal} />
       ) : (
         <WorkbenchTaskList
           projectId={projectId}

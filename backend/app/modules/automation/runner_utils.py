@@ -61,8 +61,8 @@ def build_sanitized_env(
     return env, secret_values
 
 
-def terminate_process_tree(pid: int | None, grace_seconds: float = 2.0) -> None:
-    """真实终止以 pid 为首的整个进程组（SIGTERM -> 宽限期 -> SIGKILL）。"""
+def terminate_process_tree(pid: int | None, grace_seconds: float = 5.0) -> None:
+    """真实终止以 pid 为首的整个进程组（SIGTERM -> 5s 宽限期 -> SIGKILL）。"""
     if not pid or pid <= 0:
         return
     try:
@@ -102,9 +102,8 @@ def terminate_process_tree(pid: int | None, grace_seconds: float = 2.0) -> None:
 
 
 def make_preexec_limits(max_cpu_seconds: int | None, max_memory_mb: int | None) -> Callable[[], None]:
-    """在子进程内设置独立会话组（setsid）与受控资源限制。"""
+    """在子进程内设置受控 CPU 资源限制（进程组隔离由 Popen(start_new_session=True) 保障）。"""
     def _preexec() -> None:
-        os.setsid()
         if max_cpu_seconds and max_cpu_seconds > 0:
             try:
                 _soft, hard = resource.getrlimit(resource.RLIMIT_CPU)

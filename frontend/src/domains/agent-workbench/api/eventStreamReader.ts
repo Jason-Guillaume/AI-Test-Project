@@ -1,7 +1,7 @@
 /**
  * SuperAgent GET SSE 流式读取器、Supervisor 任务对话流读取器与 sessionStorage 游标工具。
  */
-import { tokenStore } from '@/shared/api/httpClient';
+import { authorizedFetch } from '@/shared/api/httpClient';
 import { INITIAL_STREAM_DRAFT_STATE, reconcileStreamDraft } from './sseActivityReducer';
 import { extractNumericCursor, parseSseStream } from './sseFrameParser';
 import type { SuperAgentEventEnvelope, TaskChatResponse } from './superagentTypes';
@@ -54,14 +54,12 @@ export async function consumeTaskEventSse(
   callbacks: SseReadCallbacks,
   signal: AbortSignal,
 ): Promise<{ closedByDone: boolean; cursorExpired: boolean }> {
-  const token = tokenStore.get();
   const url = `/api/v1/projects/${projectId}/superagent/tasks/${taskId}/events/stream?after_id=${afterId}`;
-  const resp = await fetch(url, {
+  const resp = await authorizedFetch(url, {
     method: 'GET',
     headers: {
       Accept: 'text/event-stream',
       ...(afterId > 0 ? { 'Last-Event-ID': String(afterId) } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     signal,
   });
@@ -132,13 +130,11 @@ export async function streamSupervisorChat(
   onDraft: (text: string) => void,
   signal: AbortSignal,
 ): Promise<TaskChatResponse> {
-  const token = tokenStore.get();
-  const response = await fetch(`/api/v1/projects/${projectId}/superagent/tasks/${taskId}/chat/stream`, {
+  const response = await authorizedFetch(`/api/v1/projects/${projectId}/superagent/tasks/${taskId}/chat/stream`, {
     method: 'POST',
     headers: {
       Accept: 'text/event-stream',
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(body),
     signal,

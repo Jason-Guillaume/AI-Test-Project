@@ -276,7 +276,50 @@ html, body, #root {
 .atp-loading { min-height: 220px; display: grid; place-content: center; justify-items: center; gap: var(--atp-space-md); color: var(--atp-muted); }
 .atp-loading[data-full-height="true"] { min-height: 65vh; }
 .atp-empty { padding: var(--atp-space-xxl) var(--atp-space-lg); text-align: center; }
-.atp-log-line { display: flex; gap: var(--atp-space-sm); white-space: pre-wrap; overflow-wrap: anywhere; content-visibility: auto; contain-intrinsic-block-size: auto 20px; }
+.atp-log-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 20px;
+  border-radius: 4px;
+  padding: 1px 4px;
+  transition: background-color 0.25s ease;
+}
+.atp-log-line-error {
+  background-color: color-mix(in srgb, var(--atp-danger) 10%, transparent);
+}
+.atp-log-line-flash {
+  background-color: color-mix(in srgb, var(--atp-danger) 28%, transparent);
+}
+.atp-log-line-number,
+.atp-log-level,
+.atp-log-timestamp {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.atp-log-line-number {
+  color: var(--atp-secondary);
+  min-width: 32px;
+  text-align: right;
+  user-select: none;
+}
+.atp-log-timestamp {
+  color: var(--atp-muted);
+}
+.atp-log-level {
+  font-weight: 600;
+}
+.atp-log-content {
+  min-width: 0;
+  flex: 1;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.atp-log-content-error {
+  color: var(--atp-danger);
+}
 .react-flow {
   --xy-background-color-default: var(--atp-subtle);
   --xy-node-color-default: var(--atp-text);

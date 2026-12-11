@@ -142,7 +142,22 @@ export function PipelineDetailView({
             {archived ? (
               <Button type="primary" icon={<UndoOutlined />} loading={restore.isPending} onClick={() => restore.mutate()}>恢复流水线</Button>
             ) : (
-              <Button danger loading={archive.isPending} onClick={() => archive.mutate()}>归档流水线</Button>
+              <Button
+                danger
+                loading={archive.isPending}
+                onClick={() => {
+                  modal.confirm({
+                    title: `确认归档流水线「${pipeline.name}」？`,
+                    content: '归档后将立即停止定时调度且拒绝新的触发；历史运行记录、版本与 Allure 报告将保留只读，后续可随时恢复。',
+                    okText: '确认归档',
+                    okButtonProps: { danger: true },
+                    cancelText: '取消',
+                    onOk: () => archive.mutateAsync(),
+                  });
+                }}
+              >
+                归档流水线
+              </Button>
             )}
           </Space>
         </Space>

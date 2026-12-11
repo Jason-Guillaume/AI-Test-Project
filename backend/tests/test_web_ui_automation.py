@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import json
-import threading
 import time
-from typing import Any
 
 from fastapi.testclient import TestClient
 
 from app.modules.web_testing.browser_runtime import list_active_run_ids
+from tests.helpers.execution_helpers import wait_web_run
 from tests.helpers.web_security_target import setup_web_security_project, start_target_server
 
 
@@ -78,7 +77,7 @@ def test_web_ui_playwright_full_lifecycle(client: TestClient, admin_token: str) 
             },
         )
         assert run1.status_code == 200, run1.text
-        run1_data = run1.json()
+        run1_data = wait_web_run(client, h, pid, run1.json()["id"])
         assert run1_data["status"] == "passed", run1_data
         assert run1_data["summary_json"]["resources_reclaimed"] is True
         saved_auth_id = run1_data["summary_json"]["saved_auth_profile_id"]
@@ -110,7 +109,8 @@ def test_web_ui_playwright_full_lifecycle(client: TestClient, admin_token: str) 
                 ],
             },
         )
-        assert run2.status_code == 200 and run2.json()["status"] == "passed"
+        assert run2.status_code == 200
+        assert wait_web_run(client, h, pid, run2.json()["id"])["status"] == "passed"
 
         # 5. 断言失败场景：验证自动采集失败截图与 Trace 且资源回收
         run_fail = client.post(
@@ -125,7 +125,7 @@ def test_web_ui_playwright_full_lifecycle(client: TestClient, admin_token: str) 
             },
         )
         assert run_fail.status_code == 200
-        fail_data = run_fail.json()
+        fail_data = wait_web_run(client, h, pid, run_fail.json()["id"])
         assert fail_data["status"] == "failed"
         assert fail_data["summary_json"]["resources_reclaimed"] is True
         fail_arts = client.get(f"/api/v1/projects/{pid}/artifacts", headers=h, params={"run_id": fail_data["id"]}).json()
@@ -141,37 +141,31 @@ def test_web_ui_playwright_full_lifecycle(client: TestClient, admin_token: str) 
         )
         assert unauth.status_code == 403
 
-        # 7. 真实任务取消与资源回收
-        cancel_result_holder: dict[str, Any] = {}
-
-        def _run_cancellable() -> None:
-            r = client.post(
-                f"/api/v1/projects/{pid}/web-testing/execute",
-                headers=h,
-                json={
-                    "name": "可取消慢任务",
-                    "start_url": f"{base_url}/ui/slow",
-                    "steps": [{"action": "wait", "value": 1500} for _ in range(6)],
-                },
-            )
-            cancel_result_holder["resp"] = r
-
-        worker = threading.Thread(target=_run_cancellable)
-        worker.start()
+        # 7. 真实任务取消与资源回收（异步提交立刻返回 run_id，后台 Worker 运行中被取消）
+        r_cancel_submit = client.post(
+            f"/api/v1/projects/{pid}/web-testing/execute",
+            headers=h,
+            json={
+                "name": "可取消慢任务",
+                "start_url": f"{base_url}/ui/slow",
+                "steps": [{"action": "wait", "value": 1500} for _ in range(6)],
+            },
+        )
+        assert r_cancel_submit.status_code == 200
+        slow_run_id = r_cancel_submit.json()["id"]
         active_id: int | None = None
         for _ in range(50):
             ids = list_active_run_ids()
-            if ids:
-                active_id = ids[-1]
+            if slow_run_id in ids:
+                active_id = slow_run_id
                 break
             time.sleep(0.1)
         assert active_id is not None
         cancel_resp = client.post(f"/api/v1/projects/{pid}/web-testing/runs/{active_id}/cancel", headers=h)
         assert cancel_resp.status_code == 200 and cancel_resp.json()["cancel_signalled"] is True
-        worker.join(timeout=15)
-        assert cancel_result_holder["resp"].status_code == 200
-        assert cancel_result_holder["resp"].json()["status"] == "cancelled"
-        assert cancel_result_holder["resp"].json()["summary_json"]["resources_reclaimed"] is True
+        cancelled_run = wait_web_run(client, h, pid, slow_run_id)
+        assert cancelled_run["status"] == "cancelled"
+        assert cancelled_run["summary_json"]["resources_reclaimed"] is True
 
         # 8. Agent 受控页面探索生成草稿 -> 未审核拒绝执行 -> 人工审核通过 -> 正式执行通过
         draft = client.post(
@@ -213,6 +207,8 @@ def test_web_ui_playwright_full_lifecycle(client: TestClient, admin_token: str) 
                 "test_data": {"username_input_2": "qa_bob", "password": "Pwd123456!"},
             },
         )
-        assert exec_approved.status_code == 200 and exec_approved.json()["status"] == "passed", exec_approved.text
+        assert exec_approved.status_code == 200, exec_approved.text
+        approved_run = wait_web_run(client, h, pid, exec_approved.json()["id"])
+        assert approved_run["status"] == "passed", approved_run
     finally:
         srv.shutdown()

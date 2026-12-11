@@ -119,6 +119,15 @@ def _register_maintenance_jobs(scheduler: Any) -> None:
     )
     scheduler._scheduler.resume_job("atp_dispatch_workspace_jobs")
     scheduler._scheduler.add_job(
+        lambda: execution_engine.dispatch_pending_jobs(),
+        trigger="interval",
+        seconds=2,
+        id="atp_dispatch_pending_jobs",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler._scheduler.add_job(
         sync_published_pipeline_schedules,
         trigger="interval",
         seconds=SCHEDULER_SYNC_INTERVAL_SECONDS,

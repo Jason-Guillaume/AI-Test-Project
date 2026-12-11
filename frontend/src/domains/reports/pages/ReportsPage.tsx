@@ -268,7 +268,12 @@ export function ReportsPage() {
                 rowKey="id"
                 loading={detailQuery.isFetching}
                 dataSource={detailQuery.data?.results ?? []}
-                pagination={false}
+                pagination={{
+                  defaultPageSize: 50,
+                  showSizeChanger: true,
+                  pageSizeOptions: [20, 50, 100, 200],
+                  showTotal: (t) => `共 ${t} 条明细`,
+                }}
                 columns={[
                   { title: '用例标题', dataIndex: 'case_title' },
                   { title: '状态', dataIndex: 'status', width: 85, render: (v: string) => <StatusTag value={v} /> },

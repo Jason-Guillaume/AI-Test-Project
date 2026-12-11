@@ -235,7 +235,10 @@ paths:
             },
         )
         assert web_run.status_code == 200
-        assert web_run.json()["status"] == "passed", web_run.text
+        from tests.helpers.execution_helpers import wait_web_run
+
+        web_run_final = wait_web_run(client, h, pid, web_run.json()["id"])
+        assert web_run_final["status"] == "passed", web_run_final
         arts = client.get(f"/api/v1/projects/{pid}/artifacts?run_id={web_run.json()['id']}", headers=h).json()
         kinds = {a["kind"] for a in arts}
         assert "screenshot" in kinds and "trace" in kinds

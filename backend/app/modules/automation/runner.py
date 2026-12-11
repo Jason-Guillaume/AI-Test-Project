@@ -93,18 +93,35 @@ def _build_inner_command(command: str | list[str]) -> list[str]:
     return ["/bin/sh", "-c", command]
 
 
+def _drain_stream_eof(
+    stdout_fd: int, pending_line: str, decoder: codecs.IncrementalDecoder,
+    emit_line: Callable[[str], int], log_fp: BinaryIO,
+) -> tuple[str, int]:
+    raw_chunk, _ = read_available_bytes(stdout_fd)
+    if raw_chunk:
+        pending_line += decoder.decode(raw_chunk)
+    pending_line += decoder.decode(b"", final=True)
+    return flush_complete_lines(pending_line, flush_tail=True, write_line_fn=emit_line, log_fp=log_fp)
+
+
+def _poll_stream_chunk(
+    sel: selectors.BaseSelector, proc: subprocess.Popen[bytes], stdout_fd: int,
+    pending_line: str, decoder: codecs.IncrementalDecoder, emit_line: Callable[[str], int], log_fp: BinaryIO,
+) -> tuple[str, int, bool]:
+    if sel.select(timeout=0.1):
+        raw_chunk, eof = read_available_bytes(stdout_fd)
+        if raw_chunk:
+            pending_line += decoder.decode(raw_chunk)
+            pending_line, delta = flush_complete_lines(pending_line, flush_tail=False, write_line_fn=emit_line, log_fp=log_fp)
+            return pending_line, delta, eof
+        return pending_line, 0, eof
+    return pending_line, 0, proc.poll() is not None
+
+
 def _stream_process_output(
-    proc: subprocess.Popen[bytes],
-    *,
-    log_fp: BinaryIO,
-    hasher: Any,
-    secret_values: list[str],
-    output_vars: dict[str, str],
-    timeout_seconds: int,
-    t0: float,
-    is_cancelled: Callable[[], bool] | None,
-    on_heartbeat: Callable[[], None] | None,
-    terminate_fn: Callable[[], None],
+    proc: subprocess.Popen[bytes], *, log_fp: BinaryIO, hasher: Any, secret_values: list[str],
+    output_vars: dict[str, str], timeout_seconds: int, t0: float,
+    is_cancelled: Callable[[], bool] | None, on_heartbeat: Callable[[], None] | None, terminate_fn: Callable[[], None],
 ) -> tuple[int | None, bool, bool, int]:
     """非阻塞轮询读取子进程输出，避免无换行进度输出阻塞心跳、取消与超时检测。"""
     sel = selectors.DefaultSelector()
@@ -113,18 +130,12 @@ def _stream_process_output(
     os.set_blocking(stdout_fd, False)
     sel.register(stdout_fd, selectors.EVENT_READ)
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-    cancelled_flag = False
-    timed_out_flag = False
-    written_bytes = 0
-    pending_line = ""
-    last_hb = time.monotonic()
-    last_partial_flush = last_hb
+    cancelled_flag, timed_out_flag, written_bytes, pending_line = False, False, 0, ""
+    last_hb = last_partial_flush = time.monotonic()
     secret_guard_len = max((len(s) - 1 for s in secret_values if len(s) >= 4), default=0)
 
-    def _emit_line(line: str) -> int:
-        return write_masked_log_line(
-            line, secret_values=secret_values, output_vars=output_vars, log_fp=log_fp, hasher=hasher
-        )
+    def _emit(line: str) -> int:
+        return write_masked_log_line(line, secret_values=secret_values, output_vars=output_vars, log_fp=log_fp, hasher=hasher)
 
     try:
         while True:
@@ -141,37 +152,19 @@ def _stream_process_output(
                 on_heartbeat()
                 last_hb = now_mono
 
-            eof = False
-            if sel.select(timeout=0.1):
-                raw_chunk, eof = read_available_bytes(stdout_fd)
-                if raw_chunk:
-                    pending_line += decoder.decode(raw_chunk)
-                    pending_line, delta = flush_complete_lines(
-                        pending_line, flush_tail=False, write_line_fn=_emit_line, log_fp=log_fp
-                    )
-                    written_bytes += delta
-            elif proc.poll() is not None:
-                raw_chunk, _ = read_available_bytes(stdout_fd)
-                if raw_chunk:
-                    pending_line += decoder.decode(raw_chunk)
-                eof = True
-
+            pending_line, delta, eof = _poll_stream_chunk(sel, proc, stdout_fd, pending_line, decoder, _emit, log_fp)
+            written_bytes += delta
             if pending_line and not eof and (now_mono - last_partial_flush >= 0.5):
                 pending_line, delta = flush_complete_lines(
                     pending_line, flush_tail=False, flush_partial=True,
-                    secret_guard_len=secret_guard_len, write_line_fn=_emit_line, log_fp=log_fp,
+                    secret_guard_len=secret_guard_len, write_line_fn=_emit, log_fp=log_fp,
                 )
                 written_bytes += delta
                 last_partial_flush = now_mono
-
             if eof:
-                pending_line += decoder.decode(b"", final=True)
-                pending_line, delta = flush_complete_lines(
-                    pending_line, flush_tail=True, write_line_fn=_emit_line, log_fp=log_fp
-                )
+                pending_line, delta = _drain_stream_eof(stdout_fd, pending_line, decoder, _emit, log_fp)
                 written_bytes += delta
                 break
-
         exit_code = proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
         terminate_fn()
@@ -180,7 +173,6 @@ def _stream_process_output(
         sel.close()
         if proc.stdout:
             proc.stdout.close()
-
     return exit_code, cancelled_flag, timed_out_flag, written_bytes
 
 
@@ -220,26 +212,14 @@ def _spawn_step_process(
             network_policy=network_policy,
         )
         return subprocess.Popen(
-            docker_cmd,
-            cwd=str(cwd),
-            shell=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=False,
-            bufsize=0,
-            preexec_fn=os.setsid,
+            docker_cmd, cwd=str(cwd), shell=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=False, bufsize=0, start_new_session=True,
         )
 
+    preexec = make_preexec_limits(max_cpu_seconds, max_memory_mb) if (max_cpu_seconds and max_cpu_seconds > 0) else None
     return subprocess.Popen(
-        inner_args,
-        cwd=str(cwd),
-        env=env,
-        shell=False,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=False,
-        bufsize=0,
-        preexec_fn=make_preexec_limits(max_cpu_seconds, max_memory_mb),
+        inner_args, cwd=str(cwd), env=env, shell=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=False, bufsize=0, start_new_session=True, preexec_fn=preexec,
     )
 
 
@@ -377,21 +357,15 @@ def run_local_command(
         if register_cancel_hook:
             register_cancel_hook(_terminate_step)
 
-        return _execute_and_log_step(
-            proc=proc,
-            rel_log_path=rel_log_path,
-            abs_log_path=abs_log_path,
-            started_at=started_at,
-            step_key=step_key,
-            cwd=cwd,
-            isolation=isolation,
-            secret_values=secret_values,
-            timeout_seconds=timeout_seconds,
-            t0=t0,
-            is_cancelled=is_cancelled,
-            on_heartbeat=on_heartbeat,
-            terminate_fn=_terminate_step,
-            cancel_state=cancel_state,
-        )
+        try:
+            return _execute_and_log_step(
+                proc=proc, rel_log_path=rel_log_path, abs_log_path=abs_log_path, started_at=started_at,
+                step_key=step_key, cwd=cwd, isolation=isolation, secret_values=secret_values,
+                timeout_seconds=timeout_seconds, t0=t0, is_cancelled=is_cancelled,
+                on_heartbeat=on_heartbeat, terminate_fn=_terminate_step, cancel_state=cancel_state,
+            )
+        except BaseException:
+            _terminate_step()
+            raise
     finally:
         cleanup_step_temp_dir(step_tmp_dir)

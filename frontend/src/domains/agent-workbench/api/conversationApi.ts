@@ -2,7 +2,7 @@
  * SuperAgent 统一持久会话 API 与 SSE 流式读取器。
  * 供对话首页（TaskComposerPage）、三栏工作台（AgentWorkbenchPage）与全局上下文助手（SuperAgentPanel）共用。
  */
-import { httpClient, tokenStore } from '@/shared/api/httpClient';
+import { authorizedFetch, httpClient } from '@/shared/api/httpClient';
 import type { Paginated, Schemas } from '@/shared/api/types';
 import { normalizeSseEnvelope, parseSseStream } from './sseFrameParser';
 import type { SuperAgentEventEnvelope, TaskMode, TaskModelRole } from './superagentTypes';
@@ -219,15 +219,13 @@ export async function streamConversationMessage(
   },
   signal: AbortSignal,
 ): Promise<ConversationStreamDone> {
-  const token = tokenStore.get();
-  const response = await fetch(
+  const response = await authorizedFetch(
     `/api/v1/projects/${projectId}/superagent/conversations/${sessionId}/messages/stream`,
     {
       method: 'POST',
       headers: {
         Accept: 'text/event-stream',
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify(payload),
       signal,

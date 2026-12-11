@@ -7,8 +7,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { consumeTaskEventSse, readEventCursor, writeEventCursor } from '../api/eventStreamReader';
 import { dedupSortTaskEvents } from '../api/sseFrameParser';
+import { createThrottledBuffer } from '../api/streamThrottle';
 import { superagentApi, type SuperAgentEventEnvelope, type TaskDetailResponse } from '../api/superagentApi';
-import { getErrorMessage } from '@/shared/api/httpClient';
+import { AuthExpiredError, getErrorMessage } from '@/shared/api/httpClient';
 
 export type StreamConnectionState = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'closed' | 'error';
 
@@ -79,11 +80,20 @@ export function useTaskEventStream({
     let activeController: AbortController | null = null;
     let attempt = 0;
 
-    seenIdsRef.current = new Set();
-    oldestIdRef.current = null;
+    seenIdsRef.current = new Set(); oldestIdRef.current = null;
     const storedCursor = readEventCursor(projectId, taskId);
     cursorRef.current = storedCursor;
     setCursor(storedCursor); setEvents([]); setError(''); setHasOlderEvents(false);
+
+    const incomingBuf = createThrottledBuffer<SuperAgentEventEnvelope[]>([], (batch) => {
+      incomingBuf.reset([]);
+      if (disposed || batch.length === 0) return;
+      for (const item of applyIncoming(batch, false)) {
+        onEventRef.current?.(item);
+        const key = item.event_type || item.event_family;
+        if (SNAPSHOT_PREFIXES.some((p) => key.startsWith(p))) scheduleSnapshot();
+      }
+    }, 50);
 
     const applyIncoming = (incoming: SuperAgentEventEnvelope[], replace: boolean) => {
       if (replace) { seenIdsRef.current = new Set(); oldestIdRef.current = null; cursorRef.current = 0; }
@@ -156,25 +166,21 @@ export function useTaskEventStream({
           projectId, taskId, cursorRef.current,
           {
             onOpen: () => { attempt = 0; setConnectionState('live'); },
-            onEvent: (parsed) => {
-              for (const item of applyIncoming([parsed], false)) {
-                onEventRef.current?.(item);
-                const key = item.event_type || item.event_family;
-                if (SNAPSHOT_PREFIXES.some((p) => key.startsWith(p))) scheduleSnapshot();
-              }
-            },
-            onCursorExpired: () => { writeEventCursor(projectId, taskId, 0); cursorRef.current = 0; },
-            onDone: () => scheduleSnapshot(),
+            onEvent: (parsed) => { incomingBuf.push((prev) => [...prev, parsed]); },
+            onCursorExpired: () => { incomingBuf.reset([]); writeEventCursor(projectId, taskId, 0); cursorRef.current = 0; },
+            onDone: () => { incomingBuf.flush(); scheduleSnapshot(); },
             onErrorEvent: (raw) => setError(raw),
           },
           controller.signal,
         );
         if (disposed) return;
+        incomingBuf.flush();
         if (cursorExpired) { void runCycle(true, true); return; }
         if (closedByDone) { setConnectionState('closed'); return; }
         scheduleRetry();
       } catch (cause) {
         if (disposed || controller.signal.aborted) return;
+        if (cause instanceof AuthExpiredError) { setConnectionState('error'); setError(cause.message); return; }
         scheduleRetry(getErrorMessage(cause, '事件流断开，正在续传'));
       }
     };
@@ -182,6 +188,7 @@ export function useTaskEventStream({
     void runCycle(false, false);
     return () => {
       disposed = true;
+      incomingBuf.cancel();
       activeController?.abort();
       if (retryTimer) window.clearTimeout(retryTimer);
       if (syncTimer) window.clearTimeout(syncTimer);

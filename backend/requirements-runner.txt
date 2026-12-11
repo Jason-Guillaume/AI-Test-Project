@@ -1,0 +1,8 @@
+# AI-Test-Project V2 测试执行器专用依赖（仅打入 rq-worker 镜像与本地测试环境）
+playwright>=1.50.0,<2.0
+pytest>=8.3.0,<10.0
+pytest-asyncio>=0.25.0,<2.0
+pytest-xdist>=3.6.0,<4.0
+pytest-rerunfailures>=15.0,<17.0
+respx>=0.22.0,<1.0
+allure-pytest>=2.13.5,<3.0

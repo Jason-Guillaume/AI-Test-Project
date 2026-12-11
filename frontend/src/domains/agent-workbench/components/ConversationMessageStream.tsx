@@ -12,7 +12,7 @@ import {
   ShareAltOutlined,
 } from '@ant-design/icons';
 import { Alert, Button, Card, Space, Spin, Tag, Typography } from 'antd';
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { ConversationMessage } from '../api/conversationApi';
 import type { LiveActivityItem } from '../api/sseActivityReducer';
 import type { HumanDecision, HumanRequest, PlanRevision, SuperAgentTask, WorkerRun } from '../api/superagentTypes';
@@ -50,6 +50,48 @@ interface ConversationMessageStreamProps {
   compact?: boolean;
 }
 
+const ConversationMessageItem = memo(function ConversationMessageItem({
+  msg,
+  histActivities,
+  compact,
+}: {
+  msg: ConversationMessage;
+  histActivities: LiveActivityItem[];
+  compact: boolean;
+}) {
+  const isUser = msg.role === 'user';
+  const citations = Array.isArray(msg.structured_output?.citations)
+    ? (msg.structured_output.citations as Array<Record<string, unknown>>)
+    : [];
+  return (
+    <div className="atp-chat-turn" data-role={isUser ? 'user' : 'assistant'}>
+      <div className="atp-chat-meta">
+        <Typography.Text strong className="atp-chat-author">{isUser ? '你' : 'Supervisor'}</Typography.Text>
+        {msg.created_at ? (
+          <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>{formatDateTime(msg.created_at)}</Typography.Text>
+        ) : null}
+      </div>
+      <div className="atp-chat-bubble" data-role={isUser ? 'user' : 'assistant'}>
+        {histActivities.length > 0 ? (
+          <AgentActivityTimeline items={histActivities} compact={compact} />
+        ) : null}
+        <MarkdownViewer content={msg.content} />
+        {citations.length > 0 ? (
+          <Space wrap size={4} style={{ marginTop: 8 }}>
+            {citations.slice(0, 4).map((c, idx) => (
+              <Tag key={idx} color="cyan" style={{ margin: 0, fontSize: 11 }}>
+                引用：{String(c.document_title ?? c.title ?? c.chunk_id ?? `#${idx + 1}`)}
+              </Tag>
+            ))}
+          </Space>
+        ) : null}
+      </div>
+    </div>
+  );
+});
+
+const EMPTY_ACTIVITIES: LiveActivityItem[] = [];
+
 export function ConversationMessageStream({
   messages, hasMore = false, loadingEarlier = false, earlierError = null, onLoadEarlier,
   streaming, streamDraft, nonStreamingNotice, fallbackNotice, liveActivities = [],
@@ -63,14 +105,17 @@ export function ConversationMessageStream({
   const runningWorkers = workers.filter((w) => ['running', 'ready', 'review_pending'].includes(w.phase));
   const showTaskCard = Boolean(task && (latestPlan || workers.length > 0 || task.phase === 'planning'));
 
-  const triggerLoadEarlier = () => {
+  const triggerLoadEarlier = useCallback(() => {
     if (!onLoadEarlier || loadingEarlier || !hasMore) return;
     const scroller = streamRef.current?.parentElement;
     if (scroller && messages[0]) {
       anchorRef.current = { height: scroller.scrollHeight, top: scroller.scrollTop, firstId: messages[0].id };
     }
     void onLoadEarlier();
-  };
+  }, [hasMore, loadingEarlier, messages, onLoadEarlier]);
+
+  const scrollStateRef = useRef({ hasMore, loadingEarlier, earlierError, triggerLoadEarlier });
+  scrollStateRef.current = { hasMore, loadingEarlier, earlierError, triggerLoadEarlier };
 
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
@@ -80,15 +125,19 @@ export function ConversationMessageStream({
     anchorRef.current = null;
   }, [messages]);
 
+  // 仅在滚动容器存在或 hasMore 切换时绑定一次监听，回调内通过 ref 读取最新状态，彻底消除流式渲染反复重绑
   useEffect(() => {
     const scroller = streamRef.current?.parentElement;
-    if (!scroller || !hasMore || !onLoadEarlier) return;
+    if (!scroller || !hasMore) return;
     const onScroll = () => {
-      if (scroller.scrollTop <= 36 && !loadingEarlier && !earlierError) triggerLoadEarlier();
+      const state = scrollStateRef.current;
+      if (scroller.scrollTop <= 36 && state.hasMore && !state.loadingEarlier && !state.earlierError) {
+        state.triggerLoadEarlier();
+      }
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
     return () => scroller.removeEventListener('scroll', onScroll);
-  });
+  }, [hasMore]);
 
   return (
     <div ref={streamRef} className="atp-chat-stream" data-compact={compact}>
@@ -109,38 +158,14 @@ export function ConversationMessageStream({
         </div>
       ) : null}
 
-      {messages.map((msg) => {
-        const isUser = msg.role === 'user';
-        const citations = Array.isArray(msg.structured_output?.citations)
-          ? (msg.structured_output.citations as Array<Record<string, unknown>>)
-          : [];
-        const histActivities = !isUser ? (historicalActivitiesByMessageId[msg.id] ?? []) : [];
-        return (
-          <div key={msg.id} className="atp-chat-turn" data-role={isUser ? 'user' : 'assistant'}>
-            <div className="atp-chat-meta">
-              <Typography.Text strong className="atp-chat-author">{isUser ? '你' : 'Supervisor'}</Typography.Text>
-              {msg.created_at ? (
-                <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>{formatDateTime(msg.created_at)}</Typography.Text>
-              ) : null}
-            </div>
-            <div className="atp-chat-bubble" data-role={isUser ? 'user' : 'assistant'}>
-              {histActivities.length > 0 ? (
-                <AgentActivityTimeline items={histActivities} compact={compact} />
-              ) : null}
-              <MarkdownViewer content={msg.content} />
-              {citations.length > 0 ? (
-                <Space wrap size={4} style={{ marginTop: 8 }}>
-                  {citations.slice(0, 4).map((c, idx) => (
-                    <Tag key={idx} color="cyan" style={{ margin: 0, fontSize: 11 }}>
-                      引用：{String(c.document_title ?? c.title ?? c.chunk_id ?? `#${idx + 1}`)}
-                    </Tag>
-                  ))}
-                </Space>
-              ) : null}
-            </div>
-          </div>
-        );
-      })}
+      {messages.map((msg) => (
+        <ConversationMessageItem
+          key={msg.id}
+          msg={msg}
+          histActivities={msg.role !== 'user' ? (historicalActivitiesByMessageId[msg.id] ?? EMPTY_ACTIVITIES) : EMPTY_ACTIVITIES}
+          compact={compact}
+        />
+      ))}
 
       {showTaskCard && task ? (
         <Card size="small" className="atp-task-summary-card">

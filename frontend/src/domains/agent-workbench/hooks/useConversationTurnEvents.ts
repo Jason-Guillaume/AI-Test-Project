@@ -21,6 +21,7 @@ import {
   INITIAL_STREAM_DRAFT_STATE, reconcileStreamDraft, reduceLiveActivityDedup,
   type LiveActivityItem, type StreamDraftState,
 } from '../api/sseActivityReducer';
+import { AuthExpiredError } from '@/shared/api/httpClient';
 
 const MAX_RECONNECT_ATTEMPTS = 3;
 
@@ -129,11 +130,13 @@ export function useConversationTurnEvents(params: UseConversationTurnEventsParam
           return isOwned() ? await onFinishTurn(sessionId, result, isOwned) : null;
         } catch (err) {
           if (!isOwned()) return null;
+          if (err instanceof AuthExpiredError) {
+            setTurnPhase('failed'); setLastError({ code: err.code, message: err.message }); return null;
+          }
           const code = err instanceof ConversationStreamError ? err.code : 'STREAM_INTERRUPTED';
           const msg = err instanceof ConversationStreamError ? err.message : '连接中断，正在尝试重新订阅';
           if (code !== 'STREAM_INTERRUPTED' && !code.startsWith('HTTP_5')) {
-            setTurnPhase('failed');
-            setLastError({ code, message: msg });
+            setTurnPhase('failed'); setLastError({ code, message: msg });
             void queryClient.invalidateQueries({ queryKey: ['superagent', projectId, 'conversation-events', sessionId] });
             return null;
           }
@@ -147,18 +150,14 @@ export function useConversationTurnEvents(params: UseConversationTurnEventsParam
             clearStoredTurnCursor(projectId, sessionId, clientMessageId);
             setTurnPhase(snap.phase === 'cancelled' ? 'idle' : 'failed');
             if (snap.phase === 'failed') {
-              setLastError({
-                code: snap.error_code || 'TURN_INTERRUPTED',
-                message: snap.error_message || '本轮执行已中断，请核对已产生结果后按需重试',
-              });
+              setLastError({ code: snap.error_code || 'TURN_INTERRUPTED', message: snap.error_message || '本轮执行已中断，请核对已产生结果后按需重试' });
             }
             void queryClient.invalidateQueries({ queryKey: ['superagent', projectId, 'conversation-detail', sessionId] });
             void queryClient.invalidateQueries({ queryKey: ['superagent', projectId, 'conversation-events', sessionId] });
             return null;
           }
           if (attempt >= MAX_RECONNECT_ATTEMPTS) {
-            setTurnPhase('reconnecting');
-            setLastError({ code: 'STREAM_INTERRUPTED', message: '网络连接多次中断，后台可能仍在执行，可点击刷新重连' });
+            setTurnPhase('reconnecting'); setLastError({ code: 'STREAM_INTERRUPTED', message: '网络连接多次中断，后台可能仍在执行，可点击刷新重连' });
             return null;
           }
           setTurnPhase('reconnecting');
@@ -168,11 +167,8 @@ export function useConversationTurnEvents(params: UseConversationTurnEventsParam
       return null;
     } finally {
       if (!unmountedRef.current && activeRequestRef.current?.requestId === token.requestId) {
-        activeRequestRef.current = null;
-        activeTurnRef.current = null;
-        setStreaming(false);
-        setDraftStateStream(INITIAL_STREAM_DRAFT_STATE);
-        setPendingUserText('');
+        activeRequestRef.current = null; activeTurnRef.current = null;
+        setStreaming(false); setDraftStateStream(INITIAL_STREAM_DRAFT_STATE); setPendingUserText('');
       }
     }
   }, [

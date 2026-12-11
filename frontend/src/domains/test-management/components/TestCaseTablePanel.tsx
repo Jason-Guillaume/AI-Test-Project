@@ -46,7 +46,7 @@ export function TestCaseTablePanel({
   onKeywordChange, onReviewFilterChange, onPriorityFilterChange, onCaseTypeFilterChange,
   onSelectedIdsChange, onEditCase, onRunSelected,
 }: TestCaseTablePanelProps) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [moveSuiteId, setMoveSuiteId] = useState<number | undefined>(undefined);
@@ -94,6 +94,16 @@ export function TestCaseTablePanel({
   });
 
   const dirOf = (col: string) => (sortBy === col ? (sortOrder === 'asc' ? 'ascend' : 'descend') : null);
+  const confirmBatch = (title: string, actionDesc: string, onOk: () => Promise<unknown>, danger = false) => {
+    modal.confirm({
+      title,
+      content: `即将对跨页已选中的 ${selectedIds.length} 条测试用例${actionDesc}，确认继续？`,
+      okText: danger ? '确认删除' : '确认执行',
+      okButtonProps: danger ? { danger: true } : undefined,
+      cancelText: '取消',
+      onOk,
+    });
+  };
 
   return (
     <Card size="small">
@@ -115,30 +125,43 @@ export function TestCaseTablePanel({
         </Space>
         {selectedIds.length > 0 && (
           <Space wrap>
-            <Tag color="blue">跨页已选 {selectedIds.length} 项</Tag>
-            <Button size="small" type="link" onClick={() => onSelectedIdsChange([])}>清空</Button>
+            <Tag color="blue">跨页已选 {selectedIds.length} 条</Tag>
+            <Button size="small" type="link" onClick={() => onSelectedIdsChange([])}>清空选择</Button>
             <Select
               size="small" allowClear placeholder="移动到套件..." style={{ width: 145 }} value={moveSuiteId}
               disabled={batchPatchMutation.isPending}
-              onChange={(sid) => { setMoveSuiteId(sid); if (sid) batchPatchMutation.mutate({ label: '批量移动', body: { suite_id: sid } }); }}
+              onChange={(sid) => {
+                if (!sid) { setMoveSuiteId(undefined); return; }
+                const targetName = suites.find((s) => s.id === sid)?.name ?? `#${sid}`;
+                confirmBatch('确认批量移动用例', `移动到套件「${targetName}」`, () =>
+                  batchPatchMutation.mutateAsync({ label: '批量移动', body: { suite_id: sid } }));
+              }}
               options={suites.map((s) => ({ value: s.id, label: s.name }))}
             />
             <Select
               size="small" allowClear placeholder="修改类型..." style={{ width: 110 }} value={batchType}
               disabled={batchPatchMutation.isPending}
               onChange={(t) => {
-                setBatchType(t);
-                if (t) batchPatchMutation.mutate({ label: '批量修改类型', body: { case_type: t as NonNullable<Schemas['TestCaseBatchUpdate']['case_type']> } });
+                if (!t) { setBatchType(undefined); return; }
+                confirmBatch('确认批量修改类型', `类型统一修改为「${t}」`, () =>
+                  batchPatchMutation.mutateAsync({ label: '批量修改类型', body: { case_type: t as NonNullable<Schemas['TestCaseBatchUpdate']['case_type']> } }));
               }}
               options={CASE_TYPES.map((t) => ({ value: t, label: t }))}
             />
             <Button size="small" type="primary" onClick={onRunSelected}>运行所选</Button>
-            <Button size="small" loading={batchPatchMutation.isPending} onClick={() => batchPatchMutation.mutate({ label: '批量审核通过', body: { review_status: 'approved' } })}>
+            <Button
+              size="small" loading={batchPatchMutation.isPending}
+              onClick={() => confirmBatch('确认批量审核通过', '标记为「已通过」', () =>
+                batchPatchMutation.mutateAsync({ label: '批量审核通过', body: { review_status: 'approved' } }))}
+            >
               批量通过
             </Button>
-            <Popconfirm title={`确认批量删除选中的 ${selectedIds.length} 条用例到回收站？`} onConfirm={() => batchDeleteMutation.mutate()}>
-              <Button size="small" danger loading={batchDeleteMutation.isPending}>批量删除</Button>
-            </Popconfirm>
+            <Button
+              size="small" danger loading={batchDeleteMutation.isPending}
+              onClick={() => confirmBatch('确认批量删除用例', '移入回收站', () => batchDeleteMutation.mutateAsync(), true)}
+            >
+              批量删除
+            </Button>
           </Space>
         )}
       </div>

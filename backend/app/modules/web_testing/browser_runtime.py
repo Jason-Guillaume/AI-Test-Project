@@ -13,9 +13,10 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from playwright.sync_api import Browser, BrowserContext, Page, Playwright, Route, sync_playwright
+if TYPE_CHECKING:
+    from playwright.sync_api import Browser, BrowserContext, Page, Playwright, Route
 
 from app.modules.web_testing.action_handlers import (
     ALLOWED_WEB_ACTIONS,
@@ -98,9 +99,30 @@ def list_active_run_ids() -> list[int]:
         return sorted(_ACTIVE_CANCEL_EVENTS.keys())
 
 
+CHROMIUM_CONTAINER_ARGS = ["--disable-dev-shm-usage"]
+
+
+def _load_sync_playwright():
+    """延迟加载 Playwright，保证未安装浏览器运行时的轻量 API 节点正常启动。"""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("当前运行节点未安装 Playwright 依赖，请将 Web UI 任务路由至测试执行器 Worker") from exc
+    return sync_playwright
+
+
+def _build_launch_kwargs(browser_name: str, headless: bool) -> dict[str, Any]:
+    """构造浏览器启动参数，为容器内 Chromium 追加 --disable-dev-shm-usage 防 /dev/shm 崩溃。"""
+    kwargs: dict[str, Any] = {"headless": headless}
+    if browser_name == "chromium":
+        kwargs["args"] = list(CHROMIUM_CONTAINER_ARGS)
+    return kwargs
+
+
 def inspect_browser_availability() -> dict[str, dict[str, Any]]:
     """探测 Playwright 三大浏览器引擎在当前宿主机上的安装状态。"""
     status: dict[str, dict[str, Any]] = {}
+    sync_playwright = _load_sync_playwright()
     with sync_playwright() as p:
         for name in ("chromium", "firefox", "webkit"):
             browser_type = getattr(p, name)
@@ -140,7 +162,7 @@ def _launch_browser_context(
     if not browser_type.executable_path or not Path(browser_type.executable_path).exists():
         raise RuntimeError(f"浏览器引擎 {browser_name} 尚未安装，请执行 playwright install {browser_name}")
 
-    browser = browser_type.launch(headless=headless)
+    browser = browser_type.launch(**_build_launch_kwargs(browser_name, headless))
     ctx_kwargs: dict[str, Any] = {
         "viewport": {"width": viewport[0], "height": viewport[1]},
         "accept_downloads": True,
@@ -231,6 +253,7 @@ def _run_session_body(
     context: BrowserContext | None = None
     tracing_started = False
     state: BrowserSessionState | None = None
+    sync_playwright = _load_sync_playwright()
     with sync_playwright() as p:
         try:
             _check_cancel_and_timeout(cancel_event, deadline)

@@ -12,9 +12,13 @@ backend/venv
 backend/.pytest_cache
 backend/tests
 backend/__pycache__
+**/__pycache__
+backend/data
+data
 backend/var/asr-artifacts
 var/asr-artifacts
 frontend/node_modules
 frontend/dist
 frontend/.vite
+frontend/e2e/report
 docs

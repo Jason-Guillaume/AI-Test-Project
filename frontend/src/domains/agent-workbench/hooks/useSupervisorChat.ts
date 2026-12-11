@@ -21,18 +21,42 @@ export function useSupervisorChat({
   const [sendingChat, setSendingChat] = useState(false);
   const [chatDraft, setChatDraft] = useState('');
   const chatRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => chatRequest.current?.abort(), [activeTaskId]);
+  const draftBufferRef = useRef('');
+  const flushTimerRef = useRef<number | null>(null);
+
+  const clearDraftFlush = () => {
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+  };
+
+  // 按 50ms (~20 FPS) 节流将流式文本从 ref 缓冲区合批同步到 React state，防止逐 token 全树重渲染
+  const scheduleDraftUpdate = (nextText: string) => {
+    draftBufferRef.current = nextText;
+    if (flushTimerRef.current !== null) return;
+    flushTimerRef.current = window.setTimeout(() => {
+      flushTimerRef.current = null;
+      setChatDraft(draftBufferRef.current);
+    }, 50);
+  };
+
+  useEffect(() => () => {
+    clearDraftFlush();
+    chatRequest.current?.abort();
+  }, [activeTaskId]);
 
   async function sendChat(text: string): Promise<boolean> {
     if (!activeTaskId || chatRequest.current) return false;
     const request = new AbortController();
     chatRequest.current = request;
+    draftBufferRef.current = '';
     setSendingChat(true);
     try {
       const result = await streamSupervisorChat(projectId, activeTaskId, {
         message: text,
         page_context: pageContext.resource_type || pageContext.extra_refs.length ? buildScopedPageContext(pageContext) : undefined,
-      }, setChatDraft, request.signal);
+      }, scheduleDraftUpdate, request.signal);
       await onRefresh();
       if (result.proposal?.kind === 'plan_change') {
         const preview = result.proposal.preview?.summary || result.proposal.summary || '已完成节点会保持不变。';
@@ -78,6 +102,8 @@ export function useSupervisorChat({
       if (!request.signal.aborted) message.error(getErrorMessage(cause));
       return false;
     } finally {
+      clearDraftFlush();
+      draftBufferRef.current = '';
       chatRequest.current = null;
       setChatDraft('');
       setSendingChat(false);

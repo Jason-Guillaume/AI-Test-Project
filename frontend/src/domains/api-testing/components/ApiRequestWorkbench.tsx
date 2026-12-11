@@ -9,6 +9,12 @@ import { App, Button, Card, Input, Select, Space, Tabs, Tag } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiAuthEditor, ApiBodyEditor, type ApiBodyType } from './ApiAuthBodyPanel';
 import { ApiResponsePanel } from './ApiResponsePanel';
+import {
+  isApiDraftDirty,
+  snapshotFromApiDef,
+  toStringRecord,
+  type ApiDraftSnapshot,
+} from '@/domains/api-testing/lib/apiDraftUtils';
 import { apiTestingApi } from '@/domains/api-testing/api/apiTestingApi';
 import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
@@ -25,12 +31,6 @@ function redactCurlSecrets(curl: string): string {
     /(-H\s+['"](?:Authorization|Cookie|X-Api-Key|X-Auth-Token|Api-Key|Token|Secret)[^:'"]*:\s*)([^'"]+)(['"])/gi,
     '$1***REDACTED***$3',
   );
-}
-
-function toStringRecord(input: Record<string, unknown> | undefined | null): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(input ?? {})) out[k] = typeof v === 'string' ? v : JSON.stringify(v ?? '');
-  return out;
 }
 
 export function ApiRequestWorkbench({
@@ -59,6 +59,9 @@ export function ApiRequestWorkbench({
   const [variablesJson, setVariablesJson] = useState('{}');
   const [debugRes, setDebugRes] = useState<ApiDebugResponse | null>(null);
   const appliedPresetKeyRef = useRef<number | null>(null);
+  const draftCacheRef = useRef<Map<number, ApiDraftSnapshot>>(new Map());
+  const prevApiIdRef = useRef<number>(apiDef.id);
+  const latestDraftRef = useRef<{ apiId: number; dirty: boolean; snapshot: ApiDraftSnapshot } | null>(null);
 
   const credentialsQuery = useQuery({
     queryKey: queryKeys.projects.credentials(projectId),
@@ -74,20 +77,22 @@ export function ApiRequestWorkbench({
   }, [environments, envId]);
 
   useEffect(() => {
-    setName(apiDef.name);
-    setMethod(apiDef.method);
-    setPath(apiDef.path);
-    setHeaders(toStringRecord(apiDef.headers));
-    setQueryParams(toStringRecord(apiDef.query_params));
-    setAuthConfig(apiDef.auth_config ?? {});
-    setBodyType(((apiDef.body_type as ApiBodyType) || 'json'));
-    setBodyText(
-      typeof apiDef.body_content === 'string'
-        ? apiDef.body_content
-        : safeJsonStringify(apiDef.body_content ?? {}),
-    );
+    const prevId = prevApiIdRef.current;
+    if (prevId !== apiDef.id && latestDraftRef.current?.apiId === prevId) {
+      if (latestDraftRef.current.dirty) {
+        draftCacheRef.current.set(prevId, latestDraftRef.current.snapshot);
+        message.info('已暂存上一接口的未保存草稿，切回时将自动恢复');
+      } else {
+        draftCacheRef.current.delete(prevId);
+      }
+    }
+    prevApiIdRef.current = apiDef.id;
+    const next = draftCacheRef.current.get(apiDef.id) ?? snapshotFromApiDef(apiDef);
+    setName(next.name); setMethod(next.method); setPath(next.path);
+    setHeaders(next.headers); setQueryParams(next.queryParams);
+    setAuthConfig(next.authConfig); setBodyType(next.bodyType); setBodyText(next.bodyText);
     setDebugRes(null);
-  }, [apiDef]);
+  }, [apiDef, message]);
 
   // 从「关联用例」Tab 一键载入请求体与断言规则到当前调试台；按 key 仅应用一次，防止保存接口刷新后误覆盖编辑内容
   useEffect(() => {
@@ -113,12 +118,9 @@ export function ApiRequestWorkbench({
     path !== apiDef.path ||
     JSON.stringify(authConfig) !== JSON.stringify(apiDef.auth_config ?? {});
 
-  const isDraftDirty =
-    needsSaveForDebug ||
-    name !== apiDef.name ||
-    bodyType !== ((apiDef.body_type as ApiBodyType) || 'json') ||
-    JSON.stringify(headers) !== JSON.stringify(apiDef.headers ?? {}) ||
-    JSON.stringify(queryParams) !== JSON.stringify(apiDef.query_params ?? {});
+  const currentSnapshot: ApiDraftSnapshot = { name, method, path, headers, queryParams, authConfig, bodyType, bodyText };
+  const isDraftDirty = isApiDraftDirty(apiDef, currentSnapshot);
+  latestDraftRef.current = { apiId: apiDef.id, dirty: isDraftDirty, snapshot: currentSnapshot };
 
   const saveMutation = useMutation({
     mutationFn: () => {
@@ -130,6 +132,7 @@ export function ApiRequestWorkbench({
       });
     },
     onSuccess: () => {
+      draftCacheRef.current.delete(apiDef.id);
       message.success('接口定义已保存');
       void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'apis'] });
     },

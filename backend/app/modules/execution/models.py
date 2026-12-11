@@ -14,7 +14,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
 JOB_STATUSES = (
+    "preparing",
     "queued",
+    "retry_pending",
     "running",
     "waiting_approval",
     "succeeded",
@@ -66,7 +68,9 @@ class Job(Base):
     pid: Mapped[int | None] = mapped_column(Integer, nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     require_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     approval_status: Mapped[str] = mapped_column(String(24), nullable=False, default="none")  # none/pending/approved/rejected
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

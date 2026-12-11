@@ -3,7 +3,7 @@
  * 严格区分「重连观察流（GET events/stream）」与「提交新轮次（POST messages/stream）」，
  * 防止网络抖动或页面刷新导致重复提交用户消息与重复创建 Agent 任务。
  */
-import { httpClient, tokenStore } from '@/shared/api/httpClient';
+import { authorizedFetch, httpClient } from '@/shared/api/httpClient';
 import { ConversationStreamError, type ConversationStreamDone } from './conversationApi';
 import { reduceLiveActivity, type LiveActivityItem } from './sseActivityReducer';
 import { extractNumericCursor, normalizeSseEnvelope, parseSseStream } from './sseFrameParser';
@@ -172,12 +172,10 @@ export async function streamTurnReconnect(
   },
   signal: AbortSignal,
 ): Promise<ConversationStreamDone> {
-  const token = tokenStore.get();
   const afterId = Math.max(0, Math.floor(options.afterId ?? 0));
   const qs = new URLSearchParams({ after_id: String(afterId) });
   const headers: Record<string, string> = {
     Accept: 'text/event-stream',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
   if (options.lastEventId != null && String(options.lastEventId).trim() !== '' && String(options.lastEventId) !== '0') {
     headers['Last-Event-ID'] = String(options.lastEventId);
@@ -185,7 +183,7 @@ export async function streamTurnReconnect(
     headers['Last-Event-ID'] = String(afterId);
   }
 
-  const response = await fetch(
+  const response = await authorizedFetch(
     `/api/v1/projects/${projectId}/superagent/conversations/${sessionId}/turns/${encodeURIComponent(clientMessageId)}/events/stream?${qs.toString()}`,
     { method: 'GET', headers, signal },
   );

@@ -10,19 +10,17 @@ import { clearStoredTurnCursor, writeStoredTurnCursor } from '../api/conversatio
 import { createRequestToken, generateClientMessageId, isCurrentRequestToken, readStoredDraft, readStoredSessionId, writeStoredDraft, writeStoredSessionId, type RequestOwnershipToken } from '../api/conversationStateHelpers';
 import { INITIAL_STREAM_DRAFT_STATE, reconcileStreamDraft, reduceLiveActivityDedup, type LiveActivityItem, type StreamDraftState } from '../api/sseActivityReducer';
 import { extractNumericCursor } from '../api/sseFrameParser';
+import { createThrottledBuffer } from '../api/streamThrottle';
 import { useConversationHistory } from './useConversationHistory';
 import { useConversationList } from './useConversationList';
 import { useConversationTurnEvents } from './useConversationTurnEvents';
-import { getErrorMessage } from '@/shared/api/httpClient';
+import { AuthExpiredError, getErrorMessage } from '@/shared/api/httpClient';
 
 export type ConversationTurnPhase = 'idle' | 'accepted' | 'running' | 'reconnecting' | 'failed';
 
 interface UseConversationSessionOptions {
-  projectId: number;
-  scopeKey: 'home' | 'workbench' | 'panel';
-  initialSessionId?: number | null;
-  onTaskCreated?: (taskId: number) => void;
-  onAfterSend?: (result: ConversationStreamDone) => void | Promise<void>;
+  projectId: number; scopeKey: 'home' | 'workbench' | 'panel'; initialSessionId?: number | null;
+  onTaskCreated?: (taskId: number) => void; onAfterSend?: (result: ConversationStreamDone) => void | Promise<void>;
 }
 
 export function useConversationSession({
@@ -45,16 +43,23 @@ export function useConversationSession({
   const seenEventIdsRef = useRef<Set<string>>(new Set());
   const lastCursorRef = useRef<number>(0);
   const unmountedRef = useRef(false);
+  const draftBufRef = useRef(createThrottledBuffer<StreamDraftState>(INITIAL_STREAM_DRAFT_STATE, (v) => {
+    if (!unmountedRef.current) setDraftStateStream(v);
+  }, 50));
 
   useEffect(() => {
     unmountedRef.current = false;
-    return () => { unmountedRef.current = true; activeRequestRef.current?.controller.abort(); activeRequestRef.current = null; activeTurnRef.current = null; };
+    const buf = draftBufRef.current;
+    return () => {
+      unmountedRef.current = true; buf.cancel();
+      activeRequestRef.current?.controller.abort(); activeRequestRef.current = null; activeTurnRef.current = null;
+    };
   }, []);
 
   const resetTransient = useCallback((nextSessionId: number | null) => {
-    activeRequestRef.current?.controller.abort();
-    activeRequestRef.current = null; activeTurnRef.current = null; lastPayloadRef.current = null;
-    seenEventIdsRef.current = new Set(); lastCursorRef.current = 0;
+    draftBufRef.current.reset(INITIAL_STREAM_DRAFT_STATE);
+    activeRequestRef.current?.controller.abort(); activeRequestRef.current = null; activeTurnRef.current = null;
+    lastPayloadRef.current = null; seenEventIdsRef.current = new Set(); lastCursorRef.current = 0;
     setStreaming(false); setTurnPhase('idle'); setDraftStateStream(INITIAL_STREAM_DRAFT_STATE);
     setLiveActivities([]); setPendingUserText(''); setLastError(null);
     setDraftState(readStoredDraft(projectId, scopeKey, nextSessionId));
@@ -107,6 +112,7 @@ export function useConversationSession({
     const token = createRequestToken(projectId, activeSessionId);
     activeRequestRef.current = token; lastPayloadRef.current = requestPayload;
     seenEventIdsRef.current = new Set(); lastCursorRef.current = 0;
+    draftBufRef.current.reset(INITIAL_STREAM_DRAFT_STATE);
     setStreaming(true); setTurnPhase('accepted'); setDraftStateStream(INITIAL_STREAM_DRAFT_STATE);
     setLiveActivities([]); setPendingUserText(trimmed); setLastError(null);
     const isOwned = () => !unmountedRef.current && isCurrentRequestToken(activeRequestRef.current, token);
@@ -114,12 +120,9 @@ export function useConversationSession({
     let handedOff = false;
     try {
       if (!sid) {
-        const created = await conversationApi.create(projectId, {
-          title: trimmed.slice(0, 60), page_context: payload.page_context ?? undefined, pinned_context: payload.page_context ?? undefined,
-        });
+        const created = await conversationApi.create(projectId, { title: trimmed.slice(0, 60), page_context: payload.page_context ?? undefined, pinned_context: payload.page_context ?? undefined });
         if (!isOwned()) return null;
-        sid = created.id;
-        setActiveSessionIdState(sid); writeStoredSessionId(projectId, scopeKey, sid); writeStoredDraft(projectId, scopeKey, null, '');
+        sid = created.id; setActiveSessionIdState(sid); writeStoredSessionId(projectId, scopeKey, sid); writeStoredDraft(projectId, scopeKey, null, '');
       }
       activeTurnRef.current = { sessionId: sid, clientMessageId: clientMsgId };
       const result = await streamConversationMessage(projectId, sid, requestPayload, {
@@ -128,7 +131,7 @@ export function useConversationSession({
           activeTurnRef.current = { sessionId: sid!, clientMessageId: info.client_message_id || clientMsgId };
           setTurnPhase('running'); setDraftState(''); writeStoredDraft(projectId, scopeKey, sid, '');
         },
-        onToken: (text) => { if (isOwned()) { setTurnPhase('running'); setDraftStateStream((p) => ({ ...p, text, nonStreamingNotice: null })); } },
+        onToken: (text) => { if (isOwned()) { setTurnPhase('running'); draftBufRef.current.push((p) => ({ ...p, text, nonStreamingNotice: null })); } },
         onEnvelope: (env) => {
           if (!isOwned()) return;
           setTurnPhase('running');
@@ -137,24 +140,22 @@ export function useConversationSession({
             lastCursorRef.current = numCur;
             if (sid) writeStoredTurnCursor(projectId, sid, activeTurnRef.current?.clientMessageId || clientMsgId, numCur);
           }
-          setDraftStateStream((prev) => reconcileStreamDraft(prev, env.event_type, env.payload, env.attempt_id));
+          draftBufRef.current.push((prev) => reconcileStreamDraft(prev, env.event_type, env.payload, env.attempt_id));
           setLiveActivities((prev) => reduceLiveActivityDedup(prev, env, seenEventIdsRef.current));
         },
         onTaskCreated: (info) => { if (isOwned()) onTaskCreated?.(info.task_id); },
       }, token.controller.signal);
-      clearStoredTurnCursor(projectId, sid, clientMsgId);
+      draftBufRef.current.flush(); clearStoredTurnCursor(projectId, sid, clientMsgId);
       return isOwned() ? await finishTurn(sid, result, isOwned) : null;
     } catch (cause) {
       if (!isOwned()) return null;
+      draftBufRef.current.flush();
+      if (cause instanceof AuthExpiredError) { setTurnPhase('failed'); setLastError({ code: cause.code, message: cause.message }); return null; }
       const code = cause instanceof ConversationStreamError ? cause.code : 'SEND_FAILED';
       const msg = cause instanceof ConversationStreamError ? cause.message : getErrorMessage(cause);
       const targetCid = activeTurnRef.current?.clientMessageId || clientMsgId;
-      if (code === 'STREAM_INTERRUPTED' && sid && targetCid) {
-        handedOff = true;
-        return turnEvents.attachToTurn(sid, targetCid, { preserveLive: true, initialAfterId: lastCursorRef.current });
-      }
-      setTurnPhase('failed'); setLastError({ code, message: msg });
-      return null;
+      if (code === 'STREAM_INTERRUPTED' && sid && targetCid) { handedOff = true; return turnEvents.attachToTurn(sid, targetCid, { preserveLive: true, initialAfterId: lastCursorRef.current }); }
+      setTurnPhase('failed'); setLastError({ code, message: msg }); return null;
     } finally {
       if (!handedOff && !unmountedRef.current && activeRequestRef.current?.requestId === token.requestId) {
         activeRequestRef.current = null; activeTurnRef.current = null;

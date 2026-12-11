@@ -10,11 +10,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from playwright.sync_api import Route, sync_playwright
+if TYPE_CHECKING:
+    from playwright.sync_api import Route
 
-from app.modules.web_testing.browser_runtime import _endpoint_tuple
+from app.modules.web_testing.browser_runtime import (
+    _build_launch_kwargs,
+    _endpoint_tuple,
+    _load_sync_playwright,
+)
 
 _EXTRACT_INTERACTIVE_JS = """
 (maxElements) => {
@@ -118,11 +123,12 @@ def _capture_page_snapshot(
 ) -> tuple[dict[str, Any], bytes, list[str]]:
     """启动隔离 Playwright 实例抓取页面语义化元素快照与全页截图。"""
     blocked: list[str] = []
+    sync_playwright = _load_sync_playwright()
     with sync_playwright() as p:
         browser_type = getattr(p, browser_name, None)
         if browser_type is None or not browser_type.executable_path or not Path(browser_type.executable_path).exists():
             raise RuntimeError(f"浏览器引擎 {browser_name} 不可用，请先安装对应 Playwright 浏览器")
-        browser = browser_type.launch(headless=True)
+        browser = browser_type.launch(**_build_launch_kwargs(browser_name, headless=True))
         try:
             ctx_kwargs: dict[str, Any] = {"service_workers": "block", "viewport": {"width": 1280, "height": 720}}
             if storage_state:

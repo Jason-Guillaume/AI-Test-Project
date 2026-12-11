@@ -33,6 +33,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: api
     container_name: atp-v2-backend
     depends_on:
       postgres:
@@ -69,7 +70,9 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: worker
     container_name: atp-v2-rq-worker
+    shm_size: '2gb'
     depends_on:
       backend:
         condition: service_healthy
@@ -95,6 +98,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: api
     container_name: atp-v2-scheduler
     depends_on:
       backend:

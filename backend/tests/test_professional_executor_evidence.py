@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from tests.conftest import create_admin_and_login, register_and_login
-from tests.helpers.execution_helpers import wait_pipeline_run
+from tests.helpers.execution_helpers import wait_pipeline_run, wait_web_run
 from tests.helpers.web_security_target import setup_web_security_project, start_target_server
 
 
@@ -42,7 +42,9 @@ def test_web_ui_passing_and_failing_evidence_maps_to_case_history(client: TestCl
             headers=h,
             json={"case_id": web_cid, "environment_id": env_id, "headless": True},
         )
-        assert run_ok.status_code == 200 and run_ok.json()["status"] == "passed", run_ok.text
+        assert run_ok.status_code == 200, run_ok.text
+        run_ok_data = wait_web_run(client, h, pid, run_ok.json()["id"])
+        assert run_ok_data["status"] == "passed", run_ok_data
         hist_ok = client.get(f"/api/v1/projects/{pid}/test-cases/{biz_cid}/execution-history", headers=h).json()
         assert hist_ok["derived_status"] == "passed"
         assert hist_ok["results"][0]["run_id"] == run_ok.json()["id"]
@@ -62,7 +64,9 @@ def test_web_ui_passing_and_failing_evidence_maps_to_case_history(client: TestCl
                 ],
             },
         )
-        assert run_fail.status_code == 200 and run_fail.json()["status"] == "failed"
+        assert run_fail.status_code == 200
+        run_fail_data = wait_web_run(client, h, pid, run_fail.json()["id"])
+        assert run_fail_data["status"] == "failed", run_fail_data
         hist_fail = client.get(f"/api/v1/projects/{pid}/test-cases/{biz_cid}/execution-history", headers=h).json()
         assert hist_fail["derived_status"] == "failed"
         assert len(hist_fail["results"][0]["artifact_ids"]) >= 1

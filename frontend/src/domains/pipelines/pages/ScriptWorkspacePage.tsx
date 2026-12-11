@@ -14,13 +14,14 @@ import {
   SaveOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
-import { App, Button, Card, Input, Popconfirm, Select, Space, Tabs, Tag, Typography, Upload } from 'antd';
+import { Button, Card, Input, Modal, Popconfirm, Select, Space, Tabs, Tag, Typography, Upload } from 'antd';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { detectScriptLanguage } from '../api/scriptWorkspaceApi';
 import { ScriptFileActionModal, ScriptFileTreePanel } from '../components/ScriptFileTreePanel';
 import { ScriptHistoryDrawer } from '../components/ScriptHistoryDrawer';
 import { ScriptRunResultPanel } from '../components/ScriptRunResultPanel';
+import { useScriptDraftGuards } from '../hooks/useScriptDraftGuards';
 import { useScriptWorkspace } from '../hooks/useScriptWorkspace';
 import { CodeEditor } from '@/shared/components/CodeEditor';
 import { PageHeader } from '@/shared/components/PageHeader';
@@ -37,7 +38,6 @@ export function ScriptWorkspacePage() {
 }
 
 function ScriptWorkspaceBody({ projectId }: { projectId: number }) {
-  const { message } = App.useApp();
   const { setPanelOpen } = usePageContext();
   const [searchText, setSearchText] = useState('');
   const [modalMode, setModalMode] = useState<'create' | 'rename' | null>(null);
@@ -45,6 +45,14 @@ function ScriptWorkspaceBody({ projectId }: { projectId: number }) {
 
   const ws = useScriptWorkspace(projectId);
   const { activeTab, activePath, localProjectId } = ws;
+  const guards = useScriptDraftGuards({
+    localProjectId,
+    tabs: ws.tabs,
+    files: ws.filesQuery.data ?? [],
+    onSwitchProject: ws.setSelectedLocalId,
+    onSave: (p) => ws.saveMutation.mutate(p),
+    onSaveAsync: (p) => ws.saveMutation.mutateAsync(p),
+  });
 
   useRegisterPageContext(
     {
@@ -76,7 +84,7 @@ function ScriptWorkspaceBody({ projectId }: { projectId: number }) {
               style={{ width: 190 }}
               placeholder="选择本地项目"
               value={localProjectId || undefined}
-              onChange={ws.setSelectedLocalId}
+              onChange={guards.handleSelectLocalProject}
               options={ws.localProjects.map((lp) => ({ value: lp.id, label: lp.name }))}
             />
             <Input.Search
@@ -101,21 +109,7 @@ function ScriptWorkspaceBody({ projectId }: { projectId: number }) {
               showUploadList={false}
               accept=".py,.ts,.tsx,.js,.json,.yaml,.yml,.sh,.txt,.md,.ini,.cfg,.toml"
               disabled={!localProjectId}
-              beforeUpload={(file) => {
-                if (file.size > 2 * 1024 * 1024) {
-                  message.warning('单脚本文件大小不能超过 2MB');
-                  return false;
-                }
-                void file.text().then((content) => {
-                  ws.saveMutation.mutate({
-                    rel_path: file.name,
-                    content,
-                    expected_sha256: null,
-                    note: `上传脚本 ${file.name}`,
-                  });
-                });
-                return false;
-              }}
+              beforeUpload={guards.handleUploadScript}
             >
               <Button size="small" icon={<UploadOutlined />} disabled={!localProjectId}>
                 上传脚本
@@ -278,6 +272,23 @@ function ScriptWorkspaceBody({ projectId }: { projectId: number }) {
         relPath={activePath}
         onRolledBack={(saved) => void ws.openFile(saved.rel_path, true)}
       />
+
+      <Modal
+        open={guards.switchProjectTarget !== null}
+        title="切换本地项目前存在未保存的脚本修改"
+        onCancel={guards.cancelSwitchProject}
+        footer={[
+          <Button key="cancel" onClick={guards.cancelSwitchProject}>取消</Button>,
+          <Button key="discard" danger onClick={guards.handleDiscardAndSwitchProject}>放弃修改</Button>,
+          <Button key="save" type="primary" loading={guards.savingBeforeSwitch} onClick={() => void guards.handleSaveAndSwitchProject()}>
+            保存并切换
+          </Button>,
+        ]}
+      >
+        <Typography.Text>
+          当前有 {guards.dirtyTabs.length} 个脚本标签页存在未保存内容（{guards.dirtyTabs.map((t) => t.path).join('、')}），请选择处理方式。
+        </Typography.Text>
+      </Modal>
     </div>
   );
 }

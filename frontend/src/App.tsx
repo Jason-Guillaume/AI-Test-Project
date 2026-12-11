@@ -16,10 +16,10 @@ import { AuthProvider } from '@/shared/auth/AuthContext';
 import { RequireAdmin, RequireAuth } from '@/shared/auth/RouteGuards';
 import { LoadingState } from '@/shared/components/StateViews';
 import { PageContextProvider } from '@/shared/context/PageContext';
-import { AdminLayout } from '@/shared/layouts/AdminLayout';
-import { WorkspaceLayout } from '@/shared/layouts/WorkspaceLayout';
 import { WorkspaceProvider } from '@/shared/workspace/WorkspaceContext';
 
+const AdminLayout = lazy(() => import('@/shared/layouts/AdminLayout').then((m) => ({ default: m.AdminLayout })));
+const WorkspaceLayout = lazy(() => import('@/shared/layouts/WorkspaceLayout').then((m) => ({ default: m.WorkspaceLayout })));
 const LoginPage = lazy(() => import('@/domains/auth/pages/LoginPage').then((m) => ({ default: m.LoginPage })));
 const PublicDefectSharePage = lazy(() =>
   import('@/domains/defects/pages/PublicDefectSharePage').then((m) => ({ default: m.PublicDefectSharePage })),

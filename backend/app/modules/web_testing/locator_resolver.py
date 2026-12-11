@@ -5,10 +5,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from playwright.sync_api import FrameLocator, Locator, Page
+if TYPE_CHECKING:
+    from playwright.sync_api import FrameLocator, Locator, Page
+
+    _StrategyResolver = Callable[[Page | FrameLocator, dict[str, Any]], Locator]
+    _PrefixResolver = Callable[[Page | FrameLocator, str], Locator]
 
 
 def endpoint_tuple(url: str) -> tuple[str, str, int]:
@@ -33,8 +37,6 @@ def _resolve_xpath_locator(target: Page | FrameLocator, loc_cfg: dict[str, Any])
     return target.locator(value if value.startswith("xpath=") else f"xpath={value}")
 
 
-_StrategyResolver = Callable[[Page | FrameLocator, dict[str, Any]], Locator]
-
 _STRATEGY_HANDLERS: dict[str, _StrategyResolver] = {
     "test_id": lambda target, cfg: target.get_by_test_id(str(cfg.get("value") or "")),
     "role": _resolve_role_locator,
@@ -49,8 +51,6 @@ _STRATEGY_HANDLERS: dict[str, _StrategyResolver] = {
     ),
     "xpath": _resolve_xpath_locator,
 }
-
-_PrefixResolver = Callable[[Page | FrameLocator, str], Locator]
 
 _PREFIX_HANDLERS: tuple[tuple[str, _PrefixResolver], ...] = (
     ("testid=", lambda target, val: target.get_by_test_id(val)),

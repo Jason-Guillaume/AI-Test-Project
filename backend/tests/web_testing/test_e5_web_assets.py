@@ -84,7 +84,9 @@ def test_web_ui_asset_lifecycle_locking_paging_debug_and_binding(client: TestCli
             },
         )
         assert dbg.status_code == 200, dbg.text
-        dbg_run = dbg.json()
+        from tests.helpers.execution_helpers import wait_web_run
+
+        dbg_run = wait_web_run(client, h, pid, dbg.json()["id"])
         assert dbg_run["status"] == "passed"
         assert dbg_run["summary_json"]["is_draft_debug"] is True
         assert dbg_run["summary_json"]["asset_id"] == asset["id"]

@@ -95,8 +95,10 @@ def submit_job_record(
     timeout_seconds: int = 300,
     lease_seconds: int = 60,
     require_approval: bool = False,
+    commit: bool = True,
+    initial_status: str | None = None,
 ) -> tuple[Job, bool]:
-    """创建并持久化任务记录；返回 (job, deduplicated)。"""
+    """创建并持久化任务记录；返回 (job, deduplicated)。支持 commit=False 供调用方单事务补全 payload。"""
     if idempotency_key:
         existing = db.scalar(select(Job).where(Job.idempotency_key == idempotency_key))
         if existing is not None:
@@ -110,13 +112,13 @@ def submit_job_record(
 
     safe_retries = max(0, max_retries) if is_idempotent else 0
     clamped_timeout = max(1, min(timeout_seconds, quota.max_timeout_seconds))
-    initial_status = "waiting_approval" if require_approval else "queued"
+    resolved_status = initial_status or ("waiting_approval" if require_approval else "queued")
 
     job = Job(
         organization_id=org_id,
         project_id=project_id,
         job_type=job_type,
-        status=initial_status,
+        status=resolved_status,
         priority=max(1, min(100, priority)),
         concurrency_key=concurrency_key.strip(),
         depends_on_job_ids=dep_ids,
@@ -142,8 +144,9 @@ def submit_job_record(
         progress=0,
         data={"priority": job.priority, "depends_on": dep_ids, "is_idempotent": is_idempotent},
     )
-    db.commit()
-    db.refresh(job)
+    if commit:
+        db.commit()
+        db.refresh(job)
     return job, False
 
 
@@ -218,8 +221,11 @@ def prepare_cancel_job(
 
     now = datetime.now(UTC)
     job.cancel_requested = True
-    if job.status in {"queued", "waiting_approval"}:
+    if job.cancel_requested_at is None:
+        job.cancel_requested_at = now
+    if job.status in {"preparing", "queued", "retry_pending", "waiting_approval"}:
         job.status = "cancelled"
+        job.next_retry_at = None
         job.finished_at = now
         job.error_message = reason
         record_job_event(

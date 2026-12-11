@@ -70,3 +70,17 @@ def wait_case_run(client: TestClient, headers: dict[str, str], pid: int, run_id:
                 return client.get(f"/api/v1/projects/{pid}/test-runs/{run_id}", headers=headers).json()
         time.sleep(0.2)
     raise AssertionError(f"用例运行 #{run_id} 未在 {timeout}s 内结束：{run}")
+
+
+def wait_web_run(client: TestClient, headers: dict[str, str], pid: int, run_id: int, timeout: float = 30.0) -> dict:
+    """轮询等待异步 Web UI 测试运行进入终态。"""
+    deadline = time.monotonic() + timeout
+    last: dict = {}
+    while time.monotonic() < deadline:
+        r = client.get(f"/api/v1/projects/{pid}/test-runs/{run_id}", headers=headers)
+        assert r.status_code == 200, r.text
+        last = r.json()
+        if last.get("status") not in {"queued", "running"}:
+            return last
+        time.sleep(0.15)
+    raise AssertionError(f"Web UI 运行 #{run_id} 未在 {timeout}s 内进入终态：{last}")

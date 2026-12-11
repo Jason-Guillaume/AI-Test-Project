@@ -12,27 +12,20 @@ import {
   UserOutlined,
 } from '@ant-design/icons';
 import { Avatar, Button, Dropdown, Grid, Menu, Select, Tooltip } from 'antd';
-import { Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import { Link, Outlet, matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { usePlatformTheme } from '@/app/ThemeProvider';
 import { useAuth } from '@/shared/auth/AuthContext';
 import { BrandMark } from '@/shared/components/BrandMark';
 import { ErrorState, LoadingState } from '@/shared/components/StateViews';
-import { SuperAgentPanel } from '@/shared/components/SuperAgentPanel';
 import { usePageContext } from '@/shared/context/PageContext';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 import { NotificationsMenu } from './NotificationsMenu';
 
-interface NavigationRoute {
-  path: string;
-  name: string;
-  icon: ReactNode;
-}
+const SuperAgentPanel = lazy(() => import('@/shared/components/SuperAgentPanel').then((m) => ({ default: m.SuperAgentPanel })));
 
-interface NavigationGroup {
-  label: string;
-  routes: NavigationRoute[];
-}
+interface NavigationRoute { path: string; name: string; icon: ReactNode; }
+interface NavigationGroup { label: string; routes: NavigationRoute[]; }
 
 function ThemeMenu() {
   const { preference, setPreference } = usePlatformTheme();
@@ -239,7 +232,11 @@ export function PlatformLayout({
             {admin ? <Outlet /> : <WorkspaceOutlet />}
           </Suspense>
         </main>
-        {!admin && <SuperAgentPanel />}
+        {!admin && panelOpen ? (
+          <Suspense fallback={null}>
+            <SuperAgentPanel />
+          </Suspense>
+        ) : null}
       </div>
     </div>
   );

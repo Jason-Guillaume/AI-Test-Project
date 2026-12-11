@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.api_testing.service import render_template
+from app.modules.execution.engine import execution_engine
 from app.modules.execution.evidence_adapter import attach_evidence_envelope, build_evidence_envelope
 from app.modules.execution.models import Job, TestRun
 from app.modules.execution.schemas import TestRunOut
@@ -29,7 +30,6 @@ from app.modules.web_testing.asset_service import (
 from app.modules.web_testing.browser_runtime import (
     WebExecutionOutcome,
     request_cancel_run,
-    run_browser_session,
 )
 from app.modules.web_testing.models import WebPageObject
 
@@ -189,9 +189,9 @@ def _build_web_metrics(
     return attach_evidence_envelope(base, envelope)
 
 
-def _persist_execution_outcome(
+def persist_web_execution_outcome(
     db: Session, auth: AuthContext, org_id: int, project_id: int, *,
-    job: Job, run: TestRun, case_id: int | None, case_version: int | None,
+    run: TestRun, case_id: int | None, case_version: int | None,
     asset_id: int | None, asset_version: int | None, allow_draft_debug: bool,
     run_title: str, browser: str, rendered_steps: list[dict[str, Any]],
     save_auth_profile_name: str | None, outcome: WebExecutionOutcome,
@@ -224,48 +224,32 @@ def _persist_execution_outcome(
         run.status = "cancelled"
     elif outcome.status == "timeout":
         run.status = "failed"
-    job_status = {"passed": "succeeded", "cancelled": "cancelled", "timeout": "timeout"}.get(outcome.status, "failed")
-    ExecutionService.finish_job(db, job, status=job_status, error_message=outcome.error_message)
     db.add(Report(project_id=project_id, run_id=run.id, report_type="ui", title=run.name, summary_json=run.summary_json, created_by=auth.user_id))
     db.commit()
     db.refresh(run)
     return TestRunOut.model_validate(run)
 
 
-def _create_web_job_and_run(
-    db: Session,
-    auth: AuthContext,
-    *,
-    org_id: int,
-    project_id: int,
-    plan: _PreparedExecution,
-    browser: str,
-    case_id: int | None,
-    asset_id: int | None,
-    environment_id: int | None,
-    max_duration_seconds: int,
-) -> tuple[Job, TestRun]:
-    job = ExecutionService.create_job(
-        db,
-        org_id=org_id,
-        project_id=project_id,
-        job_type="web",
-        user_id=auth.user_id,
-        payload={"start_url": plan.start_url, "browser": browser, "case_id": case_id, "asset_id": asset_id},
-        timeout_seconds=max_duration_seconds,
-    )
-    run = ExecutionService.create_run(
-        db,
-        org_id=org_id,
-        project_id=project_id,
-        run_type="web",
-        name=f"Web UI：{plan.run_title}",
-        user_id=auth.user_id,
-        job_id=job.id,
-        environment_id=environment_id,
-    )
-    db.commit()
-    return job, run
+def _build_web_job_payload(
+    *, run_id: int, org_id: int, project_id: int, auth: AuthContext, plan: _PreparedExecution,
+    auth_profile_id: int | None, browser: str, headless: bool, viewport_width: int, viewport_height: int,
+    save_auth_profile_name: str | None, timeout_ms: int, max_duration_seconds: int, record_trace: bool,
+    should_capture_auth: bool, case_id: int | None, case_version: int | None,
+    asset_id: int | None, asset_version: int | None, allow_draft_debug: bool,
+) -> dict[str, Any]:
+    return {
+        "run_id": run_id, "org_id": org_id, "project_id": project_id,
+        "user_id": auth.user_id, "username": auth.username, "is_admin": auth.is_admin,
+        "run_title": plan.run_title, "start_url": plan.start_url, "rendered_steps": plan.rendered_steps,
+        "authorized_endpoints": [list(ep) for ep in sorted(plan.authorized_endpoints)],
+        "env_headers": plan.env_headers, "auth_profile_id": auth_profile_id,
+        "page_objects_map": plan.page_objects_map, "browser": browser, "headless": headless,
+        "viewport_width": viewport_width, "viewport_height": viewport_height,
+        "save_auth_profile_name": save_auth_profile_name, "timeout_ms": timeout_ms,
+        "max_duration_seconds": max_duration_seconds, "record_trace": record_trace,
+        "should_capture_auth": should_capture_auth, "case_id": case_id, "case_version": case_version,
+        "asset_id": asset_id, "asset_version": asset_version, "allow_draft_debug": allow_draft_debug,
+    }
 
 
 def execute_web_steps(
@@ -291,7 +275,9 @@ def execute_web_steps(
     record_trace: bool = True,
     allow_draft_debug: bool = False,
 ) -> TestRunOut:
-    """通过唯一 Playwright 执行内核运行受控 UI 步骤、步骤资产或已审核正式 Web 用例。"""
+    """将 Web UI 测试任务单事务落库并投递至异步 Worker 队列（严禁在 API 进程同步阻塞跑 Playwright）。"""
+    import app.modules.web_testing.executor  # noqa: F401
+
     org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
     src = resolve_execution_source(
         db, project_id, case_id=case_id, asset_id=asset_id, name=name, start_url=start_url,
@@ -301,31 +287,33 @@ def execute_web_steps(
         db, project_id, run_title=src.run_title, start_url=src.start_url, raw_steps=src.raw_steps,
         merged_data=src.merged_data, environment_id=environment_id, auth_profile_id=src.auth_profile_id,
     )
-    job, run = _create_web_job_and_run(
-        db, auth, org_id=org_id, project_id=project_id, plan=plan, browser=browser,
-        case_id=case_id, asset_id=asset_id, environment_id=environment_id, max_duration_seconds=max_duration_seconds,
+    should_capture_auth = bool(save_auth_profile_name) or any(st.get("action") == "save_auth_state" for st in plan.rendered_steps)
+    job, _ = execution_engine.submit_job(
+        db, org_id=org_id, project_id=project_id, job_type="web", user_id=auth.user_id, payload={},
+        timeout_seconds=max_duration_seconds, lease_seconds=90, auto_dispatch=False, commit=False,
     )
-    should_capture_auth = bool(save_auth_profile_name) or any(
-        st.get("action") == "save_auth_state" for st in plan.rendered_steps
+    run = ExecutionService.create_run(
+        db, org_id=org_id, project_id=project_id, run_type="web", name=f"Web UI：{plan.run_title}",
+        user_id=auth.user_id, job_id=job.id, environment_id=environment_id,
     )
-    outcome = run_browser_session(
-        run_id=run.id, start_url=plan.start_url, steps=plan.rendered_steps,
-        authorized_endpoints=plan.authorized_endpoints, page_objects=plan.page_objects_map,
-        browser_name=browser, headless=headless, viewport=(viewport_width, viewport_height),
-        storage_state=plan.storage_state, extra_http_headers=plan.env_headers or None,
-        timeout_ms=timeout_ms, max_duration_seconds=max_duration_seconds,
-        record_trace=record_trace, capture_auth_state=should_capture_auth,
-    )
-    return _persist_execution_outcome(
-        db, auth, org_id, project_id, job=job, run=run, case_id=case_id, case_version=src.case_version,
+    run.status = "queued"
+    job.payload = _build_web_job_payload(
+        run_id=run.id, org_id=org_id, project_id=project_id, auth=auth, plan=plan,
+        auth_profile_id=src.auth_profile_id, browser=browser, headless=headless,
+        viewport_width=viewport_width, viewport_height=viewport_height,
+        save_auth_profile_name=save_auth_profile_name, timeout_ms=timeout_ms,
+        max_duration_seconds=max_duration_seconds, record_trace=record_trace,
+        should_capture_auth=should_capture_auth, case_id=case_id, case_version=src.case_version,
         asset_id=asset_id, asset_version=src.asset_version, allow_draft_debug=allow_draft_debug,
-        run_title=plan.run_title, browser=browser, rendered_steps=plan.rendered_steps,
-        save_auth_profile_name=save_auth_profile_name, outcome=outcome,
     )
+    db.commit()
+    db.refresh(run)
+    execution_engine.dispatch_pending_jobs()
+    return TestRunOut.model_validate(run)
 
 
 def cancel_run(db: Session, auth: AuthContext, project_id: int, run_id: int) -> dict[str, Any]:
-    """向运行中的浏览器执行发送真实取消信号并记录审计。"""
+    """向运行中的浏览器执行发送协作式取消信号（支持跨容器 API -> Worker 通知）并记录审计。"""
     org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
     run = db.scalar(select(TestRun).where(TestRun.id == run_id, TestRun.project_id == project_id, TestRun.run_type == "web"))
     if run is None:
@@ -333,8 +321,13 @@ def cancel_run(db: Session, auth: AuthContext, project_id: int, run_id: int) -> 
     signalled = request_cancel_run(run_id)
     if run.job_id:
         job = db.get(Job, run.job_id)
-        if job and job.status in {"queued", "running"}:
-            job.status = "cancelled"
+        if job and job.status in {"preparing", "queued", "retry_pending", "running"}:
+            execution_engine.request_cancel_job(
+                db, project_id=project_id, job_id=job.id, reason=f"用户 {auth.username} 取消 Web 执行 #{run_id}"
+            )
+            signalled = True
+            if job.status == "cancelled":
+                run.status = "cancelled"
     record_audit(
         db,
         action="web_run.cancel",
