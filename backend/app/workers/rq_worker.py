@@ -14,7 +14,7 @@ import sys
 from app.core.config import settings
 from app.core.logging import configure_logging
 from app.modules.execution.engine import execution_engine
-from app.modules.execution.rq_dispatcher import RQ_QUEUE_NAME
+from app.modules.execution.rq_routes import consumer_queues
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +44,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="AI-Test-Project V2 RQ Execution Worker")
     parser.add_argument(
         "--queues",
-        default=os.getenv("RQ_QUEUES", RQ_QUEUE_NAME),
-        help="逗号分隔的 RQ 队列名称列表，默认 atp_execution",
+        default=os.getenv("RQ_QUEUES", ",".join(consumer_queues())),
+        help="逗号分隔的 RQ 队列名称列表，默认轮询全部队列及旧队列",
     )
     parser.add_argument(
         "--burst",
@@ -73,7 +73,7 @@ def run_rq_worker(
     from redis import Redis
     from rq import Queue, Worker
 
-    queue_names = [q.strip() for q in (queues or [RQ_QUEUE_NAME]) if q.strip()]
+    queue_names = [q.strip() for q in (queues or consumer_queues()) if q.strip()]
     conn = Redis.from_url(settings.REDIS_URL)
     conn.ping()
 
@@ -84,12 +84,11 @@ def run_rq_worker(
         name=worker_name or f"atp-rq-{execution_engine.worker_id}",
     )
     logger.info(
-        "启动 RQ Worker（name=%s, queues=%s, redis=%s）",
+        "启动 RQ Worker（name=%s, queues=%s）",
         worker.name,
         queue_names,
-        settings.REDIS_URL,
     )
-    worker.work(burst=burst)
+    worker.work(burst=burst, with_scheduler=True, dequeue_strategy="round_robin")
 
 
 def main(argv: list[str] | None = None) -> int:

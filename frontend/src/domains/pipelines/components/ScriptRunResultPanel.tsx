@@ -33,7 +33,7 @@ export function ScriptRunResultPanel({ running, result, relPath }: ScriptRunResu
             <Link to={`/workspace/execution-records?runId=${result.run_id}`}>
               <LinkOutlined /> 执行记录 #{result.run_id}
             </Link>
-            <Link to={`/workspace/reports?reportId=${result.report_id}`}>
+            <Link to={`/workspace/reports?report=${result.report_id}`}>
               <LinkOutlined /> 测试报告 #{result.report_id}
             </Link>
           </Space>

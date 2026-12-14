@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """AI-Test-Project V2 全本地自动化工程质量门禁入口。
 
-不依赖任何外部 CI 平台，本地一键执行 10 项工程检查：
+不依赖任何外部 CI 平台，本地一键执行 11 项工程检查：
 1. Ruff 静态 Lint 与圈复杂度（C901 <= 15）检查；
 2. Import Linter 后端架构边界检查；
 3. AST 跨模块循环依赖检查（后端模块图 + 前端 import 图）；
@@ -9,9 +9,10 @@
 5. 无效导入、死引用与全仓库 Python 语法检查；
 6. 禁止依赖（langgraph / jiwer / funasr / 外部 CI）及开源许可证台账检查；
 7. 前后端 OpenAPI 契约一致性检查；
-8. 前端 TypeScript 类型检查、ESLint 与单元测试；
-9. Alembic 升级、降级及空库初始化验证（仅操作独立测试库）；
-10. 后端 pytest 全量回归测试。
+8. 前端 TypeScript 类型检查、ESLint、单元测试与生产构建；
+9. 生产部署契约与配置边界校验（deploy/check_production.py）；
+10. Alembic 升级、降级及空库初始化验证（仅操作独立测试库）；
+11. 后端 pytest 全量回归测试。
 """
 from __future__ import annotations
 
@@ -19,15 +20,17 @@ import argparse
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from gate_checks import (  # noqa: E402
+from gate_checks import (
     FORBIDDEN_LEGACY_IMPORTS,
     classify_file_line_limit,
     compare_openapi_specs,
@@ -55,7 +58,7 @@ def _run(cmd: list[str], *, cwd: Path, env: dict[str, str] | None = None) -> tup
     merged_env = os.environ.copy()
     if env:
         merged_env.update(env)
-    proc = subprocess.run(cmd, cwd=str(cwd), env=merged_env, capture_output=True, text=True)
+    proc = subprocess.run(cmd, check=False, cwd=str(cwd), env=merged_env, capture_output=True, text=True)
     output = (proc.stdout + "\n" + proc.stderr).strip()
     return proc.returncode == 0, output
 
@@ -179,10 +182,17 @@ def check_openapi_contract() -> tuple[bool, str]:
     json_line = next((ln for ln in reversed(out.splitlines()) if ln.strip().startswith("{")), "")
     if not json_line:
         return False, f"未能解析实时 OpenAPI JSON：{out[:300]}"
-    diffs = compare_openapi_specs(json.loads(json_line), FRONTEND_DIR / "openapi.json")
+    schema = json.loads(json_line)
+    committed = FRONTEND_DIR / "openapi.json"
+    diffs = compare_openapi_specs(schema, committed)
     if diffs:
         return False, "\n".join(diffs[:30]) + (f"\n... 共 {len(diffs)} 处契约差异" if len(diffs) > 30 else "")
-    return True, "前后端 OpenAPI 契约完全一致"
+    if schema != json.loads(committed.read_text(encoding="utf-8")):
+        return False, "OpenAPI 字段或定义发生变化，请运行后端 scripts/export_openapi.py 并重新生成前端类型"
+    ok, out = _run(["npm", "run", "gen:api", "--", "--check"], cwd=FRONTEND_DIR)
+    if not ok:
+        return False, f"前端生成类型与 OpenAPI 不一致或生成器不可用：{out}"
+    return True, "实时 OpenAPI、仓库契约与 TypeScript 生成类型一致"
 
 
 def check_frontend() -> tuple[bool, str]:
@@ -192,23 +202,53 @@ def check_frontend() -> tuple[bool, str]:
         ("typecheck", ["npm", "run", "typecheck"]),
         ("lint", ["npm", "run", "lint"]),
         ("test", ["npm", "test"]),
+        ("build", ["npm", "run", "build"]),
     ):
         ok, out = _run(cmd, cwd=FRONTEND_DIR)
         if not ok:
             return False, f"前端 {cmd_label} 失败：\n{out}"
-    return True, "前端 TypeScript、ESLint 与单元测试全部通过"
+    return True, "前端 TypeScript、ESLint、单元测试与生产构建全部通过"
+
+
+def check_production_deploy() -> tuple[bool, str]:
+    script = REPO_ROOT / "deploy" / "check_production.py"
+    if not script.is_file():
+        return False, "缺少生产部署契约校验脚本 deploy/check_production.py"
+    py = _venv_bin("python")
+    ok, out = _run([py, str(script)], cwd=REPO_ROOT)
+    if not ok:
+        return False, f"生产部署契约校验失败：\n{out}"
+    return True, out or "生产部署契约校验通过"
+
+
+def _test_database() -> str | None:
+    """清空测试库前拒绝远端、非测试库和可覆盖连接目标的参数。"""
+    raw = os.getenv(
+        "TEST_DATABASE_URL",
+        "postgresql+psycopg://atp_v2:atp_v2_dev_pass@127.0.0.1:5433/testplatform_v2_test",
+    )
+    try:
+        url = urlsplit(raw)
+        if url.scheme not in {"postgresql", "postgresql+psycopg"} or url.hostname not in {"localhost", "127.0.0.1", "::1"}:
+            return None
+        if url.query or url.fragment or not re.fullmatch(r"/[A-Za-z0-9_]+_test", url.path):
+            return None
+        if not url.port or url.netloc.count("@") > 1:
+            return None
+    except ValueError:
+        return None
+    return raw
 
 
 def check_alembic_roundtrip() -> tuple[bool, str]:
     py = _venv_bin("python")
-    db_url = os.getenv(
-        "TEST_DATABASE_URL",
-        "postgresql+psycopg://atp_v2:atp_v2_dev_pass@127.0.0.1:5433/testplatform_v2_test",
-    )
+    db_url = _test_database()
+    if not db_url:
+        return False, "迁移门禁仅允许显式端口、回环地址且库名以 _test 结尾的独立 PostgreSQL 测试库"
     env = {"DATABASE_URL": db_url, "ENVIRONMENT": "test", "SECRET_KEY": "test-v2-secret-key-at-least-32-characters-long"}
     script = (
         "from sqlalchemy import create_engine, text; "
-        f"e = create_engine({db_url!r}); "
+        "import os; e = create_engine(os.environ['DATABASE_URL']); "
         "conn = e.connect(); conn.execute(text('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')); conn.commit(); conn.close()"
     )
     steps = [
@@ -230,8 +270,11 @@ def check_alembic_roundtrip() -> tuple[bool, str]:
 
 
 def check_pytest() -> tuple[bool, str]:
+    db_url = _test_database()
+    if not db_url:
+        return False, "后端回归已阻止非独立测试库，检查 TEST_DATABASE_URL"
     py = _venv_bin("python")
-    return _run([py, "-m", "pytest", "tests/", "-q"], cwd=BACKEND_DIR)
+    return _run([py, "-m", "pytest", "tests/", "-q"], cwd=BACKEND_DIR, env={"TEST_DATABASE_URL": db_url})
 
 
 def main() -> int:
@@ -247,13 +290,14 @@ def main() -> int:
         ("5. 语法与失效导入检查", check_dead_imports_and_syntax),
         ("6. 禁止依赖与许可证台账", check_forbidden_deps_and_licenses),
         ("7. 前后端 OpenAPI 契约一致性", check_openapi_contract),
-        ("8. 前端 TS/ESLint/单测", check_frontend),
+        ("8. 前端 TS/ESLint/单测/生产构建", check_frontend),
+        ("9. 生产部署契约与配置校验", check_production_deploy),
     ]
     if not args.fast:
         checks.extend(
             [
-                ("9. Alembic 升降级与空库初始化", check_alembic_roundtrip),
-                ("10. 后端 pytest 全量回归", check_pytest),
+                ("10. Alembic 升降级与空库初始化", check_alembic_roundtrip),
+                ("11. 后端 pytest 全量回归", check_pytest),
             ]
         )
 

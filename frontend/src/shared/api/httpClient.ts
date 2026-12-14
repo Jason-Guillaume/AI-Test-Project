@@ -171,6 +171,10 @@ export async function streamSsePost(
     signal,
   });
 
+  return readEventStream(response, onEvent);
+}
+
+export async function readEventStream(response: Response, onEvent: (packet: SseEventPacket) => void) {
   if (!response.ok || !response.body) {
     const text = await response.text().catch(() => '');
     throw new Error(text || `流式请求失败（HTTP ${response.status}）`);

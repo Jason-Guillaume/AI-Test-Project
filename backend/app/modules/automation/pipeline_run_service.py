@@ -105,7 +105,7 @@ def _populate_step_runs_and_payload(
         reused = rerun_keys is not None and step.id not in rerun_keys
         db.add(PipelineStepRun(
             pipeline_run_id=p_run_id, step_key=step.id, name=step.name or step.id,
-            command=" ".join(step.command) if isinstance(step.command, list) else step.command,
+            command="",
             depends_on=list(step.depends_on), status="succeeded" if reused else "queued",
             output_vars=outputs.get(step.id, {}) if reused else {}, error_message="复用前次成功结果" if reused else "",
         ))
@@ -342,15 +342,21 @@ class PipelineRunService:
         if run is None:
             raise AppError(404, "PIPELINE_RUN_NOT_FOUND", "流水线执行记录不存在")
         job = db.get(Job, run.job_id)
-        if job is not None and run.status != job.status and job.status in {"queued", "waiting_approval", "cancelled"}:
-            run.status = job.status
-            db.commit()
+        if job is not None and run.status != job.status:
+            if job.status in {"queued", "waiting_approval"}:
+                run.status = job.status
+                db.commit()
+            elif job.status == "cancelled":
+                from app.modules.automation.schedule_dispatcher import reconcile_pipeline_run_with_terminal_job
+
+                if reconcile_pipeline_run_with_terminal_job(db, run, job):
+                    db.commit()
         return to_pipeline_run_out(db, run)
 
     @staticmethod
     def get_step_log_page(
         db: Session, auth: AuthContext, project_id: int, pipeline_run_id: int, step_key: str,
-        *, offset: int = 0, limit_bytes: int = 32768,
+        *, offset: int = 0, limit_bytes: int = 32768, attempt: int | None = None,
     ) -> dict[str, Any]:
         require_project_role(db, auth, project_id, min_role="viewer")
         run = db.scalar(select(PipelineRun).where(PipelineRun.id == pipeline_run_id, PipelineRun.project_id == project_id))
@@ -363,6 +369,25 @@ class PipelineRunService:
         )
         if step is None:
             raise AppError(404, "STEP_NOT_FOUND", "流水线步骤不存在")
-        if not step.log_storage_path:
+        path, _ = resolve_step_log(step, project_id, attempt)
+        if not path:
             return {"offset": 0, "next_offset": 0, "total_bytes": 0, "has_more": False, "content": ""}
-        return read_log_page(step.log_storage_path, offset=offset, limit_bytes=limit_bytes)
+        return read_log_page(path, offset=offset, limit_bytes=limit_bytes)
+
+
+def resolve_step_log(step: PipelineStepRun, project_id: int, attempt: int | None) -> tuple[str, bool]:
+    """旧记录沿用步骤日志。指定尝试时禁止回退到其他尝试。"""
+    if attempt is None:
+        path, status = step.log_storage_path, step.status
+    else:
+        entry = next((item for item in step.attempts if item["attempt"] == attempt), None)
+        if not entry:
+            raise AppError(404, "ATTEMPT_NOT_FOUND", "执行尝试不存在")
+        path, status = entry.get("log_storage_path", ""), entry["status"]
+    if path:
+        from app.core.storage import get_storage_root, resolve_artifact_path
+
+        root = get_storage_root() / f"project_{project_id}" / "log"
+        if not resolve_artifact_path(path).is_relative_to(root):
+            raise AppError(404, "LOG_NOT_FOUND", "日志不存在")
+    return path, status not in {"running", "queued"}

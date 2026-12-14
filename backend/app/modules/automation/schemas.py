@@ -272,7 +272,25 @@ class RunnerPreflightOut(BaseModel):
     checks: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class PipelineAttemptOut(BaseModel):
+    """外部可见的尝试摘要，排除实际存储路径。"""
+
+    attempt: int
+    status: str
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    duration_ms: int | None = None
+    exit_code: int | None = None
+    error_message: str | None = None
+    retry_reason: str | None = None
+    log_artifact_id: int | None = None
+    size_bytes: int | None = None
+    sha256: str | None = None
+    truncated: bool = False
+
+
 class PipelineStepRunOut(BaseModel):
+    attempts: list[PipelineAttemptOut] = Field(default_factory=list)
     model_config = ConfigDict(from_attributes=True)
 
     id: int

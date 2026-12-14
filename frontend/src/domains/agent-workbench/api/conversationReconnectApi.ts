@@ -3,11 +3,29 @@
  * 严格区分「重连观察流（GET events/stream）」与「提交新轮次（POST messages/stream）」，
  * 防止网络抖动或页面刷新导致重复提交用户消息与重复创建 Agent 任务。
  */
-import { authorizedFetch, httpClient } from '@/shared/api/httpClient';
-import { ConversationStreamError, type ConversationStreamDone } from './conversationApi';
-import { reduceLiveActivity, type LiveActivityItem } from './sseActivityReducer';
-import { extractNumericCursor, normalizeSseEnvelope, parseSseStream } from './sseFrameParser';
+import { AuthExpiredError, authorizedFetch, httpClient } from '@/shared/api/httpClient';
+import { conversationApi, ConversationStreamError, type ConversationStreamDone } from './conversationApi';
+import {
+  buildHistoricalActivitiesByMessage,
+  extractReconnectAfterId,
+  normalizeSseEnvelope,
+  parseSseStream,
+  projectActivityPages,
+  resolveNextEventsPageParam,
+  type EventsPageParam,
+} from './sseFrameParser';
 import type { SuperAgentEventEnvelope } from './superagentTypes';
+
+export { buildHistoricalActivitiesByMessage, projectActivityPages, resolveNextEventsPageParam, type EventsPageParam };
+
+export class TurnStreamRotateError extends ConversationStreamError {
+  afterId: number;
+
+  constructor(afterId: number) {
+    super('STREAM_ROTATE', '正在续接对话流');
+    this.afterId = afterId;
+  }
+}
 
 export const ACTIVE_TURN_PHASES = new Set(['accepted', 'queued', 'running', 'pending', 'waiting_approval']);
 
@@ -35,6 +53,8 @@ export interface ConversationEventsHistoryResponse {
   earliest_event_id: number | null;
   latest_event_id: number | null;
   has_more: boolean;
+  next_cursor?: number | null;
+  next_turn_cursor?: number | null;
   items: SuperAgentEventEnvelope[];
   turns?: ConversationTurnProjection[];
 }
@@ -102,40 +122,11 @@ export function findActiveTurn(turns?: ConversationTurnProjection[]): Conversati
   return null;
 }
 
-/** 将会话级持久化活动事件按轮次关联到对应助手消息 ID，供历史会话展开查看 Tool/Skill/MCP/委派记录。 */
-export function buildHistoricalActivitiesByMessage(
-  history?: ConversationEventsHistoryResponse | null,
-): Record<number, LiveActivityItem[]> {
-  if (!history || !Array.isArray(history.items) || history.items.length === 0) return {};
-  const turnToAssistantMsg = new Map<number, number>();
-  for (const t of history.turns ?? []) {
-    if (typeof t.turn_id === 'number' && typeof t.assistant_message_id === 'number') {
-      turnToAssistantMsg.set(t.turn_id, t.assistant_message_id);
-    }
-  }
-  const grouped: Record<number, LiveActivityItem[]> = {};
-  const seenByMsg = new Map<number, Set<string>>();
-  for (const rawEv of history.items) {
-    const rawTurnId = rawEv.turn_id ?? (rawEv.payload?.turn_id as number | undefined);
-    const turnId = typeof rawTurnId === 'number' ? rawTurnId : Number(rawTurnId);
-    if (!Number.isFinite(turnId) || turnId <= 0) continue;
-    const msgId = turnToAssistantMsg.get(turnId);
-    if (typeof msgId !== 'number') continue;
-    const seen = seenByMsg.get(msgId) ?? new Set<string>();
-    seenByMsg.set(msgId, seen);
-    const dedupKey = rawEv.event_id ? String(rawEv.event_id) : (rawEv.cursor != null ? `c:${rawEv.cursor}` : '');
-    if (dedupKey && seen.has(dedupKey)) continue;
-    if (dedupKey) seen.add(dedupKey);
-    grouped[msgId] = reduceLiveActivity(grouped[msgId] ?? [], rawEv);
-  }
-  return grouped;
-}
-
 export const conversationReconnectApi = {
   getSessionEvents: (
     projectId: number,
     sessionId: number,
-    params?: { turn_id?: number; client_message_id?: string; include_task_events?: boolean; after_id?: number; limit?: number },
+    params?: { before_id?: number; before_turn_id?: number; turn_id?: number; client_message_id?: string; include_task_events?: boolean; after_id?: number; limit?: number },
   ) =>
     httpClient
       .get<ConversationEventsHistoryResponse>(
@@ -208,9 +199,10 @@ export async function streamTurnReconnect(
     const evPayload = envelope.payload;
     if (evType === 'stream.heartbeat') continue;
 
-    const numericCursor = typeof envelope.cursor === 'number'
-      ? envelope.cursor
-      : extractNumericCursor({ event_id: frame.id ?? envelope.event_id, id: envelope.id });
+    const numericCursor = envelope.persisted ? envelope.cursor ?? null : null;
+    if (frame.name === 'stream.reconnect' || evType === 'stream.reconnect') {
+      throw new TurnStreamRotateError(extractReconnectAfterId(envelope, raw));
+    }
 
     if (frame.name === 'cursor.expired' || evType === 'cursor.expired') {
       callbacks.onCursorExpired?.(evPayload as unknown as CursorExpiredPayload);
@@ -231,13 +223,71 @@ export async function streamTurnReconnect(
         const tp = evPayload.task_phase ?? raw.task_phase;
         callbacks.onTaskCreated?.({ task_id: tid, task_phase: typeof tp === 'string' ? tp : undefined });
       }
-    } else if (frame.name === 'error' || evType === 'stream.error') {
+    } else if (frame.name === 'error' || (!envelope.persisted && evType === 'stream.error')) {
       const code = String(evPayload.code ?? raw.code ?? 'CONVERSATION_STREAM_FAILED');
       const msg = String(evPayload.message ?? raw.message ?? '对话响应失败，请重试');
       throw new ConversationStreamError(code, msg);
-    } else if (frame.name === 'done' || evType === 'stream.done') {
+    } else if (frame.name === 'done' || (!envelope.persisted && evType === 'stream.done')) {
       return raw as unknown as ConversationStreamDone;
     }
   }
   throw new ConversationStreamError('STREAM_INTERRUPTED', '重连对话流意外中断，正在尝试恢复');
+}
+
+export async function fetchSessionEventsPage(
+  projectId: number,
+  sessionId: number,
+  pageParam: EventsPageParam,
+): Promise<ConversationEventsHistoryResponse> {
+  const reqParams: { before_id?: number; before_turn_id?: number } = {};
+  if (!pageParam.eventsExhausted && pageParam.before_id !== undefined) reqParams.before_id = pageParam.before_id;
+  if (!pageParam.turnsExhausted && pageParam.before_turn_id !== undefined) reqParams.before_turn_id = pageParam.before_turn_id;
+  const data = await conversationReconnectApi.getSessionEvents(projectId, sessionId, reqParams);
+  return {
+    ...data,
+    items: pageParam.eventsExhausted ? [] : data.items,
+    next_cursor: pageParam.eventsExhausted ? null : data.next_cursor,
+    turns: pageParam.turnsExhausted ? [] : data.turns,
+    next_turn_cursor: pageParam.turnsExhausted ? null : data.next_turn_cursor,
+  };
+}
+
+export type ReconnectFailureAction =
+  | { action: 'retry'; delayMs: number }
+  | { action: 'complete'; result: ConversationStreamDone }
+  | { action: 'cancelled' }
+  | { action: 'fail'; phase: 'failed' | 'reconnecting'; code: string; message: string; invalidateDetail?: boolean; invalidateEvents?: boolean };
+
+export async function reconcileReconnectFailure(
+  projectId: number,
+  sessionId: number,
+  clientMessageId: string,
+  err: unknown,
+  attempt: number,
+  maxAttempts: number,
+): Promise<ReconnectFailureAction> {
+  if (err instanceof AuthExpiredError) {
+    return { action: 'fail', phase: 'failed', code: err.code, message: err.message };
+  }
+  const code = err instanceof ConversationStreamError ? err.code : 'STREAM_INTERRUPTED';
+  const msg = err instanceof ConversationStreamError ? err.message : '连接中断，正在尝试重新订阅';
+  if (code !== 'STREAM_INTERRUPTED' && !code.startsWith('HTTP_5')) {
+    return { action: 'fail', phase: 'failed', code, message: msg, invalidateEvents: true };
+  }
+  const snap = await conversationApi.getTurnStatus(projectId, sessionId, clientMessageId).catch(() => null);
+  if (snap?.phase === 'completed' && snap.result && attempt >= maxAttempts) {
+    return { action: 'complete', result: snap.result };
+  }
+  if (snap && snap.phase !== 'completed' && !ACTIVE_TURN_PHASES.has(snap.phase)) {
+    if (snap.phase === 'cancelled') return { action: 'cancelled' };
+    return {
+      action: 'fail', phase: 'failed', invalidateDetail: true, invalidateEvents: true,
+      code: snap.error_code || 'TURN_INTERRUPTED',
+      message: snap.error_message || '本轮执行已中断，请核对已产生结果后按需重试',
+    };
+  }
+  if (attempt >= maxAttempts) {
+    return { action: 'fail', phase: 'reconnecting', code: 'STREAM_INTERRUPTED', message: '网络连接多次中断，后台可能仍在执行，可点击刷新重连' };
+  }
+  return { action: 'retry', delayMs: 600 * (attempt + 1) };
 }

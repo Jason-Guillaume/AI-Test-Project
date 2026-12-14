@@ -11,20 +11,23 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
-from app.core.storage import resolve_allure_bundle_dir, resolve_artifact_path
+from app.core.storage import resolve_allure_bundle_dir
 from app.modules.automation.allure_publisher import (
     PublishedAllurePackage,
     build_canonical_summary,
     generate_and_package_allure,
 )
+from app.modules.automation.executor_snapshot import check_claim
 from app.modules.automation.models import Pipeline, PipelineRun, PipelineStepRun
 from app.modules.automation.pipeline_delivery import (
     deliver_pipeline_run_notification,
     ensure_run_public_share,
     find_prior_allure_history_dir,
 )
-from app.modules.automation.reporters import ParsedTestCaseResult
+from app.modules.automation.reporters import ParsedTestCaseResult, write_combined_log_file
 from app.modules.automation.runner import collect_workspace_artifacts
+from app.modules.automation.schedule_dispatcher import resolve_test_run_override_status
+from app.modules.execution.engine_context import ExecutionContext
 from app.modules.execution.evidence_adapter import attach_evidence_envelope, build_evidence_envelope
 from app.modules.execution.models import TestRun
 from app.modules.execution.service import ExecutionService
@@ -43,14 +46,10 @@ logger = logging.getLogger(__name__)
 def _save_combined_log(
     db: Session, *, project_id: int, test_run_id: int, pipeline_run_id: int, step_log_paths: list[tuple[str, str]]
 ) -> int:
-    combined_parts = []
-    for sid, rel_p in step_log_paths:
-        abs_p = resolve_artifact_path(rel_p)
-        if abs_p.exists():
-            combined_parts.append(f"===== STEP: {sid} =====\n" + abs_p.read_text(encoding="utf-8", errors="replace"))
-    art = ExecutionService.save_artifact(
-        db, project_id=project_id, run_id=test_run_id, kind="log", filename=f"pipeline_run_{pipeline_run_id}.log",
-        content=("\n".join(combined_parts) or "无输出日志\n").encode(), content_type="text/plain; charset=utf-8",
+    rel_path, size_bytes, digest = write_combined_log_file(project_id, pipeline_run_id, step_log_paths)
+    art = ExecutionService.register_existing_artifact(
+        db, project_id=project_id, run_id=test_run_id, kind="log", name=f"pipeline_run_{pipeline_run_id}.log",
+        storage_path=rel_path, size_bytes=size_bytes, sha256=digest, content_type="text/plain; charset=utf-8",
     )
     return art.id
 
@@ -180,8 +179,8 @@ def _generate_allure_package(
         )
         return pkg, "published", ""
     except Exception as exc:  # noqa: BLE001
-        logger.warning("流水线运行 #%s 生成 Allure 报告失败：%s", p_run.id, exc)
-        return None, "failed", str(exc)[:1000]
+        logger.warning("流水线运行 #%s 生成 Allure 报告失败：%s", p_run.id, type(exc).__name__)
+        return None, "failed", f"报告生成失败：{type(exc).__name__}"
 
 
 def _register_allure_version(
@@ -249,7 +248,7 @@ def _finalize_run_and_publish_report(
                 "allure_cli_version": pkg.allure_version,
             }
         )
-    run_status = "passed" if final_status == "succeeded" else "cancelled" if final_status == "cancelled" else "failed"
+    run_status = resolve_test_run_override_status(final_status)
     ExecutionService.finalize_run(
         db, t_run, override_status=run_status, override_duration_ms=total_duration_ms,
         summary_extra={
@@ -291,8 +290,17 @@ def _finalize_run_and_publish_report(
     return allure_art_id
 
 
+def _lock_settlement(db: Session, ctx: ExecutionContext, p_run: PipelineRun, t_run: TestRun) -> None:
+    check_claim(db, ctx)
+    db.refresh(p_run, with_for_update=True)
+    db.refresh(t_run, with_for_update=True)
+    if p_run.status != "running" or t_run.finished_at or p_run.report_id:
+        raise RuntimeError("流水线已结算")
+
+
 def archive_pipeline_execution(
     *,
+    ctx: ExecutionContext,
     project_id: int,
     pipeline_run_id: int,
     test_run_id: int,
@@ -310,16 +318,19 @@ def archive_pipeline_execution(
 ) -> int | None:
     """汇总并落库流水线总日志、测试结果、构建产物、Allure 报告版本与飞书卡片投递。"""
     with SessionLocal() as db:
+        check_claim(db, ctx)
         p_run = db.get(PipelineRun, pipeline_run_id)
         t_run = db.get(TestRun, test_run_id)
-        assert p_run is not None and t_run is not None
+        if (not p_run or not t_run or p_run.test_run_id != test_run_id or p_run.job_id != ctx.job_id
+                or t_run.job_id != ctx.job_id or p_run.project_id != project_id or t_run.project_id != project_id
+                or t_run.finished_at or p_run.status != "running" or p_run.report_id):
+            raise RuntimeError("流水线结算记录已变更")
         pipe = db.get(Pipeline, p_run.pipeline_id)
 
         combined_log_id = _save_combined_log(
             db, project_id=project_id, test_run_id=test_run_id,
             pipeline_run_id=pipeline_run_id, step_log_paths=step_log_paths,
         )
-        p_run.log_artifact_id = combined_log_id
         reconciliation_summary: dict[str, Any] = {}
         asset_sync_error = ""
         try:
@@ -331,8 +342,8 @@ def archive_pipeline_execution(
                 )
         except Exception as exc:  # noqa: BLE001
             # 资产同步失败不得阻断 Allure 报告发布与飞书通知，错误独立持久化便于重试
-            asset_sync_error = str(exc)[:500]
-            logger.warning("流水线运行 #%s 自动化资产同步异常（已隔离）：%s", p_run.id, exc)
+            asset_sync_error = type(exc).__name__
+            logger.warning("流水线运行 #%s 自动化资产同步异常（已隔离）：%s", p_run.id, type(exc).__name__)
         collected_ids = _archive_workspace_artifacts(
             db, project_id=project_id, test_run_id=test_run_id, run_dir=run_dir, artifact_globs=artifact_globs
         )
@@ -348,6 +359,8 @@ def archive_pipeline_execution(
         canonical_summary["reconciliation"] = reconciliation_summary
         if asset_sync_error:
             canonical_summary["asset_sync_error"] = asset_sync_error
+        _lock_settlement(db, ctx, p_run, t_run)
+        p_run.log_artifact_id = combined_log_id
         allure_art_id = _finalize_run_and_publish_report(
             db, project_id=project_id, pipeline_run_id=pipeline_run_id, test_run_id=test_run_id,
             triggered_by=triggered_by, pipe=pipe, p_run=p_run, t_run=t_run, pkg=pkg,
@@ -362,5 +375,5 @@ def archive_pipeline_execution(
             try:
                 deliver_pipeline_run_notification(db, pipe=pipe, p_run=p_run)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("流水线 #%s 通知投递异常（已隔离）：%s", p_run.id, exc)
+                logger.warning("流水线 #%s 通知投递异常（已隔离）：%s", p_run.id, type(exc).__name__)
         return allure_art_id

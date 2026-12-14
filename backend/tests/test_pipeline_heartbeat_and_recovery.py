@@ -260,3 +260,50 @@ def test_stale_recovery_reconciles_stale_and_orphan_pipeline_runs_and_steps(clie
         step_b = db.query(PipelineStepRun).filter_by(pipeline_run_id=pr_b_id, step_key="ui_core_regression").one()
         assert step_b.status == "failed"
         assert step_b.finished_at is not None
+
+
+def test_runner_high_throughput_with_secrets_preserves_heartbeat_and_redaction(tmp_path: Path) -> None:
+    """高吞吐含合成密钥输出场景下，心跳与取消/超时响应正常且日志绝不泄漏明文密钥。"""
+    heartbeats: list[float] = []
+    secret = "SYNTHETIC_SECRET_TOKEN_987654321"
+    script = (
+        "import sys, time\n"
+        f"secret = {secret!r}\n"
+        "for idx in range(400):\n"
+        "    sys.stdout.write(f'row={idx} val={secret[:12]}')\n"
+        "    sys.stdout.flush()\n"
+        "    sys.stdout.write(f'{secret[12:]}\\n')\n"
+        "    sys.stdout.flush()\n"
+        "    if idx % 100 == 0:\n"
+        "        time.sleep(0.6)\n"
+    )
+    res = run_local_command(
+        command=[sys.executable, "-c", script],
+        workspace_root=tmp_path,
+        env={},
+        secret_values=[secret],
+        project_id=99903,
+        run_id=99903,
+        step_key="secret_flood",
+        timeout_seconds=15,
+        on_heartbeat=lambda: heartbeats.append(1.0),
+    )
+    assert res.status == "succeeded"
+    assert len(heartbeats) >= 1
+    log_text = resolve_artifact_path(res.log_storage_path).read_text(encoding="utf-8")
+    assert secret not in log_text
+    assert "***MASKED***" in log_text
+
+    timeout_script = f"import sys, time\nsys.stdout.write('partial {secret}')\nsys.stdout.flush()\ntime.sleep(10)\n"
+    timeout_res = run_local_command(
+        command=[sys.executable, "-c", timeout_script],
+        workspace_root=tmp_path,
+        env={},
+        secret_values=[secret],
+        project_id=99904,
+        run_id=99904,
+        step_key="secret_timeout",
+        timeout_seconds=1,
+    )
+    assert timeout_res.status == "timed_out"
+    assert secret not in resolve_artifact_path(timeout_res.log_storage_path).read_text(encoding="utf-8")

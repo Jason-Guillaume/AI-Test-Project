@@ -1,6 +1,7 @@
 /**
  * SuperAgent 统一 SSE 帧解析与事件信封归一化工具（支持 id/event/data 与心跳注释过滤）。
  */
+import { reduceLiveActivity, type LiveActivityItem } from './sseActivityReducer.ts';
 import type { SuperAgentEventEnvelope } from './superagentTypes';
 
 export interface ParsedSseFrame {
@@ -76,6 +77,8 @@ export function normalizeSseEnvelope(
     event_id: (raw.event_id as number | string | undefined) ?? (frameId || seq),
     id: typeof raw.id === 'number' ? raw.id : seq,
     sequence: seq || undefined,
+    persisted: typeof raw.persisted === 'boolean' ? raw.persisted : undefined,
+    cursor: typeof raw.cursor === 'number' ? raw.cursor : null,
     event_type: eventType,
     event_family: eventFamily,
     project_id: typeof raw.project_id === 'number' ? raw.project_id : 0,
@@ -113,4 +116,95 @@ export function dedupSortTaskEvents(
   }
   fresh.sort((a, b) => a.id - b.id);
   return { fresh, nextCursor };
+}
+
+export interface EventsPageParam {
+  before_id?: number;
+  before_turn_id?: number;
+  eventsExhausted?: boolean;
+  turnsExhausted?: boolean;
+}
+
+export const INITIAL_EVENTS_PAGE_PARAM: EventsPageParam = {
+  before_id: 2_147_483_647,
+  before_turn_id: undefined,
+  eventsExhausted: false,
+  turnsExhausted: false,
+};
+
+/** 计算事件历史与轮次投影的下一页参数：双游标独立推进，耗尽一方传 undefined 且标记已耗尽。 */
+export function resolveNextEventsPageParam(
+  page: { next_cursor?: number | null; next_turn_cursor?: number | null },
+  lastParam?: EventsPageParam,
+): EventsPageParam | undefined {
+  const nextBeforeId = !lastParam?.eventsExhausted && typeof page.next_cursor === 'number' && page.next_cursor > 0
+    ? page.next_cursor
+    : undefined;
+  const nextBeforeTurnId = !lastParam?.turnsExhausted && typeof page.next_turn_cursor === 'number' && page.next_turn_cursor > 0
+    ? page.next_turn_cursor
+    : undefined;
+  const eventsExhausted = nextBeforeId === undefined;
+  const turnsExhausted = nextBeforeTurnId === undefined;
+  if (eventsExhausted && turnsExhausted) return undefined;
+  return {
+    before_id: nextBeforeId,
+    before_turn_id: nextBeforeTurnId,
+    eventsExhausted,
+    turnsExhausted,
+  };
+}
+
+/** 从 stream.reconnect 轮转帧中提取服务端建议的持久化游标 after_id。 */
+export function extractReconnectAfterId(
+  envelope: Pick<SuperAgentEventEnvelope, 'payload'>,
+  raw?: Record<string, unknown>,
+): number {
+  const candidate = envelope.payload?.after_id ?? raw?.after_id;
+  return typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0
+    ? Math.floor(candidate)
+    : 0;
+}
+
+export interface ActivityHistoryPageLike {
+  items: SuperAgentEventEnvelope[];
+  turns?: Array<{ turn_id: number; assistant_message_id?: number | null }>;
+}
+
+/** 将会话级持久化活动事件按轮次关联到对应助手消息 ID，按持久化 event_id 去重并保序。 */
+export function buildHistoricalActivitiesByMessage(
+  history?: ActivityHistoryPageLike | null,
+): Record<number, LiveActivityItem[]> {
+  if (!history || !Array.isArray(history.items) || history.items.length === 0) return {};
+  const turnToAssistantMsg = new Map<number, number>();
+  for (const t of history.turns ?? []) {
+    if (typeof t.turn_id === 'number' && typeof t.assistant_message_id === 'number') {
+      turnToAssistantMsg.set(t.turn_id, t.assistant_message_id);
+    }
+  }
+  const grouped: Record<number, LiveActivityItem[]> = {};
+  const seenByMsg = new Map<number, Set<string>>();
+  for (const rawEv of history.items) {
+    const rawTurnId = rawEv.turn_id ?? (rawEv.payload?.turn_id as number | undefined);
+    const turnId = typeof rawTurnId === 'number' ? rawTurnId : Number(rawTurnId);
+    if (!Number.isFinite(turnId) || turnId <= 0) continue;
+    const msgId = turnToAssistantMsg.get(turnId);
+    if (typeof msgId !== 'number') continue;
+    const seen = seenByMsg.get(msgId) ?? new Set<string>();
+    seenByMsg.set(msgId, seen);
+    const dedupKey = rawEv.event_id ? String(rawEv.event_id) : (rawEv.cursor != null ? `c:${rawEv.cursor}` : '');
+    if (dedupKey && seen.has(dedupKey)) continue;
+    if (dedupKey) seen.add(dedupKey);
+    grouped[msgId] = reduceLiveActivity(grouped[msgId] ?? [], rawEv);
+  }
+  return grouped;
+}
+
+/** 将由新到旧拉取的多页历史按时间升序合并后投影为消息级活动列表。 */
+export function projectActivityPages(source?: ActivityHistoryPageLike[]): Record<number, LiveActivityItem[]> {
+  const pages = source?.slice().reverse();
+  if (!pages?.length) return {};
+  return buildHistoricalActivitiesByMessage({
+    turns: pages.flatMap((p) => p.turns ?? []),
+    items: pages.flatMap((p) => p.items),
+  });
 }

@@ -204,6 +204,7 @@ class PipelineStepRun(Base):
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     log_storage_path: Mapped[str] = mapped_column(String(500), nullable=False, default="")
     log_artifact_id: Mapped[int | None] = mapped_column(ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True)
+    attempts: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     output_vars: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     error_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -1,0 +1,177 @@
+# 单机部署，容器间明文仅限受信专用网络。对外 TLS 由宿主机反向代理终止。
+x-service: &service
+  restart: unless-stopped
+  stop_grace_period: 90s
+  logging:
+    driver: local
+    options: {max-size: "20m", max-file: "5"}
+  security_opt: ["no-new-privileges:true"]
+
+x-env: &env
+  ENVIRONMENT: production
+  DATABASE_URL: postgresql+psycopg://atp_v2:${V2_POSTGRES_PASSWORD:?缺少数据库密码}@postgres:5432/testplatform_v2
+  REDIS_URL: redis://:${V2_REDIS_PASSWORD:?缺少队列密码}@redis:6379/0
+  SECRET_KEY: ${V2_SECRET_KEY:?缺少签名密钥}
+  ENCRYPTION_KEY: ${V2_ENCRYPTION_KEY:?缺少加密密钥}
+  ENCRYPTION_KEY_ID: ${V2_ENCRYPTION_KEY_ID:-primary}
+  ENCRYPTION_PREVIOUS_KEYS: ${V2_ENCRYPTION_PREVIOUS_KEYS:-}
+  PUBLIC_APP_BASE_URL: ${V2_PUBLIC_APP_BASE_URL:?缺少平台公开地址}
+  PUBLIC_REPORT_BASE_URL: ${V2_PUBLIC_REPORT_BASE_URL:-}
+  CORS_ORIGINS: ${V2_CORS_ORIGINS:?缺少跨域来源}
+  EXECUTION_MAX_WORKERS: ${V2_EXECUTION_MAX_WORKERS:-3}
+  SUPERAGENT_PROVIDER_INFLIGHT_LIMIT: ${V2_PROVIDER_LIMIT:-2}
+  STORAGE_ROOT: /data/storage
+  ARTIFACT_STORAGE_DIR: /data/storage
+  WORKSPACE_ROOT: /data/workspaces
+  ALLURE_REPORT_ROOT: /data/allure-reports
+  ALLURE_STATIC_OFFLOAD_ENABLED: "true"
+  RUN_MIGRATIONS: "false"
+
+x-app-base: &app_base
+  <<: *service
+  image: ${V2_API_IMAGE:?请指定版本化的 API 镜像}
+  networks: [data, default]
+  environment: *env
+  volumes:
+    - atp_v2_storage:/data/storage
+    - atp_v2_allure_reports:/data/allure-reports
+    - atp_v2_workspaces:/data/workspaces
+  mem_limit: ${V2_API_MEMORY:-1g}
+  cpus: ${V2_API_CPUS:-1}
+
+x-app-runtime: &app_runtime
+  <<: *app_base
+  depends_on:
+    backend: {condition: service_healthy}
+
+x-worker: &worker
+  <<: *app_runtime
+  image: ${V2_WORKER_IMAGE:?请指定版本化的执行镜像}
+  command: ["python", "-m", "app.workers.rq_worker"]
+  stop_grace_period: 5m
+  mem_limit: ${V2_WORKER_MEMORY:-2g}
+  cpus: ${V2_WORKER_CPUS:-1}
+  shm_size: 512m
+  healthcheck:
+    test:
+      - CMD
+      - python
+      - -c
+      - |
+        import os, socket, redis
+        r = redis.Redis.from_url(os.environ["REDIS_URL"], socket_timeout=2)
+        keys = r.scan_iter(match=f"rq:worker:atp-rq-{socket.gethostname()}-*")
+        raise SystemExit(0 if any(r.ttl(k) > 0 and not r.hexists(k, "death") for k in keys) else 1)
+    interval: 30s
+    timeout: 5s
+    start_period: 60s
+
+services:
+  postgres:
+    <<: *service
+    image: pgvector/pgvector:0.8.0-pg16
+    networks: [data]
+    environment:
+      POSTGRES_USER: atp_v2
+      POSTGRES_DB: testplatform_v2
+      POSTGRES_PASSWORD: ${V2_POSTGRES_PASSWORD:?缺少数据库密码}
+    volumes: [atp_v2_pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "atp_v2", "-d", "testplatform_v2"]
+      interval: 5s
+      retries: 12
+  redis:
+    <<: *service
+    image: redis:7.4.2-alpine
+    networks: [data]
+    environment:
+      REDISCLI_AUTH: ${V2_REDIS_PASSWORD:?缺少队列密码}
+    command:
+      - sh
+      - -ec
+      - |
+        case "$$REDISCLI_AUTH" in *[!A-Za-z0-9_-]*) exit 1 ;; esac
+        umask 077
+        printf 'requirepass %s\nappendonly yes\n' "$$REDISCLI_AUTH" > /tmp/redis.conf
+        chown redis:redis /tmp/redis.conf
+        exec docker-entrypoint.sh redis-server /tmp/redis.conf
+    volumes: [atp_v2_redisdata:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      retries: 12
+  migrate:
+    <<: *app_base
+    restart: "no"
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  backend:
+    <<: *app_base
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/readyz', timeout=4)"]
+      interval: 10s
+      timeout: 6s
+      retries: 12
+  scheduler:
+    <<: *app_runtime
+    command: ["python", "-m", "app.workers.scheduler_entry"]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import os, redis
+          r = redis.Redis.from_url(os.environ["REDIS_URL"], socket_timeout=2)
+          raise SystemExit(0 if r.ttl("atp:scheduler:leader_lock") > 0 else 1)
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+  agent-worker:
+    <<: *worker
+    environment:
+      <<: *env
+      RQ_QUEUES: atp_agent
+    deploy:
+      replicas: ${V2_AGENT_CONSUMERS:-1}
+  rq-worker:
+    <<: *worker
+    environment:
+      <<: *env
+      RQ_QUEUES: atp_pipeline,atp_execution
+    deploy:
+      replicas: ${V2_PIPELINE_CONSUMERS:-1}
+  background-worker:
+    <<: *worker
+    environment:
+      <<: *env
+      RQ_QUEUES: atp_background
+    mem_limit: ${V2_BACKGROUND_MEMORY:-1g}
+  frontend:
+    <<: *service
+    image: ${V2_FRONTEND_IMAGE:?请指定版本化的前端镜像}
+    mem_limit: ${V2_FRONTEND_MEMORY:-256m}
+    cpus: ${V2_FRONTEND_CPUS:-0.5}
+    depends_on:
+      backend: {condition: service_healthy}
+    ports: ["127.0.0.1:${V2_FRONTEND_PORT:-5180}:80"]
+    volumes: [atp_v2_allure_reports:/srv/allure-readonly:ro]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -T 3 -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+
+networks:
+  data: {internal: true}
+volumes:
+  atp_v2_pgdata:
+  atp_v2_redisdata:
+  atp_v2_storage:
+  atp_v2_allure_reports:
+  atp_v2_workspaces:

@@ -6,39 +6,23 @@
 import { AimOutlined, CopyOutlined, SearchOutlined } from '@ant-design/icons';
 import { App, Button, Input, Select, Space } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  appendLogChunk,
+  createIncrementalLogBuffer,
+  resolveLogLevel,
+  type IncrementalLogBuffer,
+  type LogLevel,
+  type LogLineItem,
+} from './logBuffer';
 
-export type LogLevel = 'INFO' | 'WARN' | 'ERROR' | 'DEBUG';
-
-export interface LogLineItem {
-  timestamp?: string;
-  level?: LogLevel;
-  message: string;
-}
-
-export interface IncrementalLogBuffer {
-  lines: LogLineItem[];
-  pendingTail: string;
-}
-
-export function createIncrementalLogBuffer(): IncrementalLogBuffer {
-  return { lines: [], pendingTail: '' };
-}
-
-/** 增量切分新增日志文本：仅切分新增 chunk + 末尾未换行残片，避免每次轮询全量 split('\n')。 */
-export function appendLogChunk(buffer: IncrementalLogBuffer, chunk: string): IncrementalLogBuffer {
-  if (!chunk) return buffer;
-  const combined = buffer.pendingTail + chunk;
-  const parts = combined.split(/\r?\n/);
-  const nextTail = parts.pop() ?? '';
-  const added: LogLineItem[] = [];
-  for (const part of parts) {
-    if (part.length > 0) added.push({ message: part });
-  }
-  return {
-    lines: added.length > 0 ? [...buffer.lines, ...added] : buffer.lines,
-    pendingTail: nextTail,
-  };
-}
+export {
+  appendLogChunk,
+  createIncrementalLogBuffer,
+  resolveLogLevel,
+  type IncrementalLogBuffer,
+  type LogLevel,
+  type LogLineItem,
+};
 
 const ROW_HEIGHT = 24;
 const OVERSCAN = 12;
@@ -49,22 +33,6 @@ const LEVEL_COLORS: Record<LogLevel, string> = {
   ERROR: 'var(--atp-danger)',
   DEBUG: 'var(--atp-muted)',
 };
-
-const PYTEST_ERROR_PATTERNS: RegExp[] = [
-  /ERROR at /,
-  /\bFAILED\s+/,
-  /Traceback \(most recent call last\):/,
-  /\bAssertionError\b/,
-  /^E\s{2,}/,
-  /^=+\s*(?:ERRORS|FAILURES)\s*=+$/,
-  /^_{3,}\s*ERROR at /,
-];
-
-export function resolveLogLevel(item: LogLineItem): LogLevel {
-  if (item.level) return item.level;
-  const msg = item.message;
-  return PYTEST_ERROR_PATTERNS.some((pattern) => pattern.test(msg)) ? 'ERROR' : 'INFO';
-}
 
 export function LogViewer({
   lines,

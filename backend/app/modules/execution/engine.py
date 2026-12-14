@@ -58,9 +58,9 @@ __all__ = [
 ]
 
 
-def execute_job_by_id(job_id: int) -> str:
+def execute_job_by_id(job_id: int, expected_claim: str | None = None) -> str:
     """供 RQ Worker 或本地工作线程调用的顶层可导入任务入口。"""
-    return execution_engine.run_claimed_job(job_id)
+    return execution_engine.run_claimed_job(job_id, expected_claim=expected_claim)
 
 
 class ExecutionEngine:
@@ -258,7 +258,10 @@ class ExecutionEngine:
             has_handler_fn=self.has_handler,
         )
         for jid in claimed_ids:
-            self._enqueue_claimed_job(jid)
+            try:
+                self._enqueue_claimed_job(jid)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("任务 #%s 分发异常，保留租约等待巡检核对：%s", jid, exc)
         return claimed_ids
 
     @staticmethod
@@ -307,7 +310,7 @@ class ExecutionEngine:
             except Exception as hook_exc:  # noqa: BLE001
                 logger.warning("任务 #%s 异常收口触发取消钩子失败: %s", job_id, hook_exc)
 
-    def run_claimed_job(self, job_id: int) -> str:
+    def run_claimed_job(self, job_id: int, *, expected_claim: str | None = None) -> str:
         """在后台 Worker 中执行已抢占的任务，并处理重试、超时、取消、BaseException 收口与下游唤醒。"""
         with SessionLocal() as db:
             job = db.get(Job, job_id)
@@ -315,6 +318,11 @@ class ExecutionEngine:
                 return "missing"
             if job.status != "running":
                 return job.status
+            if expected_claim is not None and job.claim_token != expected_claim:
+                return "stale_rejected"
+            if job.phase == "dispatched":
+                job.phase = "running"
+                db.commit()
             job_type = job.job_type
             project_id = job.project_id
             timeout_seconds = job.timeout_seconds

@@ -3,7 +3,7 @@
 职责边界：
 - 将轮次取消信号带 TTL 写入/查询/清理 Redis，支持跨进程快速感知并在 Redis 不可用时静默降级；
 - 向 Redis PubSub 最佳努力广播轮次事件信封；
-- 提供线程安全的有界背压观察者队列 `ObserverChannel`：队列满时优先淘汰临时 delta/心跳帧，绝不丢弃里程碑与终态事件。
+- 提供线程安全的有界背压观察者队列 `ObserverChannel`：队列满时优先淘汰临时 delta/心跳帧，里程碑溢出时通知观察者恢复持久回放。
 """
 from __future__ import annotations
 
@@ -118,7 +118,7 @@ class TurnRuntimeFlags:
 
 
 class ObserverChannel:
-    """有界背压 SSE 观察者通道：溢出时优先丢弃临时 delta/心跳，绝不丢弃里程碑与终态事件。"""
+    """有界背压 SSE 观察者通道：溢出时优先丢弃临时 delta/心跳，里程碑溢出时通知观察者恢复持久回放。"""
 
     def __init__(self, loop: asyncio.AbstractEventLoop, *, maxsize: int = DEFAULT_OBSERVER_BUFFER_SIZE) -> None:
         self._loop = loop
@@ -127,6 +127,7 @@ class ObserverChannel:
         self._lock = threading.Lock()
         self._wake = asyncio.Event()
         self.dropped_ephemeral_count = 0
+        self.needs_replay = False
 
     def _evict_for_space_locked(self, incoming: LiveFrame) -> bool:
         for idx, existing in enumerate(self._buf):
@@ -139,6 +140,7 @@ class ObserverChannel:
             return False
         for idx, existing in enumerate(self._buf):
             if not existing.is_terminal:
+                self.needs_replay = True
                 del self._buf[idx]
                 return True
         return False

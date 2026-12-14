@@ -33,7 +33,7 @@ export interface paths {
         };
         /**
          * Readyz
-         * @description 数据库就绪探针。
+         * @description 检查数据库及生产任务队列是否可用。
          */
         get: operations["readyz_readyz_get"];
         put?: never;
@@ -14654,6 +14654,39 @@ export interface components {
             /** Partition Ids */
             partition_ids?: string[] | null;
         };
+        /**
+         * PipelineAttemptOut
+         * @description 外部可见的尝试摘要，排除实际存储路径。
+         */
+        PipelineAttemptOut: {
+            /** Attempt */
+            attempt: number;
+            /** Status */
+            status: string;
+            /** Started At */
+            started_at?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Exit Code */
+            exit_code?: number | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Retry Reason */
+            retry_reason?: string | null;
+            /** Log Artifact Id */
+            log_artifact_id?: number | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /** Sha256 */
+            sha256?: string | null;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+        };
         /** PipelineCardPreviewOut */
         PipelineCardPreviewOut: {
             /** Card */
@@ -15100,6 +15133,8 @@ export interface components {
         };
         /** PipelineStepRunOut */
         PipelineStepRunOut: {
+            /** Attempts */
+            attempts?: components["schemas"]["PipelineAttemptOut"][];
             /** Id */
             id: number;
             /** Pipeline Run Id */
@@ -30673,6 +30708,7 @@ export interface operations {
     get_step_logs_api_v1_projects__project_id__pipeline_runs__pipeline_run_id__steps__step_key__logs_get: {
         parameters: {
             query?: {
+                attempt?: number | null;
                 offset?: number;
                 limit_bytes?: number;
             };
@@ -30709,6 +30745,7 @@ export interface operations {
     stream_step_logs_api_v1_projects__project_id__pipeline_runs__pipeline_run_id__steps__step_key__logs_stream_get: {
         parameters: {
             query?: {
+                attempt?: number | null;
                 offset?: number;
             };
             header?: never;
@@ -30743,7 +30780,9 @@ export interface operations {
     };
     download_step_logs_api_v1_projects__project_id__pipeline_runs__pipeline_run_id__steps__step_key__logs_download_get: {
         parameters: {
-            query?: never;
+            query?: {
+                attempt?: number | null;
+            };
             header?: never;
             path: {
                 project_id: number;
@@ -34481,6 +34520,7 @@ export interface operations {
                 include_task_events?: boolean;
                 after_id?: number;
                 before_id?: number | null;
+                before_turn_id?: number | null;
                 limit?: number;
             };
             header?: never;
@@ -34554,6 +34594,7 @@ export interface operations {
             query?: {
                 include_task_events?: boolean;
                 after_id?: number;
+                before_id?: number | null;
                 limit?: number;
             };
             header?: never;

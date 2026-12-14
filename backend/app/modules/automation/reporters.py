@@ -5,11 +5,13 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import hashlib
 import json
 import os
 import shutil
 import subprocess
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,8 +19,8 @@ from typing import Any
 
 import defusedxml.ElementTree as ET
 
+from app.core.errors import AppError
 from app.core.storage import get_storage_root, resolve_artifact_path
-from app.modules.automation.runner import mask_sensitive_text
 
 
 @dataclass(slots=True)
@@ -198,7 +200,7 @@ def generate_real_allure_report(
     storage_root = get_storage_root()
     report_rel_dir = Path(f"project_{project_id}") / "allure" / f"run_{run_id}"
     report_abs_dir = (storage_root / report_rel_dir).resolve()
-    if not str(report_abs_dir).startswith(str(storage_root)):
+    if not report_abs_dir.is_relative_to(storage_root):
         raise ValueError("非法 Allure 报告输出路径")
     report_abs_dir.parent.mkdir(parents=True, exist_ok=True)
 
@@ -228,6 +230,54 @@ def generate_real_allure_report(
     )
 
 
+_MAX_COMBINED_LOG_BYTES = 16 * 1024 * 1024
+
+
+def write_combined_log_file(
+    project_id: int, pipeline_run_id: int, step_log_paths: list[tuple[str, str]],
+) -> tuple[str, int, str]:
+    """流式分块合并步骤日志至受控存储路径，限制总大小防大日志 OOM。"""
+    rel_path = f"project_{project_id}/log/{uuid.uuid4().hex[:12]}_pipeline_run_{pipeline_run_id}.log"
+    root = get_storage_root()
+    target = (root / rel_path).resolve()
+    if not target.is_relative_to(root / f"project_{project_id}" / "log"):
+        raise ValueError("非法合并日志路径")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    hasher, written, truncated = hashlib.sha256(), 0, False
+    notice = "\n[合并总日志已达大小限制，完整日志请按步骤查看或下载]\n".encode()
+    limit = _MAX_COMBINED_LOG_BYTES - len(notice)
+
+    def _emit(out_fp: Any, data: bytes) -> bool:
+        nonlocal written, truncated
+        if truncated or not data:
+            return not truncated
+        if written + len(data) > limit:
+            part = data[: max(0, limit - written)] + notice
+            out_fp.write(part)
+            hasher.update(part)
+            written += len(part)
+            truncated = True
+            return False
+        out_fp.write(data)
+        hasher.update(data)
+        written += len(data)
+        return True
+
+    with target.open("wb") as out_fp:
+        for sid, rel_p in step_log_paths:
+            abs_p = resolve_artifact_path(rel_p)
+            if not abs_p.exists() or not _emit(out_fp, f"===== STEP: {sid} =====\n".encode()):
+                continue
+            with abs_p.open("rb") as src_fp:
+                while chunk := src_fp.read(65536):
+                    if not _emit(out_fp, chunk):
+                        break
+            _emit(out_fp, b"\n")
+        if written == 0:
+            _emit(out_fp, "无输出日志\n".encode())
+    return rel_path, written, hasher.hexdigest()
+
+
 def read_log_page(storage_path: str, *, offset: int = 0, limit_bytes: int = 32768) -> dict[str, Any]:
     """按字节偏移分页读取已脱敏日志文件。"""
     path = resolve_artifact_path(storage_path)
@@ -240,8 +290,8 @@ def read_log_page(storage_path: str, *, offset: int = 0, limit_bytes: int = 3276
     with path.open("rb") as fp:
         fp.seek(safe_offset)
         chunk = fp.read(safe_limit)
-    text = mask_sensitive_text(chunk.decode("utf-8", errors="replace"))
-    next_offset = safe_offset + len(chunk)
+    text, consumed = codecs.utf_8_decode(chunk, "replace", safe_offset + len(chunk) >= total_bytes)
+    next_offset = safe_offset + consumed
     return {
         "offset": safe_offset,
         "next_offset": next_offset,
@@ -252,31 +302,46 @@ def read_log_page(storage_path: str, *, offset: int = 0, limit_bytes: int = 3276
 
 
 async def stream_log_sse(
-    *,
-    storage_path: str,
-    is_finished_fn,
-    resolve_storage_path_fn=None,
-    offset: int = 0,
-    poll_interval: float = 0.25,
-    max_seconds: float = 3600.0,
+    *, read_state, offset: int = 0, poll_interval: float = 0.5, max_seconds: float = 3600.0,
 ) -> AsyncIterator[str]:
-    """实时 SSE 增量日志流，支持运行中增量读取并在任务结束后优雅关闭。"""
-    cursor = max(0, offset)
-    elapsed = 0.0
-    current_path = storage_path
-    while elapsed < max_seconds:
-        if not current_path and resolve_storage_path_fn is not None:
-            current_path = resolve_storage_path_fn() or ""
-        page = (
-            read_log_page(current_path, offset=cursor, limit_bytes=65536)
-            if current_path
-            else {"offset": cursor, "next_offset": cursor, "total_bytes": 0, "has_more": False, "content": ""}
-        )
-        if page["content"]:
-            cursor = page["next_offset"]
-            yield f"event: log\ndata: {json.dumps(page, ensure_ascii=False)}\n\n"
-        if is_finished_fn() and not page["has_more"]:
-            yield f"event: done\ndata: {json.dumps({'offset': cursor, 'total_bytes': page['total_bytes']}, ensure_ascii=False)}\n\n"
+    """分批回放已脱敏日志，先确认终态再读尾页，定期重新认证。"""
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + max_seconds
+    heartbeat = clock() + 10
+    cursor = offset
+    path = ""
+    refresh_at = 0.0
+    finished = False
+    delay = poll_interval
+    while clock() < deadline:
+        if clock() >= refresh_at:
+            try:
+                current, finished = await asyncio.to_thread(read_state)
+            except AppError:
+                yield "event: denied\ndata: {}\n\n"
+                return
+            if path and current != path:
+                yield "event: reset\ndata: {}\n\n"
+                return
+            path = current
+            refresh_at = clock() + 3
+        if path:
+            page = await asyncio.to_thread(read_log_page, path, offset=cursor, limit_bytes=65536)
+            if page["total_bytes"] < cursor:
+                yield "event: reset\ndata: {}\n\n"
+                return
+            if page["content"]:
+                cursor = page["next_offset"]
+                yield f"event: log\ndata: {json.dumps(page, ensure_ascii=False)}\n\n"
+                delay = poll_interval
+            if page["has_more"]:
+                continue
+        if finished:
+            yield f"event: done\ndata: {json.dumps({'offset': cursor, 'total_bytes': cursor})}\n\n"
             return
-        await asyncio.sleep(poll_interval)
-        elapsed += poll_interval
+        if clock() >= heartbeat:
+            yield ": heartbeat\n\n"
+            heartbeat = clock() + 10
+        await asyncio.sleep(delay)
+        delay = min(delay * 1.5, 2)
+    yield "event: reconnect\ndata: {}\n\n"

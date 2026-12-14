@@ -134,12 +134,14 @@ with SessionLocal() as db:
 
   // 3. A->B 切页并发竞态：A 延迟流式响应期间立刻切换到 B 并发送消息，B 不受 A 污染
   await page.route(`**/conversations/${convA.id}/messages/stream`, async (route) => {
-    await new Promise((r) => setTimeout(r, 1200));
-    await route.continue();
+    // 切换会话会中止原请求，取消后不能对同一条路由调用 continue。
+    await page.waitForEvent('requestfailed', { predicate: (req) => req === route.request(), timeout: 10_000 });
   });
   const composer = page.getByLabel('向 SuperAgent 提问或描述测试任务');
   await composer.fill('延迟发往会话A的探测消息');
+  const requestA = page.waitForRequest(`**/conversations/${convA.id}/messages/stream`);
   await composer.press('Enter');
+  const pendingA = await requestA;
   await page.getByText('独立并发会话B').click();
   await expect(page.locator('.atp-conv-item[data-active="true"]', { hasText: '独立并发会话B' })).toBeVisible();
   await composer.fill('发往会话B的独立消息');
@@ -147,6 +149,7 @@ with SessionLocal() as db:
   await expect(page.getByRole('heading', { name: '独立并发会话B' })).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('.atp-chat-bubble[data-role="assistant"]:not([data-streaming="true"])')).toHaveCount(1, { timeout: 20_000 });
   await expect(page.getByText('延迟发往会话A的探测消息')).toHaveCount(0);
+  await expect.poll(() => pendingA.failure()?.errorText).toBeTruthy();
   await page.unroute(`**/conversations/${convA.id}/messages/stream`);
 
   // 4. 瞬时 502 故障：保留当前选中会话与草稿，解除故障后点击重试成功发送
@@ -159,6 +162,7 @@ with SessionLocal() as db:
     }
     await route.continue();
   });
+  await expect(page.getByRole('button', { name: '发送' })).toBeVisible();
   await composer.fill('瞬时502保留草稿验证');
   await composer.press('Enter');
   await expect(page.getByRole('button', { name: /重\s*试/ })).toBeVisible({ timeout: 10_000 });
@@ -170,6 +174,7 @@ with SessionLocal() as db:
 
   // 5. 键盘快捷键 Alt+A 呼出与收起业务页助手，并确认既有流水线页无回归异常
   await page.goto('/workspace/test-cases');
+  await expect(page.getByRole('heading', { name: '测试用例库' })).toBeVisible();
   await page.keyboard.press('Alt+a');
   const panel = page.getByRole('complementary', { name: 'SuperAgent 上下文助手' });
   await expect(panel).toBeVisible();

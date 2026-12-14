@@ -1,4 +1,4 @@
-"""F1 持久化自动规划（Job/RQ）与孤儿评审屏障认领恢复服务。
+"""持久化自动规划（Job/RQ）与孤儿评审屏障认领恢复服务。
 
 核心保障：
 - Auto 模式强规划不再使用请求进程内 daemon 线程，而是落盘为 `superagent_plan` 持久化 Job；
@@ -13,7 +13,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from redis import Redis
 from rq import Queue
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -24,8 +23,11 @@ from app.core.deps import AuthContext, require_project_role
 from app.modules.agents.event_store import emit_event
 from app.modules.agents.review_recovery import dispatch_orphan_reviews, execute_durable_review_job  # noqa: F401
 from app.modules.agents.workspace_models import SuperAgentPlanRevision, SuperAgentTask
+from app.modules.execution.dispatch_capacity import has_concurrency_slot, lock_capacity, reserved_count
+from app.modules.execution.engine import execution_engine
 from app.modules.execution.models import Job
-from app.modules.execution.rq_dispatcher import RQ_QUEUE_NAME
+from app.modules.execution.rq_routes import AGENT_QUEUE as RQ_QUEUE_NAME
+from app.modules.execution.rq_routes import QueueState, probe_claim, redis_client
 from app.modules.system.models import User
 
 logger = logging.getLogger(__name__)
@@ -90,13 +92,8 @@ def enqueue_durable_plan_job(
     if parent_job is not None and getattr(parent_job, "id", None):
         parent_job.phase, parent_job.status = "planning", "running"
     emit_event(
-        db,
-        project_id=task.project_id,
-        task_id=task.id,
-        session_id=task.session_id,
-        job_id=plan_job.id,
-        event_family="task.created",
-        payload={"task_id": task.id, "planning_job_id": plan_job.id, "route": "plan"},
+        db, project_id=task.project_id, task_id=task.id, session_id=task.session_id, job_id=plan_job.id,
+        event_family="task.created", payload={"task_id": task.id, "planning_job_id": plan_job.id, "route": "plan"},
     )
     db.commit()
 
@@ -123,6 +120,8 @@ def claim_plan_job(job_id: int) -> str | None:
         job = db.scalar(select(Job).where(Job.id == job_id).with_for_update(skip_locked=True))
         if job is None or job.job_type != "superagent_plan" or job.status != "queued":
             return None
+        if not lock_capacity(db) or reserved_count(db) >= execution_engine.max_workers or not has_concurrency_slot(db, job):
+            return None
         claim = f"sa-plan-{job.id}-{uuid.uuid4().hex}"
         job.worker_id = claim
         job.status, job.phase = "running", "dispatched"
@@ -138,7 +137,7 @@ def _try_enqueue_plan_to_rq(job_id: int) -> bool:
     if not claim:
         return False
     try:
-        with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=3) as redis:
+        with redis_client() as redis:
             queue = Queue(RQ_QUEUE_NAME, connection=redis)
             queue.enqueue(execute_durable_plan_job, job_id, claim, job_id=claim, job_timeout=360)
         return True
@@ -147,20 +146,33 @@ def _try_enqueue_plan_to_rq(job_id: int) -> bool:
         return False
 
 
-def recover_expired_plan_claims(db: Session, now: datetime) -> list[int]:
+def recover_expired_plan_claims(
+    db: Session,
+    now: datetime,
+    queue: Queue | None = None,
+    *,
+    pre_probed: dict[tuple[int, str], QueueState] | None = None,
+) -> list[int]:
     """回收租约已过期的 superagent_plan 作业，超限则同步置失败。"""
     recovered: list[int] = []
     stmt = (
-        select(Job)
-        .where(
-            Job.job_type == "superagent_plan",
-            Job.status == "running",
-            Job.lease_expires_at.is_not(None),
-            Job.lease_expires_at <= now,
-        )
-        .with_for_update(skip_locked=True)
+        select(Job).where(
+            Job.job_type == "superagent_plan", Job.status == "running",
+            Job.lease_expires_at.is_not(None), Job.lease_expires_at <= now,
+        ).order_by(Job.lease_expires_at, Job.id).limit(100)
     )
-    for job in db.scalars(stmt).all():
+    states = pre_probed
+    if queue is not None and states is None:
+        pairs = db.execute(stmt.with_only_columns(Job.id, Job.worker_id)).all()
+        states = {(int(jid), str(claim)): probe_claim(queue.connection, str(claim)) for jid, claim in pairs}
+    for job in db.scalars(stmt.with_for_update(skip_locked=True).execution_options(populate_existing=True)).all():
+        if queue is not None and states is not None:
+            key = (job.id, job.worker_id)
+            if key not in states or states[key] in {QueueState.ACTIVE, QueueState.UNKNOWN}:
+                job.lease_expires_at = now + timedelta(seconds=PLAN_LEASE_SECONDS)
+                continue
+        if not db.scalar(select(func.pg_try_advisory_xact_lock(_PLAN_LOCK, job.id))):
+            continue
         task_id = int((job.payload or {}).get("task_id") or 0)
         task = db.get(SuperAgentTask, task_id) if task_id else None
         if job.cancel_requested or (task and task.phase == "cancelled"):
@@ -174,24 +186,26 @@ def recover_expired_plan_claims(db: Session, now: datetime) -> list[int]:
                 task.planning_attempt_no = job.attempt_no
             recovered.append(job.id)
         else:
-            reason = "规划作业租约过期且重试耗尽"
-            _fail_plan_and_task(db, job, task, reason, now)
+            _fail_plan_and_task(db, job, task, "规划作业租约过期且重试耗尽", now)
     return recovered
 
 
 def dispatch_durable_plan_jobs(queue: Queue | None = None) -> int:
     """扫描待执行或租约过期的规划作业并可靠投递到 RQ。"""
     now = datetime.now(UTC)
+    pre_probed: dict[tuple[int, str], QueueState] | None = None
+    if queue is not None:
+        with SessionLocal() as read_db:
+            pairs = read_db.execute(select(Job.id, Job.worker_id).where(
+                Job.job_type == "superagent_plan", Job.status == "running",
+                Job.lease_expires_at.is_not(None), Job.lease_expires_at <= now,
+            ).order_by(Job.lease_expires_at, Job.id).limit(100)).all()
+        pre_probed = {(int(jid), str(claim)): probe_claim(queue.connection, str(claim)) for jid, claim in pairs}
     with SessionLocal() as db:
-        recover_expired_plan_claims(db, now)
-        queued_ids = list(
-            db.scalars(
-                select(Job.id)
-                .where(Job.job_type == "superagent_plan", Job.status == "queued")
-                .order_by(Job.id.asc())
-                .limit(100)
-            ).all()
-        )
+        recover_expired_plan_claims(db, now, queue, pre_probed=pre_probed)
+        queued_ids = list(db.scalars(
+            select(Job.id).where(Job.job_type == "superagent_plan", Job.status == "queued").order_by(Job.id.asc()).limit(100)
+        ).all())
         db.commit()
 
     enqueued = 0
@@ -279,22 +293,12 @@ def _finalize_generated_plan(
         parent_job.phase, parent_job.status = "running", "running"
     job.status, job.phase, job.progress, job.finished_at = "succeeded", "completed", 100, datetime.now(UTC)
     emit_event(
-        db,
-        project_id=task.project_id,
-        task_id=task.id,
-        session_id=task.session_id,
-        job_id=task.parent_job_id,
-        event_family="task.plan.generated",
-        payload={"task_id": task.id, "plan_version": created.version_no, "node_count": len(plan.nodes)},
+        db, project_id=task.project_id, task_id=task.id, session_id=task.session_id, job_id=task.parent_job_id,
+        event_family="task.plan.generated", payload={"task_id": task.id, "plan_version": created.version_no, "node_count": len(plan.nodes)},
     )
     emit_event(
-        db,
-        project_id=task.project_id,
-        task_id=task.id,
-        session_id=task.session_id,
-        job_id=task.parent_job_id,
-        event_family="task.started",
-        payload={"task_id": task.id, "plan_version": created.version_no, "total_nodes": len(plan.nodes)},
+        db, project_id=task.project_id, task_id=task.id, session_id=task.session_id, job_id=task.parent_job_id,
+        event_family="task.started", payload={"task_id": task.id, "plan_version": created.version_no, "total_nodes": len(plan.nodes)},
     )
     db.commit()
     return "succeeded", True
@@ -375,11 +379,6 @@ def _fail_plan_and_task(db: Session, plan_job: Job, task: SuperAgentTask | None,
         if task.parent_job_id and (parent := db.get(Job, task.parent_job_id)):
             parent.phase, parent.status, parent.finished_at, parent.error_message = "failed", "failed", now, reason
         emit_event(
-            db,
-            project_id=task.project_id,
-            task_id=task.id,
-            session_id=task.session_id,
-            job_id=task.parent_job_id,
-            event_family="task.failed",
-            payload={"task_id": task.id, "status_reason": reason, "planning_job_id": plan_job.id},
+            db, project_id=task.project_id, task_id=task.id, session_id=task.session_id, job_id=task.parent_job_id,
+            event_family="task.failed", payload={"task_id": task.id, "status_reason": reason, "planning_job_id": plan_job.id},
         )

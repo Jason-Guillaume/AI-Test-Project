@@ -6,7 +6,15 @@ import {
   reduceLiveActivity,
   reduceLiveActivityDedup,
 } from './sseActivityReducer.ts';
-import { dedupSortTaskEvents, extractNumericCursor, parseSseStream } from './sseFrameParser.ts';
+import {
+  dedupSortTaskEvents,
+  extractNumericCursor,
+  extractReconnectAfterId,
+  normalizeSseEnvelope,
+  parseSseStream,
+  projectActivityPages,
+  resolveNextEventsPageParam,
+} from './sseFrameParser.ts';
 
 function streamFromChunks(chunks) {
   const encoder = new TextEncoder();
@@ -190,4 +198,105 @@ test('reconcileStreamDraft 与 reduceLiveActivityDedup 正确处理 turn.snapsho
     payload: { task_id: 9, title: '接口覆盖分析' },
   }, seen);
   assert.equal(items.some((x) => x.key === 'task:9' && x.badge === '任务委派'), true);
+});
+
+test('快照序号与瞬态帧不产生持久断点，里程碑保留数据库游标', () => {
+  for (const name of ['turn.snapshot', 'session.message.delta', 'stream.heartbeat']) {
+    const frame = normalizeSseEnvelope({ persisted: false, sequence: 500 }, name, '500');
+    assert.equal(frame.persisted, false);
+    assert.equal(frame.cursor, null);
+  }
+  const event = normalizeSseEnvelope({ persisted: true, cursor: 42, sequence: 500 }, 'tool.started');
+  assert.equal(event.persisted, true);
+  assert.equal(event.cursor, 42);
+});
+
+test('resolveNextEventsPageParam 双游标独立推进且耗尽一方严格传 undefined', () => {
+  // 事件仍有下一页但轮次已耗尽
+  const p1 = resolveNextEventsPageParam({ next_cursor: 900, next_turn_cursor: null });
+  assert.deepEqual(p1, { before_id: 900, before_turn_id: undefined, eventsExhausted: false, turnsExhausted: true });
+  // 即使后续页后端再次返回 next_turn_cursor，已耗尽一方也不再重启翻页
+  const p2 = resolveNextEventsPageParam({ next_cursor: 600, next_turn_cursor: 50 }, p1);
+  assert.deepEqual(p2, { before_id: 600, before_turn_id: undefined, eventsExhausted: false, turnsExhausted: true });
+  // 两者都耗尽后终止
+  assert.equal(resolveNextEventsPageParam({ next_cursor: null, next_turn_cursor: 50 }, p2), undefined);
+
+  // 事件已耗尽但轮次仍有下一页
+  const p3 = resolveNextEventsPageParam({ next_cursor: null, next_turn_cursor: 12 });
+  assert.deepEqual(p3, { before_id: undefined, before_turn_id: 12, eventsExhausted: true, turnsExhausted: false });
+  assert.equal(resolveNextEventsPageParam({ next_cursor: 300, next_turn_cursor: null }, p3), undefined);
+});
+
+test('projectActivityPages 正确合并 >100 轮与 1200 条事件并按持久化 event_id 去重保序', () => {
+  const totalTurns = 105;
+  const totalEvents = 1200;
+  const allTurns = Array.from({ length: totalTurns }, (_, idx) => ({
+    turn_id: idx + 1,
+    assistant_message_id: 1000 + idx + 1,
+  }));
+  const allEvents = Array.from({ length: totalEvents }, (_, idx) => {
+    const eid = idx + 1;
+    const turnId = (idx % totalTurns) + 1;
+    return {
+      event_id: eid,
+      id: eid,
+      sequence: eid,
+      cursor: eid,
+      persisted: true,
+      event_type: 'tool.completed',
+      event_family: 'tool',
+      project_id: 1,
+      session_id: 1,
+      turn_id: turnId,
+      task_id: null,
+      worker_run_id: null,
+      job_id: null,
+      trace_id: '',
+      timestamp: null,
+      payload: { turn_id: turnId, call_id: `call-${eid}`, tool_name: `tool_${eid}`, duration_ms: 10 },
+    };
+  });
+  // 模拟由新到旧 4 页拉取，并在页边界刻意注入重复事件
+  const pages = [
+    { items: allEvents.slice(900, 1200), turns: allTurns.slice(5, 105) },
+    { items: [...allEvents.slice(600, 900), allEvents[900]], turns: allTurns.slice(0, 5) },
+    { items: allEvents.slice(300, 600), turns: [] },
+    { items: allEvents.slice(0, 300), turns: [] },
+  ];
+  const projected = projectActivityPages(pages);
+  assert.equal(Object.keys(projected).length, totalTurns);
+  let totalProjected = 0;
+  for (let t = 1; t <= totalTurns; t += 1) {
+    const list = projected[1000 + t] ?? [];
+    totalProjected += list.length;
+    // 验证每轮活动严格按 event_id 升序排列且无重复
+    const nums = list.map((item) => Number(item.callId?.replace('call-', '')));
+    for (let i = 1; i < nums.length; i += 1) {
+      assert.ok(nums[i] > nums[i - 1], `turn ${t} 顺序异常: ${nums[i - 1]} -> ${nums[i]}`);
+    }
+  }
+  assert.equal(totalProjected, totalEvents);
+});
+
+test('extractReconnectAfterId 与 cursor.expired 重置后继续消费新事件', () => {
+  const rotateEnv = normalizeSseEnvelope({ after_id: 777, persisted: false }, 'stream.reconnect');
+  assert.equal(extractReconnectAfterId(rotateEnv, { after_id: 777 }), 777);
+  assert.equal(extractReconnectAfterId({ payload: {} }, { after_id: -5 }), 0);
+
+  let draft = reconcileStreamDraft(INITIAL_STREAM_DRAFT_STATE, 'session.message.delta', { delivery_mode: 'delta', delta_text: '旧草稿' });
+  draft = reconcileStreamDraft(draft, 'cursor.expired', { requested_after_id: 1, latest_event_id: 800 });
+  assert.equal(draft.text, '');
+  draft = reconcileStreamDraft(draft, 'turn.snapshot', { reply: '重置后权威草稿', reset: true });
+  assert.equal(draft.text, '重置后权威草稿');
+  const seen = new Set();
+  let items = reduceLiveActivityDedup([], normalizeSseEnvelope({
+    event_id: 801, id: 801, persisted: true, cursor: 801, event_type: 'tool.started',
+    payload: { call_id: 'c-reset', tool_name: 'check_env' },
+  }, 'tool.started', '801'), seen);
+  items = reduceLiveActivityDedup(items, normalizeSseEnvelope({
+    event_id: 801, id: 801, persisted: true, cursor: 801, event_type: 'tool.started',
+    payload: { call_id: 'c-reset', tool_name: 'check_env' },
+  }, 'tool.started', '801'), seen);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].key, 'tool:c-reset');
 });

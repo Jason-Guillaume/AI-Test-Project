@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Descriptions, Drawer, Select, Space, Table, Tag } from 'antd';
 import type * as echarts from 'echarts';
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { reportsApi } from '@/domains/reports/api/reportsApi';
 import { AllureVersionsDrawer } from '@/domains/reports/components/AllureVersionsDrawer';
 import { getErrorMessage, httpClient } from '@/shared/api/httpClient';
@@ -23,7 +24,15 @@ export function ReportsPage() {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const { projectId } = useWorkspace();
-  const [activeReport, setActiveReport] = useState<ReportOut | null>(null);
+  const [params, setParams] = useSearchParams();
+  const [selected, setActiveReport] = useState<ReportOut | null>(null);
+  const reportId = selected?.id ?? Number(params.get('report'));
+  const detailQuery = useQuery({
+    queryKey: ['project', projectId, 'report-detail', reportId],
+    queryFn: () => reportsApi.getDetail(projectId!, reportId),
+    enabled: Boolean(projectId && reportId),
+  });
+  const activeReport = selected ?? detailQuery.data?.report;
   const [allureDrawerOpen, setAllureDrawerOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -76,11 +85,7 @@ export function ReportsPage() {
     enabled: Boolean(projectId),
   });
 
-  const detailQuery = useQuery({
-    queryKey: ['project', projectId, 'report-detail', activeReport?.id ?? 0],
-    queryFn: () => reportsApi.getDetail(projectId!, activeReport!.id),
-    enabled: Boolean(projectId && activeReport?.id),
-  });
+
 
   const retryPublish = useMutation({
     mutationFn: (reportId: number) => reportsApi.retryPublish(projectId!, reportId),
@@ -243,7 +248,7 @@ export function ReportsPage() {
       <Drawer
         title={activeReport ? `报告详情 · ${activeReport.title}` : '报告详情'}
         open={Boolean(activeReport)}
-        onClose={() => setActiveReport(null)}
+        onClose={() => { setActiveReport(null); setParams((p) => { p.delete("report"); return p; }, { replace: true }); }}
         width={760}
       >
         {activeReport ? (

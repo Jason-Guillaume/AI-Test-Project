@@ -1,6 +1,7 @@
 """F3 真实 OCI 容器隔离、F4 预算/未知定价/分布式限流与 F5 事务性产物与文件补偿测试。"""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -168,7 +169,7 @@ def test_f4_strict_cost_unknown_pricing_fail_closed_and_crash_reservation_recove
         assert final_task.usage_json.get("charged_tokens") == 600
 
         # 4. Redis 分布式供应商并发上限校验（连接本机 6380 Redis）
-        monkeypatch.setattr(settings, "REDIS_URL", "redis://127.0.0.1:6380/1")
+        monkeypatch.setattr(settings, "REDIS_URL", os.getenv("TEST_REDIS_URL", "redis://127.0.0.1:6380/1"))
         monkeypatch.setattr(settings, "SUPERAGENT_PROVIDER_INFLIGHT_LIMIT", 1)
         h1 = reserve_task_budget(db, final_task, tokens=500, cost=0.01, model_cfg=cfg, role_name="worker")
         try:

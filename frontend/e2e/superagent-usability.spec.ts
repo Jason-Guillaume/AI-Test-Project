@@ -58,6 +58,7 @@ test('对话优先首页、零任务污染追问、任务过渡、窄屏与双�
   expect(tasksAfterQa).toHaveLength(0);
 
   // 4. 在同一对话内追问并刷新页面验证会话历史持久化
+  await expect(page.getByRole('button', { name: '发送' })).toBeVisible();
   await composer.fill('再补充两个边界场景示例');
   await composer.press('Enter');
   await expect(persistedReplies).toHaveCount(2, { timeout: 20_000 });

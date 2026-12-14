@@ -85,8 +85,8 @@ def test_postgres_varchar32_historical_upgrade_downgrade_and_reupgrade() -> None
         assert max_len == 32
         assert current_ver == "harden_execution_security"
 
-        # 2. 历史库升级至 head（真实 VARCHAR(32) 约束下）
-        res = _run_alembic(["upgrade", "head"], db_url)
+        # 2. 历史库升级至 Web 资产版本（真实 VARCHAR(32) 约束下）
+        res = _run_alembic(["upgrade", "add_web_assets_and_bindings"], db_url)
         assert res.returncode == 0, f"历史库升级 head 失败:\n{res.stdout}\n{res.stderr}"
 
         tables = set(inspect(engine).get_table_names())
@@ -111,6 +111,15 @@ def test_postgres_varchar32_historical_upgrade_downgrade_and_reupgrade() -> None
         assert "web_ui_assets" in tables_after_reup
         assert "data_asset_bindings" in tables_after_reup
 
+        assert "attempts" in {c["name"] for c in inspect(engine).get_columns("pipeline_step_runs")}
+        res = _run_alembic(["downgrade", "-1"], db_url)
+        assert res.returncode == 0, res.stderr
+        assert "attempts" not in {c["name"] for c in inspect(engine).get_columns("pipeline_step_runs")}
+        assert "web_ui_assets" in inspect(engine).get_table_names()
+        res = _run_alembic(["upgrade", "head"], db_url)
+        assert res.returncode == 0, res.stderr
+        assert "attempts" in {c["name"] for c in inspect(engine).get_columns("pipeline_step_runs")}
+
         # 5. 空库全量初始化到 head
         with engine.begin() as conn:
             conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public;"))
@@ -118,6 +127,6 @@ def test_postgres_varchar32_historical_upgrade_downgrade_and_reupgrade() -> None
         assert res.returncode == 0, f"空库初始化 head 失败:\n{res.stdout}\n{res.stderr}"
         with engine.connect() as conn:
             fresh_ver = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-        assert fresh_ver == "add_web_assets_and_bindings"
+        assert fresh_ver == "pipeline_attempt_history"
     finally:
         engine.dispose()

@@ -16,11 +16,12 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, status
 from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import AuthContext, get_auth_context
+from app.core.deps import AuthContext, bearer_scheme, get_auth_context
 from app.modules.agents.conversation_event_history import (
     get_conversation_events_history,
     get_conversation_turn_events_history,
@@ -109,6 +110,9 @@ async def _stream_conversation_reply(
     try:
         while True:
             live = await channel.get(timeout=CONVERSATION_HEARTBEAT_SECONDS)
+            if channel.needs_replay:
+                yield emitter.frame("error", "stream.error", {"code": "STREAM_INTERRUPTED", "message": "正在恢复活动记录"})
+                break
             if live is None:
                 if execution.finished.is_set():
                     break
@@ -196,7 +200,8 @@ def get_project_conversation_events(
     client_message_id: str | None = Query(default=None, max_length=120),
     include_task_events: bool = Query(default=True),
     after_id: int = Query(default=0, ge=0),
-    before_id: int | None = Query(default=None, ge=1),
+    before_id: int | None = Query(default=None, ge=1, le=2147483647),
+    before_turn_id: int | None = Query(default=None, ge=1, le=2147483647),
     limit: int = Query(default=200, ge=1, le=500),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
@@ -212,6 +217,7 @@ def get_project_conversation_events(
         include_task_events=include_task_events,
         after_id=after_id,
         before_id=before_id,
+        before_turn_id=before_turn_id,
         limit=limit,
     )
 
@@ -248,6 +254,7 @@ def get_project_conversation_turn_events(
     client_message_id: str,
     include_task_events: bool = Query(default=True),
     after_id: int = Query(default=0, ge=0),
+    before_id: int | None = Query(default=None, ge=1, le=2147483647),
     limit: int = Query(default=200, ge=1, le=500),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
@@ -261,6 +268,7 @@ def get_project_conversation_turn_events(
         client_message_id,
         include_task_events=include_task_events,
         after_id=after_id,
+        before_id=before_id,
         limit=limit,
     )
 
@@ -274,19 +282,23 @@ def stream_project_conversation_turn_events(
     session_id: int,
     client_message_id: str,
     after_id: int = Query(default=0, ge=0),
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
     """轮次断线游标重连 SSE 流：返回当前状态快照并续接增量事件，游标过期触发快照重置。"""
     rec = load_owned_conversation_turn(db, auth, project_id, session_id, client_message_id)
+    turn_id, key = rec.id, rec.idempotency_key
+    db.close()
     cursor = max(after_id, parse_event_cursor(last_event_id))
     return StreamingResponse(
         stream_turn_reconnect_sse(
             project_id,
             session_id,
-            rec.id,
-            rec.idempotency_key,
+            turn_id,
+            key,
+            credentials=credentials,
             after_id=cursor,
             heartbeat_seconds=CONVERSATION_HEARTBEAT_SECONDS,
         ),
@@ -326,6 +338,8 @@ def stream_conversation_message(
     turn_id, client_msg_id, user_msg_id, attempt_token, replayed = accept_conversation_turn_with_lease(
         db, auth, project_id, session_id, payload=payload
     )
+    # 立即释放请求级 DB 会话，避免在 SSE 流式输出期间长占数据库连接
+    db.close()
     return StreamingResponse(
         _stream_conversation_reply(
             auth, project_id, session_id, payload,

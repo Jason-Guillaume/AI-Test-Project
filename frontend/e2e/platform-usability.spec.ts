@@ -22,7 +22,7 @@ test('UX-01 & UX-07: 审计日志完全下线、接口拖拽/粘贴导入向导�
   await login(page);
   // UX-07: 管理后台无审计日志菜单，旧链接重定向并提示
   await page.getByRole('button', { name: '进入系统管理后台' }).click();
-  await expect(page.getByRole('heading', { name: '管理概览' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '平台运营概览', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: '审计日志', exact: true })).toHaveCount(0);
   await page.goto('/admin/audit-logs');
   await expect(page).toHaveURL(/\/admin\/overview$/);
@@ -64,7 +64,7 @@ test('UX-01 & UX-07: 审计日志完全下线、接口拖拽/粘贴导入向导�
   expect((await beforeConfirm.json()).total).toBe(0);
 
   await dialog.getByRole('button', { name: '确认导入' }).click();
-  await expect(dialog.getByText(/新增 2|已完成/)).toBeVisible();
+  await expect(dialog.getByText(/新增 2，覆盖更新 0，跳过 0，无变更 0/)).toBeVisible();
   await dialog.getByRole('button', { name: /关\s*闭/ }).click();
 
   const afterConfirm = await request.get(`/api/v1/projects/${project.id}/apis?keyword=E2E`, { headers: project.headers });
@@ -140,13 +140,13 @@ test('UX-02 & UX-03: 测试用例嵌套目录、原生无损 XLSX 导出往返�
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     buffer: exportedBuffer,
   });
-  await impModal.getByRole('button', { name: '下一步：工作表与字段映射' }).click();
+  await impModal.getByRole('button', { name: '下一步：工作表与映射' }).click();
   await impModal.getByRole('button', { name: '校验并预览行数据' }).click();
   await expect(impModal.getByText('公式防注入与多步无损用例')).toBeVisible();
   await maybeShot(page, 'after-test-cases-import-wizard.png');
   await impModal.getByRole('button', { name: '确认导入' }).click();
-  await expect(impModal.getByText('用例导入全部完成')).toBeVisible();
-  await impModal.getByRole('button', { name: /关\s*闭/ }).click();
+  await expect(impModal.getByText('当前文件用例导入完成', { exact: true })).toBeVisible();
+  await impModal.getByRole('button', { name: '完成关闭', exact: true }).click();
 
   // 验证数据库无损还原步骤、公式字面量及嵌套目录
   const dstCases = (await (await request.get(`/api/v1/projects/${dstProj.id}/test-cases`, { headers: dstProj.headers })).json()).items;
@@ -254,7 +254,7 @@ test('UX-09 & UX-10: 多视口响应式布局、暗黑主题切换与非回归�
   ]) {
     await page.setViewportSize(vp);
     await page.getByRole('link', { name: '测试用例', exact: true }).click();
-    await expect(page.getByRole('heading', { name: '测试资产' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '测试用例库', exact: true })).toBeVisible();
   }
 
   // 验证非回归模块：测试报告、知识库、AI 对话与协作工作台

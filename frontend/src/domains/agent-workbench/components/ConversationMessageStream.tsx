@@ -33,6 +33,7 @@ interface ConversationMessageStreamProps {
   nonStreamingNotice?: string | null;
   fallbackNotice?: string | null;
   liveActivities?: LiveActivityItem[];
+  activityHistory?: { loading: boolean; failed: boolean; load: () => void };
   historicalActivitiesByMessageId?: Record<number, LiveActivityItem[]>;
   pendingUserText?: string;
   task?: SuperAgentTask;
@@ -95,7 +96,7 @@ const EMPTY_ACTIVITIES: LiveActivityItem[] = [];
 export function ConversationMessageStream({
   messages, hasMore = false, loadingEarlier = false, earlierError = null, onLoadEarlier,
   streaming, streamDraft, nonStreamingNotice, fallbackNotice, liveActivities = [],
-  historicalActivitiesByMessageId = {},
+  historicalActivitiesByMessageId = {}, activityHistory,
   pendingUserText, task, latestPlan, workers = [],
   humanRequests = [], confirmingPlan, respondingReqId, onConfirmPlan, onRespondHuman,
   onPauseTask, onOpenWorkspaceTab, compact = false,
@@ -141,6 +142,11 @@ export function ConversationMessageStream({
 
   return (
     <div ref={streamRef} className="atp-chat-stream" data-compact={compact}>
+      {activityHistory && (
+        <Button size="small" type="text" loading={activityHistory.loading} onClick={activityHistory.load}>
+          {activityHistory.failed ? '加载失败，重试' : '加载更早的活动记录'}
+        </Button>
+      )}
       {hasMore && onLoadEarlier ? (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, paddingBlock: 4 }}>
           {earlierError ? (

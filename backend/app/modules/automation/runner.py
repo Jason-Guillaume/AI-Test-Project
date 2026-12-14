@@ -11,6 +11,7 @@ import selectors
 import shlex
 import subprocess
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -27,14 +28,13 @@ from app.modules.automation.isolation import (
     stop_container_force,
 )
 from app.modules.automation.runner_utils import (
+    RunnerLogStream,
     build_sanitized_env,
     collect_workspace_artifacts,
-    flush_complete_lines,
     make_preexec_limits,
     mask_sensitive_text,
     read_available_bytes,
     terminate_process_tree,
-    write_masked_log_line,
 )
 from app.modules.automation.workspace import validate_subpath_within_workspace
 
@@ -67,22 +67,26 @@ class StepExecutionResult:
     isolation_mode: str = "restricted_subprocess"
     network_isolation_level: str = "host_default"
     network_isolation_note: str = ""
+    truncated: bool = False
 
 
-def build_step_log_storage_path(project_id: int, run_id: int, step_key: str) -> str:
-    """生成单步骤实时日志的确定性相对存储路径，供步骤启动时即刻落库并开放实时查询。"""
-    safe_step = "".join(ch for ch in step_key if ch.isalnum() or ch in {"_", "-"}) or "step"
-    return (Path(f"project_{project_id}") / "log" / f"run_{run_id}_{safe_step}.log").as_posix()
+def build_step_log_storage_path(project_id: int, run_id: int, step_key: str, attempt: int = 1, nonce: str = "") -> str:
+    """哈希隔离步骤名，执行实例标识避免恢复和重试时覆盖历史日志。"""
+    identity = hashlib.sha256(step_key.encode()).hexdigest()
+    suffix = f"_{uuid.UUID(nonce).hex}" if nonce else ""
+    return f"project_{project_id}/log/run_{run_id}/{identity}/attempt_{attempt}{suffix}.log"
 
 
-def _prepare_log_file(project_id: int, run_id: int, step_key: str) -> tuple[Path, Path]:
-    rel_log_path = Path(build_step_log_storage_path(project_id, run_id, step_key))
-    storage_root = get_storage_root()
-    abs_log_path = (storage_root / rel_log_path).resolve()
-    if not str(abs_log_path).startswith(str(storage_root)):
+def _prepare_log_file(project_id: int, run_id: int, step_key: str, attempt: int, nonce: str) -> tuple[Path, Path]:
+    rel_log_path = Path(build_step_log_storage_path(project_id, run_id, step_key, attempt, nonce))
+    root = get_storage_root()
+    target = root / rel_log_path
+    if target.resolve() != target or not target.is_relative_to(root / f"project_{project_id}" / "log"):
         raise ValueError("非法日志文件路径")
-    abs_log_path.parent.mkdir(parents=True, exist_ok=True)
-    return rel_log_path, abs_log_path
+    if not nonce and target.exists():
+        return _prepare_log_file(project_id, run_id, step_key, attempt, uuid.uuid4().hex)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return rel_log_path, target
 
 
 def _build_inner_command(command: str | list[str]) -> list[str]:
@@ -93,36 +97,11 @@ def _build_inner_command(command: str | list[str]) -> list[str]:
     return ["/bin/sh", "-c", command]
 
 
-def _drain_stream_eof(
-    stdout_fd: int, pending_line: str, decoder: codecs.IncrementalDecoder,
-    emit_line: Callable[[str], int], log_fp: BinaryIO,
-) -> tuple[str, int]:
-    raw_chunk, _ = read_available_bytes(stdout_fd)
-    if raw_chunk:
-        pending_line += decoder.decode(raw_chunk)
-    pending_line += decoder.decode(b"", final=True)
-    return flush_complete_lines(pending_line, flush_tail=True, write_line_fn=emit_line, log_fp=log_fp)
-
-
-def _poll_stream_chunk(
-    sel: selectors.BaseSelector, proc: subprocess.Popen[bytes], stdout_fd: int,
-    pending_line: str, decoder: codecs.IncrementalDecoder, emit_line: Callable[[str], int], log_fp: BinaryIO,
-) -> tuple[str, int, bool]:
-    if sel.select(timeout=0.1):
-        raw_chunk, eof = read_available_bytes(stdout_fd)
-        if raw_chunk:
-            pending_line += decoder.decode(raw_chunk)
-            pending_line, delta = flush_complete_lines(pending_line, flush_tail=False, write_line_fn=emit_line, log_fp=log_fp)
-            return pending_line, delta, eof
-        return pending_line, 0, eof
-    return pending_line, 0, proc.poll() is not None
-
-
 def _stream_process_output(
     proc: subprocess.Popen[bytes], *, log_fp: BinaryIO, hasher: Any, secret_values: list[str],
     output_vars: dict[str, str], timeout_seconds: int, t0: float,
     is_cancelled: Callable[[], bool] | None, on_heartbeat: Callable[[], None] | None, terminate_fn: Callable[[], None],
-) -> tuple[int | None, bool, bool, int]:
+) -> tuple[int | None, bool, bool, int, bool]:
     """非阻塞轮询读取子进程输出，避免无换行进度输出阻塞心跳、取消与超时检测。"""
     sel = selectors.DefaultSelector()
     assert proc.stdout is not None
@@ -130,13 +109,9 @@ def _stream_process_output(
     os.set_blocking(stdout_fd, False)
     sel.register(stdout_fd, selectors.EVENT_READ)
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-    cancelled_flag, timed_out_flag, written_bytes, pending_line = False, False, 0, ""
+    cancelled_flag = timed_out_flag = False
     last_hb = last_partial_flush = time.monotonic()
-    secret_guard_len = max((len(s) - 1 for s in secret_values if len(s) >= 4), default=0)
-
-    def _emit(line: str) -> int:
-        return write_masked_log_line(line, secret_values=secret_values, output_vars=output_vars, log_fp=log_fp, hasher=hasher)
-
+    stream = RunnerLogStream(log_fp, hasher, secret_values, output_vars)
     try:
         while True:
             now_mono = time.monotonic()
@@ -152,19 +127,24 @@ def _stream_process_output(
                 on_heartbeat()
                 last_hb = now_mono
 
-            pending_line, delta, eof = _poll_stream_chunk(sel, proc, stdout_fd, pending_line, decoder, _emit, log_fp)
-            written_bytes += delta
-            if pending_line and not eof and (now_mono - last_partial_flush >= 0.5):
-                pending_line, delta = flush_complete_lines(
-                    pending_line, flush_tail=False, flush_partial=True,
-                    secret_guard_len=secret_guard_len, write_line_fn=_emit, log_fp=log_fp,
-                )
-                written_bytes += delta
-                last_partial_flush = now_mono
-            if eof:
-                pending_line, delta = _drain_stream_eof(stdout_fd, pending_line, decoder, _emit, log_fp)
-                written_bytes += delta
+            if sel.select(timeout=0.1):
+                raw, eof = read_available_bytes(stdout_fd)
+                stream.feed(decoder.decode(raw))
+                if eof:
+                    break
+            elif proc.poll() is not None:
                 break
+            if now_mono - last_partial_flush >= 0.5:
+                stream.feed("", progress=True)
+                last_partial_flush = now_mono
+        drain_deadline = time.monotonic() + 2.0
+        while time.monotonic() < drain_deadline:
+            raw, eof = read_available_bytes(stdout_fd)
+            if raw:
+                stream.feed(decoder.decode(raw))
+            if eof or not raw:
+                break
+        stream.feed(decoder.decode(b"", final=True), final=True)
         exit_code = proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
         terminate_fn()
@@ -173,7 +153,7 @@ def _stream_process_output(
         sel.close()
         if proc.stdout:
             proc.stdout.close()
-    return exit_code, cancelled_flag, timed_out_flag, written_bytes
+    return exit_code, cancelled_flag, timed_out_flag, stream.written, stream.truncated
 
 
 def _resolve_step_status(
@@ -242,17 +222,18 @@ def _execute_and_log_step(
 ) -> StepExecutionResult:
     output_vars: dict[str, str] = {}
     hasher = hashlib.sha256()
-    with abs_log_path.open("wb") as log_fp:
+    with abs_log_path.open("xb") as log_fp:
         header = (
             f"[{started_at.isoformat()}] STEP={step_key} PID={proc.pid} CWD={cwd} "
             f"ISOLATION={isolation.isolation_mode} NET_LEVEL={isolation.network_isolation_level}\n"
-        ).encode()
+        )
+        header = mask_sensitive_text(header, secret_values).encode()
         log_fp.write(header)
         log_fp.flush()
         hasher.update(header)
         total_bytes = len(header)
 
-        exit_code, stream_cancelled, timed_out_flag, streamed = _stream_process_output(
+        exit_code, stream_cancelled, timed_out_flag, streamed, truncated = _stream_process_output(
             proc,
             log_fp=log_fp,
             hasher=hasher,
@@ -291,6 +272,7 @@ def _execute_and_log_step(
         log_sha256=hasher.hexdigest(),
         output_vars=output_vars,
         error_message=err_msg,
+        truncated=truncated,
         isolation_mode=isolation.isolation_mode,
         network_isolation_level=isolation.network_isolation_level,
         network_isolation_note=isolation.network_isolation_note,
@@ -307,6 +289,8 @@ def run_local_command(
     project_id: int,
     run_id: int,
     step_key: str,
+    attempt: int = 1,
+    nonce: str = "",
     timeout_seconds: int = 300,
     max_cpu_seconds: int | None = None,
     max_memory_mb: int | None = None,
@@ -322,7 +306,7 @@ def run_local_command(
     if not cwd.exists() or not cwd.is_dir():
         raise ValueError(f"步骤工作目录不存在：{cwd}")
 
-    rel_log_path, abs_log_path = _prepare_log_file(project_id, run_id, step_key)
+    rel_log_path, abs_log_path = _prepare_log_file(project_id, run_id, step_key, attempt, nonce)
     isolation = resolve_isolation_spec(
         runtime_config=runtime_config,
         network_policy=network_policy,
@@ -345,19 +329,20 @@ def run_local_command(
             max_cpu_seconds=max_cpu_seconds,
             max_memory_mb=max_memory_mb,
         )
-        if on_pid:
-            on_pid(proc.pid)
 
         def _terminate_step() -> None:
+            if proc.poll() is not None:
+                return
             cancel_state[0] = True
             if isolation.container_name:
                 stop_container_force(isolation.container_name)
             terminate_process_tree(proc.pid)
 
-        if register_cancel_hook:
-            register_cancel_hook(_terminate_step)
-
         try:
+            if on_pid:
+                on_pid(proc.pid)
+            if register_cancel_hook:
+                register_cancel_hook(_terminate_step)
             return _execute_and_log_step(
                 proc=proc, rel_log_path=rel_log_path, abs_log_path=abs_log_path, started_at=started_at,
                 step_key=step_key, cwd=cwd, isolation=isolation, secret_values=secret_values,

@@ -12,21 +12,49 @@ from typing import Any, BinaryIO
 
 _OUTPUT_VAR_PATTERN = re.compile(r"^::set-output\s+name=([A-Za-z0-9_.-]+)::(.*)$")
 _SENSITIVE_KEY_MARKERS = ("TOKEN", "SECRET", "PASSWORD", "PASSWD", "API_KEY", "PRIVATE_KEY", "CREDENTIAL", "AUTH")
-_SECRET_LINE_PATTERNS = (
-    re.compile(r"(?i)(password|passwd|secret|token|api[_-]?key|authorization)\s*[:=]\s*([^\s'\"&]+)"),
-    re.compile(r"(?i)(bearer\s+)([A-Za-z0-9._\-+/=]{8,})"),
+_KEY_HINTS = ("pass", "secret", "token", "api", "private", "credential", "auth", "bearer")
+_SENSITIVE_PREFIXES = (
+    "password", "passwd", "secret", "token", "api_key", "api-key", "apikey",
+    "private_key", "private-key", "credential", "authorization", "bearer",
 )
+_TRAILING_WORD_RE = re.compile(r"[a-z_-]+$")
+_SECRET_LINE = re.compile(
+    r"""(?i)(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|credential|authorization)["']?(?:[:=]|\s)|bearer\s"""
+)
+_MASK = "***MASKED***"
+_MAX_LINE = 65536
+_MAX_LOG = 64 * 1024 * 1024
 
 
 def mask_sensitive_text(text: str, secret_values: list[str] | None = None) -> str:
-    """对日志文本中的敏感凭证与明文密钥执行脱敏替换。"""
-    masked = text
-    for secret in secret_values or []:
-        if secret and len(secret) >= 4:
-            masked = masked.replace(secret, "***MASKED***")
-    for pat in _SECRET_LINE_PATTERNS:
-        masked = pat.sub(r"\1=***MASKED***", masked)
-    return masked
+    """在原文上合并重叠密钥区间，避免替换前一个值后漏掉后一个值的尾部。"""
+    spans = []
+    for secret in set(secret_values or []):
+        for part in secret.split("\n"):
+            if not part:
+                continue
+            start = text.find(part)
+            while start >= 0:
+                spans.append((start, start + len(part)))
+                if len(spans) > 4096:
+                    return _MASK + ("\n" if text.endswith("\n") else "")
+                start = text.find(part, start + 1)
+    lowered = text.lower()
+    if not text.isascii() or any(hint in lowered for hint in _KEY_HINTS):
+        cursor = 0
+        while match := _SECRET_LINE.search(text, cursor):
+            end = text.find("\n", match.end())
+            cursor = len(text) if end < 0 else end
+            spans.append((match.start(), cursor))
+    if not spans:
+        return text
+    pieces = []
+    cursor = 0
+    for start, end in sorted(spans):
+        if start >= cursor:
+            pieces.extend((text[cursor:start], _MASK))
+        cursor = max(cursor, end)
+    return "".join([*pieces, text[cursor:]])
 
 
 def build_sanitized_env(
@@ -142,7 +170,7 @@ def collect_workspace_artifacts(workspace_root: Path, globs: list[str]) -> list[
 def read_available_bytes(fd: int) -> tuple[bytes, bool]:
     """非阻塞排空当前管道可读字节，返回 (已读字节, 是否到达 EOF)。"""
     chunks: list[bytes] = []
-    while True:
+    for _ in range(16):
         try:
             data = os.read(fd, 4096)
         except BlockingIOError:
@@ -152,57 +180,83 @@ def read_available_bytes(fd: int) -> tuple[bytes, bool]:
         chunks.append(data)
         if len(data) < 4096:
             return b"".join(chunks), False
+    return b"".join(chunks), False
 
 
-def write_masked_log_line(
-    line: str,
-    *,
-    secret_values: list[str],
-    output_vars: dict[str, str],
-    log_fp: BinaryIO,
-    hasher: Any,
-) -> int:
-    """脱敏写入单行日志并提取 ::set-output 输出变量。"""
-    clean = mask_sensitive_text(line, secret_values)
-    match_out = _OUTPUT_VAR_PATTERN.match(clean.strip())
-    if match_out:
-        output_vars[match_out.group(1)] = match_out.group(2)
-    raw_bytes = clean.encode()
-    log_fp.write(raw_bytes)
-    hasher.update(raw_bytes)
-    return len(raw_bytes)
+class RunnerLogStream:
+    """仅提交完整的输出指令。超长行整行抑制，后续片段丢弃至换行。"""
 
+    def __init__(
+        self, log_fp: BinaryIO, hasher: Any, secrets: list[str], outputs: dict[str, str],
+        *, max_log_bytes: int = _MAX_LOG,
+    ):
+        self.fp = log_fp
+        self.hasher = hasher
+        self.secrets = secrets
+        self.outputs = outputs
+        self.max_log_bytes = max(128, max_log_bytes)
+        self.context = self.pending = ""
+        self.discard = self.partial = self.truncated = self.full = False
+        self.written = 0
 
-def flush_complete_lines(
-    pending: str,
-    *,
-    flush_tail: bool,
-    flush_partial: bool = False,
-    secret_guard_len: int = 0,
-    write_line_fn: Callable[[str], int],
-    log_fp: BinaryIO,
-) -> tuple[str, int]:
-    """将缓冲区中的完整行落盘；支持运行中定时刷出未换行实时进度（同时防密钥跨块截断）。"""
-    if not pending:
-        return "", 0
-    written = 0
-    lines = pending.splitlines(keepends=True)
-    tail = ""
-    if lines and not lines[-1].endswith("\n") and not flush_tail:
-        tail = lines.pop()
-    for line in lines:
-        written += write_line_fn(line)
-    if tail and not flush_tail:
-        is_output_directive = tail.lstrip().startswith("::set-output")
-        if len(tail) >= 65536:
-            written += write_line_fn(tail)
-            tail = ""
-        elif flush_partial and not is_output_directive:
-            keep = max(0, secret_guard_len)
-            if len(tail) > keep:
-                emit_part = tail[:-keep] if keep > 0 else tail
-                tail = tail[-keep:] if keep > 0 else ""
-                written += write_line_fn(emit_part)
-    if written:
-        log_fp.flush()
-    return tail, written
+    def _write(self, text: str) -> None:
+        if self.full:
+            return
+        raw = text.encode()
+        notice = "\n[已达到日志大小限制，后续日志省略]\n".encode()
+        if self.written + len(raw) > max(len(notice), self.max_log_bytes - len(notice)):
+            raw = notice
+            self.truncated = self.full = True
+        self.fp.write(raw)
+        self.hasher.update(raw)
+        self.written += len(raw)
+
+    def _line(self, line: str, complete: bool) -> None:
+        clean = mask_sensitive_text(self.context + line, self.secrets)
+        if self.context:
+            clean = clean[len(self.context):] if clean.startswith(self.context) else _MASK + "\n"
+        match = _OUTPUT_VAR_PATTERN.fullmatch(line.rstrip("\r\n")) if not self.partial else None
+        if match and any(marker in match[1].upper() for marker in _SENSITIVE_KEY_MARKERS):
+            clean = _MASK + "\n"
+        elif match and complete and clean == line and "\r" not in match[2] and _MASK not in line:
+            self.outputs[match[1]] = match[2]
+        self._write(clean)
+
+    def feed(self, chunk: str, *, progress: bool = False, final: bool = False) -> None:
+        """定时只提前刷出无敏感上下文的进度。保留可疑行直至换行或安全结束。"""
+        lines = (self.pending + chunk).split("\n")
+        self.pending = ""
+        for index, line in enumerate(lines):
+            complete = index < len(lines) - 1
+            if len(line) > _MAX_LINE and not self.discard:
+                self._write(_MASK + "[超长行已省略]\n")
+                self.truncated = self.discard = True
+            if not self.discard:
+                if complete or final:
+                    self._line(line + ("\n" if complete else ""), complete)
+                elif progress and self._safe_progress(line):
+                    self._write(line)
+                    self.context = (self.context + line)[-32:]
+                    self.partial = True
+                else:
+                    self.pending = line
+            if complete:
+                self.context = ""
+                self.partial = self.discard = False
+        self.fp.flush()
+
+    def _safe_progress(self, line: str) -> bool:
+        if not line or self.secrets or any(ch in line for ch in (":", "=", '"', "'")):
+            return False
+        combined = self.context + line
+        if _SECRET_LINE.search(combined):
+            return False
+        lowered = combined.lower()
+        if any(hint in lowered for hint in _KEY_HINTS):
+            return False
+        tail_match = _TRAILING_WORD_RE.search(lowered)
+        if tail_match:
+            word = tail_match.group(0)
+            if any(prefix.startswith(word) for prefix in _SENSITIVE_PREFIXES):
+                return False
+        return True

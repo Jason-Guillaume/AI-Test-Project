@@ -37,7 +37,7 @@
           "health"
         ],
         "summary": "Readyz",
-        "description": "数据库就绪探针。",
+        "description": "检查数据库及生产任务队列是否可用。",
         "operationId": "readyz_readyz_get",
         "responses": {
           "200": {
@@ -22742,6 +22742,23 @@
             }
           },
           {
+            "name": "attempt",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Attempt"
+            }
+          },
+          {
             "name": "offset",
             "in": "query",
             "required": false,
@@ -22830,6 +22847,23 @@
             }
           },
           {
+            "name": "attempt",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Attempt"
+            }
+          },
+          {
             "name": "offset",
             "in": "query",
             "required": false,
@@ -22901,6 +22935,23 @@
             "schema": {
               "type": "string",
               "title": "Step Key"
+            }
+          },
+          {
+            "name": "attempt",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Attempt"
             }
           }
         ],
@@ -30006,6 +30057,7 @@
               "anyOf": [
                 {
                   "type": "integer",
+                  "maximum": 2147483647,
                   "minimum": 1
                 },
                 {
@@ -30013,6 +30065,24 @@
                 }
               ],
               "title": "Before Id"
+            }
+          },
+          {
+            "name": "before_turn_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Turn Id"
             }
           },
           {
@@ -30181,6 +30251,24 @@
               "minimum": 0,
               "default": 0,
               "title": "After Id"
+            }
+          },
+          {
+            "name": "before_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Id"
             }
           },
           {
@@ -52706,6 +52794,131 @@
         "title": "PartitionRetryRequest",
         "description": "失败分片重试请求体（留空则自动重试全部失败分片）。"
       },
+      "PipelineAttemptOut": {
+        "properties": {
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "retry_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Reason"
+          },
+          "log_artifact_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Artifact Id"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempt",
+          "status"
+        ],
+        "title": "PipelineAttemptOut",
+        "description": "外部可见的尝试摘要，排除实际存储路径。"
+      },
       "PipelineCardPreviewOut": {
         "properties": {
           "card": {
@@ -53688,6 +53901,13 @@
       },
       "PipelineStepRunOut": {
         "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineAttemptOut"
+            },
+            "type": "array",
+            "title": "Attempts"
+          },
           "id": {
             "type": "integer",
             "title": "Id"

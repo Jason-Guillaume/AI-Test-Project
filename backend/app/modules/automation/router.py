@@ -8,18 +8,20 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal, get_db
-from app.core.deps import AuthContext, get_auth_context, require_project_role
+from app.core.deps import AuthContext, bearer_scheme, get_auth_context, require_project_role
 from app.core.errors import AppError
 from app.core.pagination import PaginatedResponse
 from app.core.storage import resolve_artifact_path
 from app.modules.automation.ci_delivery_router import router as ci_delivery_router
 from app.modules.automation.models import PipelineRun, PipelineStepRun
 from app.modules.automation.pipeline_lifecycle_router import router as pipeline_lifecycle_router
+from app.modules.automation.pipeline_run_service import resolve_step_log
 from app.modules.automation.reporters import stream_log_sse
 from app.modules.automation.schemas import (
     GitRepoCreate,
@@ -289,13 +291,14 @@ def get_step_logs(
     project_id: int,
     pipeline_run_id: int,
     step_key: str,
+    attempt: int | None = Query(None, ge=1),
     offset: int = Query(0, ge=0),
     limit_bytes: int = Query(32768, ge=256, le=524288),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> LogPageOut:
     data = AutomationService.get_step_log_page(
-        db, auth, project_id, pipeline_run_id, step_key, offset=offset, limit_bytes=limit_bytes
+        db, auth, project_id, pipeline_run_id, step_key, offset=offset, limit_bytes=limit_bytes, attempt=attempt
     )
     return LogPageOut(**data)
 
@@ -305,7 +308,9 @@ def stream_step_logs(
     project_id: int,
     pipeline_run_id: int,
     step_key: str,
+    attempt: int | None = Query(None, ge=1),
     offset: int = Query(0, ge=0),
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
@@ -323,35 +328,21 @@ def stream_step_logs(
     )
     if step is None:
         raise AppError(404, "STEP_NOT_FOUND", "流水线步骤不存在")
-    storage_path = step.log_storage_path
+    resolve_step_log(step, project_id, attempt)
+    step_id = step.id
+    db.close()
 
-    def _is_finished() -> bool:
-        with SessionLocal() as sdb:
-            s = sdb.scalar(
-                select(PipelineStepRun).where(
-                    PipelineStepRun.pipeline_run_id == pipeline_run_id,
-                    PipelineStepRun.step_key == step_key,
-                )
-            )
-            return s is None or s.status in {"succeeded", "failed", "skipped", "cancelled", "timed_out"}
-
-    def _resolve_storage_path() -> str:
-        with SessionLocal() as sdb:
-            s = sdb.scalar(
-                select(PipelineStepRun.log_storage_path).where(
-                    PipelineStepRun.pipeline_run_id == pipeline_run_id,
-                    PipelineStepRun.step_key == step_key,
-                )
-            )
-            return str(s or "")
+    def read_state() -> tuple[str, bool]:
+        with SessionLocal() as session:
+            principal = get_auth_context(credentials, session)
+            require_project_role(session, principal, project_id, min_role="viewer")
+            current = session.get(PipelineStepRun, step_id)
+            if current is None or current.pipeline_run_id != pipeline_run_id:
+                raise AppError(404, "STEP_NOT_FOUND", "流水线步骤不存在")
+            return resolve_step_log(current, project_id, attempt)
 
     return StreamingResponse(
-        stream_log_sse(
-            storage_path=storage_path,
-            is_finished_fn=_is_finished,
-            resolve_storage_path_fn=_resolve_storage_path,
-            offset=offset,
-        ),
+        stream_log_sse(read_state=read_state, offset=offset),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -362,6 +353,7 @@ def download_step_logs(
     project_id: int,
     pipeline_run_id: int,
     step_key: str,
+    attempt: int | None = Query(None, ge=1),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> FileResponse:
@@ -377,9 +369,12 @@ def download_step_logs(
             PipelineStepRun.step_key == step_key,
         )
     )
-    if step is None or not step.log_storage_path:
+    if step is None:
+        raise AppError(404, "STEP_NOT_FOUND", "流水线步骤不存在")
+    storage_path, _ = resolve_step_log(step, project_id, attempt)
+    if not storage_path:
         raise AppError(404, "LOG_NOT_FOUND", "步骤日志不存在")
-    path = resolve_artifact_path(step.log_storage_path)
+    path = resolve_artifact_path(storage_path)
     if not path.exists():
         raise AppError(404, "LOG_FILE_MISSING", "日志文件不存在")
     return FileResponse(path=path, filename=f"run_{pipeline_run_id}_{step_key}.log", media_type="text/plain")

@@ -1,4 +1,4 @@
-"""F1 持久化孤儿评审屏障认领与跨进程恢复服务。"""
+"""持久化孤儿评审屏障认领与跨进程恢复服务。"""
 from __future__ import annotations
 
 import logging
@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 
 from app.core.database import SessionLocal, engine
 from app.modules.agents.workspace_models import SuperAgentArtifact, SuperAgentWorkerRun
+from app.modules.execution.rq_routes import QueueState, probe_claim
 
 logger = logging.getLogger(__name__)
 _REVIEW_LOCK = 17423
@@ -17,22 +18,34 @@ REVIEW_LEASE_SECONDS = 90
 
 
 def dispatch_orphan_reviews(queue: Queue | None = None) -> int:
-    """巡检未认领或评审租约过期的 review_pending Worker 并原子认领执行，消除孤儿卡死。"""
+    """巡检未认领或评审租约过期的 review_pending Worker 并原子认领执行，锁外核对 RQ 状态防重复入队。"""
     now = datetime.now(UTC)
+    base_stmt = (
+        select(SuperAgentWorkerRun)
+        .where(
+            SuperAgentWorkerRun.phase == "review_pending",
+            (SuperAgentWorkerRun.review_lease_expires_at.is_(None))
+            | (SuperAgentWorkerRun.review_lease_expires_at <= now),
+        )
+        .order_by(SuperAgentWorkerRun.id.asc())
+        .limit(100)
+    )
+    states: dict[tuple[int, str], QueueState] = {}
+    if queue is not None:
+        with SessionLocal() as read_db:
+            pairs = read_db.execute(base_stmt.with_only_columns(SuperAgentWorkerRun.id, SuperAgentWorkerRun.review_claim_id)).all()
+        for wid, existing_claim in pairs:
+            if existing_claim:
+                states[(int(wid), str(existing_claim))] = probe_claim(queue.connection, str(existing_claim))
+
     claimed: list[tuple[int, str, int]] = []
     with SessionLocal() as db:
-        stmt = (
-            select(SuperAgentWorkerRun)
-            .where(
-                SuperAgentWorkerRun.phase == "review_pending",
-                (SuperAgentWorkerRun.review_lease_expires_at.is_(None))
-                | (SuperAgentWorkerRun.review_lease_expires_at <= now),
-            )
-            .order_by(SuperAgentWorkerRun.id.asc())
-            .limit(100)
-            .with_for_update(skip_locked=True)
-        )
-        for worker in db.scalars(stmt).all():
+        for worker in db.scalars(base_stmt.with_for_update(skip_locked=True).execution_options(populate_existing=True)).all():
+            if queue is not None and worker.review_claim_id:
+                key = (worker.id, worker.review_claim_id)
+                if key not in states or states[key] in {QueueState.ACTIVE, QueueState.UNKNOWN}:
+                    worker.review_lease_expires_at = now + timedelta(seconds=REVIEW_LEASE_SECONDS)
+                    continue
             claim = f"sa-rev-{worker.id}-{uuid.uuid4().hex}"
             worker.review_claim_id = claim
             worker.review_lease_expires_at = now + timedelta(seconds=REVIEW_LEASE_SECONDS)

@@ -227,7 +227,7 @@ def _prepare_runtime_env(snap: PipelineJobSnapshot, checkout: Any) -> StepRuntim
 def execute_pipeline_job(job_id: int, ctx: ExecutionContext) -> JobExecutionOutcome:
     """统一执行引擎回调：在后台 Worker 中真实检出代码、执行 DAG、发布 Allure 报告并投递通知。"""
     t0 = time.monotonic()
-    snap, err = load_job_snapshot(job_id)
+    snap, err = load_job_snapshot(ctx)
     if snap is None:
         return JobExecutionOutcome(status="failed", error_message=err)
 
@@ -251,9 +251,9 @@ def execute_pipeline_job(job_id: int, ctx: ExecutionContext) -> JobExecutionOutc
             use_isolated_copy=use_isolated,
         )
     except Exception as exc:  # noqa: BLE001
-        err_msg = f"代码检出失败：{exc}"
+        err_msg = f"代码检出失败：{type(exc).__name__}"
         ctx.emit_event("pipeline.checkout_failed", err_msg, progress=5)
-        return fail_checkout(snap, err_msg, max(1, int((time.monotonic() - t0) * 1000)))
+        return fail_checkout(ctx, snap, err_msg, max(1, int((time.monotonic() - t0) * 1000)))
 
     rt = _prepare_runtime_env(snap, checkout)
     ctx.emit_event(
@@ -268,6 +268,7 @@ def execute_pipeline_job(job_id: int, ctx: ExecutionContext) -> JobExecutionOutc
         total_duration_ms = max(1, int((time.monotonic() - t0) * 1000))
         final_status = _derive_final_status(state)
         allure_art_id = archive_pipeline_execution(
+            ctx=ctx,
             project_id=snap.project_id, pipeline_run_id=snap.pipeline_run_id, test_run_id=snap.test_run_id,
             triggered_by=snap.triggered_by, run_dir=checkout.run_dir, final_status=final_status,
             first_error=state.first_error, total_duration_ms=total_duration_ms,

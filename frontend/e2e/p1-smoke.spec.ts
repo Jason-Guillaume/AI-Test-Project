@@ -5,7 +5,7 @@ test('管理员概览健康态、审计旧链接重定向、退出和普通用�
   const adminProject = await createVisualProject(request);
   await login(page);
   await page.getByRole('button', { name: '进入系统管理后台' }).click();
-  await expect(page.getByRole('heading', { name: '管理概览' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '平台运营概览', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: '审计日志', exact: true })).toHaveCount(0);
   await page.goto('/admin/audit-logs');
   await expect(page).toHaveURL(/\/admin\/overview$/);

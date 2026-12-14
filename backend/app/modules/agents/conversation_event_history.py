@@ -97,12 +97,15 @@ def query_turn_persisted_events(
     after_id: int = 0,
     before_id: int | None = None,
     limit: int = 200,
+    through_id: int | None = None,
 ) -> list[SuperAgentEvent]:
     """按单调游标查询指定轮次的持久化事件（严格按项目+会话+轮次隔离）。"""
-    safe_limit = min(max(int(limit), 1), 500)
+    safe_limit = min(max(int(limit), 1), 501)
     stmt = _turn_events_base_stmt(
         project_id=project_id, session_id=session_id, turn_id=turn_id, task_id=task_id, include_task_events=include_task_events
     )
+    if through_id is not None:
+        stmt = stmt.where(SuperAgentEvent.id <= through_id)
     if before_id is not None and int(before_id) > 0:
         rows = list(db.scalars(stmt.where(SuperAgentEvent.id < int(before_id)).order_by(SuperAgentEvent.id.desc()).limit(safe_limit)).all())
         rows.reverse()
@@ -152,6 +155,7 @@ def get_conversation_turn_events_history(
     *,
     include_task_events: bool = True,
     after_id: int = 0,
+    before_id: int | None = None,
     limit: int = 200,
 ) -> dict[str, Any]:
     """查询单轮对话的持久化事件投影；缺少持久化事件的旧轮次明确返回 history_available=False。"""
@@ -164,14 +168,19 @@ def get_conversation_turn_events_history(
     earliest, latest, total_count = db.execute(select(func.min(sub.c.id), func.max(sub.c.id), func.count(sub.c.id))).one()
     history_available = int(total_count or 0) > 0
     safe_limit = min(max(int(limit), 1), 500)
+    is_backward = before_id is not None and int(before_id) > 0
     rows = (
         query_turn_persisted_events(
             db, project_id=project_id, session_id=session_id, turn_id=rec.id,
-            task_id=task_id, include_task_events=include_task_events, after_id=after_id, limit=safe_limit + 1,
+            task_id=task_id, include_task_events=include_task_events,
+            after_id=after_id, before_id=int(before_id) if is_backward else None, limit=safe_limit + 1,
         )
         if history_available
         else []
     )
+    has_more = len(rows) > safe_limit
+    page_rows = rows[-safe_limit:] if (is_backward and has_more) else rows[:safe_limit]
+    next_cursor = (page_rows[0].id if is_backward else page_rows[-1].id) if (has_more and page_rows) else None
     return {
         "project_id": project_id, "session_id": session_id, "turn_id": rec.id,
         "client_message_id": rec.idempotency_key, "phase": rec.status,
@@ -182,14 +191,15 @@ def get_conversation_turn_events_history(
         "retention_days": EVENT_RETENTION_DAYS,
         "earliest_event_id": int(earliest) if earliest is not None else 0,
         "latest_event_id": int(latest) if latest is not None else 0,
-        "has_more": len(rows) > safe_limit,
-        "items": [serialize_event_envelope(ev) for ev in rows[:safe_limit]],
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+        "items": [serialize_event_envelope(ev) for ev in page_rows],
     }
 
 
 def _build_session_turn_projections(
-    db: Session, *, project_id: int, actor_user_id: int, session_id: int
-) -> list[dict[str, Any]]:
+    db: Session, *, project_id: int, actor_user_id: int, session_id: int, before_turn_id: int | None
+) -> tuple[list[dict[str, Any]], int | None]:
     turns = list(
         db.scalars(
             select(SuperAgentIdempotencyRecord)
@@ -198,12 +208,15 @@ def _build_session_turn_projections(
                 SuperAgentIdempotencyRecord.actor_user_id == actor_user_id,
                 SuperAgentIdempotencyRecord.operation == turn_operation_name(session_id),
             )
-            .order_by(SuperAgentIdempotencyRecord.id.asc())
-            .limit(100)
+            .where(SuperAgentIdempotencyRecord.id < before_turn_id if before_turn_id else True)
+            .order_by(SuperAgentIdempotencyRecord.id.desc())
+            .limit(101)
         ).all()
     )
     if not turns:
-        return []
+        return [], None
+    next_cursor = turns[99].id if len(turns) > 100 else None
+    turns = turns[:100][::-1]
     tid_expr = SuperAgentEvent.payload_json["turn_id"].astext
     stats_rows = db.execute(
         select(tid_expr, func.count(SuperAgentEvent.id), func.max(SuperAgentEvent.id))
@@ -211,7 +224,7 @@ def _build_session_turn_projections(
             SuperAgentEvent.project_id == project_id,
             SuperAgentEvent.session_id == session_id,
             SuperAgentEvent.event_family.notin_(EPHEMERAL_EVENT_TYPES),
-            tid_expr.is_not(None),
+            tid_expr.in_([str(t.id) for t in turns]),
         )
         .group_by(tid_expr)
     ).all()
@@ -228,7 +241,7 @@ def _build_session_turn_projections(
             "history_unavailable_reason": None if cnt > 0 else "no_persisted_events",
             "event_count": cnt, "latest_event_id": mx,
         })
-    return out
+    return out, next_cursor
 
 
 def get_conversation_events_history(
@@ -237,6 +250,7 @@ def get_conversation_events_history(
     project_id: int,
     session_id: int,
     *,
+    before_turn_id: int | None = None,
     turn_id: int | None = None,
     client_message_id: str | None = None,
     include_task_events: bool = True,
@@ -249,7 +263,7 @@ def get_conversation_events_history(
     if client_message_id:
         return get_conversation_turn_events_history(
             db, auth, project_id, session_id, client_message_id,
-            include_task_events=include_task_events, after_id=after_id, limit=limit,
+            include_task_events=include_task_events, after_id=after_id, before_id=before_id, limit=limit,
         )
     if turn_id is not None:
         rec = db.scalar(
@@ -264,7 +278,7 @@ def get_conversation_events_history(
             raise AppError(404, "CONVERSATION_TURN_NOT_FOUND", "未找到对应的消息轮次记录")
         return get_conversation_turn_events_history(
             db, auth, project_id, session_id, rec.idempotency_key,
-            include_task_events=include_task_events, after_id=after_id, limit=limit,
+            include_task_events=include_task_events, after_id=after_id, before_id=before_id, limit=limit,
         )
 
     safe_limit = min(max(int(limit), 1), 500)
@@ -284,6 +298,9 @@ def get_conversation_events_history(
         rows = list(db.scalars(stmt.where(SuperAgentEvent.id > max(int(after_id), 0)).order_by(SuperAgentEvent.id.asc()).limit(safe_limit + 1)).all())
         page_rows = rows[:safe_limit]
     history_available = int(total_count or 0) > 0
+    turns, next_turn_cursor = _build_session_turn_projections(
+        db, project_id=project_id, actor_user_id=auth.user_id, session_id=session_id, before_turn_id=before_turn_id,
+    )
     return {
         "project_id": project_id, "session_id": session_id, "turn_id": None, "client_message_id": None,
         "history_available": history_available,
@@ -293,5 +310,6 @@ def get_conversation_events_history(
         "latest_event_id": int(latest) if latest is not None else 0,
         "has_more": len(rows) > safe_limit,
         "items": [serialize_event_envelope(ev) for ev in page_rows],
-        "turns": _build_session_turn_projections(db, project_id=project_id, actor_user_id=auth.user_id, session_id=session_id),
+        "turns": turns, "next_turn_cursor": next_turn_cursor,
+        "next_cursor": (page_rows[0] if before_id else page_rows[-1]).id if len(rows) > safe_limit else None,
     }

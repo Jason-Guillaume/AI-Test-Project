@@ -71,6 +71,18 @@ def _mark_run_failed_fallback(run_id: int, *, status: str, reason: str, failure_
         db.commit()
 
 
+def _worker_identity(payload: dict[str, Any]) -> tuple[AuthContext, set[tuple[str, str, int]]]:
+    auth = AuthContext(
+        user_id=int(payload.get("user_id") or 0),
+        username=str(payload.get("username") or "worker"),
+        is_admin=bool(payload.get("is_admin", False)),
+    )
+    authorized_endpoints = {
+        (str(ep[0]), str(ep[1]), int(ep[2])) for ep in (payload.get("authorized_endpoints") or [])
+    }
+    return auth, authorized_endpoints
+
+
 def execute_web_job(job_id: int, ctx: ExecutionContext) -> JobExecutionOutcome:
     """在具备 Playwright/Chromium 环境的 Worker 上异步执行 Web UI 测试任务。"""
     from app.modules.web_testing.execution_service import persist_web_execution_outcome
@@ -90,14 +102,7 @@ def execute_web_job(job_id: int, ctx: ExecutionContext) -> JobExecutionOutcome:
             run.status = "running"
             db.commit()
 
-    auth = AuthContext(
-        user_id=int(payload.get("user_id") or 0),
-        username=str(payload.get("username") or "worker"),
-        is_admin=bool(payload.get("is_admin", False)),
-    )
-    authorized_endpoints = {
-        (str(ep[0]), str(ep[1]), int(ep[2])) for ep in (payload.get("authorized_endpoints") or [])
-    }
+    auth, authorized_endpoints = _worker_identity(payload)
     stop_event = threading.Event()
     ctx.register_cancel_hook(lambda: request_cancel_run(run_id))
     watchdog = _start_lease_and_cancel_watchdog(ctx, run_id, stop_event)

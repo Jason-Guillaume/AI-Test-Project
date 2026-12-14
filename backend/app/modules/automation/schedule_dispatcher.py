@@ -11,7 +11,7 @@ import logging
 from datetime import UTC, datetime
 
 from croniter import croniter
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,6 +22,7 @@ from app.modules.automation.scheduler import resolve_timezone
 from app.modules.automation.schemas import PipelineTriggerRequest
 from app.modules.execution.job_recovery import register_post_recovery_hook
 from app.modules.execution.models import Job, TestRun
+from app.modules.execution.run_service import RunArtifactService
 from app.modules.system.models import User
 
 logger = logging.getLogger(__name__)
@@ -116,13 +117,30 @@ def _calc_duration_ms(started_at: datetime | None, finished_at: datetime) -> int
     return max(1, int((end_utc - start_utc).total_seconds() * 1000))
 
 
+def resolve_test_run_override_status(terminal_status: str) -> str | None:
+    """统一将流水线/Job 终态映射为 TestRun.finalize_run 的 override_status。"""
+    if terminal_status == "succeeded":
+        return None
+    if terminal_status in {"incomplete", "cancelled"}:
+        return terminal_status
+    return "failed"
+
+
 def _reconcile_pipeline_step_runs(
     db: Session, *, pipeline_run_id: int, terminal_status: str, reason: str, finished_at: datetime
-) -> None:
-    steps = db.scalars(select(PipelineStepRun).where(PipelineStepRun.pipeline_run_id == pipeline_run_id)).all()
+) -> bool:
+    steps = db.scalars(select(PipelineStepRun).where(PipelineStepRun.pipeline_run_id == pipeline_run_id).with_for_update()).all()
+    has_incomplete = False
     for step in steps:
         if step.status == "running":
-            step.status = terminal_status
+            step.status = "incomplete" if terminal_status == "succeeded" else terminal_status
+            if step.status == "incomplete":
+                has_incomplete = True
+            if step.attempts and step.attempts[-1]["status"] == "running":
+                step.attempts = [*step.attempts[:-1], {
+                    **step.attempts[-1], "status": "interrupted", "finished_at": finished_at.isoformat(),
+                    "error_message": reason or "缺少执行结束记录",
+                }]
             step.error_message = step.error_message or reason
             step.finished_at = step.finished_at or finished_at
             if not step.duration_ms:
@@ -131,8 +149,9 @@ def _reconcile_pipeline_step_runs(
                     step.duration_ms = step_ms
         elif step.status == "queued":
             step.status = "skipped"
-            step.error_message = step.error_message or "关联任务异常终止，未执行步骤已自动跳过"
+            step.error_message = step.error_message or "关联任务已结束，未执行步骤已跳过"
             step.finished_at = step.finished_at or finished_at
+    return has_incomplete
 
 
 def reconcile_pipeline_run_with_terminal_job(
@@ -143,16 +162,19 @@ def reconcile_pipeline_run_with_terminal_job(
     now: datetime | None = None,
 ) -> bool:
     """当底层 Job 已终态或缺失时，同步收口 PipelineRun、PipelineStepRun 与关联 TestRun。"""
+    if job is not None and (job.project_id != run.project_id or job.id != run.job_id):
+        return False
+    db.refresh(run, with_for_update=True)
     if run.status not in ACTIVE_RUN_STATUSES:
         return False
     if job is not None and job.status not in TERMINAL_JOB_STATUSES:
         return False
 
-    terminal_status = job.status if job is not None else "failed"
+    terminal_status = job.status if job is not None else "incomplete"
     finished_at = (job.finished_at if job is not None and job.finished_at is not None else None) or now or datetime.now(UTC)
-    reason = run.error_message or (
-        job.error_message if job is not None and job.error_message else "Worker 重启中断，状态已自动同步"
-    )
+    reason = run.error_message or (job.error_message if job else "找不到关联执行任务")
+    if not reason and terminal_status != "succeeded":
+        reason = {"cancelled": "执行已取消", "timed_out": "执行超时"}.get(terminal_status, "执行失败")
 
     run.status = terminal_status
     run.error_message = reason
@@ -162,24 +184,32 @@ def reconcile_pipeline_run_with_terminal_job(
         if calc_ms is not None:
             run.duration_ms = calc_ms
 
-    _reconcile_pipeline_step_runs(
+    has_incomplete_step = _reconcile_pipeline_step_runs(
         db, pipeline_run_id=run.id, terminal_status=terminal_status, reason=reason, finished_at=finished_at
     )
 
+    test_run_incomplete = False
     if run.test_run_id:
-        test_run = db.get(TestRun, run.test_run_id)
-        if test_run is not None and test_run.finished_at is None:
-            test_run.status = "cancelled" if terminal_status == "cancelled" else "failed"
+        test_run = db.get(TestRun, run.test_run_id, with_for_update=True)
+        if (test_run is not None and test_run.project_id == run.project_id
+                and test_run.finished_at is None and test_run.status in ACTIVE_RUN_STATUSES):
+            override = resolve_test_run_override_status(terminal_status)
             test_run.finished_at = finished_at
-            if not test_run.duration_ms:
-                tr_ms = _calc_duration_ms(test_run.started_at, finished_at)
-                if tr_ms is not None:
-                    test_run.duration_ms = tr_ms
-            summary = dict(test_run.summary_json or {})
-            summary["status"] = test_run.status
-            summary["error_message"] = reason
-            summary["recovered_from_stale_lease"] = True
+            duration = test_run.duration_ms or _calc_duration_ms(test_run.started_at, finished_at)
+            existing = dict(test_run.summary_json or {})
+            RunArtifactService.finalize_run(
+                db, test_run, override_status=override, override_duration_ms=duration, preserve_finished_at=True,
+            )
+            summary = {**existing, **test_run.summary_json, "reconciled_from_job": True}
+            if reason or test_run.status == "incomplete":
+                summary["error_message"] = existing.get("error_message") or reason or "缺少测试结算证据，需核对报告"
             test_run.summary_json = summary
+            test_run.version = (test_run.version or 1) + 1
+            test_run_incomplete = test_run.status == "incomplete"
+
+    if terminal_status == "succeeded" and (has_incomplete_step or test_run_incomplete):
+        run.status = "incomplete"
+        run.error_message = run.error_message or "关联任务已结束，但缺少完整步骤或测试结算证据"
     return True
 
 
@@ -189,13 +219,16 @@ def reconcile_orphan_pipeline_runs(
     now: datetime | None = None,
 ) -> int:
     """扫描并收口底层 Job 已终态但自身仍停留在活跃态的孤儿 PipelineRun。"""
-    stmt = select(PipelineRun).where(PipelineRun.status.in_(ACTIVE_RUN_STATUSES))
+    stmt = (
+        select(PipelineRun, Job).outerjoin(Job, Job.id == PipelineRun.job_id)
+        .where(PipelineRun.status.in_(ACTIVE_RUN_STATUSES),
+               or_(Job.id.is_(None), Job.status.in_(TERMINAL_JOB_STATUSES)))
+        .order_by(PipelineRun.id).limit(100).with_for_update(of=PipelineRun, skip_locked=True)
+    )
     if project_id is not None:
         stmt = stmt.where(PipelineRun.project_id == project_id)
-    candidates = db.scalars(stmt).all()
     count = 0
-    for run in candidates:
-        job = db.get(Job, run.job_id) if run.job_id else None
+    for run, job in db.execute(stmt):
         if reconcile_pipeline_run_with_terminal_job(db, run, job, now=now):
             count += 1
     return count

@@ -194,7 +194,7 @@ function ConversationHomeBody({ projectId, projectName, organizationId }: { proj
                 streaming={conv.streaming} streamDraft={conv.streamDraft}
                 nonStreamingNotice={conv.nonStreamingNotice} fallbackNotice={conv.fallbackNotice}
                 liveActivities={conv.liveActivities}
-                historicalActivitiesByMessageId={conv.historicalActivitiesByMessageId}
+                activityHistory={conv.activityHistory} historicalActivitiesByMessageId={conv.historicalActivitiesByMessageId}
                 pendingUserText={conv.pendingUserText}
                 task={detail?.task} latestPlan={detail?.plans[0]} workers={detail?.workers} humanRequests={detail?.human_requests}
                 confirmingPlan={actions.confirmingPlan} respondingReqId={actions.respondingReqId}

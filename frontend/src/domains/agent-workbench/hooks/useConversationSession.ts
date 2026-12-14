@@ -9,7 +9,6 @@ import { conversationApi, ConversationStreamError, streamConversationMessage, ty
 import { clearStoredTurnCursor, writeStoredTurnCursor } from '../api/conversationReconnectApi';
 import { createRequestToken, generateClientMessageId, isCurrentRequestToken, readStoredDraft, readStoredSessionId, writeStoredDraft, writeStoredSessionId, type RequestOwnershipToken } from '../api/conversationStateHelpers';
 import { INITIAL_STREAM_DRAFT_STATE, reconcileStreamDraft, reduceLiveActivityDedup, type LiveActivityItem, type StreamDraftState } from '../api/sseActivityReducer';
-import { extractNumericCursor } from '../api/sseFrameParser';
 import { createThrottledBuffer } from '../api/streamThrottle';
 import { useConversationHistory } from './useConversationHistory';
 import { useConversationList } from './useConversationList';
@@ -135,7 +134,7 @@ export function useConversationSession({
         onEnvelope: (env) => {
           if (!isOwned()) return;
           setTurnPhase('running');
-          const numCur = typeof env.cursor === 'number' ? env.cursor : extractNumericCursor(env);
+          const numCur = env.persisted ? env.cursor : null;
           if (typeof numCur === 'number' && numCur > lastCursorRef.current) {
             lastCursorRef.current = numCur;
             if (sid) writeStoredTurnCursor(projectId, sid, activeTurnRef.current?.clientMessageId || clientMsgId, numCur);
@@ -188,6 +187,7 @@ export function useConversationSession({
     activeSessionId, setActiveSessionId, ...listState, draft, setDraft, ...history,
     streaming, turnPhase, streamDraft: draftState.text, nonStreamingNotice: draftState.nonStreamingNotice,
     fallbackNotice: draftState.fallbackNotice, liveActivities, pendingUserText, lastError,
+    activityHistory: turnEvents.activityHistory,
     historicalActivitiesByMessageId: turnEvents.historicalActivitiesByMessageId,
     clearError: () => setLastError(null), hasActiveChatModel: history.detail?.has_active_chat_model ?? true,
     sendMessage, cancelReply,

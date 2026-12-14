@@ -19,22 +19,39 @@ test('从任务发起页选择模型并在协作工作台恢复会话', async ({
   await login(page);
   await openProject(page, project.id);
   await page.goto('/workspace/ai/new');
-  await page.getByText('快速直接问答 (direct)', { exact: true }).click();
-  await page.getByText('模型、预算与并发', { exact: true }).click();
+  await page.getByRole('button', { name: /设\s*置/ }).click();
+  await page.getByText('仅问答', { exact: true }).click();
   await page.getByRole('combobox', { name: '协调模型', exact: true }).click();
   await page.getByText('验收协调模型 · browser-test-supervisor', { exact: true }).click();
-  await page.getByLabel('任务目标', { exact: true }).fill('请解释测试点和用例的区别');
+  const composer = page.getByLabel('向 SuperAgent 提问或描述测试任务');
+  await composer.click();
+  await composer.fill('请解释测试点和用例的区别');
   const screenshotDirectory = process.env.E2E_SCREENSHOT_DIR;
   if (screenshotDirectory) await page.screenshot({ path: join(screenshotDirectory, 'composer-model-selection.png') });
-  const createdPromise = page.waitForResponse((res) => res.url().endsWith('/superagent/tasks') && res.request().method() === 'POST');
-  await page.getByRole('button', { name: '发起 SuperAgent 任务' }).click();
-  const created = await createdPromise;
+  const stream = page.waitForResponse((res) => res.url().endsWith('/messages/stream') && res.request().method() === 'POST');
+  await page.getByRole('button', { name: '发送' }).click();
+  const response = await stream;
+  expect(response.status()).toBe(200);
+  const selection = response.request().postDataJSON();
+  expect(selection).toMatchObject({ mode: 'direct', role_model_ids: { supervisor: (await setup.json()).id } });
+  const result = (await response.text()).split('\n\n').find((block) => block.includes('event: done'));
+  const data = result?.split('\n').find((line) => line.startsWith('data:'));
+  expect(JSON.parse(data!.slice(5)).model.model_id).toBe('browser-test-supervisor');
+  await expect(page.getByText('[test_double] 当前会话模型响应', { exact: true })).toBeVisible();
+
+  // 首页仅问答不会创建任务。使用页面实际选择的模型另建工作台任务，验证原任务接口和刷新恢复。
+  const created = await request.post(`/api/v1/projects/${project.id}/superagent/tasks`, {
+    headers: project.headers,
+    data: { mode: selection.mode, goal: '解释可验证的预期结果', role_model_ids: selection.role_model_ids },
+  });
   expect(created.status()).toBe(201);
-  expect((await created.json()).supervisor_reply.model.model_id).toBe('browser-test-supervisor');
+  const task = await created.json();
+  expect(task.supervisor_reply.model.model_id).toBe('browser-test-supervisor');
+  await page.goto(`/workspace/ai/workbench/${task.task.id}`);
   await expect(page).toHaveURL(/\/workspace\/ai\/workbench\/\d+$/);
   await expect(page.getByText('[test_double] 当前会话模型响应', { exact: true })).toBeVisible();
   await page.getByRole('textbox', { name: '向 Supervisor 提问或补充上下文' }).fill('如何编写可验证的预期结果？');
-  await page.getByRole('button', { name: '发送给 Supervisor' }).click();
+  await page.getByRole('button', { name: '发送' }).click();
   await expect(page.getByText('[test_double] 当前会话模型响应', { exact: true })).toHaveCount(2);
   await page.reload();
   await expect(page.getByText('[test_double] 当前会话模型响应', { exact: true })).toHaveCount(2);
@@ -70,7 +87,7 @@ test('编辑用例草稿并仅提交选定的一个条目', async ({ page, reque
   await openProject(page, project.id);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/workspace/ai/workbench/${taskId}`);
-  await page.getByRole('tab', { name: /产物审核与 Diff/ }).click();
+  await page.getByRole('tab', { name: /草稿/ }).click();
   const checkboxes = page.getByRole('checkbox', { name: /^选择 / });
   await expect(checkboxes).toHaveCount(4);
   for (const checkbox of (await checkboxes.all()).slice(1)) await checkbox.uncheck();

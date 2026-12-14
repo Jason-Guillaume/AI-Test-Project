@@ -3,7 +3,7 @@
 安全与可靠性约束：
 1. 正式环境（ENVIRONMENT != "test"）默认使用 rq 分发模式；测试环境默认 local_worker；
 2. 每次重试按 (job_id, attempt_no) 生成唯一 RQ Job ID，彻底消除旧 Job 未退出时的防重自死锁；
-3. 防重跳过或入队失败时必须显式回滚 DB 状态，严禁留下僵尸 running 任务；
+3. 确认未投递时回滚，结果未知时保留租约等待核对；
 4. 取消指令通过 DB cancel_requested_at + Redis 取消标记协作通知 Worker，超过宽限期再由兜底逻辑强杀。
 """
 from __future__ import annotations
@@ -18,11 +18,10 @@ from app.core.database import SessionLocal
 from app.core.errors import AppError
 from app.modules.execution.job_submission import record_job_event
 from app.modules.execution.models import Job
+from app.modules.execution.rq_routes import QueueState, probe_claim, redis_client, resolve_queue
 
 logger = logging.getLogger(__name__)
 
-RQ_QUEUE_NAME = "atp_execution"
-ACTIVE_RQ_STATUSES = frozenset({"queued", "started", "deferred", "scheduled"})
 _CANCEL_FLAG_PREFIX = "atp:job:cancel:"
 _ENQUEUE_LOCK_PREFIX = "atp:rq:enqueue_lock:"
 
@@ -77,10 +76,9 @@ def _resolve_job_attempt_no(job_id: int, attempt_no: int | None) -> int | None:
 def set_redis_cancel_flag(job_id: int, *, ttl_seconds: int = 3600) -> bool:
     """向 Redis 写入任务协作取消标记，供远端 Worker 轮询快速感知。"""
     try:
-        from redis import Redis
 
-        conn = Redis.from_url(settings.REDIS_URL)
-        return bool(conn.set(f"{_CANCEL_FLAG_PREFIX}{job_id}", "1", ex=max(60, ttl_seconds)))
+        with redis_client() as conn:
+            return bool(conn.set(f"{_CANCEL_FLAG_PREFIX}{job_id}", "1", ex=max(60, ttl_seconds)))
     except Exception as exc:  # noqa: BLE001
         logger.debug("写入 Redis 取消标记失败（job_id=%s）: %s", job_id, exc)
         return False
@@ -91,10 +89,9 @@ def is_redis_cancel_flagged(job_id: int) -> bool:
     if is_test_environment() and resolve_dispatch_mode() != "rq":
         return False
     try:
-        from redis import Redis
 
-        conn = Redis.from_url(settings.REDIS_URL)
-        return bool(conn.exists(f"{_CANCEL_FLAG_PREFIX}{job_id}"))
+        with redis_client() as conn:
+            return bool(conn.exists(f"{_CANCEL_FLAG_PREFIX}{job_id}"))
     except Exception:  # noqa: BLE001
         return False
 
@@ -104,45 +101,32 @@ def clear_redis_cancel_flag(job_id: int) -> None:
     if is_test_environment() and resolve_dispatch_mode() != "rq":
         return
     try:
-        from redis import Redis
 
-        conn = Redis.from_url(settings.REDIS_URL)
-        conn.delete(f"{_CANCEL_FLAG_PREFIX}{job_id}")
+        with redis_client() as conn:
+            conn.delete(f"{_CANCEL_FLAG_PREFIX}{job_id}")
     except Exception:  # noqa: BLE001
         pass
 
 
-def get_rq_job_status(job_id: int, attempt_no: int | None = None) -> str | None:
-    """查询 Redis 中指定任务在 RQ 的当前状态；若不存在或无法查询返回 None。"""
-    effective_attempt = _resolve_job_attempt_no(job_id, attempt_no)
-    keys = [rq_job_key(job_id, effective_attempt)]
-    legacy_key = rq_job_key(job_id, None)
-    if legacy_key not in keys:
-        keys.append(legacy_key)
+def get_rq_job_status(job_id: int, attempt_no: int | None = None) -> QueueState:
+    """先查询当前试次，再兼容旧队列没有试次后缀的任务。"""
+    attempt = _resolve_job_attempt_no(job_id, attempt_no)
     try:
-        from redis import Redis
-        from rq.exceptions import NoSuchJobError
-        from rq.job import Job as RQJob
-
-        conn = Redis.from_url(settings.REDIS_URL)
-        for key in keys:
-            try:
-                rq_job = RQJob.fetch(key, connection=conn)
-                status = rq_job.get_status(refresh=True)
-                if status is not None:
-                    return str(status)
-            except NoSuchJobError:
-                continue
-        return None
+        with redis_client() as conn:
+            if attempt is not None:
+                state = probe_claim(conn, rq_job_key(job_id, attempt))
+                if state != QueueState.NOT_FOUND:
+                    return state
+            return probe_claim(conn, rq_job_key(job_id))
     except Exception as exc:  # noqa: BLE001
-        logger.debug("查询 RQ 任务 #%s 状态失败: %s", job_id, exc)
-        return None
+        logger.warning("无法查询 RQ 作业 #%s：%s", job_id, type(exc).__name__)
+        return QueueState.UNKNOWN
 
 
-def is_rq_job_active(job_id: int, attempt_no: int | None = None) -> bool:
-    """判断任务是否已在 RQ 队列中处于排队/执行/延迟状态。"""
-    status = get_rq_job_status(job_id, attempt_no=attempt_no)
-    return status in ACTIVE_RQ_STATUSES
+def is_rq_job_active(job_id: int, attempt_no: int | None = None) -> bool | None:
+    """未知时不得撤销任务所有权。"""
+    state = get_rq_job_status(job_id, attempt_no)
+    return None if state == QueueState.UNKNOWN else state == QueueState.ACTIVE
 
 
 def rollback_unscheduled_job(
@@ -196,7 +180,7 @@ def rollback_unscheduled_job(
             event_type="job.enqueue_failed",
             message=reason,
             progress=job.progress,
-            data={"dispatch_mode": "rq", "queue": RQ_QUEUE_NAME},
+            data={"dispatch_mode": "rq", "queue": resolve_queue(job.job_type)},
         )
         db.commit()
         return "failed"
@@ -204,16 +188,7 @@ def rollback_unscheduled_job(
 
 def _acquire_enqueue_lock(conn: object, job_id: int, attempt_no: int) -> bool:
     """使用带 TTL 的 Redis 锁对同一 (job_id, attempt_no) 投递防重。"""
-    try:
-        return bool(conn.set(f"{_ENQUEUE_LOCK_PREFIX}{job_id}:{attempt_no}", "1", nx=True, ex=60))  # type: ignore[attr-defined]
-    except Exception:  # noqa: BLE001
-        return True
-
-
-def _resolve_target_queue(job_type: str) -> str:
-    if job_type == "web":
-        return os.getenv("WEB_RQ_QUEUE_NAME", RQ_QUEUE_NAME).strip() or RQ_QUEUE_NAME
-    return RQ_QUEUE_NAME
+    return bool(conn.set(f"{_ENQUEUE_LOCK_PREFIX}{job_id}:{attempt_no}", "1", nx=True, ex=60))  # type: ignore[attr-defined]
 
 
 def enqueue_rq_job(
@@ -224,7 +199,7 @@ def enqueue_rq_job(
     attempt_no: int | None = None,
     delay_seconds: int = 0,
 ) -> bool:
-    """将已抢占的任务按唯一 attempt ID 入队至 RQ；跳过返回 False，入队失败回滚 DB 并抛异常。"""
+    """将已抢占的任务按唯一 attempt ID 入队至 RQ；活动作业视为已投递，不确定时保留租约并抛异常。"""
     with SessionLocal() as db:
         job = db.get(Job, job_id)
         if job is None or job.status != "running":
@@ -232,50 +207,52 @@ def enqueue_rq_job(
             return False
         effective_timeout = max(60, int(job.timeout_seconds or timeout_seconds) + 60)
         effective_attempt = attempt_no if (attempt_no and attempt_no > 0) else max(1, int(job.attempt_no or 1))
-        claim_token = job.claim_token
-        target_queue = _resolve_target_queue(job.job_type)
+        claim = job.claim_token
+        target_queue = resolve_queue(job.job_type)
 
     existing_status = get_rq_job_status(job_id, attempt_no=effective_attempt)
-    if existing_status in ACTIVE_RQ_STATUSES:
+    if existing_status == QueueState.UNKNOWN:
+        raise AppError(503, "RQ_UNAVAILABLE", "队列状态未知，等待租约核对")
+    if existing_status == QueueState.ACTIVE:
         logger.warning(
             "任务 #%s (attempt=%s) 已存在于 RQ（status=%s），跳过重复入队",
             job_id,
             effective_attempt,
             existing_status,
         )
-        return False
+        return True
 
     try:
-        from redis import Redis
         from rq import Queue
 
-        conn = Redis.from_url(settings.REDIS_URL)
-        if not _acquire_enqueue_lock(conn, job_id, effective_attempt):
-            logger.warning("任务 #%s (attempt=%s) 未获取到 Redis 投递防重锁，跳过入队", job_id, effective_attempt)
-            return False
+        with redis_client() as conn:
+            if not _acquire_enqueue_lock(conn, job_id, effective_attempt):
+                logger.warning("任务 #%s (attempt=%s) 未获取到 Redis 投递防重锁，跳过入队", job_id, effective_attempt)
+                return True
 
-        queue = Queue(target_queue, connection=conn)
-        rq_key = rq_job_key(job_id, effective_attempt)
-        if delay_seconds > 0:
-            queue.enqueue_in(
-                timedelta(seconds=delay_seconds),
-                entry_func,
-                job_id,
-                job_id=rq_key,
-                job_timeout=effective_timeout,
-            )
-        else:
-            queue.enqueue(
-                entry_func,
-                job_id,
-                job_id=rq_key,
-                job_timeout=effective_timeout,
-            )
-        return True
+            queue = Queue(target_queue, connection=conn)
+            rq_key = rq_job_key(job_id, effective_attempt)
+            if delay_seconds > 0:
+                queue.enqueue_in(
+                    timedelta(seconds=delay_seconds),
+                    entry_func,
+                    job_id,
+                    expected_claim=claim,
+                    job_id=rq_key,
+                    job_timeout=effective_timeout,
+                )
+            else:
+                queue.enqueue(
+                    entry_func,
+                    job_id,
+                    expected_claim=claim,
+                    job_id=rq_key,
+                    job_timeout=effective_timeout,
+                )
+            return True
     except Exception as exc:  # noqa: BLE001
-        reason = f"RQ 队列投递失败（严禁降级本地线程池）：{exc}"
+        reason = "RQ 投递结果未知，等待租约核对"
         logger.error("任务 #%s %s", job_id, reason)
-        rollback_unscheduled_job(job_id, reason, claim_token=claim_token, allow_retry=False)
         raise AppError(503, "RQ_ENQUEUE_FAILED", reason) from exc
 
 
@@ -287,14 +264,13 @@ def try_stop_rq_job(job_id: int, attempt_no: int | None = None) -> None:
     if legacy_key not in keys:
         keys.append(legacy_key)
     try:
-        from redis import Redis
         from rq.command import send_stop_job_command
 
-        conn = Redis.from_url(settings.REDIS_URL)
-        for key in keys:
-            try:
-                send_stop_job_command(conn, key)
-            except Exception:  # noqa: BLE001
-                continue
+        with redis_client() as conn:
+            for key in keys:
+                try:
+                    send_stop_job_command(conn, key)
+                except Exception:  # noqa: BLE001
+                    continue
     except Exception as exc:  # noqa: BLE001
         logger.debug("发送 RQ 停止指令失败（job_id=%s）: %s", job_id, exc)

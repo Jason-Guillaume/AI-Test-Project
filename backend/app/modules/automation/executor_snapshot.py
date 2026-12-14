@@ -14,7 +14,7 @@ from app.core.database import SessionLocal
 from app.modules.automation.git_checkout import GitAuthBundle, parse_credential_payload
 from app.modules.automation.models import GitRepository, LocalProject, Pipeline, PipelineRun
 from app.modules.automation.workspace import validate_authorized_path
-from app.modules.execution.engine import JobExecutionOutcome, execution_engine
+from app.modules.execution.engine import ExecutionContext, JobExecutionOutcome, execution_engine
 from app.modules.execution.models import Job, TestRun
 from app.modules.execution.service import ExecutionService
 from app.modules.projects.models import AuthorizedTarget, Credential, Environment
@@ -87,15 +87,23 @@ def _merge_environment_vars(db, project_id: int, env_id: int | None, base_env: d
         base_env.setdefault(str(ek), str(ev))
 
 
-def load_job_snapshot(job_id: int) -> tuple[PipelineJobSnapshot | None, str]:
+def check_claim(db, ctx: ExecutionContext) -> Job:
+    """持锁核对所有权，允许仍持有租约的执行器写入取消结果。"""
+    job = db.get(Job, ctx.job_id, with_for_update=True, populate_existing=True)
+    if (not job or job.project_id != ctx.project_id or job.status != "running"
+            or job.claim_token != ctx.claim_token or job.attempt_no != ctx.attempt_no):
+        raise RuntimeError("流水线执行权已失效")
+    return job
+
+
+def load_job_snapshot(ctx: ExecutionContext) -> tuple[PipelineJobSnapshot | None, str]:
     """从数据库装载流水线执行快照，并将 PipelineRun 状态更新为 running。"""
     with SessionLocal() as db:
-        job = db.get(Job, job_id)
-        if job is None:
-            return None, "任务不存在"
+        job = check_claim(db, ctx)
         pipeline_run_id = int((job.payload or {}).get("pipeline_run_id") or 0)
-        p_run = db.get(PipelineRun, pipeline_run_id)
-        if p_run is None:
+        p_run = db.get(PipelineRun, pipeline_run_id, with_for_update=True)
+        if (not p_run or p_run.job_id != job.id or p_run.project_id != ctx.project_id
+                or p_run.status not in {"queued", "running", "waiting_approval"}):
             return None, "流水线执行记录不存在"
         pipeline = db.get(Pipeline, p_run.pipeline_id)
         if pipeline is None:
@@ -149,17 +157,18 @@ def load_job_snapshot(job_id: int) -> tuple[PipelineJobSnapshot | None, str]:
         return snapshot, ""
 
 
-def fail_checkout(snap: PipelineJobSnapshot, err_msg: str, total_duration_ms: int) -> JobExecutionOutcome:
+def fail_checkout(ctx: ExecutionContext, snap: PipelineJobSnapshot, err_msg: str, total_duration_ms: int) -> JobExecutionOutcome:
     """代码检出失败时的显式收口（严禁静默回退旧代码）。"""
     with SessionLocal() as db:
-        p_run = db.get(PipelineRun, snap.pipeline_run_id)
-        t_run = db.get(TestRun, snap.test_run_id)
-        if p_run:
+        check_claim(db, ctx)
+        p_run = db.get(PipelineRun, snap.pipeline_run_id, with_for_update=True)
+        t_run = db.get(TestRun, snap.test_run_id, with_for_update=True)
+        if p_run and p_run.job_id == ctx.job_id and p_run.status == "running":
             p_run.status = "failed"
             p_run.error_message = err_msg[:2000]
             p_run.duration_ms = total_duration_ms
             p_run.finished_at = datetime.now(UTC)
-        if t_run:
+        if t_run and t_run.job_id == ctx.job_id and not t_run.finished_at:
             ExecutionService.finalize_run(
                 db,
                 t_run,

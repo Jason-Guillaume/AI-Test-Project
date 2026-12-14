@@ -214,14 +214,19 @@ function reduceToolAndDelegationEvent(
     });
   }
   if (type.startsWith('worker.')) {
+    const labels: Record<string, string> = {
+      queued: '排队中', planning: '规划中', running: '执行中', waiting_approval: '等待审批', paused: '已暂停',
+      retrying: '重试中', completed: '已完成', failed: '失败', cancelled: '已取消', progress: '执行中',
+    };
+    const phase = str(p.phase, type.slice(7));
     const wid = ev.worker_id ?? ev.worker_run_id ?? num(p.worker_run_id) ?? ev.event_id;
-    const status: ActivityStatus = type === 'worker.completed' ? 'success'
-      : type === 'worker.failed' || type === 'worker.cancelled' ? 'error' : 'pending';
+    const status: ActivityStatus = phase === 'completed' ? 'success'
+      : phase === 'failed' || phase === 'cancelled' ? 'error' : 'pending';
     return upsertActivity(items, {
       key: `worker:${wid}`, kind: 'delegation', status,
       title: `协作节点 · ${str(p.title, str(p.node_key, `Worker #${wid}`))}`,
       description: p.indeterminate === true ? '执行中（总步数未知）' : str(p.message, str(p.status_reason, type)),
-      badge: type.replace('worker.', ''), detail: p, timestamp: ts,
+      badge: labels[phase] ?? phase, detail: p, timestamp: ts,
     });
   }
   if (type === 'task.created') {

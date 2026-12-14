@@ -10,7 +10,7 @@ import { createVisualProject, login, openProject } from './visual-fixture';
 
 const BACKEND_DIR = resolve(process.cwd(), '../backend');
 const PYTHON_BIN = join(BACKEND_DIR, '.venv/bin/python');
-const SHOT_DIR = resolve(process.cwd(), '../docs/v2/agent-continuity-remediation/screenshots');
+
 
 function runBackendSeed(script: string, args: string[]) {
   return execFileSync(PYTHON_BIN, ['-c', script, ...args], {
@@ -42,6 +42,7 @@ async function setupModels(api: APIRequestContext, projectId: number, headers: R
 
 test('F5 真实前端全旅程验收（1~15 项阻塞修复与回归）', async ({ page, request, browserName }) => {
   test.setTimeout(180_000);
+  const SHOT_DIR = process.env.E2E_SCREENSHOT_DIR || test.info().outputPath('screenshots');
   mkdirSync(SHOT_DIR, { recursive: true });
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));

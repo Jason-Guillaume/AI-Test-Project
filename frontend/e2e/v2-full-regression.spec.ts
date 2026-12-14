@@ -16,11 +16,11 @@ test('真实用例、需求、接口调试、场景编排、数据生成与会�
   await page.getByRole('link', { name: '测试用例', exact: true }).click();
   await page.getByRole('button', { name: '新建用例' }).click();
   const dialog = page.getByRole('dialog', { name: '新建测试用例' });
-  await dialog.getByRole('button', { name: /确\s*[认定]/ }).click();
-  await expect(dialog.getByText('请输入标题')).toBeVisible();
+  await dialog.getByRole('button', { name: '创建用例', exact: true }).click();
+  await expect(dialog.getByText('请输入用例标题')).toBeVisible();
   const caseName = `健康探针鉴权用例 ${Date.now()}`;
   await dialog.getByLabel('用例标题').fill(caseName);
-  await dialog.getByRole('button', { name: /确\s*[认定]/ }).click();
+  await dialog.getByRole('button', { name: '创建用例', exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText(caseName, { exact: true })).toBeVisible();
   await page.reload();
@@ -76,15 +76,39 @@ test('真实用例、需求、接口调试、场景编排、数据生成与会�
   expect(await generated.json()).toMatchObject({ count: 2, seed: 123 });
   await expect(page.getByRole('button', { name: '导出 JSON' })).toBeEnabled();
 
+  // 仅问答在会话内完成，使用当前组织专属受控模型，禁止依赖其他测试预置的数据。
+  const details = await request.get(`/api/v1/projects/${project.id}`, { headers: project.headers });
+  expect(details.ok()).toBeTruthy();
+  const { organization_id } = await details.json();
+  const model = await request.post(`/api/v1/organizations/${organization_id}/models`, {
+    headers: project.headers,
+    data: { name: '回归协调模型', provider: 'test_double', model_id: 'regression-chat', routing_tags: ['fast_chat'], is_default: true },
+  });
+  expect(model.ok()).toBeTruthy();
   await page.getByRole('link', { name: 'AI 对话', exact: true }).click();
-  await page.getByText('快速直接问答 (direct)', { exact: true }).click();
+  const settings = page.getByRole('button', { name: /设置$/ });
+  await settings.click();
+  await page.getByText('仅问答', { exact: true }).click();
+  await settings.click();
   const question = '健康探针会话持久化检查';
-  await page.getByRole('textbox', { name: '任务目标', exact: true }).fill(question);
-  await page.getByRole('button', { name: '发起 SuperAgent 任务' }).click();
-  await expect(page).toHaveURL(/\/workspace\/ai\/workbench\/\d+$/);
-  const session = page.getByText('[test_double] 当前会话模型响应', { exact: true });
-  await expect(session).toBeVisible();
+  const composer = page.getByLabel('向 SuperAgent 提问或描述测试任务');
+  await composer.fill(question);
+  const sending = page.waitForRequest((req) => req.url().endsWith('/messages/stream') && req.method() === 'POST');
+  await composer.press('Enter');
+  const sent = await sending;
+  expect(sent.postDataJSON()).toMatchObject({ message: question, mode: 'direct' });
+  const sessionUrl = sent.url().replace(/\/messages\/stream$/, '');
+  const session = page.locator('.atp-chat-bubble[data-role="assistant"]:not([data-streaming="true"])');
+  await expect(session).toContainText('[test_double] 当前会话模型响应');
+  await expect(page).toHaveURL(/\/workspace\/ai\/new$/);
+  const restored = page.waitForResponse((res) => res.url().split('?')[0] === sessionUrl && res.request().method() === 'GET');
   await page.reload();
-  await expect(session).toBeVisible();
+  const persisted = await restored;
+  expect(persisted.ok()).toBeTruthy();
+  expect(await persisted.json()).toMatchObject({
+    tasks: [],
+    messages: [{ role: 'user', content: question }, { role: 'assistant', content: '[test_double] 当前会话模型响应' }],
+  });
+  await expect(session).toContainText('[test_double] 当前会话模型响应');
   expect(errors).toEqual([]);
 });

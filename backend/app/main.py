@@ -7,11 +7,15 @@ import uuid
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from redis import Redis
+from redis.backoff import NoBackoff
+from redis.exceptions import RedisError
+from redis.retry import Retry
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import check_database_ready, get_db
-from app.core.errors import register_exception_handlers
+from app.core.errors import AppError, register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
 from app.core.redaction import redact_request_path
 from app.modules.agents.router import router as agents_router
@@ -77,8 +81,17 @@ def create_app() -> FastAPI:
 
     @application.get("/readyz", tags=["health"])
     def readyz(db: Session = Depends(get_db)) -> dict[str, str]:
-        """数据库就绪探针。"""
+        """检查数据库及生产任务队列是否可用。"""
         check_database_ready(db)
+        if settings.ENVIRONMENT == "production":
+            try:
+                with Redis.from_url(
+                    settings.REDIS_URL, socket_timeout=1, socket_connect_timeout=1, retry=Retry(NoBackoff(), 0),
+                ) as connection:
+                    if not connection.ping():
+                        raise RedisError()
+            except RedisError:
+                raise AppError(503, "QUEUE_UNAVAILABLE", "任务队列暂不可用") from None
         return {"status": "ready"}
 
     # 统一挂载 /api/v1 业务路由

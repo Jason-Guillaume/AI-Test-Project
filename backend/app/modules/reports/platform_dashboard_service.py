@@ -14,9 +14,8 @@ from sqlalchemy import Integer, cast, column, func, select, table, text
 from sqlalchemy.orm import Session
 from sqlalchemy.types import Date
 
-from app.core.config import settings
 from app.modules.execution.models import Job
-from app.modules.execution.rq_dispatcher import RQ_QUEUE_NAME
+from app.modules.execution.rq_routes import consumer_queues, redis_client
 
 _MODEL_CONFIGS = table("model_configs", column("organization_id"), column("model_kind"), column("provider"),
                        column("is_active"), column("total_tokens_used"), column("estimated_tokens_used"))
@@ -72,24 +71,30 @@ def _model_usage(db: Session, org_id: int | None) -> list[dict[str, Any]]:
 
 
 def _redis_health() -> dict[str, Any]:
-    try:
-        from redis import Redis
-        from rq import Queue, Worker
+    from rq import Queue, Worker
 
-        conn = Redis.from_url(settings.REDIS_URL, socket_connect_timeout=1, socket_timeout=1)
-        conn.ping()
+    try:
+        with redis_client() as conn:
+            workers = Worker.all(connection=conn)
+            ttl = conn.ttl(SCHEDULER_LOCK_KEY)
+            lanes = {}
+            for name in consumer_queues():
+                queue = Queue(name, connection=conn)
+                first = queue.get_jobs(length=1)
+                enqueued = first[0].enqueued_at if first else None
+                lanes[name] = {
+                    "depth": queue.count,
+                    "consumers": sum(name in worker.queue_names() for worker in workers),
+                    "active": queue.started_job_registry.get_job_count(cleanup=False),
+                    "oldest_seconds": max(0, int((datetime.now(UTC) - enqueued).total_seconds())) if enqueued else None,
+                }
     except Exception as exc:  # noqa: BLE001
         return {"redis": {"status": "unavailable", "detail": type(exc).__name__}, "queue_depth": None,
                 "workers": {"status": "unknown"}, "scheduler": {"status": "unknown"}}
-    try:
-        depth: int | None = Queue(RQ_QUEUE_NAME, connection=conn).count
-    except Exception:  # noqa: BLE001
-        depth = None
-    workers = Worker.all(connection=conn)
-    ttl = conn.ttl(SCHEDULER_LOCK_KEY)
     return {
         "redis": {"status": "ok"},
-        "queue_depth": depth,
+        "queue_depth": sum(lane["depth"] for lane in lanes.values()),
+        "queues": lanes,
         "workers": {"status": "ok" if workers else "unavailable", "count": len(workers),
                     "last_heartbeat": max((w.last_heartbeat.isoformat() for w in workers if w.last_heartbeat), default=None)},
         "scheduler": {"status": "ok" if ttl and ttl > 0 else "unavailable", "leader_lock_ttl_seconds": ttl if ttl and ttl > 0 else None},

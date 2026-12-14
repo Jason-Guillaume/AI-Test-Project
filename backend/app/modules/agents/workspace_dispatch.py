@@ -3,16 +3,16 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from redis import Redis
 from rq import Queue
-from rq.exceptions import NoSuchJobError
-from rq.job import Job as RedisJob
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.core.config import settings  # noqa: F401 - 保留供测试 monkeypatch 兼容
 from app.core.database import SessionLocal, engine
 from app.core.deps import AuthContext
 from app.modules.agents.dag_scheduler import (
@@ -24,9 +24,11 @@ from app.modules.agents.event_store import emit_event
 from app.modules.agents.review_barrier import has_unsettled_review, predecessor_ready
 from app.modules.agents.worker_executor import WorkerExecutor
 from app.modules.agents.workspace_models import SuperAgentTask, SuperAgentWorkerRun
+from app.modules.execution.dispatch_capacity import lock_capacity, reserved_count
 from app.modules.execution.engine import execution_engine
 from app.modules.execution.models import Job
-from app.modules.execution.rq_dispatcher import RQ_QUEUE_NAME
+from app.modules.execution.rq_routes import AGENT_QUEUE as RQ_QUEUE_NAME
+from app.modules.execution.rq_routes import QueueState, probe_claim, redis_client
 from app.modules.system.models import User
 
 logger = logging.getLogger(__name__)
@@ -34,19 +36,14 @@ _PROJECT_LOCK = 17420
 _WORKER_LOCK = 17421
 
 
-def _recover_expired_claim(db: Session, job: Job, worker: SuperAgentWorkerRun, now: datetime, queue: Queue | None = None) -> bool:
+def _recover_expired_claim(db: Session, job: Job, worker: SuperAgentWorkerRun, now: datetime, states: dict[str, QueueState] | None) -> bool:
     if job.status != "running" or job.lease_expires_at is None or job.lease_expires_at > now:
         return False
     if not db.scalar(select(func.pg_try_advisory_xact_lock(_WORKER_LOCK, job.id))):
         return False
-    if job.phase == "dispatched" and queue is not None:
-        try:
-            status = RedisJob.fetch(job.worker_id, connection=queue.connection).get_status()
-        except NoSuchJobError:
-            status = None
-        if status in {"queued", "started", "deferred", "scheduled"}:
-            job.lease_expires_at = now + timedelta(seconds=60)
-            return False
+    if states is not None and states.get(job.worker_id, QueueState.UNKNOWN) in {QueueState.ACTIVE, QueueState.UNKNOWN}:
+        job.lease_expires_at = now + timedelta(seconds=60)
+        return False
     if job.cancel_requested:
         job.status, job.phase, job.finished_at = "cancelled", "cancelled", now
         worker.status, worker.phase, worker.finished_at = "cancelled", "cancelled", now
@@ -67,7 +64,7 @@ def _recover_expired_claim(db: Session, job: Job, worker: SuperAgentWorkerRun, n
     return False
 
 
-def _ready_workers(db: Session, task: SuperAgentTask, queue: Queue | None) -> list[tuple[SuperAgentWorkerRun, Job]]:
+def _ready_workers(db: Session, task: SuperAgentTask, states: dict[str, QueueState] | None) -> list[tuple[SuperAgentWorkerRun, Job]]:
     now = datetime.now(UTC)
     rows = db.execute(select(SuperAgentWorkerRun, Job).join(Job, Job.id == SuperAgentWorkerRun.job_id).where(
         SuperAgentWorkerRun.task_id == task.id, SuperAgentWorkerRun.plan_version == task.current_plan_version,
@@ -75,7 +72,7 @@ def _ready_workers(db: Session, task: SuperAgentTask, queue: Queue | None) -> li
     workers = [worker for worker, _ in rows]
     parent = db.get(Job, task.parent_job_id)
     for worker, job in rows:
-        _recover_expired_claim(db, job, worker, now, queue)
+        _recover_expired_claim(db, job, worker, now, states)
         if worker.phase == "blocked_by_dependency":
             job.status, job.phase = "failed", "blocked_by_dependency"
         if job.status == "running" and parent and parent.pause_requested and job.phase == "dispatched":
@@ -102,15 +99,24 @@ def _ready_workers(db: Session, task: SuperAgentTask, queue: Queue | None) -> li
         return []
 
     quota = execution_engine.get_or_default_quota(db, task.project_id)
-    project_running = db.scalar(select(func.count()).select_from(Job).where(
-        Job.project_id == task.project_id, Job.status == "running", Job.job_type != "superagent_parent",
-    )) or 0
-    slots = max(0, min(task.max_concurrency - active, quota.max_concurrent_jobs - project_running))
+    db.flush()
+    project_running = reserved_count(db, task.project_id)
+    reserved = reserved_count(db)
+    slots = max(0, min(task.max_concurrency - active, quota.max_concurrent_jobs - project_running,
+                       execution_engine.max_workers - reserved))
     return ready[:slots]
 
 
 def _reserve_dispatch(task_id: int, queue: Queue | None = None) -> list[tuple[int, str, int]]:
     with SessionLocal() as db:
+        states = None
+        if queue is not None:
+            keys = db.scalars(select(Job.worker_id).join(SuperAgentWorkerRun, Job.id == SuperAgentWorkerRun.job_id)
+                              .where(SuperAgentWorkerRun.task_id == task_id, Job.status == "running",
+                                     Job.lease_expires_at <= datetime.now(UTC))).all()
+            states = {key: probe_claim(queue.connection, key) for key in keys}
+        if not lock_capacity(db):
+            return []
         task = db.get(SuperAgentTask, task_id)
         if task is None or not db.scalar(select(func.pg_try_advisory_xact_lock(_PROJECT_LOCK, task.project_id))):
             return []
@@ -118,7 +124,7 @@ def _reserve_dispatch(task_id: int, queue: Queue | None = None) -> list[tuple[in
         if task.phase not in {"running", "pause_requested"}:
             return []
         claims = []
-        for worker, job in _ready_workers(db, task, queue):
+        for worker, job in _ready_workers(db, task, states):
             job.worker_id = f"sa-{job.id}-{uuid.uuid4().hex}"
             job.status, job.phase = "running", "dispatched"
             job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=60)
@@ -128,25 +134,89 @@ def _reserve_dispatch(task_id: int, queue: Queue | None = None) -> list[tuple[in
         return claims
 
 
+def _interleave_by_project(rows: list[tuple[int, int]]) -> list[int]:
+    """同页内按项目轮转交错重排任务，避免单个项目垄断全局并发槽。"""
+    buckets: dict[int, deque[int]] = defaultdict(deque)
+    project_order: list[int] = []
+    for task_id, project_id in rows:
+        if project_id not in buckets:
+            project_order.append(project_id)
+        buckets[project_id].append(task_id)
+    ordered: list[int] = []
+    active_projects = deque(project_order)
+    while active_projects:
+        pid = active_projects.popleft()
+        ordered.append(buckets[pid].popleft())
+        if buckets[pid]:
+            active_projects.append(pid)
+    return ordered
+
+
+def _task_page(redis: Redis) -> list[int]:
+    """每轮冻结上界并加短锁推进游标，持续追加的新任务留给下一轮，页内按项目轮转公平调度。"""
+    key = f"atp:workspace:cursor:{RQ_QUEUE_NAME}"
+    lock_key = f"atp:workspace:cursor_lock:{RQ_QUEUE_NAME}"
+    token = uuid.uuid4().hex
+    if not redis.set(lock_key, token, nx=True, ex=5):
+        return []
+    try:
+        cursor, ceiling = (int(value or 0) for value in redis.hmget(key, "cursor", "ceiling"))
+        with SessionLocal() as db:
+            if not ceiling:
+                ceiling = db.scalar(select(func.max(SuperAgentTask.id))) or 0
+            rows = list(db.execute(select(SuperAgentTask.id, SuperAgentTask.project_id).where(
+                SuperAgentTask.id > cursor, SuperAgentTask.id <= ceiling,
+                SuperAgentTask.phase.in_(["running", "pause_requested"]),
+                SuperAgentTask.current_plan_version > 0,
+            ).order_by(SuperAgentTask.id).limit(200)).all())
+        if len(rows) == 200 and rows[-1][0] < ceiling:
+            redis.hset(key, mapping={"cursor": rows[-1][0], "ceiling": ceiling})
+            redis.expire(key, 86400)
+        else:
+            redis.delete(key)
+        return _interleave_by_project([(int(tid), int(pid)) for tid, pid in rows])
+    finally:
+        if redis.get(lock_key) in {token, token.encode()}:
+            redis.delete(lock_key)
+
+
+def collect_workspace_scheduling_metrics(db: Session) -> dict[str, Any]:
+    """统计协作调度滞后与排队指标，区分 queued / dispatched / running 状态。"""
+    now = datetime.now(UTC)
+    active_tasks = db.scalar(select(func.count()).select_from(SuperAgentTask).where(
+        SuperAgentTask.phase.in_(["running", "pause_requested"]), SuperAgentTask.current_plan_version > 0,
+    )) or 0
+    queued_jobs = list(db.execute(select(Job.project_id, Job.created_at).where(
+        Job.job_type == "superagent_worker", Job.status == "queued",
+    )).all())
+    dispatched = db.scalar(select(func.count()).select_from(Job).where(
+        Job.job_type == "superagent_worker", Job.status == "running", Job.phase == "dispatched",
+    )) or 0
+    running = db.scalar(select(func.count()).select_from(Job).where(
+        Job.job_type == "superagent_worker", Job.status == "running", Job.phase != "dispatched",
+    )) or 0
+    oldest_at = min((created for _, created in queued_jobs if created is not None), default=None)
+    if oldest_at is not None and oldest_at.tzinfo is None:
+        oldest_at = oldest_at.replace(tzinfo=UTC)
+    return {
+        "active_tasks": int(active_tasks),
+        "queued_workers": len(queued_jobs),
+        "dispatched_workers": int(dispatched),
+        "running_workers": int(running),
+        "projects_with_backlog": len({pid for pid, _ in queued_jobs}),
+        "oldest_queued_seconds": max(0, int((now - oldest_at).total_seconds())) if oldest_at else 0,
+    }
+
+
 def dispatch_workspace_jobs() -> int:
     """统一巡检：先推进持久化规划与孤儿评审恢复，再为就绪 Worker 节点投递 RQ 租约作业。"""
     enqueued = 0
     try:
-        with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=3) as redis:
+        with redis_client() as redis:
             queue = Queue(RQ_QUEUE_NAME, connection=redis)
             enqueued += dispatch_durable_plan_jobs(queue)
             enqueued += dispatch_orphan_reviews(queue)
-            with SessionLocal() as db:
-                task_ids = db.scalars(
-                    select(SuperAgentTask.id)
-                    .where(
-                        SuperAgentTask.phase.in_(["running", "pause_requested"]),
-                        SuperAgentTask.current_plan_version > 0,
-                    )
-                    .order_by(SuperAgentTask.id)
-                    .limit(200)
-                ).all()
-            for task_id in task_ids:
+            for task_id in _task_page(redis):
                 for job_id, claim, timeout in _reserve_dispatch(task_id, queue):
                     try:
                         queue.enqueue(execute_workspace_job, job_id, claim, job_id=claim, job_timeout=timeout + 120)
@@ -155,12 +225,7 @@ def dispatch_workspace_jobs() -> int:
                     else:
                         enqueued += 1
     except Exception:  # noqa: BLE001
-        logger.exception("调度巡检连接 Redis 失败，降级执行数据库租约回收")
-        with SessionLocal() as db:
-            from app.modules.agents.durable_planning import recover_expired_plan_claims
-
-            recover_expired_plan_claims(db, datetime.now(UTC))
-            db.commit()
+        logger.warning("协作调度巡检未完成，保留租约等待下次核对")
     return enqueued
 
 
@@ -173,16 +238,17 @@ def reconcile_project_workspace_jobs(db: Session, project_id: int, task_id: int 
     if task_id is not None:
         rows = rows.where(SuperAgentWorkerRun.task_id == task_id)
     recovered, manual, tasks = [], [], set()
+    keys = db.scalars(rows.with_only_columns(Job.worker_id).select_from(SuperAgentWorkerRun).limit(200)).all()
+    with redis_client() as redis:
+        states = {key: probe_claim(redis, key) for key in keys}
     if db.scalar(select(func.pg_try_advisory_xact_lock(_PROJECT_LOCK, project_id))):
-        with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=3) as redis:
-            queue = Queue(RQ_QUEUE_NAME, connection=redis)
-            for worker, job in db.execute(rows.with_for_update(skip_locked=True)):
-                if _recover_expired_claim(db, job, worker, datetime.now(UTC), queue):
-                    recovered.append(worker.id)
-                    tasks.add(worker.task_id)
-                elif worker.phase == "failed":
-                    manual.append({"worker_run_id": worker.id, "task_id": worker.task_id, "node_key": worker.node_key,
-                                   "reason": worker.status_reason})
+        for worker, job in db.execute(rows.limit(200).with_for_update(skip_locked=True)):
+            if _recover_expired_claim(db, job, worker, datetime.now(UTC), states):
+                recovered.append(worker.id)
+                tasks.add(worker.task_id)
+            elif worker.phase == "failed":
+                manual.append({"worker_run_id": worker.id, "task_id": worker.task_id, "node_key": worker.node_key,
+                               "reason": worker.status_reason})
     db.commit()
     return {"project_id": project_id, "recovered_worker_ids": recovered, "manual_retry_required": manual,
             "tasks_to_schedule": sorted(tasks)}
