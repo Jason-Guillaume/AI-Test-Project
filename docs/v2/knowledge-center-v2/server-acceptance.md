@@ -1,7 +1,7 @@
 # Knowledge Center V2 Hardening — Authorized Server Acceptance Checklist
 
-> **Status:** `PENDING / NOT RUN` (requires separate authorization window, isolated target host, and explicit cost/data boundaries)  
-> **Scope:** Integrates Runtime Reliability (`dbaf70d`) + Knowledge Center V1 (`5e7570c`) + Knowledge Center V2 Hardening (`1a65efe`)
+> **Status:** `PENDING / NOT RUN` (superseded by consolidated checklist in `docs/v2/knowledge-center-production-integration/server-acceptance.md`)  
+> **Scope:** Integrates Runtime Reliability (`dbaf70d`) + Knowledge Center V1 (`5e7570c`) + Knowledge Center V2 Hardening (`a3829f60c2925d4e8d226a43bda7304f7061a2a4`; errata: earlier draft cited `1a65efe`)
 
 | ID | Check Category | Verification Procedure | Status |
 |---|---|---|---|

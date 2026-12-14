@@ -4,7 +4,7 @@
 > **Branch:** `feature/knowledge-center-v2-hardening`  
 > **Tested Implementation SHA:** `a3829f60c2925d4e8d226a43bda7304f7061a2a4` (fresh `11/11` quality gate & `343/343` backend pytest PASS, exit code `0`)  
 > **Parent Ancestry:** `feature/runtime-reliability @ dbaf70d` -> `feature/knowledge-center @ 5e7570c` -> `feature/knowledge-center-v2-hardening @ a3829f6`  
-> **Protected Branch / Production Action:** None performed (no merge to `main`, no remote push, no production deployment)
+> **Protected Branch / Production Action:** None performed at commit time (no merge to `main`, no production deployment; errata: branch `feature/knowledge-center-v2-hardening` was subsequently pushed to `origin/feature/knowledge-center-v2-hardening` at `cced382`). Superseded for production-path release closure by `docs/v2/knowledge-center-production-integration/release-decision.md`.
 
 ## 1. Gate Summary
 - **P0 / P1 Findings (K01–K10):** All **10/10 FIXED & VERIFIED** with deterministic unit, PostgreSQL concurrency, isolation, and evaluation tests.
