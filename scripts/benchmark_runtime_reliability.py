@@ -134,7 +134,7 @@ def benchmark_rq_concurrency(redis_url: str, work_delay_s: float) -> dict[str, A
     agent_qname = f"{resolve_queue('superagent_worker')}_bench_{tag}"
     with Redis.from_url(redis_url) as redis, ExitStack() as stack:
         pipe_q, agent_q = Queue(pipe_qname, connection=redis), Queue(agent_qname, connection=redis)
-        blocked_job = pipe_q.enqueue(_bench_block_pipeline, tag)
+        blocked_job = pipe_q.enqueue("benchmark_runtime_reliability._bench_block_pipeline", tag)
         stack.enter_context(_spawn_rq_consumer(pipe_qname, redis_url))
         try:
             deadline = time.monotonic() + 45.0
@@ -142,8 +142,8 @@ def benchmark_rq_concurrency(redis_url: str, work_delay_s: float) -> dict[str, A
                 if time.monotonic() >= deadline or blocked_job.is_failed:
                     raise RuntimeError("阻塞流水线消费者未在超时内就绪")
                 time.sleep(0.05)
-            job1 = agent_q.enqueue(_bench_agent_work, tag, time.time(), work_delay_s)
-            job2 = agent_q.enqueue(_bench_agent_work, tag, time.time(), work_delay_s)
+            job1 = agent_q.enqueue("benchmark_runtime_reliability._bench_agent_work", tag, time.time(), work_delay_s)
+            job2 = agent_q.enqueue("benchmark_runtime_reliability._bench_agent_work", tag, time.time(), work_delay_s)
             with _spawn_rq_consumer(agent_qname, redis_url), _spawn_rq_consumer(agent_qname, redis_url):
                 pass
             job1.refresh()
