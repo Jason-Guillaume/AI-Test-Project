@@ -309,7 +309,7 @@ def task_knowledge_with_diagnostics(
     response = KnowledgeService.agent_search(db, auth, task.project_id, req)
     raw_hits = _format_raw_hits(response)
     assembled = _assemble_token_bounded_hits(raw_hits, max_context_tokens=max_context_tokens)
-    routing_trace = build_bounded_summary_routing_trace(response.summary_routing_trace)
+    routing_trace = build_bounded_summary_routing_trace(getattr(response, "summary_routing_trace", None))
     diag: dict[str, Any] = {
         "retrieval_mode": response.retrieval_mode,
         "embedding_model": response.embedding_model,

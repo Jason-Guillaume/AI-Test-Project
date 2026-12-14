@@ -14,24 +14,10 @@ from app.modules.execution.engine import execution_engine
 from app.modules.execution.models import TERMINAL_JOB_STATUSES, Job
 from app.modules.knowledge.models import KnowledgeBase, KnowledgeDocument
 from app.modules.knowledge.reader_models import KnowledgeSummary
+from app.modules.knowledge.summaries import continuation as _cont
+from app.modules.knowledge.summaries import manifest as _mf
 from app.modules.knowledge.summaries.budget import SummaryBudgetExceededError, SummaryBudgetPolicy, plan_budget
 from app.modules.knowledge.summaries.checkpoints import carry_forward_checkpoints
-from app.modules.knowledge.summaries.continuation import (
-    build_continuation_idempotency_key,
-    build_continuation_state,
-    build_continue_request_payload,
-    extract_job_continuation_state,
-    find_existing_continuation_job,
-    resolve_parent_continuation,
-)
-from app.modules.knowledge.summaries.manifest import (
-    DEFAULT_MAX_BATCH_DOCUMENTS,
-    HARD_MAX_BATCH_DOCUMENTS,
-    ScopePlan,
-    build_manifest_for_units,
-    canonical_hash,
-    resolve_scope_plan,
-)
 from app.modules.knowledge.summaries.model_binding import load_model_pricing, resolve_effective_summary_model
 from app.modules.knowledge.summaries.publication import acquire_scope_advisory_lock
 from app.modules.knowledge.summaries.schemas import (
@@ -47,6 +33,13 @@ from app.modules.knowledge.summaries.worker import (
     register_summary_job_handler,
     set_summary_llm_adapter,
 )
+
+DEFAULT_MAX_BATCH_DOCUMENTS = _mf.DEFAULT_MAX_BATCH_DOCUMENTS
+HARD_MAX_BATCH_DOCUMENTS = _mf.HARD_MAX_BATCH_DOCUMENTS
+ScopePlan = _mf.ScopePlan
+build_manifest_for_units = _mf.build_manifest_for_units
+canonical_hash = _mf.canonical_hash
+resolve_scope_plan = _mf.resolve_scope_plan
 
 __all__ = [
     "DEFAULT_MAX_BATCH_DOCUMENTS", "HARD_MAX_BATCH_DOCUMENTS",
@@ -132,7 +125,7 @@ def _job_to_out(db: Session, job: Job, *, deduplicated: bool = False) -> Summary
         coverage_processed=sum(int(r.coverage_processed or 0) for r in rows),
         coverage_total=sum(int(r.coverage_total or 0) for r in rows),
         error_message=job.error_message, usage=usage, budget=budget_view,
-        continuation=extract_job_continuation_state(job), result_summary=dict(job.result_summary or {}),
+        continuation=_cont.extract_job_continuation_state(job), result_summary=dict(job.result_summary or {}),
         created_at=job.created_at, started_at=job.started_at, finished_at=job.finished_at,
     )
 
@@ -261,24 +254,24 @@ def enqueue_summary_job(
     )
     plan = resolve_scope_plan(db, project_id, req)
     _validate_expected_digest(req, plan)
-    parent_job, root_job_id, run_id, frozen_digest, p_cont, _ = resolve_parent_continuation(
+    parent_job, root_job_id, run_id, frozen_digest, p_cont, _ = _cont.resolve_parent_continuation(
         db, project_id, req.parent_job_id, plan
     )
     if root_job_id is not None and req.after_document_id is not None:
-        existing_cont = find_existing_continuation_job(db, project_id=project_id, root_job_id=root_job_id, after_document_id=req.after_document_id)
+        existing_cont = _cont.find_existing_continuation_job(db, project_id=project_id, root_job_id=root_job_id, after_document_id=req.after_document_id)
         if existing_cont is not None:
             return _job_to_out(db, existing_cont, deduplicated=True)
 
     binding, policy = _resolve_binding_and_policy(db, org_id, plan, req, budget_override)
     idem_key = (
-        build_continuation_idempotency_key(root_job_id, req.after_document_id)
+        _cont.build_continuation_idempotency_key(root_job_id, req.after_document_id)
         if (root_job_id is not None and req.after_document_id is not None and not req.idempotency_key)
         else _build_idempotency_key(project_id, req, plan.full_manifest_hash, binding.fingerprint)
     )
     req_fp = _build_request_fingerprint(project_id, req.scope_type, plan.scope_key, binding.model_config_id, req.force_regenerate, req.after_document_id)
 
     _acquire_idempotency_lock(db, idem_key)
-    cont_state = build_continuation_state(
+    cont_state = _cont.build_continuation_state(
         run_id=run_id, root_job_id=root_job_id, parent_job_id=parent_job.id if parent_job else None,
         scope_key=plan.scope_key, frozen_manifest_digest=frozen_digest, plan=plan, auto_continue=req.auto_continue,
         completed_doc_ids=p_cont.get("completed_doc_ids"), failed_doc_ids=p_cont.get("failed_doc_ids"),
@@ -340,29 +333,33 @@ def continue_summary_job(
     parent = db.scalar(select(Job).where(Job.id == job_id, Job.project_id == project_id, Job.job_type == "knowledge_summary"))
     if parent is None:
         raise AppError(404, "SUMMARY_JOB_NOT_FOUND", f"摘要任务 #{job_id} 不存在")
-    cont = extract_job_continuation_state(parent)
+    cont = _cont.extract_job_continuation_state(parent)
     next_after = cont.get("next_after_document_id")
     if not cont.get("continuation_available") or next_after is None or int(cont.get("remaining_count") or 0) <= 0:
         raise AppError(409, "CONTINUATION_NOT_AVAILABLE", "该摘要任务不存在可继续执行的剩余批次")
     root_id = int(parent.root_job_id or parent.id)
-    existing = find_existing_continuation_job(db, project_id=project_id, root_job_id=root_id, after_document_id=int(next_after))
+    existing = _cont.find_existing_continuation_job(db, project_id=project_id, root_job_id=root_id, after_document_id=int(next_after))
     if existing is not None:
         return _job_to_out(db, existing, deduplicated=True)
 
-    raw_req = build_continue_request_payload(parent, root_id=root_id, next_after=int(next_after), body=body)
+    raw_req = _cont.build_continue_request_payload(parent, root_id=root_id, next_after=int(next_after), body=body)
     return enqueue_summary_job(
         db, auth, project_id, SummaryJobCreateRequest.model_validate(raw_req), auto_dispatch=auto_dispatch,
         internal_continuation=internal_continuation, budget_override=body.budget_override,
     )
 
 
-def get_summary_job(db: Session, auth: AuthContext, project_id: int, job_id: int) -> SummaryJobOut:
-    """查询摘要任务执行进度、覆盖度、预算与续跑状态。"""
-    require_project_role(db, auth, project_id, min_role="viewer")
+def _load_summary_job(db: Session, project_id: int, job_id: int) -> Job:
     job = db.scalar(select(Job).where(Job.id == job_id, Job.project_id == project_id, Job.job_type == "knowledge_summary"))
     if job is None:
         raise AppError(404, "SUMMARY_JOB_NOT_FOUND", f"摘要任务 #{job_id} 不存在")
-    return _job_to_out(db, job)
+    return job
+
+
+def get_summary_job(db: Session, auth: AuthContext, project_id: int, job_id: int) -> SummaryJobOut:
+    """查询摘要任务执行进度、覆盖度、预算与续跑状态。"""
+    require_project_role(db, auth, project_id, min_role="viewer")
+    return _job_to_out(db, _load_summary_job(db, project_id, job_id))
 
 
 def cancel_summary_job(
@@ -370,13 +367,9 @@ def cancel_summary_job(
 ) -> SummaryJobOut:
     """按全局确定性锁序（Job FOR UPDATE -> scope advisory lock -> KnowledgeSummary FOR UPDATE）取消任务。"""
     require_project_role(db, auth, project_id, min_role="tester")
-    job = db.scalar(select(Job).where(Job.id == job_id, Job.project_id == project_id, Job.job_type == "knowledge_summary"))
-    if job is None:
-        raise AppError(404, "SUMMARY_JOB_NOT_FOUND", f"摘要任务 #{job_id} 不存在")
+    _load_summary_job(db, project_id, job_id)
     job = execution_engine.request_cancel_job(db, project_id=project_id, job_id=job_id, reason=reason)
-
-    locked_job = db.scalar(select(Job).where(Job.id == job_id, Job.project_id == project_id).with_for_update())
-    if locked_job is not None:
+    if db.scalar(select(Job).where(Job.id == job_id, Job.project_id == project_id).with_for_update()) is not None:
         scopes = sorted(set(db.execute(select(KnowledgeSummary.scope_type, KnowledgeSummary.scope_key).where(KnowledgeSummary.job_id == job_id, KnowledgeSummary.project_id == project_id)).all()))
         for s_type, s_key in scopes:
             acquire_scope_advisory_lock(db, project_id, s_type, s_key)
@@ -384,8 +377,7 @@ def cancel_summary_job(
             KnowledgeSummary.job_id == job_id, KnowledgeSummary.project_id == project_id, KnowledgeSummary.generation_status.in_(("queued", "running")),
         ).order_by(KnowledgeSummary.id.asc()).with_for_update()).all())
         for row in rows:
-            row.generation_status, row.is_current = "cancelled", False
-            row.failure_category, row.failure_message = "cancelled", reason[:500]
+            row.generation_status, row.is_current, row.failure_category, row.failure_message = "cancelled", False, "cancelled", reason[:500]
         db.commit()
     return _job_to_out(db, job)
 
@@ -395,9 +387,7 @@ def retry_summary_job(
 ) -> SummaryJobOut:
     """对已终态（failed/cancelled/timed_out）的摘要任务创建新修订并继承匹配的分片检查点。"""
     require_project_role(db, auth, project_id, min_role="tester")
-    job = db.scalar(select(Job).where(Job.id == job_id, Job.project_id == project_id, Job.job_type == "knowledge_summary"))
-    if job is None:
-        raise AppError(404, "SUMMARY_JOB_NOT_FOUND", f"摘要任务 #{job_id} 不存在")
+    job = _load_summary_job(db, project_id, job_id)
     if job.status not in TERMINAL_JOB_STATUSES or job.status == "succeeded":
         raise AppError(409, "SUMMARY_JOB_NOT_RETRYABLE", f"当前任务状态为 {job.status}，仅允许重试失败/取消/超时的任务")
     raw_req = dict((job.payload or {}).get("request") or {})

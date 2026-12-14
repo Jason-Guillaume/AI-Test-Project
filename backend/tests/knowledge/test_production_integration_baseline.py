@@ -16,7 +16,6 @@ import re
 from typing import Any
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy import select
 
 from app.core.database import SessionLocal
@@ -38,6 +37,7 @@ from app.modules.knowledge.summaries.model_binding import SummaryLLMError, Summa
 from app.modules.knowledge.summaries.schemas import SummaryJobCreateRequest
 from app.modules.projects.models import Project, ProjectMember
 from app.modules.system.models import Organization, OrganizationMember, User
+from tests.knowledge.integration_helpers import insert_chat_model
 
 _EVIDENCE_ID_RE = re.compile(r"\[evidence_id=([A-Za-z0-9_.:-]+)\]")
 _JSON_EID_RE = re.compile(r'"evidence_id"\s*:\s*"([A-Za-z0-9_.:-]+)"')
@@ -51,38 +51,7 @@ def _extract_eids(user_prompt: str) -> list[str]:
 
 def _insert_chat_model(db: Any, *, org_id: int, name: str = "集成测试对话模型") -> int:
     """在真实 PostgreSQL `model_configs` 中写入组织默认 chat 模型。"""
-    res = db.execute(
-        sa.text(
-            """
-            INSERT INTO model_configs (
-                organization_id, name, provider, model_kind, base_url, model_id,
-                encrypted_api_key, masked_api_key,
-                supports_streaming, supports_tool_calling, supports_structured_output,
-                context_window, max_output_tokens, temperature, top_p, max_tokens,
-                timeout_seconds, max_retries, routing_tags,
-                input_price_per_1k, output_price_per_1k, pricing_status,
-                total_input_tokens, total_output_tokens, total_tokens_used,
-                estimated_tokens_used, total_cost_usd, estimated_cost_usd,
-                capability_probe_json, last_health_status, is_default, is_active,
-                created_at, updated_at
-            ) VALUES (
-                :org_id, :name, 'test_double', 'chat', 'https://llm.example.test/v1', 'chat-v1',
-                '', '未配置',
-                true, true, true,
-                16384, 4096, 0.2, 1.0, 2048,
-                30, 0, '[]'::jsonb,
-                0.0, 0.0, 'free',
-                0, 0, 0,
-                0, 0.0, 0.0,
-                '{}'::jsonb, 'healthy', true, true,
-                NOW(), NOW()
-            ) RETURNING id
-            """
-        ),
-        {"org_id": org_id, "name": name},
-    )
-    db.commit()
-    return int(res.scalar_one())
+    return insert_chat_model(db, org_id=org_id, name=name)
 
 
 def _seed_org_project_kb(
@@ -333,7 +302,7 @@ def test_ic04_async_upload_triggers_auto_summary_after_index_worker_commits(
             env["auth"],
             env["project_id"],
             filename="async_order_spec.md",
-            file_bytes="# 订单规范\n\n用户下单时必须校验库存与账户余额，支付超时 15 分钟自动释放库存。\n".encode("utf-8"),
+            file_bytes="# 订单规范\n\n用户下单时必须校验库存与账户余额，支付超时 15 分钟自动释放库存。\n".encode(),
             content_type="text/markdown",
             knowledge_base_id=env["kb_id"],
             category="requirement",

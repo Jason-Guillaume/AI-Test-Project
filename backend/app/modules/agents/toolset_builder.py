@@ -159,9 +159,11 @@ def _enforce_knowledge_tool_scope(deps: AgentRunDeps, kwargs: dict[str, Any]) ->
         raise AppError(403, "KNOWLEDGE_SCOPE_DENIED", "当前角色无可检索的知识库")
     requested = [kwargs["knowledge_base_id"]] if kwargs.get("knowledge_base_id") is not None else []
     requested += [int(v) for v in kwargs.get("knowledge_base_ids") or []]
+    agent_cfg = getattr(deps, "agent_cfg", None)
+    exec_policy = getattr(agent_cfg, "execution_policy_json", None) if agent_cfg is not None else None
     if None in scope:
-        if isinstance(deps.agent_cfg.execution_policy_json, dict):
-            kwargs.setdefault("_agent_policy", deps.agent_cfg.execution_policy_json)
+        if isinstance(exec_policy, dict):
+            kwargs.setdefault("_agent_policy", exec_policy)
         return
     allowed = [int(v) for v in scope if v is not None]
     if any(v not in allowed for v in requested):
@@ -169,8 +171,8 @@ def _enforce_knowledge_tool_scope(deps: AgentRunDeps, kwargs: dict[str, Any]) ->
     chosen = list(dict.fromkeys(requested)) or allowed
     kwargs["knowledge_base_id"] = chosen[0] if len(chosen) == 1 else None
     kwargs["knowledge_base_ids"] = chosen if len(chosen) > 1 else None
-    if isinstance(deps.agent_cfg.execution_policy_json, dict):
-        kwargs.setdefault("_agent_policy", deps.agent_cfg.execution_policy_json)
+    if isinstance(exec_policy, dict):
+        kwargs.setdefault("_agent_policy", exec_policy)
 
 
 def _record_tool_success(
