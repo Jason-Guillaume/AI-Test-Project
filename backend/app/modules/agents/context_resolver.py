@@ -2,7 +2,7 @@
 
 安全与完整范围不变量：
 - 客户端传入的 PageContext 仅视为提示（Hints），一律以服务端 resolve_project_context 为权威；
-- 委托 context_asset_queries 分块查询未软删/未归档真实资产，拒绝越权/跨项目/已删除/已归档 ID 并记录可审查原因；
+- 委托 context.asset_queries 分块查询未软删/未归档真实资产，拒绝越权/跨项目/已删除/已归档 ID 并记录可审查原因；
 - 将「完整逻辑选择清单（manifest）」与「单轮 Prompt 内联窗口」彻底解耦，移除静默截断，超出显式硬上限抛出 422 拒绝；
 - 全部内容经 redact_sensitive_data 脱敏，对外部与知识库内容强制标注 untrusted_data=True 防提示词注入。
 """
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, resolve_project_context
 from app.core.redaction import redact_sensitive_data
-from app.modules.agents.context_asset_queries import query_resource_group as _query_resource_group
+from app.modules.agents.context.asset_queries import query_resource_group as _query_resource_group
 from app.modules.agents.context_manifest import (
     HARD_MAX_SELECTION_ITEMS,
     assemble_prompt_window,

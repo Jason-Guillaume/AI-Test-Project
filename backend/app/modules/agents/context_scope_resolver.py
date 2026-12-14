@@ -2,7 +2,7 @@
 
 职责边界：
 - 解析结构化 Scope 描述符（resource_type、project_id、ids、collection_id/folder_id、suite_id、execution_set_id、recursive、exclude_*、filters、revisions、selection_digest）；
-- 委托 context_directory_expander 执行分页递归目录/执行集展开，合并显式引用、去重重叠并计算排除统计；
+- 委托 context.directory_expander 执行分页递归目录/执行集展开，合并显式引用、去重重叠并计算排除统计；
 - 生成确定性 selection_digest 与大批量紧凑索引摘要（compact_index_summary）。
 """
 from __future__ import annotations
@@ -14,10 +14,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.modules.agents.context_directory_expander import (
+from app.modules.agents.context.directory_expander import (
     collect_descendant_suite_ids as _collect_descendant_suite_ids,
 )
-from app.modules.agents.context_directory_expander import (
+from app.modules.agents.context.directory_expander import (
     expand_api_collections,
     expand_execution_sets,
     expand_test_suites,

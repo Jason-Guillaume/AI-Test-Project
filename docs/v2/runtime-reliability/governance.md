@@ -4,7 +4,7 @@
 
 ## Agent 模块与可移动边界
 
-基于 `c925221` 的集成工作区，在移动前清点 [agents](../../../backend/app/modules/agents/) 目录。顶层有 94 个 Python 文件，含空的包入口。按 AST 统计 `from app.modules.agents.<模块> import …`，同一源模块和目标模块只计一次，得到 404 条边。该口径包含函数内导入，未覆盖字符串、动态导入或域外调用，不能单独用于判断循环或兼容性。
+在运行时冻结提交 `ef03f39` 之上完成首轮低风险纯叶模块迁移。迁移前 [agents](../../../backend/app/modules/agents/) 顶层有 94 个 Python 文件（含空包入口），AST 统计域内导入边 404 条；迁移后顶层为 91 个 Python 文件，新增 `context/` 与 `artifacts/` 两个轻量子包（共 5 个文件，目录总计 96 个 Python 文件）。
 
 | 边界 | 依赖与必须保留的接口 |
 | --- | --- |
@@ -12,13 +12,18 @@
 | ORM | [Alembic 环境](../../../backend/alembic/env.py)显式加载 `models`、`workspace_models`、`closure_models`。保留三个导入路径及同一 Base 元数据，避免重复注册。 |
 | 会话 | `conversation_router` 连接服务与重连。重连依赖事件历史、流中心和事件封装。保持活动中的读写协议和持久 ID 含义一致。 |
 | 调度 | `workspace_dispatch` 负责节点，`durable_planning` 负责规划，`review_recovery` 负责评审恢复。保留数据库声明的任务类型和 Redis 中已序列化的调用路径。 |
-| 上下文 | `context_resolver` → `context_asset_queries`，`context_scope_resolver` → `context_directory_expander`。两个叶模块各有一个域内调用方，均只依赖标准库、SQLAlchemy 及其他领域模型。 |
+| 上下文（已归组） | `context_resolver` → `context/asset_queries.py`，`context_scope_resolver` → `context/directory_expander.py`。两个叶模块各有一个域内调用方，均只依赖标准库、SQLAlchemy 及其他领域模型，已迁入 `agents/context/`。 |
+| 产物（已归组） | `artifact_service` → `artifacts/diff.py`。纯差异计算叶模块，零 `app.*` 依赖且仅有唯一域内调用方，已迁入 `agents/artifacts/`。 |
 
-优先迁移上述两个叶模块至 `agents/context/`，更新两个解析器的导入，保留解析器对外契约。全仓库搜索未发现叶模块名出现在配置、迁移种子、队列入口或外部测试导入中。生产持久配置未读取。迁移由集成负责人在运行时回归通过后单独提交，不与行为修复混合。验证时运行 [上下文范围测试](../../../backend/tests/agents/test_context_scope_e1.py)、[工具与技能范围测试](../../../backend/tests/agents/test_tools_skills_context_scope.py)、完整门禁及 Worker 启动检查。若发现外部绑定，先保持原路径，待配置迁移完成、所有旧作业排空并验证回滚后再移除兼容导出。
+本次迁移仅作纯机械移动与唯一调用方导入更新，未混入行为改动，未保留无意义旧路径空壳 shim。全仓库检索确认上述 3 个叶模块未出现在配置、迁移种子、队列入口或外部测试导入中；`context/__init__.py` 与 `artifacts/__init__.py` 仅保留文档字符串，不触发循环导入。后续若继续归组更高入度模块，须在运行时回归通过后单独提交，并在确认无外部绑定后再移除兼容导出。
 
-### 序列化路径核对
+### 序列化路径与入口核对（迁移后）
 
-使用安装的 RQ `DefaultSerializer` 往返序列化本地构造的 `(路径, None, 参数, {})`，再以 `rq.utils.import_attribute` 和 `inspect.signature(...).bind` 验证下列五项均可解析。导入应用后生成 OpenAPI 得到 411 个路径。这是迁移前工作区检查，未调用作业或消费已有 Redis 消息。
+迁移完成后在隔离工作区实测以下三项均通过（未调用真实作业或消费已有 Redis 消息）：
+
+- **应用入口与 OpenAPI**：`app.main:app` 与 `app.main:create_app()` 均正常加载，生成 OpenAPI 路径数均为 411 个。
+- **Alembic 迁移头**：`alembic heads` 返回唯一头部 `pipeline_attempt_history (head)`。
+- **RQ 序列化路径**：使用安装的 RQ `DefaultSerializer` 往返序列化本地构造的 `(路径, None, 参数, {})`，再以 `rq.utils.import_attribute` 和 `inspect.signature(...).bind` 验证下列五项全部可解析且签名匹配：
 
 | 调用路径（均以 app.modules. 开头） | 位置参数 |
 | --- | --- |

@@ -16,13 +16,13 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
-from app.modules.agents.artifact_diff import (
+from app.modules.agents.artifact_identity import apply_one_commit
+from app.modules.agents.artifacts.diff import (
     compute_structured_diff,
     extract_items_list,
     item_identity,
     merge_selective_content,
 )
-from app.modules.agents.artifact_identity import apply_one_commit
 from app.modules.agents.event_store import emit_event
 from app.modules.agents.file_intent_manager import compensate_file_intents, mark_file_intent_status
 from app.modules.agents.workspace_models import (
