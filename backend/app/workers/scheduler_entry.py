@@ -29,6 +29,7 @@ SCHEDULER_LOCK_KEY = os.getenv("SCHEDULER_LOCK_KEY", "atp:scheduler:leader_lock"
 SCHEDULER_LOCK_TTL_SECONDS = int(os.getenv("SCHEDULER_LOCK_TTL_SECONDS", "30"))
 SCHEDULER_SYNC_INTERVAL_SECONDS = int(os.getenv("SCHEDULER_SYNC_INTERVAL_SECONDS", "30"))
 STALE_RECOVERY_INTERVAL_SECONDS = int(os.getenv("STALE_RECOVERY_INTERVAL_SECONDS", "60"))
+AUTO_SUMMARY_RECONCILE_INTERVAL_SECONDS = int(os.getenv("AUTO_SUMMARY_RECONCILE_INTERVAL_SECONDS", "60"))
 
 _RENEW_LUA = """
 if redis.call("get", KEYS[1]) == ARGV[1] then
@@ -141,6 +142,17 @@ def _register_maintenance_jobs(scheduler: Any) -> None:
         trigger="interval",
         seconds=STALE_RECOVERY_INTERVAL_SECONDS,
         id="atp_recover_stale_jobs",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    from app.modules.knowledge.summaries.auto_scheduler import reconcile_all_pending_auto_summaries
+
+    scheduler._scheduler.add_job(
+        reconcile_all_pending_auto_summaries,
+        trigger="interval",
+        seconds=AUTO_SUMMARY_RECONCILE_INTERVAL_SECONDS,
+        id="atp_reconcile_pending_auto_summaries",
         replace_existing=True,
         max_instances=1,
         coalesce=True,

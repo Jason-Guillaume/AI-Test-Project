@@ -108,7 +108,16 @@ def test_continuation_traverses_full_scope_without_duplicate_doc_calls(client: T
         doc_hits.clear()
         calls.clear()
         with SessionLocal() as db:
-            env_big = seed_project_env(db, slug="it-cont-large", summary_config={"max_calls": 100})
+            env_big = seed_project_env(
+                db,
+                slug="it-cont-large",
+                summary_config={
+                    "max_calls": 1000,
+                    "max_input_tokens": 500000,
+                    "max_output_tokens": 200000,
+                    "max_wall_clock_seconds": 600,
+                },
+            )
             insert_chat_model(db, org_id=env_big["org_id"])
             bulk_add_docs(db, project_id=env_big["project_id"], kb_id=env_big["kb_id"], count=305, prefix="超大续跑")
 

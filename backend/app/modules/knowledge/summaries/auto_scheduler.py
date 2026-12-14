@@ -330,3 +330,37 @@ def reconcile_pending_auto_summaries(
             counts["skipped"] += 1
         items.append({"document_id": doc.id, **res})
     return {**counts, "items": items}
+
+
+def reconcile_all_pending_auto_summaries(limit_per_project: int = 20) -> dict[str, int]:
+    """全量巡检所有启用自动摘要的活跃项目，按项目隔离异常补偿待调度文档（F06 定时入口）。"""
+    from app.core.database import SessionLocal
+    from app.modules.projects.models import Project
+
+    totals = {"projects": 0, "scanned": 0, "dispatched": 0, "deduplicated": 0, "failed": 0, "skipped": 0, "errors": 0}
+    with SessionLocal() as db:
+        rows = db.execute(
+            select(Project.id, Project.organization_id, KnowledgeBase.summary_config_json)
+            .join(KnowledgeBase, KnowledgeBase.project_id == Project.id)
+            .where(
+                Project.deleted_at.is_(None),
+                Project.archived_at.is_(None),
+                KnowledgeBase.deleted_at.is_(None),
+            )
+        ).all()
+        project_orgs: dict[int, int] = {}
+        for pid, oid, cfg in rows:
+            if isinstance(cfg, dict) and bool(cfg.get("auto_summarize", False)):
+                project_orgs[int(pid)] = int(oid)
+
+    for pid, oid in sorted(project_orgs.items()):
+        totals["projects"] += 1
+        try:
+            with SessionLocal() as pdb:
+                res = reconcile_pending_auto_summaries(pdb, pid, org_id=oid, limit=limit_per_project)
+            for key in ("scanned", "dispatched", "deduplicated", "failed", "skipped"):
+                totals[key] += int(res.get(key) or 0)
+        except Exception:  # noqa: BLE001
+            totals["errors"] += 1
+            logger.warning("自动摘要定时补偿项目 #%s 失败", pid, exc_info=True)
+    return totals

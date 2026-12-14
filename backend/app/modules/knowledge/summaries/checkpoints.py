@@ -16,6 +16,7 @@ from sqlalchemy import select
 from app.core.database import SessionLocal
 from app.modules.execution.engine import ExecutionContext
 from app.modules.execution.models import Job
+from app.modules.knowledge.summaries.budget import SummaryBudgetPersistenceError
 from app.modules.knowledge.summaries.schemas import SummaryPayload
 
 
@@ -105,15 +106,69 @@ def save_partition_checkpoint(
     return True
 
 
-def persist_job_budget_snapshot(ctx: ExecutionContext, budget_snap: dict[str, Any]) -> bool:
-    """在独立短事务中将预算账本最新快照原子持久化至 `Job.usage_json`。"""
-    with SessionLocal() as db:
-        job = db.scalar(select(Job).where(Job.id == ctx.job_id).with_for_update())
-        if job is None or not ctx.verify_ownership(db):
-            return False
-        job.usage_json = dict(budget_snap)
-        db.commit()
-        return True
+def _usage_progress_rank(snap: dict[str, Any] | None) -> tuple[int, int, int, float]:
+    """计算预算快照进度排序键，用于在根任务与当前任务之间选择权威累计快照。"""
+    if not isinstance(snap, dict) or not snap:
+        return (-1, -1, -1, -1.0)
+    calls = max(0, int(snap.get("calls") or 0)) + max(0, int(snap.get("in_flight_calls") or snap.get("reserved_calls") or 0))
+    tokens = (
+        max(0, int(snap.get("input_tokens") or 0))
+        + max(0, int(snap.get("output_tokens") or 0))
+        + max(0, int(snap.get("reserved_input_tokens") or 0))
+        + max(0, int(snap.get("reserved_output_tokens") or 0))
+    )
+    exceeded = 1 if bool(snap.get("budget_exceeded", False)) else 0
+    elapsed = max(0.0, float(snap.get("elapsed_seconds") or 0.0))
+    return (calls, tokens, exceeded, elapsed)
+
+
+def select_authoritative_budget_snapshot(
+    root_usage: dict[str, Any] | None, current_usage: dict[str, Any] | None
+) -> dict[str, Any]:
+    """在根任务与当前任务快照间选取累计进度更高者作为唯一权威预算快照。"""
+    root_dict = dict(root_usage) if isinstance(root_usage, dict) and root_usage else {}
+    cur_dict = dict(current_usage) if isinstance(current_usage, dict) and current_usage else {}
+    if not root_dict:
+        return cur_dict
+    if not cur_dict:
+        return root_dict
+    return cur_dict if _usage_progress_rank(cur_dict) > _usage_progress_rank(root_dict) else root_dict
+
+
+def persist_job_budget_snapshot(
+    ctx: ExecutionContext, budget_snap: dict[str, Any], *, root_job_id: int | None = None
+) -> bool:
+    """按 id ASC 锁序原子持久化预算快照至当前任务与根任务（严格 fail-closed）。"""
+    lock_ids = sorted({int(ctx.job_id), int(root_job_id)}) if root_job_id else [int(ctx.job_id)]
+    try:
+        with SessionLocal() as db:
+            locked = list(db.scalars(select(Job).where(Job.id.in_(lock_ids)).order_by(Job.id.asc()).with_for_update()).all())
+            by_id = {j.id: j for j in locked}
+            job = by_id.get(ctx.job_id)
+            if job is None:
+                raise SummaryBudgetPersistenceError("Worker 租约已失效，阻断预算预留与模型出站调用", limit_kind="ownership_lost")
+            eff_root_id = int(root_job_id or job.root_job_id or job.id)
+            root_job = by_id.get(eff_root_id)
+            if root_job is None and eff_root_id != job.id:
+                root_job = db.scalar(select(Job).where(Job.id == eff_root_id).with_for_update())
+            if (
+                job.cancel_requested
+                or job.status == "cancelled"
+                or (root_job is not None and (root_job.cancel_requested or root_job.status == "cancelled"))
+            ):
+                raise SummaryBudgetPersistenceError("任务已取消，阻断预算预留与模型出站调用", limit_kind="cancelled")
+            if not ctx.verify_ownership(db):
+                raise SummaryBudgetPersistenceError("Worker 租约已失效，阻断预算预留与模型出站调用", limit_kind="ownership_lost")
+            snap_copy = dict(budget_snap)
+            job.usage_json = snap_copy
+            if root_job is not None and root_job.id != job.id:
+                root_job.usage_json = dict(snap_copy)
+            db.commit()
+            return True
+    except SummaryBudgetPersistenceError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise SummaryBudgetPersistenceError(f"预算状态持久化失败：{exc}", limit_kind="persistence_failed") from exc
 
 
 def persist_job_continuation_state(ctx: ExecutionContext, continuation_state: dict[str, Any]) -> bool:

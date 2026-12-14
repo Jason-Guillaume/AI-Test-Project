@@ -14,6 +14,7 @@ from app.modules.knowledge.summaries.templates import build_synthesis_prompts
 from app.modules.knowledge.summaries.validator import SummaryValidationError, validate_summary_output
 
 BUDGET_CATEGORIES = frozenset({"budget_exceeded", "budget_exhausted"})
+ABORT_PERSISTENCE_CATEGORIES = frozenset({"ownership_lost", "persistence_failed"})
 
 
 @dataclass(slots=True)
@@ -115,6 +116,10 @@ def _synthesize_batch_once(
         payload = validate_summary_output(raw_text, allowed, coverage_processed=len(remapped), coverage_total=len(remapped))
         return payload, usage_acc, False, "", ""
     except SummaryBudgetExceededError as exc:
+        if exc.limit_kind == "cancelled":
+            return None, usage_acc, False, "cancelled", exc.message
+        if exc.limit_kind in ABORT_PERSISTENCE_CATEGORIES:
+            return None, usage_acc, False, exc.limit_kind, exc.message
         return None, usage_acc, False, "budget_exhausted", exc.message
     except (_mb.SummaryLLMError, SummaryValidationError) as exc:
         if getattr(exc, "failure_category", "") == "cancelled":
@@ -185,6 +190,8 @@ def synthesize_children(
             if reduced is None:
                 if fail_cat == "cancelled":
                     return SummaryRunResult(status="cancelled", coverage_processed=coverage_processed, coverage_total=coverage_total, failure_category="cancelled", failure_message=fail_msg, usage=usage_acc)
+                if fail_cat in ABORT_PERSISTENCE_CATEGORIES:
+                    return SummaryRunResult(status="failed", coverage_processed=coverage_processed, coverage_total=coverage_total, failure_category=fail_cat, failure_message=fail_msg, usage=usage_acc)
                 if fail_cat in BUDGET_CATEGORIES:
                     return build_budget_preserved_partial(
                         scope_title=scope_title, child_payloads=child_payloads, coverage_processed=coverage_processed,

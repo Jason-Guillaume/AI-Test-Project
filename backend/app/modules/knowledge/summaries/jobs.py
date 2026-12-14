@@ -120,13 +120,10 @@ def _job_to_out(db: Session, job: Job, *, deduplicated: bool = False) -> Summary
     }
     return SummaryJobOut(
         job_id=job.id, project_id=job.project_id, parent_job_id=job.parent_job_id, root_job_id=job.root_job_id,
-        status=job.status, phase=job.phase, progress=job.progress, deduplicated=deduplicated,
-        summary_ids=[r.id for r in rows],
-        coverage_processed=sum(int(r.coverage_processed or 0) for r in rows),
-        coverage_total=sum(int(r.coverage_total or 0) for r in rows),
-        error_message=job.error_message, usage=usage, budget=budget_view,
-        continuation=_cont.extract_job_continuation_state(job), result_summary=dict(job.result_summary or {}),
-        created_at=job.created_at, started_at=job.started_at, finished_at=job.finished_at,
+        status=job.status, phase=job.phase, progress=job.progress, deduplicated=deduplicated, summary_ids=[r.id for r in rows],
+        coverage_processed=sum(int(r.coverage_processed or 0) for r in rows), coverage_total=sum(int(r.coverage_total or 0) for r in rows),
+        error_message=job.error_message, usage=usage, budget=budget_view, continuation=_cont.extract_job_continuation_state(job),
+        result_summary=dict(job.result_summary or {}), created_at=job.created_at, started_at=job.started_at, finished_at=job.finished_at,
     )
 
 
@@ -217,13 +214,17 @@ def _persist_queued_revisions(
 
 
 def _resolve_binding_and_policy(
-    db: Session, org_id: int, plan: ScopePlan, req: SummaryJobCreateRequest, budget_override: dict[str, Any] | None
+    db: Session, org_id: int, plan: ScopePlan, req: SummaryJobCreateRequest, budget_override: dict[str, Any] | None,
+    *, inherited_policy: dict[str, Any] | None = None,
 ) -> tuple[Any, SummaryBudgetPolicy]:
-    """解析有效对话模型绑定、真实模型定价与冻结预算策略（未知定价+费用上限时提前阻断）。"""
+    """解析有效对话模型绑定、真实模型定价与冻结预算策略（续跑/重试默认继承根任务冻结策略）。"""
     binding = resolve_effective_summary_model(db, org_id, kb=plan.kb, override_model_id=req.model_config_id)
-    pricing = load_model_pricing(db, binding.model_config_id)
-    kb_cfg = plan.kb.summary_config_json if (plan.kb is not None and isinstance(plan.kb.summary_config_json, dict)) else {}
-    policy = SummaryBudgetPolicy.from_kb_config({**kb_cfg, **(budget_override or {})}, pricing=pricing)
+    if inherited_policy is not None:
+        policy = SummaryBudgetPolicy.from_dict({**inherited_policy, **budget_override} if budget_override else inherited_policy)
+    else:
+        pricing = load_model_pricing(db, binding.model_config_id)
+        kb_cfg = plan.kb.summary_config_json if (plan.kb is not None and isinstance(plan.kb.summary_config_json, dict)) else {}
+        policy = SummaryBudgetPolicy.from_kb_config({**kb_cfg, **(budget_override or {})}, pricing=pricing)
     if policy.max_cost_usd is not None and policy.max_cost_usd > 0 and not policy.pricing_known and binding.available and not req.allow_extractive_fallback:
         raise SummaryBudgetExceededError("已配置费用上限但模型单价未知，已阻断付费摘要任务入队", limit_kind="pricing_unknown")
     return binding, policy
@@ -254,18 +255,18 @@ def enqueue_summary_job(
     )
     plan = resolve_scope_plan(db, project_id, req)
     _validate_expected_digest(req, plan)
-    parent_job, root_job_id, run_id, frozen_digest, p_cont, _ = _cont.resolve_parent_continuation(
-        db, project_id, req.parent_job_id, plan
+    parent_job, locked_root, root_job_id, run_id, frozen_digest, p_cont, inherited_usage, existing_cont = _cont.resolve_submission_chain(
+        db, project_id, req, plan, internal_continuation=internal_continuation,
+        budget_override=budget_override, inherit_from_job=inherit_checkpoints_from_job,
     )
-    if root_job_id is not None and req.after_document_id is not None:
-        existing_cont = _cont.find_existing_continuation_job(db, project_id=project_id, root_job_id=root_job_id, after_document_id=req.after_document_id)
-        if existing_cont is not None:
-            return _job_to_out(db, existing_cont, deduplicated=True)
+    if existing_cont is not None:
+        return _job_to_out(db, existing_cont, deduplicated=True)
 
-    binding, policy = _resolve_binding_and_policy(db, org_id, plan, req, budget_override)
+    inherited_policy = _cont.extract_inherited_budget_policy_dict(locked_root, parent_job or inherit_checkpoints_from_job)
+    binding, policy = _resolve_binding_and_policy(db, org_id, plan, req, budget_override, inherited_policy=inherited_policy)
     idem_key = (
         _cont.build_continuation_idempotency_key(root_job_id, req.after_document_id)
-        if (root_job_id is not None and req.after_document_id is not None and not req.idempotency_key)
+        if (inherit_checkpoints_from_job is None and root_job_id is not None and req.after_document_id is not None and not req.idempotency_key)
         else _build_idempotency_key(project_id, req, plan.full_manifest_hash, binding.fingerprint)
     )
     req_fp = _build_request_fingerprint(project_id, req.scope_type, plan.scope_key, binding.model_config_id, req.force_regenerate, req.after_document_id)
@@ -302,8 +303,8 @@ def enqueue_summary_job(
     eff_root_id = root_job_id or job.id
     job.parent_job_id, job.root_job_id = (parent_job.id if parent_job else None), eff_root_id
     job.effective_config_json = {"budget_policy": policy.to_dict()}
-    if inherit_checkpoints_from_job is not None and isinstance(inherit_checkpoints_from_job.usage_json, dict) and inherit_checkpoints_from_job.usage_json:
-        job.usage_json = dict(inherit_checkpoints_from_job.usage_json)
+    if inherited_usage:
+        job.usage_json = dict(inherited_usage)
     cont_state["root_job_id"] = eff_root_id
     job.payload = {**job_payload, "continuation": cont_state}
     rs_init: dict[str, Any] = {"continuation": cont_state}
@@ -327,22 +328,21 @@ def continue_summary_job(
     db: Session, auth: AuthContext, project_id: int, job_id: int, body: SummaryJobContinueRequest, *,
     auto_dispatch: bool = True, internal_continuation: bool = False,
 ) -> SummaryJobOut:
-    """对存在剩余批次的摘要任务发起幂等续跑（校验游标与成员漂移）。"""
+    """对存在剩余批次的摘要任务发起幂等续跑（锁根任务校验执行顺序、并发兄弟与累计预算）。"""
     if not internal_continuation:
         require_project_role(db, auth, project_id, min_role="tester")
-    parent = db.scalar(select(Job).where(Job.id == job_id, Job.project_id == project_id, Job.job_type == "knowledge_summary"))
-    if parent is None:
-        raise AppError(404, "SUMMARY_JOB_NOT_FOUND", f"摘要任务 #{job_id} 不存在")
+    parent = _load_summary_job(db, project_id, job_id)
     cont = _cont.extract_job_continuation_state(parent)
     next_after = cont.get("next_after_document_id")
-    if not cont.get("continuation_available") or next_after is None or int(cont.get("remaining_count") or 0) <= 0:
+    if next_after is None or int(cont.get("remaining_count") or 0) <= 0:
         raise AppError(409, "CONTINUATION_NOT_AVAILABLE", "该摘要任务不存在可继续执行的剩余批次")
-    root_id = int(parent.root_job_id or parent.id)
-    existing = _cont.find_existing_continuation_job(db, project_id=project_id, root_job_id=root_id, after_document_id=int(next_after))
+    parent, root_job, existing = _cont.validate_and_lock_continuation(
+        db, project_id, job_id, after_document_id=int(next_after),
+        internal_continuation=internal_continuation, budget_override=body.budget_override,
+    )
     if existing is not None:
         return _job_to_out(db, existing, deduplicated=True)
-
-    raw_req = _cont.build_continue_request_payload(parent, root_id=root_id, next_after=int(next_after), body=body)
+    raw_req = _cont.build_continue_request_payload(parent, root_id=root_job.id, next_after=int(next_after), body=body)
     return enqueue_summary_job(
         db, auth, project_id, SummaryJobCreateRequest.model_validate(raw_req), auto_dispatch=auto_dispatch,
         internal_continuation=internal_continuation, budget_override=body.budget_override,

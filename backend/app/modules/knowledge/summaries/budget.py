@@ -31,6 +31,15 @@ class SummaryBudgetExceededError(AppError):
         self.limit_kind = limit_kind
 
 
+class SummaryBudgetPersistenceError(SummaryBudgetExceededError):
+    """预算状态持久化失败或租约/取消阻断异常（严格 fail-closed，严禁继续出站调用）。"""
+
+    def __init__(self, message: str, *, limit_kind: str = "persistence_failed") -> None:
+        super().__init__(message, limit_kind=limit_kind)
+        self.code = "SUMMARY_BUDGET_PERSISTENCE_FAILED"
+        self.failure_category = limit_kind
+
+
 @dataclass(frozen=True)
 class SummaryBudgetPolicy:
     """摘要任务硬预算上限与重试/定价策略。"""
@@ -51,12 +60,8 @@ class SummaryBudgetPolicy:
     @property
     def pricing_known(self) -> bool:
         """仅当输入与输出单价均为已知非负数时，费用估算才视为已知。"""
-        return (
-            self.input_cost_per_1k_usd is not None
-            and self.output_cost_per_1k_usd is not None
-            and self.input_cost_per_1k_usd >= 0.0
-            and self.output_cost_per_1k_usd >= 0.0
-        )
+        in_p, out_p = self.input_cost_per_1k_usd, self.output_cost_per_1k_usd
+        return in_p is not None and out_p is not None and in_p >= 0.0 and out_p >= 0.0
 
     def estimate_cost_usd(self, input_tokens: int, output_tokens: int) -> float | None:
         """按已知单价估算美元费用；定价未知时恒返回 None，绝不伪造 0 费用。"""
@@ -68,29 +73,31 @@ class SummaryBudgetPolicy:
 
     @classmethod
     def from_kb_config(
-        cls,
-        config_json: dict[str, Any] | None,
-        *,
-        pricing: dict[str, float] | None = None,
+        cls, config_json: dict[str, Any] | None, *, pricing: dict[str, float] | None = None
     ) -> SummaryBudgetPolicy:
         """从知识库 `summary_config_json` 与可选模型定价构造有界预算策略。"""
         cfg = config_json if isinstance(config_json, dict) else {}
-        max_in = max(500, int(cfg.get("max_input_tokens") or 24_000))
-        max_out = max(256, int(cfg.get("max_output_tokens") or 8_000))
+        max_in, max_out = max(500, int(cfg.get("max_input_tokens") or 24_000)), max(256, int(cfg.get("max_output_tokens") or 8_000))
         max_total = max(max_in + max_out, int(cfg.get("max_total_tokens") or (max_in + max_out)))
-        max_calls = max(1, min(100, int(cfg.get("max_calls") or 20)))
+        max_calls = max(1, min(1000, int(cfg.get("max_calls") or 20)))
         wall_clock = max(5.0, float(cfg.get("max_wall_clock_seconds") or cfg.get("timeout_seconds") or 180.0))
         max_retries = max(0, min(3, int(cfg.get("max_retries", 2))))
-        raw_cost_cap = cfg.get("max_cost_usd")
-        max_cost = float(raw_cost_cap) if raw_cost_cap is not None else None
-        in_price = pricing.get("input_cost_per_1k_usd") if isinstance(pricing, dict) else None
-        out_price = pricing.get("output_cost_per_1k_usd") if isinstance(pricing, dict) else None
+        raw_cost = cfg.get("max_cost_usd")
+        in_p = pricing.get("input_cost_per_1k_usd") if isinstance(pricing, dict) else None
+        out_p = pricing.get("output_cost_per_1k_usd") if isinstance(pricing, dict) else None
         return cls(
             max_input_tokens=max_in, max_output_tokens=max_out, max_calls=max_calls, max_total_tokens=max_total,
-            max_cost_usd=max_cost, max_wall_clock_seconds=wall_clock,
-            input_cost_per_1k_usd=float(in_price) if in_price is not None else None,
-            output_cost_per_1k_usd=float(out_price) if out_price is not None else None, max_retries=max_retries,
+            max_cost_usd=float(raw_cost) if raw_cost is not None else None, max_wall_clock_seconds=wall_clock,
+            input_cost_per_1k_usd=float(in_p) if in_p is not None else None,
+            output_cost_per_1k_usd=float(out_p) if out_p is not None else None, max_retries=max_retries,
         )
+
+    def limits_dict(self) -> dict[str, Any]:
+        return {
+            "max_input_tokens": self.max_input_tokens, "max_output_tokens": self.max_output_tokens,
+            "max_total_tokens": self.max_total_tokens, "max_calls": self.max_calls,
+            "max_cost_usd": self.max_cost_usd, "max_wall_clock_seconds": self.max_wall_clock_seconds,
+        }
 
     def to_dict(self) -> dict[str, Any]:
         """导出可 JSON 序列化的冻结预算策略快照。"""
@@ -135,32 +142,19 @@ def estimate_text_tokens(text: str, *, chars_per_token: float = 2.0) -> int:
 
 
 def plan_budget(
-    policy: SummaryBudgetPolicy,
-    *,
-    source_chars: int = 0,
-    partition_count: int = 1,
-    reduction_calls: int = 0,
-    per_call_output_tokens: int = 1200,
-    chars_per_token: float = 2.0,
+    policy: SummaryBudgetPolicy, *, source_chars: int = 0, partition_count: int = 1,
+    reduction_calls: int = 0, per_call_output_tokens: int = 1200, chars_per_token: float = 2.0,
 ) -> dict[str, Any]:
     """派发前保守预估摘要任务预算，含提示词开销、分区/归并调用次数与有界重试余量。"""
-    partitions = max(1, int(partition_count))
-    reductions = max(0, int(reduction_calls))
+    partitions, reductions = max(1, int(partition_count)), max(0, int(reduction_calls))
     planned_calls = partitions + reductions
     prompt_overhead = max(0, policy.system_prompt_overhead_tokens) + max(0, policy.user_prompt_overhead_tokens)
-
-    ratio = max(1.0, float(chars_per_token))
-    content_tokens = math.ceil(max(0, int(source_chars)) / ratio) if source_chars > 0 else 0
-    reduction_input_tokens = reductions * max(256, int(per_call_output_tokens) // 2)
-    estimated_input = content_tokens + (planned_calls * prompt_overhead) + reduction_input_tokens
+    content_tokens = math.ceil(max(0, int(source_chars)) / max(1.0, float(chars_per_token))) if source_chars > 0 else 0
+    estimated_input = content_tokens + (planned_calls * prompt_overhead) + reductions * max(256, int(per_call_output_tokens) // 2)
     estimated_output = planned_calls * max(128, int(per_call_output_tokens))
     estimated_total = estimated_input + estimated_output
-
     retry_allowance_calls = planned_calls * max(0, int(policy.max_retries))
-    worst_case_calls = planned_calls + retry_allowance_calls
-    cost_known = policy.pricing_known
-    estimated_cost = policy.estimate_cost_usd(estimated_input, estimated_output)
-
+    cost_known, estimated_cost = policy.pricing_known, policy.estimate_cost_usd(estimated_input, estimated_output)
     violations: list[str] = []
     if planned_calls > policy.max_calls:
         violations.append(f"计划调用次数（{planned_calls}）超出上限（{policy.max_calls}）")
@@ -172,53 +166,37 @@ def plan_budget(
         violations.append(f"预估总 Token（{estimated_total}）超出上限（{policy.max_total_tokens}）")
     if policy.max_cost_usd is not None and policy.max_cost_usd > 0 and not cost_known:
         violations.append("已配置费用上限但模型单价未知，无法安全放行付费调用")
-    elif policy.max_cost_usd is not None and cost_known and estimated_cost is not None:
-        if estimated_cost > policy.max_cost_usd:
-            violations.append(f"预估费用（${estimated_cost:.6f}）超出上限（${policy.max_cost_usd:.6f}）")
-
+    elif policy.max_cost_usd is not None and cost_known and estimated_cost is not None and estimated_cost > policy.max_cost_usd:
+        violations.append(f"预估费用（${estimated_cost:.6f}）超出上限（${policy.max_cost_usd:.6f}）")
     return {
         "partition_calls": partitions, "reduction_calls": reductions, "planned_calls": planned_calls,
-        "retry_allowance_calls": retry_allowance_calls, "max_calls_with_retries": worst_case_calls,
+        "retry_allowance_calls": retry_allowance_calls, "max_calls_with_retries": planned_calls + retry_allowance_calls,
         "prompt_overhead_tokens_per_call": prompt_overhead,
         "estimated_input_tokens": estimated_input, "estimated_output_tokens": estimated_output,
         "estimated_total_tokens": estimated_total, "cost_known": cost_known, "estimated_cost_usd": estimated_cost,
-        "within_policy": len(violations) == 0, "violations": violations,
-        "limits": {
-            "max_input_tokens": policy.max_input_tokens, "max_output_tokens": policy.max_output_tokens,
-            "max_total_tokens": policy.max_total_tokens, "max_calls": policy.max_calls,
-            "max_cost_usd": policy.max_cost_usd, "max_wall_clock_seconds": policy.max_wall_clock_seconds,
-        },
+        "within_policy": len(violations) == 0, "violations": violations, "limits": policy.limits_dict(),
     }
 
 
 def _extract_reported_usage(actual_usage: dict[str, Any] | None) -> tuple[int, int, bool]:
     """解析上游返回的实际用量；若缺失或全为 0 则判定为未上报。"""
-    if not isinstance(actual_usage, dict):
+    if not isinstance(actual_usage, dict) or actual_usage.get("usage_reported") is False:
         return 0, 0, False
-    if actual_usage.get("usage_reported") is False:
-        return 0, 0, False
-    prompt_t = actual_usage.get("prompt_tokens")
-    comp_t = actual_usage.get("completion_tokens")
-    total_t = actual_usage.get("total_tokens")
-    p_val = int(prompt_t) if isinstance(prompt_t, int) and prompt_t >= 0 else 0
-    c_val = int(comp_t) if isinstance(comp_t, int) and comp_t >= 0 else 0
-    t_val = int(total_t) if isinstance(total_t, int) and total_t >= 0 else 0
+    p_t, c_t, t_t = actual_usage.get("prompt_tokens"), actual_usage.get("completion_tokens"), actual_usage.get("total_tokens")
+    p_val = int(p_t) if isinstance(p_t, int) and p_t >= 0 else 0
+    c_val = int(c_t) if isinstance(c_t, int) and c_t >= 0 else 0
+    t_val = int(t_t) if isinstance(t_t, int) and t_t >= 0 else 0
     if p_val > 0 or c_val > 0:
         return p_val, c_val, True
-    if t_val > 0:
-        return t_val, 0, True
-    return 0, 0, False
+    return (t_val, 0, True) if t_val > 0 else (0, 0, False)
 
 
 class SummaryBudgetLedger:
-    """线程安全的摘要预算原子账本（预留 -> 执行 -> 实耗对账）。"""
+    """线程安全的摘要预算原子账本（预留 -> 持久落盘 -> 执行 -> 实耗对账）。"""
 
     def __init__(
-        self,
-        policy: SummaryBudgetPolicy,
-        *,
-        clock: Callable[[], float] = time.monotonic,
-        on_state_change: Callable[[dict[str, Any]], None] | None = None,
+        self, policy: SummaryBudgetPolicy, *,
+        clock: Callable[[], float] = time.monotonic, on_state_change: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.policy, self._clock, self._started_at, self._elapsed_offset = policy, clock, clock(), 0.0
         self._on_state_change, self._lock = on_state_change, threading.Lock()
@@ -226,20 +204,48 @@ class SummaryBudgetLedger:
         self._actual_input_tokens = self._actual_output_tokens = 0
         self._reserved_input_tokens = self._reserved_output_tokens = 0
         self._uncertain_calls = self._uncertain_tokens = 0
-        self._usage_uncertain = self._budget_exceeded = False
+        self._usage_uncertain = self._budget_exceeded = self.had_unresolved_inflight_recovery = False
         self._limit_kind = ""
         self._active: dict[str, BudgetReservation] = {}
+        self._recovered_reservation_ids: list[str] = []
+
+    def _fold_unresolved_snapshot(self, snapshot: dict[str, Any]) -> None:
+        """崩溃恢复时将未结清在途预留保守折算入实耗，按 reservation_id 去重防重复计费。"""
+        raw_rec = snapshot.get("recovered_reservation_ids")
+        if isinstance(raw_rec, list):
+            self._recovered_reservation_ids = [str(x) for x in raw_rec if str(x)][-200:]
+        seen = set(self._recovered_reservation_ids)
+        raw_active = snapshot.get("active_reservations")
+        if isinstance(raw_active, list) and raw_active:
+            for item in raw_active:
+                rid = str(item.get("reservation_id") or "") if isinstance(item, dict) else ""
+                if not isinstance(item, dict) or (rid and rid in seen):
+                    continue
+                est_in = max(0, int(item.get("estimated_input_tokens") or item.get("estimated_input") or 0))
+                est_out = max(0, int(item.get("estimated_output_tokens") or item.get("estimated_output") or 0))
+                self._completed_calls += 1
+                self._actual_input_tokens, self._actual_output_tokens = self._actual_input_tokens + est_in, self._actual_output_tokens + est_out
+                self._uncertain_calls, self._uncertain_tokens = self._uncertain_calls + 1, self._uncertain_tokens + est_in + est_out
+                self._usage_uncertain = self.had_unresolved_inflight_recovery = True
+                if rid:
+                    seen.add(rid)
+                    self._recovered_reservation_ids.append(rid)
+        else:
+            rem_calls = max(0, int(snapshot.get("in_flight_calls") or snapshot.get("reserved_calls") or 0))
+            if rem_calls > 0:
+                rem_in, rem_out = max(0, int(snapshot.get("reserved_input_tokens") or 0)), max(0, int(snapshot.get("reserved_output_tokens") or 0))
+                self._completed_calls, self._uncertain_calls = self._completed_calls + rem_calls, self._uncertain_calls + rem_calls
+                self._actual_input_tokens, self._actual_output_tokens = self._actual_input_tokens + rem_in, self._actual_output_tokens + rem_out
+                self._uncertain_tokens += rem_in + rem_out
+                self._usage_uncertain = self.had_unresolved_inflight_recovery = True
+        self._recovered_reservation_ids = self._recovered_reservation_ids[-200:]
 
     @classmethod
     def from_snapshot(
-        cls,
-        policy: SummaryBudgetPolicy,
-        snapshot: dict[str, Any] | None,
-        *,
-        clock: Callable[[], float] = time.monotonic,
-        on_state_change: Callable[[dict[str, Any]], None] | None = None,
+        cls, policy: SummaryBudgetPolicy, snapshot: dict[str, Any] | None, *,
+        clock: Callable[[], float] = time.monotonic, on_state_change: Callable[[dict[str, Any]], None] | None = None,
     ) -> SummaryBudgetLedger:
-        """从持久化账本快照水合账本，确保重试或跨批续跑绝不重置累计消耗。"""
+        """从持久化账本快照水合账本，折算未结清在途预留，确保重试或跨批续跑绝不重置累计消耗。"""
         ledger = cls(policy, clock=clock, on_state_change=on_state_change)
         if not isinstance(snapshot, dict) or not snapshot:
             return ledger
@@ -252,6 +258,7 @@ class SummaryBudgetLedger:
         ledger._elapsed_offset = max(0.0, float(snapshot.get("elapsed_seconds") or 0.0))
         ledger._budget_exceeded = bool(snapshot.get("budget_exceeded", False))
         ledger._limit_kind = str(snapshot.get("limit_kind") or "")
+        ledger._fold_unresolved_snapshot(snapshot)
         return ledger
 
     def remaining_wall_clock_seconds(self) -> float:
@@ -266,43 +273,36 @@ class SummaryBudgetLedger:
     def _check_caps_locked(self, est_in: int, est_out: int) -> float | None:
         elapsed = self._elapsed_offset + max(0.0, self._clock() - self._started_at)
         if elapsed >= self.policy.max_wall_clock_seconds:
-            raise SummaryBudgetExceededError(
-                f"摘要任务执行耗时已达 {elapsed:.1f}s，超出墙钟上限 {self.policy.max_wall_clock_seconds:.1f}s",
-                limit_kind="wall_clock",
-            )
+            raise SummaryBudgetExceededError(f"摘要任务执行耗时已达 {elapsed:.1f}s，超出墙钟上限 {self.policy.max_wall_clock_seconds:.1f}s", limit_kind="wall_clock")
         if self.policy.max_cost_usd is not None and self.policy.max_cost_usd > 0 and not self.policy.pricing_known:
             raise SummaryBudgetExceededError("已配置费用上限但模型单价未知，已阻断付费调用", limit_kind="pricing_unknown")
         proj_calls = self._completed_calls + self._reserved_calls + 1
         if proj_calls > self.policy.max_calls:
-            raise SummaryBudgetExceededError(
-                f"摘要模型调用次数将达 {proj_calls}，超出上限 {self.policy.max_calls}", limit_kind="calls"
-            )
+            raise SummaryBudgetExceededError(f"摘要模型调用次数将达 {proj_calls}，超出上限 {self.policy.max_calls}", limit_kind="calls")
         proj_in = self._actual_input_tokens + self._reserved_input_tokens + est_in
         if proj_in > self.policy.max_input_tokens:
-            raise SummaryBudgetExceededError(
-                f"摘要输入 Token 将达 {proj_in}，超出上限 {self.policy.max_input_tokens}", limit_kind="input_tokens"
-            )
+            raise SummaryBudgetExceededError(f"摘要输入 Token 将达 {proj_in}，超出上限 {self.policy.max_input_tokens}", limit_kind="input_tokens")
         proj_out = self._actual_output_tokens + self._reserved_output_tokens + est_out
         if proj_out > self.policy.max_output_tokens:
-            raise SummaryBudgetExceededError(
-                f"摘要输出 Token 将达 {proj_out}，超出上限 {self.policy.max_output_tokens}", limit_kind="output_tokens"
-            )
+            raise SummaryBudgetExceededError(f"摘要输出 Token 将达 {proj_out}，超出上限 {self.policy.max_output_tokens}", limit_kind="output_tokens")
         proj_total = proj_in + proj_out
         if proj_total > self.policy.max_total_tokens:
-            raise SummaryBudgetExceededError(
-                f"摘要总 Token 将达 {proj_total}，超出上限 {self.policy.max_total_tokens}", limit_kind="total_tokens"
-            )
+            raise SummaryBudgetExceededError(f"摘要总 Token 将达 {proj_total}，超出上限 {self.policy.max_total_tokens}", limit_kind="total_tokens")
         proj_cost = self.policy.estimate_cost_usd(proj_in, proj_out)
-        if self.policy.max_cost_usd is not None and self.policy.pricing_known and proj_cost is not None:
-            if proj_cost > self.policy.max_cost_usd:
-                raise SummaryBudgetExceededError(
-                    f"摘要累计预估费用将达 ${proj_cost:.6f}，超出上限 ${self.policy.max_cost_usd:.6f}",
-                    limit_kind="cost_usd",
-                )
+        if self.policy.max_cost_usd is not None and self.policy.pricing_known and proj_cost is not None and proj_cost > self.policy.max_cost_usd:
+            raise SummaryBudgetExceededError(f"摘要累计预估费用将达 ${proj_cost:.6f}，超出上限 ${self.policy.max_cost_usd:.6f}", limit_kind="cost_usd")
         return self.policy.estimate_cost_usd(est_in, est_out)
 
+    def _pop_reservation_locked(self, reservation_id: str) -> BudgetReservation | None:
+        active = self._active.pop(reservation_id, None)
+        if active is not None:
+            self._reserved_calls = max(0, self._reserved_calls - 1)
+            self._reserved_input_tokens = max(0, self._reserved_input_tokens - active.estimated_input)
+            self._reserved_output_tokens = max(0, self._reserved_output_tokens - active.estimated_output)
+        return active
+
     def reserve(self, estimated_input: int, estimated_output: int) -> BudgetReservation:
-        """在出站调用前原子预留预算，任一硬上限超限时立即抛 `SummaryBudgetExceededError`。"""
+        """在出站调用前原子预留预算并强制落盘；任一上限或持久化失败均回滚预留并阻断调用。"""
         est_in, est_out = max(0, int(estimated_input)), max(0, int(estimated_output))
         with self._lock:
             try:
@@ -317,24 +317,30 @@ class SummaryBudgetLedger:
                 self._reserved_input_tokens += est_in
                 self._reserved_output_tokens += est_out
                 self._active[res.reservation_id] = res
-        self._emit_state()
         if exceeded is not None:
+            try:
+                self._emit_state()
+            except Exception:  # noqa: BLE001
+                pass
             raise exceeded
+        try:
+            self._emit_state()
+        except Exception as exc:  # noqa: BLE001
+            with self._lock:
+                self._pop_reservation_locked(res.reservation_id)
+            if isinstance(exc, SummaryBudgetExceededError):
+                raise
+            raise SummaryBudgetPersistenceError(f"预算预留持久化失败：{exc}", limit_kind="persistence_failed") from exc
         return res
 
     def reconcile(
         self, reservation: BudgetReservation, actual_usage: dict[str, Any] | None = None, *, uncertain: bool = False
     ) -> None:
         """按上游实耗对账；若上游未上报用量或调用超时不确定，则保留保守预留并标记 `usage_uncertain=True`。"""
-        changed = False
         with self._lock:
-            active = self._active.pop(reservation.reservation_id, None)
+            active = self._pop_reservation_locked(reservation.reservation_id)
             if active is not None:
-                changed = True
                 active.reconciled = True
-                self._reserved_calls = max(0, self._reserved_calls - 1)
-                self._reserved_input_tokens = max(0, self._reserved_input_tokens - active.estimated_input)
-                self._reserved_output_tokens = max(0, self._reserved_output_tokens - active.estimated_output)
                 self._completed_calls += 1
                 reported_in, reported_out, has_reported = _extract_reported_usage(actual_usage)
                 if uncertain or not has_reported:
@@ -346,21 +352,16 @@ class SummaryBudgetLedger:
                 else:
                     self._actual_input_tokens += reported_in
                     self._actual_output_tokens += reported_out
-        if changed:
+        if active is not None:
             self._emit_state()
 
     def release_unused(self, reservation: BudgetReservation) -> None:
         """仅用于请求未发往网络前的本地校验失败场景，释放未消耗的预留。"""
-        changed = False
         with self._lock:
-            active = self._active.pop(reservation.reservation_id, None)
+            active = self._pop_reservation_locked(reservation.reservation_id)
             if active is not None:
-                changed = True
                 active.reconciled = True
-                self._reserved_calls = max(0, self._reserved_calls - 1)
-                self._reserved_input_tokens = max(0, self._reserved_input_tokens - active.estimated_input)
-                self._reserved_output_tokens = max(0, self._reserved_output_tokens - active.estimated_output)
-        if changed:
+        if active is not None:
             self._emit_state()
 
     def snapshot(self) -> dict[str, Any]:
@@ -368,21 +369,20 @@ class SummaryBudgetLedger:
         with self._lock:
             total_in = self._actual_input_tokens + self._reserved_input_tokens
             total_out = self._actual_output_tokens + self._reserved_output_tokens
-            cost_known = self.policy.pricing_known
-            est_cost = self.policy.estimate_cost_usd(total_in, total_out)
             elapsed = self._elapsed_offset + max(0.0, self._clock() - self._started_at)
             return {
                 "calls": self._completed_calls, "in_flight_calls": self._reserved_calls,
                 "input_tokens": self._actual_input_tokens, "output_tokens": self._actual_output_tokens,
                 "total_tokens": self._actual_input_tokens + self._actual_output_tokens,
                 "reserved_input_tokens": self._reserved_input_tokens, "reserved_output_tokens": self._reserved_output_tokens,
+                "active_reservations": [
+                    {"reservation_id": r.reservation_id, "estimated_input_tokens": r.estimated_input, "estimated_output_tokens": r.estimated_output}
+                    for r in self._active.values()
+                ],
+                "recovered_reservation_ids": list(self._recovered_reservation_ids[-200:]),
                 "usage_uncertain": self._usage_uncertain, "uncertain_calls": self._uncertain_calls,
                 "uncertain_tokens": self._uncertain_tokens, "budget_exceeded": self._budget_exceeded,
-                "limit_kind": self._limit_kind, "cost_known": cost_known, "estimated_cost_usd": est_cost,
-                "elapsed_seconds": round(elapsed, 3),
-                "limits": {
-                    "max_input_tokens": self.policy.max_input_tokens, "max_output_tokens": self.policy.max_output_tokens,
-                    "max_total_tokens": self.policy.max_total_tokens, "max_calls": self.policy.max_calls,
-                    "max_cost_usd": self.policy.max_cost_usd, "max_wall_clock_seconds": self.policy.max_wall_clock_seconds,
-                },
+                "limit_kind": self._limit_kind, "cost_known": self.policy.pricing_known,
+                "estimated_cost_usd": self.policy.estimate_cost_usd(total_in, total_out),
+                "elapsed_seconds": round(elapsed, 3), "limits": self.policy.limits_dict(),
             }

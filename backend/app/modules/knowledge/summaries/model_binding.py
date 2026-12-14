@@ -82,8 +82,7 @@ def compute_chat_fingerprint(cfg: ModelConfigRecord, *, prompt_version: str = PR
     """生成摘要对话模型的确定性指纹（chat:<sha256[:24]>）。"""
     parsed = urlparse(cfg.base_url or "")
     endpoint_id = f"{parsed.netloc.lower()}{parsed.path.rstrip('/')}" if parsed.netloc else cfg.provider
-    raw = f"{cfg.provider}|{endpoint_id}|{cfg.model_id}|{prompt_version}"
-    return f"chat:{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:24]}"
+    return f"chat:{hashlib.sha256(f'{cfg.provider}|{endpoint_id}|{cfg.model_id}|{prompt_version}'.encode()).hexdigest()[:24]}"
 
 
 def _build_available_binding(cfg: ModelConfigRecord, source: str) -> SummaryModelBinding:
@@ -101,10 +100,7 @@ def load_model_pricing(db: Session, model_config_id: int | None) -> dict[str, fl
     """只读查询模型单价；定价未知（unknown 或空值）时返回 None，严禁伪造 0 费用。"""
     if model_config_id is None:
         return None
-    row = db.execute(
-        sa.text("SELECT input_price_per_1k, output_price_per_1k, pricing_status FROM model_configs WHERE id = :mid"),
-        {"mid": int(model_config_id)},
-    ).mappings().first()
+    row = db.execute(sa.text("SELECT input_price_per_1k, output_price_per_1k, pricing_status FROM model_configs WHERE id = :mid"), {"mid": int(model_config_id)}).mappings().first()
     if row is None or str(row.get("pricing_status") or "").strip().lower() == "unknown":
         return None
     in_p, out_p = row.get("input_price_per_1k"), row.get("output_price_per_1k")
@@ -143,31 +139,21 @@ def resolve_effective_summary_model(
         return SummaryModelBinding(available=False, source="unavailable", unavailable_reason=exc.message)
     if default_cfg is not None:
         return _build_available_binding(default_cfg, "org_default")
-    return SummaryModelBinding(
-        available=False, source="unavailable",
-        unavailable_reason="未配置可用的对话模型（chat），请先在模型中心启用对话模型或使用原文抽取兜底",
-    )
+    return SummaryModelBinding(available=False, source="unavailable", unavailable_reason="未配置可用的对话模型（chat），请先在模型中心启用对话模型或使用原文抽取兜底")
 
 
 def _run_test_double_response(user_prompt: str, cfg: ModelConfigRecord) -> tuple[str, dict[str, Any]]:
     """隔离测试环境下的确定性 test_double 摘要响应（严禁在非测试环境启用）。"""
     eids = list(dict.fromkeys(_EVIDENCE_ID_RE.findall(user_prompt)))[:2]
     payload = {
-        "schema_version": 1,
-        "abstract": "基于已验证原文证据生成的结构化知识摘要（测试替身模型输出）。",
+        "schema_version": 1, "abstract": "基于已验证原文证据生成的结构化知识摘要（测试替身模型输出）。",
         "source_facts": [{"text": "原文已明确记录核心业务行为与输入输出要求。", "evidence_ids": eids[:1]}] if eids else [],
         "source_rules": [{"text": "系统需遵循原文约定的校验与约束规则。", "evidence_ids": eids[-1:]}] if eids else [],
         "source_constraints": [], "terms": [], "stated_flows": [], "unknowns": [], "limitations": [],
-        "test_suggestions": (
-            [{"kind": "inference", "title": "验证关键规则的正常与异常边界", "rationale": "基于已引用原文条款设计等价类与异常流用例。", "evidence_ids": eids[:1]}]
-            if eids else []
-        ),
+        "test_suggestions": [{"kind": "inference", "title": "验证关键规则的正常与异常边界", "rationale": "基于已引用原文条款设计等价类与异常流用例。", "evidence_ids": eids[:1]}] if eids else [],
     }
     p_tok = max(1, len(user_prompt) // 4)
-    usage = {
-        "prompt_tokens": p_tok, "completion_tokens": 120, "total_tokens": p_tok + 120,
-        "usage_reported": True, "model_id": cfg.model_id, "provider": "test_double", "latency_ms": 1.0,
-    }
+    usage = {"prompt_tokens": p_tok, "completion_tokens": 120, "total_tokens": p_tok + 120, "usage_reported": True, "model_id": cfg.model_id, "provider": "test_double", "latency_ms": 1.0}
     return json.dumps(payload, ensure_ascii=False), usage
 
 
@@ -258,6 +244,18 @@ def _reconcile_safe(ledger: SummaryBudgetLedger | None, res: Any, usage: dict[st
         ledger.reconcile(res, usage, uncertain=uncertain)
 
 
+def _bound_attempt_timeout(eff_timeout: float, ledger: SummaryBudgetLedger | None, res: Any = None) -> float:
+    """用剩余墙钟预算封顶单次请求超时；剩余预算耗尽时释放未发出预留并立即阻断。"""
+    if ledger is None:
+        return eff_timeout
+    rem = ledger.remaining_wall_clock_seconds()
+    if rem <= 0.0:
+        if res is not None:
+            ledger.release_unused(res)
+        raise SummaryBudgetExceededError("剩余墙钟预算已耗尽，已阻断出站请求", limit_kind="wall_clock")
+    return min(eff_timeout, rem)
+
+
 def _send_once(
     endpoint: str, headers: dict[str, str], body: dict[str, Any], timeout: float, ledger: SummaryBudgetLedger | None, res: Any
 ) -> tuple[httpx.Response | None, str | None, Exception | None]:
@@ -311,8 +309,9 @@ def _post_with_retry(
         if use_rf:
             body["response_format"] = {"type": "json_object"}
         res = ledger.reserve(est_in, eff_max_tokens) if ledger is not None else None
+        attempt_timeout = _bound_attempt_timeout(eff_timeout, ledger, res)
         started = time.perf_counter()
-        resp, err_kind, err_exc = _send_once(endpoint, headers, body, eff_timeout, ledger, res)
+        resp, err_kind, err_exc = _send_once(endpoint, headers, body, attempt_timeout, ledger, res)
         if err_kind is not None:
             if attempt < max_retries:
                 _wait_backoff(attempt, None, retry_cap, ledger, sleep_fn, cancel_check)
@@ -372,14 +371,12 @@ def call_summary_llm(
         eff_max_tokens = min(eff_max_tokens, max(128, int(budget_ledger.policy.max_output_tokens)))
     est_in = estimate_text_tokens(system_prompt) + estimate_text_tokens(user_prompt)
     if cfg.context_window > 0 and est_in > cfg.context_window and adapter is None and cfg.provider != "test_double":
-        raise SummaryLLMError(
-            f"摘要输入估算 Token（{est_in}）超出模型上下文窗口（{cfg.context_window}），已拒绝发送",
-            status_code=422, failure_category="input_too_large",
-        )
+        raise SummaryLLMError(f"摘要输入估算 Token（{est_in}）超出模型上下文窗口（{cfg.context_window}），已拒绝发送", status_code=422, failure_category="input_too_large")
     if adapter is not None:
         res = budget_ledger.reserve(est_in, eff_max_tokens) if budget_ledger is not None else None
+        attempt_timeout = _bound_attempt_timeout(eff_timeout, budget_ledger, res)
         try:
-            text, usage = adapter(active, system_prompt, user_prompt, eff_max_tokens, eff_timeout)
+            text, usage = adapter(active, system_prompt, user_prompt, eff_max_tokens, attempt_timeout)
         except Exception:
             _reconcile_safe(budget_ledger, res, None, uncertain=True)
             raise

@@ -15,7 +15,9 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.core.errors import AppError
-from app.modules.execution.models import Job
+from app.modules.execution.models import TERMINAL_JOB_STATUSES, Job
+from app.modules.knowledge.summaries.budget import SummaryBudgetLedger, SummaryBudgetPolicy
+from app.modules.knowledge.summaries.checkpoints import select_authoritative_budget_snapshot
 from app.modules.knowledge.summaries.manifest import ScopePlan
 
 
@@ -154,13 +156,132 @@ def update_continuation_after_batch(
     return merged
 
 
+def extract_inherited_budget_policy_dict(root_job: Job | None, source_job: Job | None) -> dict[str, Any] | None:
+    """从根任务（或父/来源任务）提取冻结的预算策略字典。"""
+    for candidate in (root_job, source_job):
+        if candidate is None:
+            continue
+        raw = (candidate.effective_config_json or {}).get("budget_policy")
+        if isinstance(raw, dict) and raw:
+            return dict(raw)
+    return None
+
+
+def _is_cumulative_budget_exhausted(policy: SummaryBudgetPolicy, auth_usage: dict[str, Any]) -> bool:
+    """结合 F01 未结清在途预留折算结果，判定根任务累计预算是否已耗尽。"""
+    if not auth_usage:
+        return False
+    if bool(auth_usage.get("budget_exceeded")):
+        return True
+    probe = SummaryBudgetLedger.from_snapshot(policy, auth_usage)
+    snap = probe.snapshot()
+    if (
+        snap["calls"] >= policy.max_calls
+        or snap["input_tokens"] >= policy.max_input_tokens
+        or snap["output_tokens"] >= policy.max_output_tokens
+        or snap["total_tokens"] >= policy.max_total_tokens
+        or probe.remaining_wall_clock_seconds() <= 0.0
+    ):
+        return True
+    if policy.max_cost_usd is not None and policy.pricing_known:
+        est_cost = snap.get("estimated_cost_usd")
+        if est_cost is not None and float(est_cost) >= policy.max_cost_usd:
+            return True
+    return False
+
+
+def _validate_continuation_rules(
+    db: Session,
+    project_id: int,
+    parent: Job,
+    root_job: Job,
+    *,
+    after_document_id: int | None,
+    internal_continuation: bool,
+    budget_override: dict[str, Any] | None,
+) -> None:
+    """校验父任务终态、同根无并发兄弟、游标匹配及根任务累计预算未耗尽。"""
+    if not internal_continuation:
+        if parent.status not in TERMINAL_JOB_STATUSES:
+            raise AppError(409, "PARENT_JOB_NOT_FINISHED", f"父摘要任务 #{parent.id} 尚未执行完成（当前状态：{parent.status}），无法续跑")
+        if parent.status != "succeeded":
+            raise AppError(409, "PARENT_JOB_NOT_CONTINUABLE", f"父摘要任务 #{parent.id} 状态为 {parent.status}，不允许续跑")
+    elif parent.status not in ("running", "succeeded"):
+        raise AppError(409, "PARENT_JOB_NOT_CONTINUABLE", f"父摘要任务 #{parent.id} 状态为 {parent.status}，不允许自动续跑")
+
+    sibling_stmt = select(Job.id).where(
+        Job.project_id == project_id,
+        Job.job_type == "knowledge_summary",
+        (Job.root_job_id == root_job.id) | (Job.id == root_job.id),
+        Job.status.notin_(TERMINAL_JOB_STATUSES),
+    )
+    if internal_continuation:
+        sibling_stmt = sibling_stmt.where(Job.id != parent.id)
+    if db.scalar(sibling_stmt.limit(1)) is not None:
+        raise AppError(409, "CONTINUATION_IN_PROGRESS", f"根任务 #{root_job.id} 下已有进行中的续跑批次，禁止并发续跑")
+
+    p_cont = extract_job_continuation_state(parent)
+    expected_after = p_cont.get("next_after_document_id")
+    if expected_after is None or int(p_cont.get("remaining_count") or 0) <= 0:
+        raise AppError(409, "CONTINUATION_NOT_AVAILABLE", "该摘要任务不存在可继续执行的剩余批次")
+    if after_document_id is None or int(after_document_id) != int(expected_after):
+        raise AppError(409, "CONTINUATION_CURSOR_MISMATCH", f"续跑游标不匹配：期望 after_document_id={expected_after}，实际收到 {after_document_id}")
+
+    if not budget_override:
+        policy_dict = extract_inherited_budget_policy_dict(root_job, parent)
+        if policy_dict is not None:
+            auth_usage = select_authoritative_budget_snapshot(root_job.usage_json, parent.usage_json)
+            if _is_cumulative_budget_exhausted(SummaryBudgetPolicy.from_dict(policy_dict), auth_usage):
+                raise AppError(409, "BUDGET_EXHAUSTED", "根任务累计预算已耗尽，无法继续续跑；如需继续请显式提供 budget_override")
+
+
+def validate_and_lock_continuation(
+    db: Session,
+    project_id: int,
+    parent_job_id: int,
+    *,
+    after_document_id: int | None,
+    internal_continuation: bool = False,
+    budget_override: dict[str, Any] | None = None,
+) -> tuple[Job, Job, Job | None]:
+    """锁定根任务与父任务，优先执行幂等命中检查，再校验续跑资格与累计预算（F02/F05）。"""
+    parent_ref = db.scalar(
+        select(Job).where(Job.id == parent_job_id, Job.project_id == project_id, Job.job_type == "knowledge_summary")
+    )
+    if parent_ref is None:
+        raise AppError(404, "SUMMARY_JOB_NOT_FOUND", f"父摘要任务 #{parent_job_id} 不存在")
+    root_id = int(parent_ref.root_job_id or parent_ref.id)
+    lock_ids = sorted({root_id, int(parent_ref.id)})
+    locked = list(db.scalars(select(Job).where(Job.id.in_(lock_ids)).order_by(Job.id.asc()).with_for_update()).all())
+    by_id = {j.id: j for j in locked}
+    parent, root_job = by_id.get(parent_ref.id), by_id.get(root_id)
+    if parent is None or root_job is None:
+        raise AppError(404, "SUMMARY_JOB_NOT_FOUND", f"父摘要任务 #{parent_job_id} 或根任务 #{root_id} 不存在")
+
+    if after_document_id is not None:
+        existing = find_existing_continuation_job(
+            db, project_id=project_id, root_job_id=root_id, after_document_id=int(after_document_id)
+        )
+        if existing is not None:
+            return parent, root_job, existing
+
+    _validate_continuation_rules(
+        db, project_id, parent, root_job,
+        after_document_id=after_document_id,
+        internal_continuation=internal_continuation,
+        budget_override=budget_override,
+    )
+    return parent, root_job, None
+
+
 def resolve_parent_continuation(
-    db: Session, project_id: int, parent_job_id: int | None, plan: ScopePlan
+    db: Session, project_id: int, parent_job_id: int | None, plan: ScopePlan, *,
+    parent_job: Job | None = None, root_job: Job | None = None,
 ) -> tuple[Job | None, int | None, str, str, dict[str, Any], dict[str, Any]]:
     """解析父任务续批链上下文并校验全量成员是否漂移。"""
     if parent_job_id is None:
         return None, None, uuid.uuid4().hex[:16], plan.scope_digest, {}, {}
-    parent = db.scalar(select(Job).where(Job.id == parent_job_id, Job.project_id == project_id, Job.job_type == "knowledge_summary"))
+    parent = parent_job or db.scalar(select(Job).where(Job.id == parent_job_id, Job.project_id == project_id, Job.job_type == "knowledge_summary"))
     if parent is None:
         raise AppError(404, "SUMMARY_JOB_NOT_FOUND", f"父摘要任务 #{parent_job_id} 不存在")
     root_id = int(parent.root_job_id or parent.id)
@@ -172,7 +293,36 @@ def resolve_parent_continuation(
             details={"frozen_manifest_digest": frozen_digest, "current_scope_digest": plan.scope_digest, "total_authorized": plan.total_authorized},
         )
     run_id = str(p_cont.get("run_id") or uuid.uuid4().hex[:16])
-    return parent, root_id, run_id, (frozen_digest or plan.scope_digest), p_cont, dict(parent.usage_json or {})
+    auth_usage = select_authoritative_budget_snapshot(root_job.usage_json if root_job else None, parent.usage_json)
+    return parent, root_id, run_id, (frozen_digest or plan.scope_digest), p_cont, auth_usage
+
+
+def resolve_submission_chain(
+    db: Session, project_id: int, req: Any, plan: ScopePlan, *,
+    internal_continuation: bool, budget_override: dict[str, Any] | None, inherit_from_job: Job | None,
+) -> tuple[Job | None, Job | None, int | None, str, str, dict[str, Any], dict[str, Any], Job | None]:
+    """统一解析提交任务的续跑/重试父根链上下文、累计预算与幂等已存在续跑任务。"""
+    if inherit_from_job is not None:
+        root_id = int(inherit_from_job.root_job_id or inherit_from_job.id)
+        locked_root = db.scalar(select(Job).where(Job.id == root_id).with_for_update())
+        parent_job = db.get(Job, inherit_from_job.parent_job_id) if inherit_from_job.parent_job_id else None
+        p_cont = extract_job_continuation_state(inherit_from_job)
+        run_id = str(p_cont.get("run_id") or uuid.uuid4().hex[:16])
+        frozen = str(p_cont.get("frozen_manifest_digest") or (inherit_from_job.payload or {}).get("frozen_manifest_digest") or plan.scope_digest)
+        usage = select_authoritative_budget_snapshot(locked_root.usage_json if locked_root else None, inherit_from_job.usage_json)
+        return parent_job, locked_root, root_id, run_id, frozen, p_cont, usage, None
+    locked_parent = locked_root = None
+    if req.parent_job_id is not None:
+        locked_parent, locked_root, existing = validate_and_lock_continuation(
+            db, project_id, req.parent_job_id, after_document_id=req.after_document_id,
+            internal_continuation=internal_continuation, budget_override=budget_override,
+        )
+        if existing is not None:
+            return locked_parent, locked_root, int(locked_root.id), "", "", {}, {}, existing
+    parent_job, root_id, run_id, frozen, p_cont, usage = resolve_parent_continuation(
+        db, project_id, req.parent_job_id, plan, parent_job=locked_parent, root_job=locked_root,
+    )
+    return parent_job, locked_root, root_id, run_id, frozen, p_cont, usage, None
 
 
 def build_continue_request_payload(
@@ -198,8 +348,8 @@ def maybe_enqueue_auto_continuation(
     *,
     budget_exhausted: bool,
     cancelled: bool,
-) -> int | None:
-    """当 `auto_continue=True` 且允许继续时，提交下一批次持久化任务并返回 `next_job_id`。"""
+) -> tuple[int | None, str | None]:
+    """当 `auto_continue=True` 且允许继续时，提交下一批次持久化任务并返回 `(next_job_id, dispatch_error)`。"""
     if (
         cancelled
         or budget_exhausted
@@ -208,7 +358,7 @@ def maybe_enqueue_auto_continuation(
         or continuation_state.get("membership_drifted")
         or continuation_state.get("next_after_document_id") is None
     ):
-        return None
+        return None, None
     from app.core.deps import AuthContext
     from app.modules.knowledge.summaries.jobs import continue_summary_job
     from app.modules.knowledge.summaries.schemas import SummaryJobContinueRequest
@@ -216,11 +366,11 @@ def maybe_enqueue_auto_continuation(
     with SessionLocal() as db:
         job = db.get(Job, job_id)
         if job is None or job.cancel_requested:
-            return None
+            return None, None
         auth = AuthContext(
             user_id=int(job.triggered_by or 0),
             username="summary_auto_continuation",
-            is_admin=True,
+            is_admin=False,
         )
         try:
             next_out = continue_summary_job(
@@ -232,6 +382,7 @@ def maybe_enqueue_auto_continuation(
                 auto_dispatch=True,
                 internal_continuation=True,
             )
-            return next_out.job_id
-        except Exception:  # noqa: BLE001
-            return None
+            return next_out.job_id, None
+        except Exception as exc:  # noqa: BLE001
+            err = (getattr(exc, "message", None) or str(exc) or exc.__class__.__name__)[:300]
+            return None, err

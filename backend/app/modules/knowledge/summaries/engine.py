@@ -19,6 +19,7 @@ from app.modules.knowledge.summaries import partitioner as _part
 from app.modules.knowledge.summaries.budget import SummaryBudgetExceededError, SummaryBudgetLedger
 from app.modules.knowledge.summaries.schemas import SummaryPayload
 from app.modules.knowledge.summaries.synthesis import (
+    ABORT_PERSISTENCE_CATEGORIES,
     BUDGET_CATEGORIES,
     SummaryRunResult,
     merge_usage,
@@ -61,6 +62,10 @@ def _execute_single_partition(
         )
         return validate_summary_output(raw_text, part.allowed_map, coverage_processed=1, coverage_total=1), usage, "", ""
     except SummaryBudgetExceededError as exc:
+        if exc.limit_kind == "cancelled":
+            return None, {}, "cancelled", exc.message
+        if exc.limit_kind in ABORT_PERSISTENCE_CATEGORIES:
+            return None, {}, exc.limit_kind, exc.message
         return None, {}, "budget_exhausted", exc.message
     except (_mb.SummaryLLMError, SummaryValidationError) as exc:
         if getattr(exc, "failure_category", "") == "cancelled":
@@ -95,6 +100,8 @@ def _run_section_partitions(
         usage_acc = merge_usage(usage_acc, part_usage)
         if fail_cat == "cancelled":
             return part_payloads, failed_units, chars_proc, len(partitions) - idx, usage_acc, True, False, "cancelled", fail_msg
+        if fail_cat in ABORT_PERSISTENCE_CATEGORIES:
+            return part_payloads, failed_units, chars_proc, len(partitions) - idx, usage_acc, False, False, fail_cat, fail_msg
         if fail_cat in BUDGET_CATEGORIES:
             budget_hit, pending_cnt, last_cat, last_msg = True, len(partitions) - idx, "budget_exhausted", fail_msg
             break
@@ -143,6 +150,8 @@ def summarize_section(
     )
     if cancelled:
         return SummaryRunResult(status="cancelled", coverage_processed=len(part_payloads), coverage_total=total_units, failure_category="cancelled", failure_message=last_msg, usage=usage_acc)
+    if last_cat in ABORT_PERSISTENCE_CATEGORIES:
+        return SummaryRunResult(status="failed", coverage_processed=len(part_payloads), coverage_total=total_units, failure_category=last_cat, failure_message=last_msg, usage=usage_acc)
     if not part_payloads:
         return SummaryRunResult(status="failed", coverage_processed=0, coverage_total=total_units, failure_category=last_cat or "all_partitions_failed", failure_message=last_msg or f"章节 [{sec_title}] 全部分区摘要均生成失败", usage=usage_acc)
     fb_mode = resolve_fallback_mode(part_payloads)
@@ -228,8 +237,9 @@ def summarize_document(
             fan_in=fan_in, heartbeat_cb=heartbeat_cb, require_budget_ledger=require_budget_ledger,
         )
         usage_acc = merge_usage(usage_acc, sec_res.usage)
-        if sec_res.status == "cancelled":
-            return SummaryRunResult(status="cancelled", coverage_processed=len(child_payloads), coverage_total=total, failure_category="cancelled", failure_message="任务在章节分片处理期间被取消", usage=usage_acc)
+        if sec_res.status == "cancelled" or sec_res.failure_category in ABORT_PERSISTENCE_CATEGORIES:
+            is_c = sec_res.status == "cancelled"
+            return SummaryRunResult(status="cancelled" if is_c else "failed", coverage_processed=len(child_payloads), coverage_total=total, failure_category="cancelled" if is_c else sec_res.failure_category, failure_message="任务在章节分片处理期间被取消" if is_c else sec_res.failure_message, usage=usage_acc)
         if sec_res.status in ("ready", "partial") and sec_res.payload is not None:
             child_payloads.append(sec_res.payload)
             cov = sec_res.payload.coverage
