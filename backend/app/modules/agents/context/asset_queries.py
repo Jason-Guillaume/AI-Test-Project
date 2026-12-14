@@ -13,10 +13,12 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.redaction import redact_sensitive_data
 from app.modules.api_testing.models import ApiDefinition
 from app.modules.automation.models import LocalProject, Pipeline, ScriptFileRevision
 from app.modules.defects.models import Defect
 from app.modules.knowledge.models import KnowledgeBase, KnowledgeDocument
+from app.modules.knowledge.reader_models import KnowledgeSection
 from app.modules.reports.models import Report
 from app.modules.test_management.models import BusinessScenario, TestCase, TestPoint, TestRequirement
 
@@ -127,6 +129,40 @@ def _resolve_knowledge_documents(db: Session, project_id: int, ids: list[int]) -
     ]
 
 
+def _resolve_knowledge_sections(db: Session, project_id: int, ids: list[int]) -> list[dict[str, Any]]:
+    """分块查询当前项目内活跃且关联文档未软删的知识章节投影，对摘录做脱敏与有界裁剪。"""
+    rows = db.execute(
+        select(KnowledgeSection, KnowledgeDocument.title)
+        .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeSection.document_id)
+        .where(
+            KnowledgeSection.project_id == project_id,
+            KnowledgeSection.id.in_(ids),
+            KnowledgeSection.is_active.is_(True),
+            KnowledgeDocument.project_id == project_id,
+            KnowledgeDocument.deleted_at.is_(None),
+        )
+    ).all()
+    return [
+        {
+            "resource_type": "knowledge_section",
+            "id": sec.id,
+            "document_id": sec.document_id,
+            "folder_id": sec.document_id,
+            "title": sec.title,
+            "document_title": doc_title,
+            "heading_path": sec.heading_path,
+            "document_version": sec.document_version,
+            "projection_revision": sec.projection_revision,
+            "version": f"v{sec.document_version}:{sec.projection_revision}",
+            "page_start": sec.page_start,
+            "page_end": sec.page_end,
+            "excerpt": redact_sensitive_data((sec.normalized_text or "")[:1200]),
+            "untrusted_data": True,
+        }
+        for sec, doc_title in rows
+    ]
+
+
 def _resolve_defects(db: Session, project_id: int, ids: list[int]) -> list[dict[str, Any]]:
     rows = db.scalars(select(Defect).where(Defect.project_id == project_id, Defect.id.in_(ids), Defect.deleted_at.is_(None))).all()
     return [
@@ -160,6 +196,7 @@ _RESOLVERS = {
     "script": _resolve_scripts,
     "knowledge_base": _resolve_knowledge_bases,
     "knowledge_document": _resolve_knowledge_documents,
+    "knowledge_section": _resolve_knowledge_sections,
     "defect": _resolve_defects,
     "report": _resolve_reports,
     "pipeline": _resolve_pipelines,
@@ -178,6 +215,28 @@ _AUDIT_MODELS: dict[str, tuple[Any, bool, bool]] = {
 }
 
 
+def _classify_missing_knowledge_sections(
+    db: Session, project_id: int, missing_ids: list[int], reasons: dict[int, str]
+) -> dict[int, str]:
+    """在当前项目内判别知识章节缺失原因（关联文档已软删或章节已退役）。"""
+    for chunk in _chunked(missing_ids):
+        rows = db.execute(
+            select(KnowledgeSection.id, KnowledgeSection.is_active, KnowledgeDocument.deleted_at)
+            .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeSection.document_id)
+            .where(
+                KnowledgeSection.project_id == project_id,
+                KnowledgeDocument.project_id == project_id,
+                KnowledgeSection.id.in_(chunk),
+            )
+        ).all()
+        for sid, is_active, doc_deleted_at in rows:
+            if doc_deleted_at is not None:
+                reasons[int(sid)] = "soft_deleted"
+            elif not is_active:
+                reasons[int(sid)] = "archived"
+    return reasons
+
+
 def _classify_missing_reasons(
     db: Session, project_id: int, resource_type: str, missing_ids: list[int]
 ) -> dict[int, str]:
@@ -194,6 +253,9 @@ def _classify_missing_reasons(
                 if st == "archived":
                     reasons[int(pid)] = "archived"
         return reasons
+
+    if resource_type == "knowledge_section":
+        return _classify_missing_knowledge_sections(db, project_id, missing_ids, reasons)
 
     meta = _AUDIT_MODELS.get(resource_type)
     if meta is None:

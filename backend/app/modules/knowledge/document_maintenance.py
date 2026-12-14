@@ -18,6 +18,10 @@ from app.modules.knowledge.indexing import (
 )
 from app.modules.knowledge.kb_ops import get_doc_or_404
 from app.modules.knowledge.models import KnowledgeDocument, KnowledgeDocumentVersion
+from app.modules.knowledge.summaries.engine import (
+    mark_aggregate_summaries_stale,
+    mark_document_summaries_stale,
+)
 from app.modules.system.service import record_audit
 
 
@@ -50,6 +54,19 @@ def reparse_or_reindex_document(
     """触发文档重新解析或重新向量化索引。"""
     org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
     doc = get_doc_or_404(db, project_id=project_id, document_id=document_id)
+    if reparse_from_artifact:
+        mark_document_summaries_stale(
+            db,
+            project_id=project_id,
+            document_id=doc.id,
+            reason="文档触发重新解析，原文投影可能变化",
+        )
+        mark_aggregate_summaries_stale(
+            db,
+            project_id=project_id,
+            knowledge_base_id=doc.knowledge_base_id,
+            reason=f"文档「{doc.title}」重新解析",
+        )
     schedule_or_run_index(
         db,
         doc=doc,
@@ -128,6 +145,15 @@ def batch_delete_documents(
             doc.index_status = "deleted"
             doc.updated_at = now
 
+    kb_ids = {d.knowledge_base_id for d in docs}
+    for kb_id in kb_ids:
+        mark_aggregate_summaries_stale(
+            db,
+            project_id=project_id,
+            knowledge_base_id=kb_id,
+            reason="知识库文档已删除，成员清单发生变化",
+        )
+
     record_audit(
         db,
         action="knowledge.doc.hard_delete" if hard_delete else "knowledge.doc.soft_delete",
@@ -171,6 +197,13 @@ def restore_documents(
         doc.index_status = "indexed" if doc.chunk_count > 0 else "pending"
         doc.updated_at = now
     reactivated = activate_document_chunks(db, found_ids)
+    for kb_id in {d.knowledge_base_id for d in docs}:
+        mark_aggregate_summaries_stale(
+            db,
+            project_id=project_id,
+            knowledge_base_id=kb_id,
+            reason="知识库文档已从回收站恢复，成员清单发生变化",
+        )
 
     record_audit(
         db,

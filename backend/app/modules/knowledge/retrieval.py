@@ -5,11 +5,12 @@ import logging
 import time
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.observability import TraceRecorder
-from app.modules.knowledge.models import KnowledgeBase
+from app.modules.knowledge.models import KnowledgeBase, KnowledgeSection
 from app.modules.knowledge.retrieval_fusion import (
     apply_rerank,
     assemble_search_hits,
@@ -64,6 +65,39 @@ def _resolve_effective_config(primary_kb: KnowledgeBase | None, req: KnowledgeSe
         "strict_rerank": cfg.rerank_failure_policy == "strict",
     }
     return cfg, opts
+
+
+def _attach_hit_section_ids(db: Session, project_id: int, hits: list[Any]) -> None:
+    """批量关联检索命中对应的活跃阅读章节 ID（单次查询，避免 N+1）。"""
+    doc_ids = list({h.document_id for h in hits})
+    if not doc_ids:
+        return
+    rows = db.execute(
+        select(
+            KnowledgeSection.id,
+            KnowledgeSection.document_id,
+            KnowledgeSection.document_version,
+            KnowledgeSection.heading_path,
+            KnowledgeSection.title,
+        ).where(
+            KnowledgeSection.project_id == project_id,
+            KnowledgeSection.document_id.in_(doc_ids),
+            KnowledgeSection.is_active.is_(True),
+        )
+    ).all()
+    exact_map: dict[tuple[int, int, str], int] = {}
+    fallback_map: dict[tuple[int, int], int] = {}
+    for sec_id, doc_id, doc_ver, heading_path, title in rows:
+        fallback_map.setdefault((doc_id, doc_ver), sec_id)
+        if heading_path:
+            exact_map.setdefault((doc_id, doc_ver, heading_path), sec_id)
+        if title:
+            exact_map.setdefault((doc_id, doc_ver, title), sec_id)
+    for hit in hits:
+        sec_id = exact_map.get((hit.document_id, hit.document_version, hit.section_path))
+        if sec_id is None:
+            sec_id = fallback_map.get((hit.document_id, hit.document_version))
+        hit.section_id = sec_id
 
 
 def _resolve_mode_label(*, effective_vector: bool, effective_keyword: bool, degraded: bool, rerank_status: str) -> str:
@@ -236,6 +270,7 @@ def hybrid_search(
         fused, project_id=project_id, role=role, top_k=opts["top_k"], score_threshold=cfg.score_threshold,
         dedup_by_doc=cfg.deduplicate_by_document, max_chunks_per_document=cfg.max_chunks_per_document,
     )
+    _attach_hit_section_ids(db, project_id, hits)
     total_ms = round((time.perf_counter() - t0) * 1000, 2)
     mode = _resolve_mode_label(
         effective_vector=effective_vector, effective_keyword=effective_keyword,

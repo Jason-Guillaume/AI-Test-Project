@@ -104,9 +104,9 @@ def test_postgres_varchar32_historical_upgrade_downgrade_and_reupgrade() -> None
         assert "web_ui_assets" not in tables_after_down
         assert "data_asset_bindings" not in tables_after_down
 
-        # 4. 再次升级至 head
-        res = _run_alembic(["upgrade", "head"], db_url)
-        assert res.returncode == 0, f"re-upgrade head 失败:\n{res.stdout}\n{res.stderr}"
+        # 4. 升级至 pipeline_attempt_history 并验证 attempts 列升降级
+        res = _run_alembic(["upgrade", "pipeline_attempt_history"], db_url)
+        assert res.returncode == 0, f"升级 pipeline_attempt_history 失败:\n{res.stdout}\n{res.stderr}"
         tables_after_reup = set(inspect(engine).get_table_names())
         assert "web_ui_assets" in tables_after_reup
         assert "data_asset_bindings" in tables_after_reup
@@ -116,9 +116,17 @@ def test_postgres_varchar32_historical_upgrade_downgrade_and_reupgrade() -> None
         assert res.returncode == 0, res.stderr
         assert "attempts" not in {c["name"] for c in inspect(engine).get_columns("pipeline_step_runs")}
         assert "web_ui_assets" in inspect(engine).get_table_names()
+
+        # 4b. 升级至最新 head（add_knowledge_center_tables）并验证知识中心表升降级
         res = _run_alembic(["upgrade", "head"], db_url)
         assert res.returncode == 0, res.stderr
         assert "attempts" in {c["name"] for c in inspect(engine).get_columns("pipeline_step_runs")}
+        assert {"knowledge_sections", "knowledge_summaries"}.issubset(set(inspect(engine).get_table_names()))
+        res = _run_alembic(["downgrade", "-1"], db_url)
+        assert res.returncode == 0, res.stderr
+        assert "knowledge_sections" not in inspect(engine).get_table_names()
+        res = _run_alembic(["upgrade", "head"], db_url)
+        assert res.returncode == 0, res.stderr
 
         # 5. 空库全量初始化到 head
         with engine.begin() as conn:
@@ -127,6 +135,6 @@ def test_postgres_varchar32_historical_upgrade_downgrade_and_reupgrade() -> None
         assert res.returncode == 0, f"空库初始化 head 失败:\n{res.stdout}\n{res.stderr}"
         with engine.connect() as conn:
             fresh_ver = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-        assert fresh_ver == "pipeline_attempt_history"
+        assert fresh_ver == "add_knowledge_center_tables"
     finally:
         engine.dispose()

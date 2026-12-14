@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context
+from app.modules.knowledge.integrations.router import router as integrations_router
+from app.modules.knowledge.reader.router import router as reader_router
 from app.modules.knowledge.schemas import (
     AgentKnowledgeSearchResponse,
     BatchDocumentIdsRequest,
@@ -31,13 +33,14 @@ from app.modules.knowledge.schemas import (
     RebuildStartOut,
 )
 from app.modules.knowledge.service import KnowledgeService
+from app.modules.knowledge.summaries.router import router as summaries_router
 
 router = APIRouter(tags=["knowledge"])
-
+router.include_router(reader_router)
+router.include_router(summaries_router)
+router.include_router(integrations_router)
 
 # ─── 项目级知识库 ──────────────────────────────────────────────────────────────
-
-
 @router.get("/projects/{project_id}/knowledge/bases", response_model=list[KnowledgeBaseOut])
 def list_knowledge_bases(
     project_id: int,

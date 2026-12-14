@@ -22,6 +22,7 @@ from app.modules.knowledge.chunk_persistence import (
 from app.modules.knowledge.chunking import ChunkingOutcome, compute_content_hash, run_chunking_pipeline
 from app.modules.knowledge.models import KnowledgeBase, KnowledgeDocument, KnowledgeDocumentVersion
 from app.modules.knowledge.parsers import ParsedDocument, parse_document
+from app.modules.knowledge.reader.projection import build_document_projection
 from app.modules.knowledge.schemas import ChunkingConfig, RetrievalConfig
 
 logger = logging.getLogger(__name__)
@@ -224,6 +225,8 @@ def index_document_pipeline(
             db, doc=doc, kb=kb, chunk_outcome=chunk_outcome, emb_res=emb_res,
             vec_count=vec_count, generation=generation, stage_inactive=stage_inactive,
         )
+        if not stage_inactive:
+            build_document_projection(db, doc, parsed_blocks=parsed.blocks)
         if job is not None:
             ExecutionService.finish_job(db, job, status="succeeded")
         db.flush()

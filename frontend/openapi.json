@@ -32430,6 +32430,1896 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/knowledge/overview": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-center"
+        ],
+        "summary": "Get Overview Endpoint",
+        "description": "获取知识中心概览统计、主题分组、最近更新与健康检查建议。",
+        "operationId": "get_overview_endpoint_api_v1_projects__project_id__knowledge_overview_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "knowledge_base_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Knowledge Base Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeOverviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/catalog": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-center"
+        ],
+        "summary": "Get Catalog Endpoint",
+        "description": "分页查询知识文档目录（不含正文与向量数据）。",
+        "operationId": "get_catalog_endpoint_api_v1_projects__project_id__knowledge_catalog_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "knowledge_base_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Knowledge Base Id"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "name": "source_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Type"
+            }
+          },
+          {
+            "name": "parse_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Parse Status"
+            }
+          },
+          {
+            "name": "summary_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Summary Status"
+            }
+          },
+          {
+            "name": "review_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Review Status"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogPageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-center"
+        ],
+        "summary": "Get Document Detail Endpoint",
+        "description": "获取受保护知识文档详情与活跃阅读投影元数据。",
+        "operationId": "get_document_detail_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Update Document",
+        "operationId": "update_document_api_v1_projects__project_id__knowledge_documents__document_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnowledgeDocUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeDocOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/sections": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-center"
+        ],
+        "summary": "List Sections Endpoint",
+        "description": "分页查询文档章节树节点。",
+        "operationId": "list_sections_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__sections_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "parent_section_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Parent Section Id"
+            }
+          },
+          {
+            "name": "root_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Root Only"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SectionPageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/sections/{section_id}": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-center"
+        ],
+        "summary": "Get Section Detail Endpoint",
+        "description": "获取单章节详情、规范化原文块及当前摘要。",
+        "operationId": "get_section_detail_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__sections__section_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "section_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Section Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SectionDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/content": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-center"
+        ],
+        "summary": "Get Document Content Endpoint",
+        "description": "分页获取文档有界规范化原文块（字节上限 64KB）。",
+        "operationId": "get_document_content_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__content_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "section_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Section Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Page Size"
+            }
+          },
+          {
+            "name": "max_bytes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 65536,
+              "minimum": 1024,
+              "default": 65536,
+              "title": "Max Bytes"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentContentPageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/chunk-page": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-center"
+        ],
+        "summary": "List Chunk Page Endpoint",
+        "description": "分页查询文档技术切片明细（不含向量数组）。",
+        "operationId": "list_chunk_page_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__chunk_page_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "section_path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Section Path"
+            }
+          },
+          {
+            "name": "chunk_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Chunk Type"
+            }
+          },
+          {
+            "name": "include_inactive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Inactive"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChunkPageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/version-page": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-center"
+        ],
+        "summary": "List Version Page Endpoint",
+        "description": "分页查询文档历史版本列表。",
+        "operationId": "list_version_page_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__version_page_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionPageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/version-page/{version_number}": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-center"
+        ],
+        "summary": "Get Version Detail Endpoint",
+        "description": "获取单版本元信息及有界内容预览。",
+        "operationId": "get_version_detail_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__version_page__version_number__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "version_number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version Number"
+            }
+          },
+          {
+            "name": "max_bytes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 65536,
+              "minimum": 1024,
+              "default": 32768,
+              "title": "Max Bytes"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/compare": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-center"
+        ],
+        "summary": "Compare Versions Endpoint",
+        "description": "对比同一文档两个版本的规范化原文差异及摘要变化。",
+        "operationId": "compare_versions_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__compare_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "from_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "From Version"
+            }
+          },
+          {
+            "name": "to_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "To Version"
+            }
+          },
+          {
+            "name": "max_lines",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2000,
+              "minimum": 10,
+              "default": 400,
+              "title": "Max Lines"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionCompareOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/evidence/resolve": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-center"
+        ],
+        "summary": "Resolve Evidence Endpoint",
+        "description": "按不可变证据锚点解析并校验规范化原文摘录。",
+        "operationId": "resolve_evidence_endpoint_api_v1_projects__project_id__knowledge_evidence_resolve_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "document_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Document Version"
+            }
+          },
+          {
+            "name": "section_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Section Id"
+            }
+          },
+          {
+            "name": "block_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Block Id"
+            }
+          },
+          {
+            "name": "start_offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Offset"
+            }
+          },
+          {
+            "name": "end_offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Offset"
+            }
+          },
+          {
+            "name": "excerpt_hash",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Excerpt Hash"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceResolveOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/summaries": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-summaries"
+        ],
+        "summary": "List Project Summaries",
+        "description": "分页查询项目内知识摘要当前态与历史修订。",
+        "operationId": "list_project_summaries_api_v1_projects__project_id__knowledge_summaries_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "scope_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope Type"
+            }
+          },
+          {
+            "name": "scope_key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope Key"
+            }
+          },
+          {
+            "name": "knowledge_base_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Knowledge Base Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "section_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Section Id"
+            }
+          },
+          {
+            "name": "generation_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Generation Status"
+            }
+          },
+          {
+            "name": "review_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Review Status"
+            }
+          },
+          {
+            "name": "current_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Current Only"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryListOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/summary-jobs/preview": {
+      "post": {
+        "tags": [
+          "knowledge",
+          "knowledge-summaries"
+        ],
+        "summary": "Preview Project Summary Job",
+        "description": "零模型调用预览摘要范围、批量上限与 Token 预算。",
+        "operationId": "preview_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs_preview_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummaryJobPreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryJobPreviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/summary-jobs": {
+      "post": {
+        "tags": [
+          "knowledge",
+          "knowledge-summaries"
+        ],
+        "summary": "Create Project Summary Job",
+        "description": "幂等入队知识摘要后台任务。",
+        "operationId": "create_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummaryJobCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryJobOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/summary-jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-summaries"
+        ],
+        "summary": "Get Project Summary Job",
+        "description": "查询摘要任务执行状态、覆盖度与脱敏用量。",
+        "operationId": "get_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs__job_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryJobOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/summary-jobs/{job_id}/cancel": {
+      "post": {
+        "tags": [
+          "knowledge",
+          "knowledge-summaries"
+        ],
+        "summary": "Cancel Project Summary Job",
+        "description": "取消排队中或运行中的摘要任务。",
+        "operationId": "cancel_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs__job_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryJobOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/summary-jobs/{job_id}/retry": {
+      "post": {
+        "tags": [
+          "knowledge",
+          "knowledge-summaries"
+        ],
+        "summary": "Retry Project Summary Job",
+        "description": "重试已失败、已取消或超时的摘要任务。",
+        "operationId": "retry_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs__job_id__retry_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryJobOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/summaries/{summary_id}/review": {
+      "post": {
+        "tags": [
+          "knowledge",
+          "knowledge-summaries"
+        ],
+        "summary": "Review Project Summary",
+        "description": "对摘要执行人工审核通过或驳回（带乐观锁校验）。",
+        "operationId": "review_project_summary_api_v1_projects__project_id__knowledge_summaries__summary_id__review_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "summary_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Summary Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummaryReviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeSummaryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/related-assets": {
+      "get": {
+        "tags": [
+          "knowledge",
+          "knowledge-integrations"
+        ],
+        "summary": "Get Document Related Assets",
+        "description": "获取文档经核验的真实业务资产同步关联列表。",
+        "operationId": "get_document_related_assets_api_v1_projects__project_id__knowledge_documents__document_id__related_assets_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelatedAssetsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/knowledge/handoff/preview": {
+      "post": {
+        "tags": [
+          "knowledge",
+          "knowledge-integrations"
+        ],
+        "summary": "Post Agent Handoff Preview",
+        "description": "生成知识交接给 SuperAgent 的有界 Scope Manifest 与预填提示词预览（不触发 LLM 调用）。",
+        "operationId": "post_agent_handoff_preview_api_v1_projects__project_id__knowledge_handoff_preview_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentHandoffPreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentHandoffPreviewResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/knowledge/bases": {
       "get": {
         "tags": [
@@ -33272,72 +35162,6 @@
         },
         "responses": {
           "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/KnowledgeDocOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}": {
-      "patch": {
-        "tags": [
-          "knowledge"
-        ],
-        "summary": "Update Document",
-        "operationId": "update_document_api_v1_projects__project_id__knowledge_documents__document_id__patch",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "document_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Document Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/KnowledgeDocUpdate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -34588,6 +36412,266 @@
           "message"
         ],
         "title": "AgentDebugRequest"
+      },
+      "AgentHandoffPreviewRequest": {
+        "properties": {
+          "action_key": {
+            "type": "string",
+            "enum": [
+              "extract_test_points",
+              "generate_test_cases",
+              "analyze_security_risks",
+              "analyze_version_diff",
+              "check_test_coverage",
+              "knowledge_qa"
+            ],
+            "title": "Action Key",
+            "default": "knowledge_qa"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Base Id"
+          },
+          "section_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Section Ids"
+          },
+          "excerpt_anchor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExcerptAnchor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_document_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Document Version"
+          },
+          "expected_projection_revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Projection Revision"
+          },
+          "compare_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compare Version"
+          },
+          "user_note": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "User Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "AgentHandoffPreviewRequest",
+        "description": "智能体知识交接范围预览请求（零 LLM 调用，仅校验并生成 Scope Manifest）。"
+      },
+      "AgentHandoffPreviewResponse": {
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "title": "Project Id"
+          },
+          "effective_role": {
+            "type": "string",
+            "title": "Effective Role"
+          },
+          "action_key": {
+            "type": "string",
+            "enum": [
+              "extract_test_points",
+              "generate_test_cases",
+              "analyze_security_risks",
+              "analyze_version_diff",
+              "check_test_coverage",
+              "knowledge_qa"
+            ],
+            "title": "Action Key"
+          },
+          "action_label": {
+            "type": "string",
+            "title": "Action Label"
+          },
+          "access_mode": {
+            "type": "string",
+            "enum": [
+              "read_only",
+              "draft_generation"
+            ],
+            "title": "Access Mode"
+          },
+          "allowed": {
+            "type": "boolean",
+            "title": "Allowed"
+          },
+          "allowed_actions": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "extract_test_points",
+                "generate_test_cases",
+                "analyze_security_risks",
+                "analyze_version_diff",
+                "check_test_coverage",
+                "knowledge_qa"
+              ]
+            },
+            "type": "array",
+            "title": "Allowed Actions"
+          },
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/HandoffPresetOut"
+            },
+            "type": "array",
+            "title": "Presets"
+          },
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "document_title": {
+            "type": "string",
+            "title": "Document Title"
+          },
+          "document_version": {
+            "type": "integer",
+            "title": "Document Version"
+          },
+          "projection_revision": {
+            "type": "string",
+            "title": "Projection Revision"
+          },
+          "pinned_sections": {
+            "items": {
+              "$ref": "#/components/schemas/HandoffPinnedSection"
+            },
+            "type": "array",
+            "title": "Pinned Sections"
+          },
+          "has_excerpt_anchor": {
+            "type": "boolean",
+            "title": "Has Excerpt Anchor",
+            "default": false
+          },
+          "manifest_digest": {
+            "type": "string",
+            "title": "Manifest Digest"
+          },
+          "estimated_tokens": {
+            "type": "integer",
+            "title": "Estimated Tokens"
+          },
+          "scope_drifted": {
+            "type": "boolean",
+            "title": "Scope Drifted",
+            "default": false
+          },
+          "drift_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Drift Warnings"
+          },
+          "prefilled_prompt": {
+            "type": "string",
+            "title": "Prefilled Prompt"
+          },
+          "context_refs": {
+            "items": {
+              "$ref": "#/components/schemas/HandoffContextRef"
+            },
+            "type": "array",
+            "title": "Context Refs"
+          },
+          "page_context_hint": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Page Context Hint"
+          },
+          "requires_user_confirmation": {
+            "type": "boolean",
+            "title": "Requires User Confirmation",
+            "default": true
+          },
+          "confirmation_notice": {
+            "type": "string",
+            "title": "Confirmation Notice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id",
+          "effective_role",
+          "action_key",
+          "action_label",
+          "access_mode",
+          "allowed",
+          "allowed_actions",
+          "presets",
+          "document_id",
+          "document_title",
+          "document_version",
+          "projection_revision",
+          "manifest_digest",
+          "estimated_tokens",
+          "prefilled_prompt",
+          "confirmation_notice"
+        ],
+        "title": "AgentHandoffPreviewResponse",
+        "description": "智能体知识交接预览响应（含清单摘要、漂移告警、预填提示词与上下文引用）。"
       },
       "AgentKnowledgeSearchResponse": {
         "properties": {
@@ -41127,6 +43211,170 @@
         ],
         "title": "CaseRunTargetOut"
       },
+      "CatalogDocumentItemOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "project_id": {
+            "type": "integer",
+            "title": "Project Id"
+          },
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Base Id"
+          },
+          "knowledge_base_name": {
+            "type": "string",
+            "title": "Knowledge Base Name",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "source_type": {
+            "type": "string",
+            "title": "Source Type"
+          },
+          "source_origin": {
+            "type": "string",
+            "title": "Source Origin"
+          },
+          "source_ref": {
+            "type": "string",
+            "title": "Source Ref"
+          },
+          "current_version": {
+            "type": "integer",
+            "title": "Current Version"
+          },
+          "index_status": {
+            "type": "string",
+            "title": "Index Status"
+          },
+          "parse_status": {
+            "type": "string",
+            "title": "Parse Status"
+          },
+          "keyword_status": {
+            "type": "string",
+            "title": "Keyword Status"
+          },
+          "vector_status": {
+            "type": "string",
+            "title": "Vector Status"
+          },
+          "chunk_count": {
+            "type": "integer",
+            "title": "Chunk Count"
+          },
+          "vector_chunk_count": {
+            "type": "integer",
+            "title": "Vector Chunk Count"
+          },
+          "section_count": {
+            "type": "integer",
+            "title": "Section Count",
+            "default": 0
+          },
+          "summary_status": {
+            "type": "string",
+            "title": "Summary Status",
+            "default": "not_generated"
+          },
+          "review_status": {
+            "type": "string",
+            "title": "Review Status",
+            "default": "not_reviewed"
+          },
+          "content_hash": {
+            "type": "string",
+            "title": "Content Hash"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "title",
+          "category",
+          "source_type",
+          "source_origin",
+          "source_ref",
+          "current_version",
+          "index_status",
+          "parse_status",
+          "keyword_status",
+          "vector_status",
+          "chunk_count",
+          "vector_chunk_count",
+          "content_hash",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CatalogDocumentItemOut",
+        "description": "文档目录分页单项（不含全文与向量数据）。"
+      },
+      "CatalogPageOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogDocumentItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total",
+          "has_more"
+        ],
+        "title": "CatalogPageOut",
+        "description": "文档目录分页响应。"
+      },
       "ChangePasswordRequest": {
         "properties": {
           "old_password": {
@@ -41209,6 +43457,134 @@
         ],
         "title": "ChatTurnRequest"
       },
+      "ChunkPageItemOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "version_number": {
+            "type": "integer",
+            "title": "Version Number"
+          },
+          "index_generation": {
+            "type": "integer",
+            "title": "Index Generation"
+          },
+          "chunk_index": {
+            "type": "integer",
+            "title": "Chunk Index"
+          },
+          "section_path": {
+            "type": "string",
+            "title": "Section Path"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "chunk_type": {
+            "type": "string",
+            "title": "Chunk Type"
+          },
+          "token_count": {
+            "type": "integer",
+            "title": "Token Count"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "content_hash": {
+            "type": "string",
+            "title": "Content Hash"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "has_embedding": {
+            "type": "boolean",
+            "title": "Has Embedding"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "document_id",
+          "version_number",
+          "index_generation",
+          "chunk_index",
+          "section_path",
+          "chunk_type",
+          "token_count",
+          "content",
+          "content_hash",
+          "is_active",
+          "has_embedding",
+          "created_at"
+        ],
+        "title": "ChunkPageItemOut",
+        "description": "技术切片分页单项（不暴露向量数组）。"
+      },
+      "ChunkPageOut": {
+        "properties": {
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChunkPageItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "items",
+          "page",
+          "page_size",
+          "total",
+          "has_more"
+        ],
+        "title": "ChunkPageOut",
+        "description": "技术切片分页响应。"
+      },
       "ChunkPreviewItemOut": {
         "properties": {
           "chunk_index": {
@@ -41219,6 +43595,17 @@
             "type": "string",
             "title": "Section Path",
             "default": ""
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
           },
           "page_number": {
             "anyOf": [
@@ -44509,6 +46896,331 @@
         "type": "object",
         "title": "DefectUpdate"
       },
+      "DocumentContentBlockOut": {
+        "properties": {
+          "section_id": {
+            "type": "integer",
+            "title": "Section Id"
+          },
+          "section_title": {
+            "type": "string",
+            "title": "Section Title"
+          },
+          "heading_path": {
+            "type": "string",
+            "title": "Heading Path"
+          },
+          "block_id": {
+            "type": "string",
+            "title": "Block Id"
+          },
+          "block_type": {
+            "type": "string",
+            "title": "Block Type"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "start_offset": {
+            "type": "integer",
+            "title": "Start Offset"
+          },
+          "end_offset": {
+            "type": "integer",
+            "title": "End Offset"
+          },
+          "coord_system": {
+            "type": "string",
+            "title": "Coord System",
+            "default": "unicode_codepoint_v1"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "excerpt_hash": {
+            "type": "string",
+            "title": "Excerpt Hash"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata"
+          }
+        },
+        "type": "object",
+        "required": [
+          "section_id",
+          "section_title",
+          "heading_path",
+          "block_id",
+          "block_type",
+          "text",
+          "start_offset",
+          "end_offset",
+          "excerpt_hash"
+        ],
+        "title": "DocumentContentBlockOut",
+        "description": "文档规范化原文内容块（携带所属章节与码点坐标）。"
+      },
+      "DocumentContentPageOut": {
+        "properties": {
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "document_version": {
+            "type": "integer",
+            "title": "Document Version"
+          },
+          "projection_revision": {
+            "type": "string",
+            "title": "Projection Revision",
+            "default": ""
+          },
+          "is_chunk_fallback": {
+            "type": "boolean",
+            "title": "Is Chunk Fallback",
+            "default": false
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentContentBlockOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          },
+          "returned_bytes": {
+            "type": "integer",
+            "title": "Returned Bytes"
+          },
+          "max_bytes": {
+            "type": "integer",
+            "title": "Max Bytes"
+          },
+          "truncated_by_bytes": {
+            "type": "boolean",
+            "title": "Truncated By Bytes",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "document_version",
+          "items",
+          "page",
+          "page_size",
+          "total",
+          "has_more",
+          "returned_bytes",
+          "max_bytes"
+        ],
+        "title": "DocumentContentPageOut",
+        "description": "文档有界规范化原文分页响应（严禁降级拼叠重叠 RAG 切片）。"
+      },
+      "DocumentDetailOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "project_id": {
+            "type": "integer",
+            "title": "Project Id"
+          },
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Base Id"
+          },
+          "knowledge_base_name": {
+            "type": "string",
+            "title": "Knowledge Base Name",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "source_type": {
+            "type": "string",
+            "title": "Source Type"
+          },
+          "source_origin": {
+            "type": "string",
+            "title": "Source Origin"
+          },
+          "source_ref": {
+            "type": "string",
+            "title": "Source Ref"
+          },
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "current_version": {
+            "type": "integer",
+            "title": "Current Version"
+          },
+          "content_hash": {
+            "type": "string",
+            "title": "Content Hash"
+          },
+          "index_status": {
+            "type": "string",
+            "title": "Index Status"
+          },
+          "parse_status": {
+            "type": "string",
+            "title": "Parse Status"
+          },
+          "keyword_status": {
+            "type": "string",
+            "title": "Keyword Status"
+          },
+          "vector_status": {
+            "type": "string",
+            "title": "Vector Status"
+          },
+          "parser_used": {
+            "type": "string",
+            "title": "Parser Used"
+          },
+          "chunker_used": {
+            "type": "string",
+            "title": "Chunker Used"
+          },
+          "chunk_count": {
+            "type": "integer",
+            "title": "Chunk Count"
+          },
+          "vector_chunk_count": {
+            "type": "integer",
+            "title": "Vector Chunk Count"
+          },
+          "section_count": {
+            "type": "integer",
+            "title": "Section Count"
+          },
+          "version_count": {
+            "type": "integer",
+            "title": "Version Count"
+          },
+          "active_projection_revision": {
+            "type": "string",
+            "title": "Active Projection Revision",
+            "default": ""
+          },
+          "parser_fingerprint": {
+            "type": "string",
+            "title": "Parser Fingerprint",
+            "default": ""
+          },
+          "current_summary": {
+            "$ref": "#/components/schemas/SummaryStatusBriefOut"
+          },
+          "metadata_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata Json"
+          },
+          "index_error": {
+            "type": "string",
+            "title": "Index Error",
+            "default": ""
+          },
+          "indexed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indexed At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "title",
+          "category",
+          "source_type",
+          "source_origin",
+          "source_ref",
+          "current_version",
+          "content_hash",
+          "index_status",
+          "parse_status",
+          "keyword_status",
+          "vector_status",
+          "parser_used",
+          "chunker_used",
+          "chunk_count",
+          "vector_chunk_count",
+          "section_count",
+          "version_count",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DocumentDetailOut",
+        "description": "受保护知识文档详情（含活跃阅读投影、章节数、版本数与当前摘要状态）。"
+      },
       "DraftReviewAction": {
         "properties": {
           "draft_id": {
@@ -44568,7 +47280,8 @@
             "type": "string",
             "enum": [
               "embedding",
-              "rerank"
+              "rerank",
+              "chat"
             ],
             "title": "Model Kind"
           },
@@ -44841,6 +47554,217 @@
         },
         "type": "object",
         "title": "EnvironmentUpdateRequest"
+      },
+      "EvidenceResolveOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "excerpt_mismatch",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": ""
+          },
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "document_version": {
+            "type": "integer",
+            "title": "Document Version"
+          },
+          "document_title": {
+            "type": "string",
+            "title": "Document Title",
+            "default": ""
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
+          "section_title": {
+            "type": "string",
+            "title": "Section Title",
+            "default": ""
+          },
+          "heading_path": {
+            "type": "string",
+            "title": "Heading Path",
+            "default": ""
+          },
+          "projection_revision": {
+            "type": "string",
+            "title": "Projection Revision",
+            "default": ""
+          },
+          "block_id": {
+            "type": "string",
+            "title": "Block Id",
+            "default": ""
+          },
+          "block_type": {
+            "type": "string",
+            "title": "Block Type",
+            "default": ""
+          },
+          "start_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Offset"
+          },
+          "end_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Offset"
+          },
+          "coord_system": {
+            "type": "string",
+            "title": "Coord System",
+            "default": "unicode_codepoint_v1"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt",
+            "default": ""
+          },
+          "block_text": {
+            "type": "string",
+            "title": "Block Text",
+            "default": ""
+          },
+          "expected_excerpt_hash": {
+            "type": "string",
+            "title": "Expected Excerpt Hash",
+            "default": ""
+          },
+          "actual_excerpt_hash": {
+            "type": "string",
+            "title": "Actual Excerpt Hash",
+            "default": ""
+          },
+          "content_hash": {
+            "type": "string",
+            "title": "Content Hash",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "document_id",
+          "document_version"
+        ],
+        "title": "EvidenceResolveOut",
+        "description": "不可变原文证据锚点解析响应。"
+      },
+      "ExcerptAnchor": {
+        "properties": {
+          "block_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Id"
+          },
+          "start_offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Offset"
+          },
+          "end_offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Offset"
+          },
+          "excerpt_text": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Excerpt Text",
+            "default": ""
+          },
+          "excerpt_hash": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt Hash"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          }
+        },
+        "type": "object",
+        "title": "ExcerptAnchor",
+        "description": "用户显式圈选的有界原文摘录锚点。"
       },
       "ExecuteRequest": {
         "properties": {
@@ -45654,6 +48578,205 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HandoffContextRef": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "resource_type": {
+            "type": "string",
+            "title": "Resource Type"
+          },
+          "resource_id": {
+            "type": "integer",
+            "title": "Resource Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Revision"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "default": ""
+          },
+          "project_id": {
+            "type": "integer",
+            "title": "Project Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "resource_type",
+          "resource_id",
+          "label",
+          "revision",
+          "project_id"
+        ],
+        "title": "HandoffContextRef",
+        "description": "兼容 PageContext / SuperAgentPanel / ContextResolver 的上下文引用项。"
+      },
+      "HandoffPinnedSection": {
+        "properties": {
+          "section_id": {
+            "type": "integer",
+            "title": "Section Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "heading_path": {
+            "type": "string",
+            "title": "Heading Path"
+          },
+          "page_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Start"
+          },
+          "page_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page End"
+          },
+          "estimated_tokens": {
+            "type": "integer",
+            "title": "Estimated Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "section_id",
+          "title",
+          "heading_path",
+          "estimated_tokens"
+        ],
+        "title": "HandoffPinnedSection",
+        "description": "已钉选并经服务端鉴权核验的章节摘要信息。"
+      },
+      "HandoffPresetOut": {
+        "properties": {
+          "action_key": {
+            "type": "string",
+            "enum": [
+              "extract_test_points",
+              "generate_test_cases",
+              "analyze_security_risks",
+              "analyze_version_diff",
+              "check_test_coverage",
+              "knowledge_qa"
+            ],
+            "title": "Action Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "access_mode": {
+            "type": "string",
+            "enum": [
+              "read_only",
+              "draft_generation"
+            ],
+            "title": "Access Mode"
+          },
+          "allowed": {
+            "type": "boolean",
+            "title": "Allowed"
+          },
+          "disabled_reason": {
+            "type": "string",
+            "title": "Disabled Reason",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "action_key",
+          "label",
+          "description",
+          "access_mode",
+          "allowed"
+        ],
+        "title": "HandoffPresetOut",
+        "description": "单个智能体知识交接动作预设及其当前角色可用状态。"
+      },
+      "HealthActionItemOut": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ],
+            "title": "Severity"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "document_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Document Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "severity",
+          "title",
+          "count",
+          "detail"
+        ],
+        "title": "HealthActionItemOut",
+        "description": "知识概览可执行健康检查项。"
       },
       "HumanRequestOut": {
         "properties": {
@@ -46963,6 +50086,17 @@
             ],
             "title": "Rerank Model Id"
           },
+          "summary_model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Model Id"
+          },
           "chunking_config": {
             "anyOf": [
               {
@@ -46975,6 +50109,16 @@
           },
           "retrieval_config": {
             "$ref": "#/components/schemas/RetrievalConfig"
+          },
+          "summary_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SummaryConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "authorized_asset_types": {
             "items": {
@@ -47148,6 +50292,22 @@
             ],
             "title": "Rerank Model Id"
           },
+          "summary_model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Model Id"
+          },
+          "summary_config_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Summary Config Json"
+          },
           "active_index_generation": {
             "type": "integer",
             "title": "Active Index Generation",
@@ -47318,6 +50478,17 @@
             ],
             "title": "Rerank Model Id"
           },
+          "summary_model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Model Id"
+          },
           "chunking_config": {
             "anyOf": [
               {
@@ -47332,6 +50503,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/RetrievalConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SummaryConfig"
               },
               {
                 "type": "null"
@@ -47414,6 +50595,17 @@
             "type": "string",
             "title": "Section Path",
             "default": ""
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
           },
           "page_number": {
             "anyOf": [
@@ -47521,6 +50713,17 @@
             "type": "string",
             "title": "Section Path",
             "default": ""
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
           },
           "page_number": {
             "anyOf": [
@@ -48012,6 +51215,17 @@
             "title": "Section Path",
             "default": ""
           },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
           "page_number": {
             "anyOf": [
               {
@@ -48201,6 +51415,130 @@
         ],
         "title": "KnowledgeModelOptionOut",
         "description": "项目内可选的组织授权 Embedding/Rerank 模型（无明文凭据）。"
+      },
+      "KnowledgeOverviewOut": {
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "title": "Project Id"
+          },
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Base Id"
+          },
+          "active_documents": {
+            "type": "integer",
+            "title": "Active Documents"
+          },
+          "parsed_documents": {
+            "type": "integer",
+            "title": "Parsed Documents"
+          },
+          "available_sections": {
+            "type": "integer",
+            "title": "Available Sections"
+          },
+          "active_chunks": {
+            "type": "integer",
+            "title": "Active Chunks"
+          },
+          "keyword_indexed_documents": {
+            "type": "integer",
+            "title": "Keyword Indexed Documents"
+          },
+          "vector_indexed_documents": {
+            "type": "integer",
+            "title": "Vector Indexed Documents"
+          },
+          "summarized_documents": {
+            "type": "integer",
+            "title": "Summarized Documents"
+          },
+          "keyword_coverage_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword Coverage Ratio"
+          },
+          "vector_coverage_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vector Coverage Ratio"
+          },
+          "summary_coverage_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Coverage Ratio"
+          },
+          "topic_cards": {
+            "items": {
+              "$ref": "#/components/schemas/TopicCardOut"
+            },
+            "type": "array",
+            "title": "Topic Cards"
+          },
+          "recent_updates": {
+            "items": {
+              "$ref": "#/components/schemas/RecentUpdateOut"
+            },
+            "type": "array",
+            "title": "Recent Updates"
+          },
+          "health_items": {
+            "items": {
+              "$ref": "#/components/schemas/HealthActionItemOut"
+            },
+            "type": "array",
+            "title": "Health Items"
+          },
+          "summary_preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SummaryStatusBriefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id",
+          "active_documents",
+          "parsed_documents",
+          "available_sections",
+          "active_chunks",
+          "keyword_indexed_documents",
+          "vector_indexed_documents",
+          "summarized_documents"
+        ],
+        "title": "KnowledgeOverviewOut",
+        "description": "知识中心概览聚合视图（零分母覆盖率必须返回 None）。"
       },
       "KnowledgeSearchRequest": {
         "properties": {
@@ -48499,6 +51837,265 @@
         ],
         "title": "KnowledgeSearchRequest",
         "description": "混合检索请求契约（支持 REST、策略对比调试与 Agent Runtime 共用）。"
+      },
+      "KnowledgeSummaryOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "project_id": {
+            "type": "integer",
+            "title": "Project Id"
+          },
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Base Id"
+          },
+          "scope_type": {
+            "type": "string",
+            "title": "Scope Type"
+          },
+          "scope_key": {
+            "type": "string",
+            "title": "Scope Key"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "document_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Version"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
+          "projection_revision": {
+            "type": "string",
+            "title": "Projection Revision"
+          },
+          "revision_number": {
+            "type": "integer",
+            "title": "Revision Number"
+          },
+          "is_current": {
+            "type": "boolean",
+            "title": "Is Current"
+          },
+          "supersedes_summary_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Summary Id"
+          },
+          "input_manifest_hash": {
+            "type": "string",
+            "title": "Input Manifest Hash"
+          },
+          "prompt_version": {
+            "type": "string",
+            "title": "Prompt Version"
+          },
+          "output_schema_version": {
+            "type": "integer",
+            "title": "Output Schema Version"
+          },
+          "model_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Config Id"
+          },
+          "model_fingerprint": {
+            "type": "string",
+            "title": "Model Fingerprint"
+          },
+          "generation_status": {
+            "type": "string",
+            "title": "Generation Status"
+          },
+          "stale_reason": {
+            "type": "string",
+            "title": "Stale Reason"
+          },
+          "failure_category": {
+            "type": "string",
+            "title": "Failure Category"
+          },
+          "failure_message": {
+            "type": "string",
+            "title": "Failure Message"
+          },
+          "summary_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Summary Json"
+          },
+          "summary_text": {
+            "type": "string",
+            "title": "Summary Text"
+          },
+          "coverage_processed": {
+            "type": "integer",
+            "title": "Coverage Processed"
+          },
+          "coverage_total": {
+            "type": "integer",
+            "title": "Coverage Total"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "review_status": {
+            "type": "string",
+            "title": "Review Status"
+          },
+          "reviewed_by": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed By"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "review_comment": {
+            "type": "string",
+            "title": "Review Comment"
+          },
+          "review_revision": {
+            "type": "integer",
+            "title": "Review Revision"
+          },
+          "usage_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Usage Json"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "knowledge_base_id",
+          "scope_type",
+          "scope_key",
+          "document_id",
+          "document_version",
+          "section_id",
+          "projection_revision",
+          "revision_number",
+          "is_current",
+          "supersedes_summary_id",
+          "input_manifest_hash",
+          "prompt_version",
+          "output_schema_version",
+          "model_config_id",
+          "model_fingerprint",
+          "generation_status",
+          "stale_reason",
+          "failure_category",
+          "failure_message",
+          "summary_json",
+          "summary_text",
+          "coverage_processed",
+          "coverage_total",
+          "job_id",
+          "review_status",
+          "reviewed_by",
+          "reviewed_at",
+          "review_comment",
+          "review_revision",
+          "usage_json",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "KnowledgeSummaryOut",
+        "description": "不可变摘要修订对外响应模型。"
       },
       "LinkedCaseItemOut": {
         "properties": {
@@ -55315,6 +58912,66 @@
         "type": "object",
         "title": "PublishRevisionRequest"
       },
+      "ReaderBlockOut": {
+        "properties": {
+          "block_id": {
+            "type": "string",
+            "title": "Block Id"
+          },
+          "block_type": {
+            "type": "string",
+            "title": "Block Type",
+            "default": "text"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "start_offset": {
+            "type": "integer",
+            "title": "Start Offset"
+          },
+          "end_offset": {
+            "type": "integer",
+            "title": "End Offset"
+          },
+          "coord_system": {
+            "type": "string",
+            "title": "Coord System",
+            "default": "unicode_codepoint_v1"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "excerpt_hash": {
+            "type": "string",
+            "title": "Excerpt Hash"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata"
+          }
+        },
+        "type": "object",
+        "required": [
+          "block_id",
+          "text",
+          "start_offset",
+          "end_offset",
+          "excerpt_hash"
+        ],
+        "title": "ReaderBlockOut",
+        "description": "规范化原文块（基于 unicode_codepoint_v1 码点偏移与 SHA-256 摘录指纹）。"
+      },
       "RebuildPreviewOut": {
         "properties": {
           "knowledge_base_id": {
@@ -55458,6 +59115,56 @@
           "message"
         ],
         "title": "RebuildStartOut"
+      },
+      "RecentUpdateOut": {
+        "properties": {
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "source_type": {
+            "type": "string",
+            "title": "Source Type"
+          },
+          "current_version": {
+            "type": "integer",
+            "title": "Current Version"
+          },
+          "parse_status": {
+            "type": "string",
+            "title": "Parse Status"
+          },
+          "summary_status": {
+            "type": "string",
+            "title": "Summary Status",
+            "default": "not_generated"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "title",
+          "category",
+          "source_type",
+          "current_version",
+          "parse_status",
+          "updated_at"
+        ],
+        "title": "RecentUpdateOut",
+        "description": "知识概览最近更新文档项。"
       },
       "RecycleBatchRestoreRequest": {
         "properties": {
@@ -55953,6 +59660,103 @@
           "restored"
         ],
         "title": "RecycleRestoreItemResult"
+      },
+      "RelatedAssetItem": {
+        "properties": {
+          "asset_type": {
+            "type": "string",
+            "title": "Asset Type"
+          },
+          "asset_id": {
+            "type": "integer",
+            "title": "Asset Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "subtitle": {
+            "type": "string",
+            "title": "Subtitle",
+            "default": ""
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "provenance": {
+            "type": "string",
+            "const": "business_sync",
+            "title": "Provenance",
+            "default": "business_sync"
+          },
+          "source_ref": {
+            "type": "string",
+            "title": "Source Ref"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified",
+            "default": true
+          },
+          "route_path": {
+            "type": "string",
+            "title": "Route Path"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata"
+          }
+        },
+        "type": "object",
+        "required": [
+          "asset_type",
+          "asset_id",
+          "title",
+          "source_ref",
+          "route_path"
+        ],
+        "title": "RelatedAssetItem",
+        "description": "经服务端核验的真实关联业务资产条目（仅来源于 business_sync）。"
+      },
+      "RelatedAssetsResponse": {
+        "properties": {
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedAssetItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "notice": {
+            "type": "string",
+            "title": "Notice",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "total"
+        ],
+        "title": "RelatedAssetsResponse",
+        "description": "文档关联业务资产列表响应。"
       },
       "ReportCreateFromRunRequest": {
         "properties": {
@@ -57347,6 +61151,209 @@
         "title": "ScriptSearchOut",
         "description": "受控全文搜索响应。"
       },
+      "SectionDetailOut": {
+        "properties": {
+          "section": {
+            "$ref": "#/components/schemas/SectionNodeOut"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ReaderBlockOut"
+            },
+            "type": "array",
+            "title": "Blocks"
+          },
+          "normalized_text": {
+            "type": "string",
+            "title": "Normalized Text"
+          },
+          "current_summary": {
+            "$ref": "#/components/schemas/SummaryStatusBriefOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "section",
+          "blocks",
+          "normalized_text"
+        ],
+        "title": "SectionDetailOut",
+        "description": "单章节阅读详情（规范化原文块 + 当前章节摘要）。"
+      },
+      "SectionNodeOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "document_version": {
+            "type": "integer",
+            "title": "Document Version"
+          },
+          "projection_revision": {
+            "type": "string",
+            "title": "Projection Revision"
+          },
+          "parent_section_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Section Id"
+          },
+          "section_key": {
+            "type": "string",
+            "title": "Section Key"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "ordinal": {
+            "type": "integer",
+            "title": "Ordinal"
+          },
+          "depth": {
+            "type": "integer",
+            "title": "Depth"
+          },
+          "heading_path": {
+            "type": "string",
+            "title": "Heading Path"
+          },
+          "is_synthetic": {
+            "type": "boolean",
+            "title": "Is Synthetic"
+          },
+          "page_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Start"
+          },
+          "page_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page End"
+          },
+          "block_count": {
+            "type": "integer",
+            "title": "Block Count",
+            "default": 0
+          },
+          "char_count": {
+            "type": "integer",
+            "title": "Char Count",
+            "default": 0
+          },
+          "content_hash": {
+            "type": "string",
+            "title": "Content Hash"
+          },
+          "child_count": {
+            "type": "integer",
+            "title": "Child Count",
+            "default": 0
+          },
+          "summary_status": {
+            "type": "string",
+            "title": "Summary Status",
+            "default": "not_generated"
+          },
+          "review_status": {
+            "type": "string",
+            "title": "Review Status",
+            "default": "not_reviewed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "document_id",
+          "document_version",
+          "projection_revision",
+          "section_key",
+          "title",
+          "ordinal",
+          "depth",
+          "heading_path",
+          "is_synthetic",
+          "content_hash"
+        ],
+        "title": "SectionNodeOut",
+        "description": "章节树节点视图。"
+      },
+      "SectionPageOut": {
+        "properties": {
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "document_version": {
+            "type": "integer",
+            "title": "Document Version"
+          },
+          "projection_revision": {
+            "type": "string",
+            "title": "Projection Revision",
+            "default": ""
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SectionNodeOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "document_version",
+          "items",
+          "page",
+          "page_size",
+          "total",
+          "has_more"
+        ],
+        "title": "SectionPageOut",
+        "description": "章节树分页响应。"
+      },
       "SecurityDefectDraftOut": {
         "properties": {
           "finding_id": {
@@ -58058,6 +62065,606 @@
         "type": "object",
         "title": "StageTimingsOut",
         "description": "检索各阶段独立耗时（毫秒）。"
+      },
+      "SummaryConfig": {
+        "properties": {
+          "auto_summarize": {
+            "type": "boolean",
+            "title": "Auto Summarize",
+            "default": false
+          },
+          "prompt_version": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Prompt Version",
+            "default": "kc-summary-v1"
+          },
+          "max_batch_documents": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Max Batch Documents",
+            "default": 20
+          },
+          "max_input_tokens": {
+            "type": "integer",
+            "maximum": 32000.0,
+            "minimum": 500.0,
+            "title": "Max Input Tokens",
+            "default": 6000
+          },
+          "max_output_tokens": {
+            "type": "integer",
+            "maximum": 8192.0,
+            "minimum": 256.0,
+            "title": "Max Output Tokens",
+            "default": 1500
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "maximum": 180.0,
+            "minimum": 5.0,
+            "title": "Timeout Seconds",
+            "default": 45
+          },
+          "max_retries": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Max Retries",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "title": "SummaryConfig",
+        "description": "知识库摘要自动化与预算配置（默认关闭自动摘要，需显式开启）。"
+      },
+      "SummaryJobCreateRequest": {
+        "properties": {
+          "scope_type": {
+            "type": "string",
+            "enum": [
+              "section",
+              "document",
+              "topic",
+              "base"
+            ],
+            "title": "Scope Type"
+          },
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Base Id"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "document_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Document Ids"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
+          "topic_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Key"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "model_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Config Id"
+          },
+          "max_batch_documents": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Max Batch Documents",
+            "default": 20
+          },
+          "force_regenerate": {
+            "type": "boolean",
+            "title": "Force Regenerate",
+            "default": false
+          },
+          "allow_extractive_fallback": {
+            "type": "boolean",
+            "title": "Allow Extractive Fallback",
+            "default": true
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope_type"
+        ],
+        "title": "SummaryJobCreateRequest",
+        "description": "提交摘要生成后台任务请求。"
+      },
+      "SummaryJobOut": {
+        "properties": {
+          "job_id": {
+            "type": "integer",
+            "title": "Job Id"
+          },
+          "project_id": {
+            "type": "integer",
+            "title": "Project Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "phase": {
+            "type": "string",
+            "title": "Phase",
+            "default": ""
+          },
+          "progress": {
+            "type": "integer",
+            "title": "Progress",
+            "default": 0
+          },
+          "deduplicated": {
+            "type": "boolean",
+            "title": "Deduplicated",
+            "default": false
+          },
+          "summary_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Summary Ids"
+          },
+          "coverage_processed": {
+            "type": "integer",
+            "title": "Coverage Processed",
+            "default": 0
+          },
+          "coverage_total": {
+            "type": "integer",
+            "title": "Coverage Total",
+            "default": 0
+          },
+          "error_message": {
+            "type": "string",
+            "title": "Error Message",
+            "default": ""
+          },
+          "usage": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Usage"
+          },
+          "result_summary": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Result Summary"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "project_id",
+          "status"
+        ],
+        "title": "SummaryJobOut",
+        "description": "摘要后台任务状态、覆盖度与脱敏用量视图。"
+      },
+      "SummaryJobPreviewOut": {
+        "properties": {
+          "scope_type": {
+            "type": "string",
+            "title": "Scope Type"
+          },
+          "scope_key": {
+            "type": "string",
+            "title": "Scope Key"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count"
+          },
+          "section_count": {
+            "type": "integer",
+            "title": "Section Count"
+          },
+          "estimated_input_tokens": {
+            "type": "integer",
+            "title": "Estimated Input Tokens"
+          },
+          "max_batch_documents": {
+            "type": "integer",
+            "title": "Max Batch Documents"
+          },
+          "truncated_document_count": {
+            "type": "integer",
+            "title": "Truncated Document Count",
+            "default": 0
+          },
+          "manifest_digest": {
+            "type": "string",
+            "title": "Manifest Digest"
+          },
+          "model_available": {
+            "type": "boolean",
+            "title": "Model Available"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name",
+            "default": ""
+          },
+          "model_fingerprint": {
+            "type": "string",
+            "title": "Model Fingerprint",
+            "default": ""
+          },
+          "will_use_extractive_fallback": {
+            "type": "boolean",
+            "title": "Will Use Extractive Fallback",
+            "default": false
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope_type",
+          "scope_key",
+          "document_count",
+          "section_count",
+          "estimated_input_tokens",
+          "max_batch_documents",
+          "manifest_digest",
+          "model_available"
+        ],
+        "title": "SummaryJobPreviewOut",
+        "description": "摘要任务预览结果（范围统计、Token 估算与模型可用性）。"
+      },
+      "SummaryJobPreviewRequest": {
+        "properties": {
+          "scope_type": {
+            "type": "string",
+            "enum": [
+              "section",
+              "document",
+              "topic",
+              "base"
+            ],
+            "title": "Scope Type"
+          },
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Base Id"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "document_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Document Ids"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
+          "topic_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Key"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "model_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Config Id"
+          },
+          "max_batch_documents": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Max Batch Documents",
+            "default": 20
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope_type"
+        ],
+        "title": "SummaryJobPreviewRequest",
+        "description": "摘要任务预览与预算估算请求（零模型调用）。"
+      },
+      "SummaryListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeSummaryOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "SummaryListOut",
+        "description": "摘要分页列表响应。"
+      },
+      "SummaryReviewRequest": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "rejected"
+            ],
+            "title": "Decision"
+          },
+          "comment": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Comment",
+            "default": ""
+          },
+          "expected_review_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Review Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decision",
+          "expected_review_revision"
+        ],
+        "title": "SummaryReviewRequest",
+        "description": "摘要人工审核请求（乐观锁防并发覆盖）。"
+      },
+      "SummaryStatusBriefOut": {
+        "properties": {
+          "summary_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Id"
+          },
+          "generation_status": {
+            "type": "string",
+            "title": "Generation Status",
+            "default": "not_generated"
+          },
+          "review_status": {
+            "type": "string",
+            "title": "Review Status",
+            "default": "not_reviewed"
+          },
+          "revision_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Number"
+          },
+          "stale_reason": {
+            "type": "string",
+            "title": "Stale Reason",
+            "default": ""
+          },
+          "summary_text": {
+            "type": "string",
+            "title": "Summary Text",
+            "default": ""
+          },
+          "summary_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Summary Json"
+          },
+          "coverage_processed": {
+            "type": "integer",
+            "title": "Coverage Processed",
+            "default": 0
+          },
+          "coverage_total": {
+            "type": "integer",
+            "title": "Coverage Total",
+            "default": 0
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "title": "SummaryStatusBriefOut",
+        "description": "作用域当前摘要状态与审核态简要视图。"
       },
       "SuperAgentArtifactOut": {
         "properties": {
@@ -61911,6 +66518,74 @@
         ],
         "title": "ToolInvokeRequest"
       },
+      "TopicCardOut": {
+        "properties": {
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Base Id"
+          },
+          "knowledge_base_name": {
+            "type": "string",
+            "title": "Knowledge Base Name",
+            "default": ""
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count"
+          },
+          "parsed_count": {
+            "type": "integer",
+            "title": "Parsed Count"
+          },
+          "summarized_count": {
+            "type": "integer",
+            "title": "Summarized Count"
+          },
+          "summary_coverage_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Coverage Ratio"
+          },
+          "latest_updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "document_count",
+          "parsed_count",
+          "summarized_count"
+        ],
+        "title": "TopicCardOut",
+        "description": "知识概览主题分组卡片。"
+      },
       "UploadFileSpec": {
         "properties": {
           "field_name": {
@@ -62135,6 +66810,273 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VersionCompareOut": {
+        "properties": {
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "from_version": {
+            "type": "integer",
+            "title": "From Version"
+          },
+          "to_version": {
+            "type": "integer",
+            "title": "To Version"
+          },
+          "from_content_hash": {
+            "type": "string",
+            "title": "From Content Hash"
+          },
+          "to_content_hash": {
+            "type": "string",
+            "title": "To Content Hash"
+          },
+          "changed": {
+            "type": "boolean",
+            "title": "Changed"
+          },
+          "added_lines": {
+            "type": "integer",
+            "title": "Added Lines"
+          },
+          "removed_lines": {
+            "type": "integer",
+            "title": "Removed Lines"
+          },
+          "diff_lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Diff Lines"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "max_lines": {
+            "type": "integer",
+            "title": "Max Lines"
+          },
+          "from_summary": {
+            "$ref": "#/components/schemas/SummaryStatusBriefOut"
+          },
+          "to_summary": {
+            "$ref": "#/components/schemas/SummaryStatusBriefOut"
+          },
+          "summary_changed": {
+            "type": "boolean",
+            "title": "Summary Changed",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "from_version",
+          "to_version",
+          "from_content_hash",
+          "to_content_hash",
+          "changed",
+          "added_lines",
+          "removed_lines",
+          "diff_lines",
+          "truncated",
+          "max_lines"
+        ],
+        "title": "VersionCompareOut",
+        "description": "双版本规范化原文与摘要有界对比响应。"
+      },
+      "VersionDetailOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "version_number": {
+            "type": "integer",
+            "title": "Version Number"
+          },
+          "content_hash": {
+            "type": "string",
+            "title": "Content Hash"
+          },
+          "change_note": {
+            "type": "string",
+            "title": "Change Note"
+          },
+          "chunk_count": {
+            "type": "integer",
+            "title": "Chunk Count"
+          },
+          "index_status": {
+            "type": "string",
+            "title": "Index Status"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "content_preview": {
+            "type": "string",
+            "title": "Content Preview",
+            "default": ""
+          },
+          "total_bytes": {
+            "type": "integer",
+            "title": "Total Bytes",
+            "default": 0
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          },
+          "projection_revision": {
+            "type": "string",
+            "title": "Projection Revision",
+            "default": ""
+          },
+          "section_count": {
+            "type": "integer",
+            "title": "Section Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "document_id",
+          "version_number",
+          "content_hash",
+          "change_note",
+          "chunk_count",
+          "index_status",
+          "created_at"
+        ],
+        "title": "VersionDetailOut",
+        "description": "文档单版本有界预览详情。"
+      },
+      "VersionPageItemOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "version_number": {
+            "type": "integer",
+            "title": "Version Number"
+          },
+          "content_hash": {
+            "type": "string",
+            "title": "Content Hash"
+          },
+          "change_note": {
+            "type": "string",
+            "title": "Change Note"
+          },
+          "chunk_count": {
+            "type": "integer",
+            "title": "Chunk Count"
+          },
+          "index_status": {
+            "type": "string",
+            "title": "Index Status"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "document_id",
+          "version_number",
+          "content_hash",
+          "change_note",
+          "chunk_count",
+          "index_status",
+          "created_at"
+        ],
+        "title": "VersionPageItemOut",
+        "description": "文档历史版本分页单项。"
+      },
+      "VersionPageOut": {
+        "properties": {
+          "document_id": {
+            "type": "integer",
+            "title": "Document Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VersionPageItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "items",
+          "page",
+          "page_size",
+          "total",
+          "has_more"
+        ],
+        "title": "VersionPageOut",
+        "description": "文档历史版本分页响应。"
       },
       "WebAuthProfileCreate": {
         "properties": {

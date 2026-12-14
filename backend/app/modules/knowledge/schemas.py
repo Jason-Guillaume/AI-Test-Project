@@ -99,6 +99,18 @@ class RetrievalConfig(BaseModel):
     embedding_dim: int = Field(256, ge=64, le=3072)
 
 
+class SummaryConfig(BaseModel):
+    """知识库摘要自动化与预算配置（默认关闭自动摘要，需显式开启）。"""
+
+    auto_summarize: bool = False
+    prompt_version: str = Field("kc-summary-v1", max_length=32)
+    max_batch_documents: int = Field(20, ge=1, le=50)
+    max_input_tokens: int = Field(6000, ge=500, le=32000)
+    max_output_tokens: int = Field(1500, ge=256, le=8192)
+    timeout_seconds: int = Field(45, ge=5, le=180)
+    max_retries: int = Field(1, ge=0, le=3)
+
+
 class KnowledgeBaseCreate(BaseModel):
     """创建项目级知识库请求。"""
 
@@ -107,8 +119,10 @@ class KnowledgeBaseCreate(BaseModel):
     description: str = Field("", max_length=2000)
     embedding_model_id: int | None = None
     rerank_model_id: int | None = None
+    summary_model_id: int | None = None
     chunking_config: ChunkingConfig | None = None
     retrieval_config: RetrievalConfig = Field(default_factory=RetrievalConfig)
+    summary_config: SummaryConfig | None = None
     authorized_asset_types: list[str] = Field(default_factory=list)
     is_default: bool = False
 
@@ -121,8 +135,10 @@ class KnowledgeBaseUpdate(BaseModel):
     description: str | None = Field(None, max_length=2000)
     embedding_model_id: int | None = None
     rerank_model_id: int | None = None
+    summary_model_id: int | None = None
     chunking_config: ChunkingConfig | None = None
     retrieval_config: RetrievalConfig | None = None
+    summary_config: SummaryConfig | None = None
     authorized_asset_types: list[str] | None = None
     is_default: bool | None = None
 
@@ -130,7 +146,7 @@ class KnowledgeBaseUpdate(BaseModel):
 class EffectiveModelBindingOut(BaseModel):
     """知识库实际生效模型解析结果（明确区分绑定来源、健康状态与维度）。"""
 
-    model_kind: Literal["embedding", "rerank"]
+    model_kind: Literal["embedding", "rerank", "chat"]
     source: Literal["override", "kb", "org_default", "unavailable"]
     model_config_id: int | None = None
     name: str = ""
@@ -173,6 +189,8 @@ class KnowledgeBaseOut(BaseModel):
     description: str
     embedding_model_id: int | None
     rerank_model_id: int | None
+    summary_model_id: int | None = None
+    summary_config_json: dict[str, Any] = Field(default_factory=dict)
     active_index_generation: int = 1
     active_embedding_fingerprint: str = ""
     active_embedding_dim: int | None = None

@@ -1,7 +1,7 @@
 /**
  * 混合检索诊断与双策略并排对比面板（Reference B：真实分阶段耗时、降级态、引用复制与原文检查）。
  */
-import { CopyOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
+import { BookOutlined, CopyOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
 import { useMutation } from '@tanstack/react-query';
 import { Alert, App, Button, Card, Col, Descriptions, Drawer, Input, InputNumber, List, Row, Segmented, Space, Switch, Tag, Typography } from 'antd';
 import { useState } from 'react';
@@ -18,6 +18,7 @@ import { usePageContext } from '@/shared/context/PageContext';
 interface Props {
   projectId: number;
   baseId?: number;
+  onOpenInReader?: (docId: number, version?: number, sectionId?: number | null) => void;
 }
 
 type ModeOption = 'hybrid' | 'keyword_only' | 'vector_only';
@@ -43,7 +44,7 @@ function DiagnosticsSummary({ res, label }: { res: AgentKnowledgeSearchResponse;
         <Descriptions.Item label="召回候选数">
           向量 {diag?.vector_candidates ?? 0} / 关键词 {diag?.keyword_candidates ?? 0} / 融合 {diag?.fused_candidates ?? 0}
         </Descriptions.Item>
-        <Descriptions.Item label="分阶段耗时 (ms)" span={2}>
+        <Descriptions.Item label="分阶段耗时 (ms)">
           Emb {timings?.query_embedding_ms ?? 0} · Vec {timings?.vector_recall_ms ?? 0} · Kw {timings?.keyword_recall_ms ?? 0} · RRF {timings?.fusion_ms ?? 0} · RR {timings?.rerank_ms ?? 0} · 总计 {res.latency_ms}ms
         </Descriptions.Item>
       </Descriptions>
@@ -51,7 +52,7 @@ function DiagnosticsSummary({ res, label }: { res: AgentKnowledgeSearchResponse;
   );
 }
 
-export function KnowledgeRetrievalPanel({ projectId, baseId }: Props) {
+export function KnowledgeRetrievalPanel({ projectId, baseId, onOpenInReader }: Props) {
   const { message } = App.useApp();
   const { addExtraRef, setPanelOpen } = usePageContext();
   const [query, setQuery] = useState('');
@@ -128,6 +129,11 @@ export function KnowledgeRetrievalPanel({ projectId, baseId }: Props) {
               {hit.score_explanation && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{hit.score_explanation}</Typography.Text>}
               <MarkdownViewer content={hit.content} />
               <Space wrap>
+                {onOpenInReader && (
+                  <Button size="small" type="primary" ghost icon={<BookOutlined />} onClick={() => onOpenInReader(hit.document_id, hit.document_version, hit.section_id)}>
+                    在阅读器中打开
+                  </Button>
+                )}
                 <Button size="small" icon={<CopyOutlined />} onClick={() => void copyCitation(hit)}>复制引用</Button>
                 <Button size="small" onClick={() => setInspectHit(hit)}>查看原始切片</Button>
                 <Button

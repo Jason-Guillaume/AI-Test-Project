@@ -32,6 +32,7 @@ class KnowledgeChunkOut(BaseModel):
     content: str
     content_hash: str
     section_path: str = ""
+    section_id: int | None = None
     page_number: int | None = None
     chunk_type: str = "text"
     token_count: int = 0
@@ -54,6 +55,7 @@ class ChunkPreviewRequest(BaseModel):
 class ChunkPreviewItemOut(BaseModel):
     chunk_index: int
     section_path: str = ""
+    section_id: int | None = None
     page_number: int | None = None
     chunk_type: str = "text"
     token_count: int
@@ -148,6 +150,7 @@ class KnowledgeCitation(BaseModel):
     source_origin: str
     source_ref: str
     section_path: str = ""
+    section_id: int | None = None
     page_number: int | None = None
     citation_label: str
 
@@ -164,6 +167,7 @@ class KnowledgeHitOut(BaseModel):
     source_type: str
     source_ref: str
     section_path: str = ""
+    section_id: int | None = None
     page_number: int | None = None
     chunk_type: str = "text"
     content: str

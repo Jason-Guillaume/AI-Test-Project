@@ -18,6 +18,7 @@ interface Props {
   projectId: number;
   baseId?: number;
   canEdit: boolean;
+  onOpenInReader?: (docId: number) => void;
 }
 
 const COVERAGE_COLOR: Record<string, string> = {
@@ -29,7 +30,7 @@ const COVERAGE_COLOR: Record<string, string> = {
   failed: 'red',
 };
 
-export function KnowledgeDocumentsPanel({ projectId, baseId, canEdit }: Props) {
+export function KnowledgeDocumentsPanel({ projectId, baseId, canEdit, onOpenInReader }: Props) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const [includeDeleted, setIncludeDeleted] = useState(false);
@@ -157,9 +158,12 @@ export function KnowledgeDocumentsPanel({ projectId, baseId, canEdit }: Props) {
           { title: '入库时间', dataIndex: 'created_at', width: 155, render: (v: string) => formatDateTime(v) },
           {
             title: '操作',
-            width: 150,
+            width: 190,
             render: (_, d) => (
               <Space size={4}>
+                {onOpenInReader && !d.deleted_at && (
+                  <Button size="small" type="link" onClick={() => onOpenInReader(d.id)}>阅读</Button>
+                )}
                 <Button size="small" type="link" onClick={() => setActiveDoc(d)}>切片</Button>
                 {canEdit && !d.deleted_at && (
                   <>

@@ -21,6 +21,10 @@ from app.modules.knowledge.kb_ops import get_doc_or_404, resolve_kb
 from app.modules.knowledge.models import KnowledgeDocument, KnowledgeDocumentVersion
 from app.modules.knowledge.parsers import detect_source_type, parse_document
 from app.modules.knowledge.schemas import KnowledgeDocCreate, KnowledgeDocUpdate
+from app.modules.knowledge.summaries.engine import (
+    mark_aggregate_summaries_stale,
+    mark_document_summaries_stale,
+)
 from app.modules.system.service import record_audit
 
 
@@ -326,6 +330,19 @@ def update_document(
             )
     doc.updated_at = datetime.now(UTC)
     db.flush()
+    if content_changed:
+        mark_document_summaries_stale(
+            db,
+            project_id=project_id,
+            document_id=doc.id,
+            reason=f"文档内容更新至 v{doc.current_version}",
+        )
+        mark_aggregate_summaries_stale(
+            db,
+            project_id=project_id,
+            knowledge_base_id=doc.knowledge_base_id,
+            reason=f"文档「{doc.title}」更新至 v{doc.current_version}",
+        )
 
     if content_changed or body.title is not None or body.category is not None or body.metadata is not None:
         schedule_or_run_index(

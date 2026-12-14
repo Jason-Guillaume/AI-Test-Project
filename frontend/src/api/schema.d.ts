@@ -6813,6 +6813,407 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/knowledge/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Overview Endpoint
+         * @description 获取知识中心概览统计、主题分组、最近更新与健康检查建议。
+         */
+        get: operations["get_overview_endpoint_api_v1_projects__project_id__knowledge_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Catalog Endpoint
+         * @description 分页查询知识文档目录（不含正文与向量数据）。
+         */
+        get: operations["get_catalog_endpoint_api_v1_projects__project_id__knowledge_catalog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Document Detail Endpoint
+         * @description 获取受保护知识文档详情与活跃阅读投影元数据。
+         */
+        get: operations["get_document_detail_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Document */
+        patch: operations["update_document_api_v1_projects__project_id__knowledge_documents__document_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/sections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sections Endpoint
+         * @description 分页查询文档章节树节点。
+         */
+        get: operations["list_sections_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__sections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/sections/{section_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Section Detail Endpoint
+         * @description 获取单章节详情、规范化原文块及当前摘要。
+         */
+        get: operations["get_section_detail_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__sections__section_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Document Content Endpoint
+         * @description 分页获取文档有界规范化原文块（字节上限 64KB）。
+         */
+        get: operations["get_document_content_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/chunk-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Chunk Page Endpoint
+         * @description 分页查询文档技术切片明细（不含向量数组）。
+         */
+        get: operations["list_chunk_page_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__chunk_page_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/version-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Version Page Endpoint
+         * @description 分页查询文档历史版本列表。
+         */
+        get: operations["list_version_page_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__version_page_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/version-page/{version_number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Version Detail Endpoint
+         * @description 获取单版本元信息及有界内容预览。
+         */
+        get: operations["get_version_detail_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__version_page__version_number__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare Versions Endpoint
+         * @description 对比同一文档两个版本的规范化原文差异及摘要变化。
+         */
+        get: operations["compare_versions_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/evidence/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve Evidence Endpoint
+         * @description 按不可变证据锚点解析并校验规范化原文摘录。
+         */
+        get: operations["resolve_evidence_endpoint_api_v1_projects__project_id__knowledge_evidence_resolve_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Summaries
+         * @description 分页查询项目内知识摘要当前态与历史修订。
+         */
+        get: operations["list_project_summaries_api_v1_projects__project_id__knowledge_summaries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/summary-jobs/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Project Summary Job
+         * @description 零模型调用预览摘要范围、批量上限与 Token 预算。
+         */
+        post: operations["preview_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/summary-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Project Summary Job
+         * @description 幂等入队知识摘要后台任务。
+         */
+        post: operations["create_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/summary-jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Summary Job
+         * @description 查询摘要任务执行状态、覆盖度与脱敏用量。
+         */
+        get: operations["get_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/summary-jobs/{job_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Project Summary Job
+         * @description 取消排队中或运行中的摘要任务。
+         */
+        post: operations["cancel_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs__job_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/summary-jobs/{job_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Project Summary Job
+         * @description 重试已失败、已取消或超时的摘要任务。
+         */
+        post: operations["retry_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs__job_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/summaries/{summary_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Review Project Summary
+         * @description 对摘要执行人工审核通过或驳回（带乐观锁校验）。
+         */
+        post: operations["review_project_summary_api_v1_projects__project_id__knowledge_summaries__summary_id__review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/related-assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Document Related Assets
+         * @description 获取文档经核验的真实业务资产同步关联列表。
+         */
+        get: operations["get_document_related_assets_api_v1_projects__project_id__knowledge_documents__document_id__related_assets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/knowledge/handoff/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Agent Handoff Preview
+         * @description 生成知识交接给 SuperAgent 的有界 Scope Manifest 与预填提示词预览（不触发 LLM 调用）。
+         */
+        post: operations["post_agent_handoff_preview_api_v1_projects__project_id__knowledge_handoff_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/knowledge/bases": {
         parameters: {
             query?: never;
@@ -7000,23 +7401,6 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{project_id}/knowledge/documents/{document_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Update Document */
-        patch: operations["update_document_api_v1_projects__project_id__knowledge_documents__document_id__patch"];
         trace?: never;
     };
     "/api/v1/projects/{project_id}/knowledge/documents/{document_id}/versions": {
@@ -7355,6 +7739,105 @@ export interface components {
             model_id?: number | null;
             /** Load Skill Slugs */
             load_skill_slugs?: string[];
+        };
+        /**
+         * AgentHandoffPreviewRequest
+         * @description 智能体知识交接范围预览请求（零 LLM 调用，仅校验并生成 Scope Manifest）。
+         */
+        AgentHandoffPreviewRequest: {
+            /**
+             * Action Key
+             * @default knowledge_qa
+             * @enum {string}
+             */
+            action_key: "extract_test_points" | "generate_test_cases" | "analyze_security_risks" | "analyze_version_diff" | "check_test_coverage" | "knowledge_qa";
+            /** Document Id */
+            document_id?: number | null;
+            /** Knowledge Base Id */
+            knowledge_base_id?: number | null;
+            /** Section Ids */
+            section_ids?: number[];
+            excerpt_anchor?: components["schemas"]["ExcerptAnchor"] | null;
+            /** Expected Document Version */
+            expected_document_version?: number | null;
+            /** Expected Projection Revision */
+            expected_projection_revision?: string | null;
+            /** Compare Version */
+            compare_version?: number | null;
+            /**
+             * User Note
+             * @default
+             */
+            user_note: string;
+        };
+        /**
+         * AgentHandoffPreviewResponse
+         * @description 智能体知识交接预览响应（含清单摘要、漂移告警、预填提示词与上下文引用）。
+         */
+        AgentHandoffPreviewResponse: {
+            /** Project Id */
+            project_id: number;
+            /** Effective Role */
+            effective_role: string;
+            /**
+             * Action Key
+             * @enum {string}
+             */
+            action_key: "extract_test_points" | "generate_test_cases" | "analyze_security_risks" | "analyze_version_diff" | "check_test_coverage" | "knowledge_qa";
+            /** Action Label */
+            action_label: string;
+            /**
+             * Access Mode
+             * @enum {string}
+             */
+            access_mode: "read_only" | "draft_generation";
+            /** Allowed */
+            allowed: boolean;
+            /** Allowed Actions */
+            allowed_actions: ("extract_test_points" | "generate_test_cases" | "analyze_security_risks" | "analyze_version_diff" | "check_test_coverage" | "knowledge_qa")[];
+            /** Presets */
+            presets: components["schemas"]["HandoffPresetOut"][];
+            /** Document Id */
+            document_id: number;
+            /** Document Title */
+            document_title: string;
+            /** Document Version */
+            document_version: number;
+            /** Projection Revision */
+            projection_revision: string;
+            /** Pinned Sections */
+            pinned_sections?: components["schemas"]["HandoffPinnedSection"][];
+            /**
+             * Has Excerpt Anchor
+             * @default false
+             */
+            has_excerpt_anchor: boolean;
+            /** Manifest Digest */
+            manifest_digest: string;
+            /** Estimated Tokens */
+            estimated_tokens: number;
+            /**
+             * Scope Drifted
+             * @default false
+             */
+            scope_drifted: boolean;
+            /** Drift Warnings */
+            drift_warnings?: string[];
+            /** Prefilled Prompt */
+            prefilled_prompt: string;
+            /** Context Refs */
+            context_refs?: components["schemas"]["HandoffContextRef"][];
+            /** Page Context Hint */
+            page_context_hint?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Requires User Confirmation
+             * @default true
+             */
+            requires_user_confirmation: boolean;
+            /** Confirmation Notice */
+            confirmation_notice: string;
         };
         /**
          * AgentKnowledgeSearchResponse
@@ -10027,6 +10510,90 @@ export interface components {
              */
             shared_execution_policy: string;
         };
+        /**
+         * CatalogDocumentItemOut
+         * @description 文档目录分页单项（不含全文与向量数据）。
+         */
+        CatalogDocumentItemOut: {
+            /** Id */
+            id: number;
+            /** Project Id */
+            project_id: number;
+            /** Knowledge Base Id */
+            knowledge_base_id?: number | null;
+            /**
+             * Knowledge Base Name
+             * @default
+             */
+            knowledge_base_name: string;
+            /** Title */
+            title: string;
+            /** Category */
+            category: string;
+            /** Source Type */
+            source_type: string;
+            /** Source Origin */
+            source_origin: string;
+            /** Source Ref */
+            source_ref: string;
+            /** Current Version */
+            current_version: number;
+            /** Index Status */
+            index_status: string;
+            /** Parse Status */
+            parse_status: string;
+            /** Keyword Status */
+            keyword_status: string;
+            /** Vector Status */
+            vector_status: string;
+            /** Chunk Count */
+            chunk_count: number;
+            /** Vector Chunk Count */
+            vector_chunk_count: number;
+            /**
+             * Section Count
+             * @default 0
+             */
+            section_count: number;
+            /**
+             * Summary Status
+             * @default not_generated
+             */
+            summary_status: string;
+            /**
+             * Review Status
+             * @default not_reviewed
+             */
+            review_status: string;
+            /** Content Hash */
+            content_hash: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * CatalogPageOut
+         * @description 文档目录分页响应。
+         */
+        CatalogPageOut: {
+            /** Items */
+            items: components["schemas"]["CatalogDocumentItemOut"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+            /** Has More */
+            has_more: boolean;
+        };
         /** ChangePasswordRequest */
         ChangePasswordRequest: {
             /** Old Password */
@@ -10056,6 +10623,61 @@ export interface components {
              */
             submit_as_job: boolean;
         };
+        /**
+         * ChunkPageItemOut
+         * @description 技术切片分页单项（不暴露向量数组）。
+         */
+        ChunkPageItemOut: {
+            /** Id */
+            id: number;
+            /** Document Id */
+            document_id: number;
+            /** Version Number */
+            version_number: number;
+            /** Index Generation */
+            index_generation: number;
+            /** Chunk Index */
+            chunk_index: number;
+            /** Section Path */
+            section_path: string;
+            /** Page Number */
+            page_number?: number | null;
+            /** Chunk Type */
+            chunk_type: string;
+            /** Token Count */
+            token_count: number;
+            /** Content */
+            content: string;
+            /** Content Hash */
+            content_hash: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Has Embedding */
+            has_embedding: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * ChunkPageOut
+         * @description 技术切片分页响应。
+         */
+        ChunkPageOut: {
+            /** Document Id */
+            document_id: number;
+            /** Items */
+            items: components["schemas"]["ChunkPageItemOut"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+            /** Has More */
+            has_more: boolean;
+        };
         /** ChunkPreviewItemOut */
         ChunkPreviewItemOut: {
             /** Chunk Index */
@@ -10065,6 +10687,8 @@ export interface components {
              * @default
              */
             section_path: string;
+            /** Section Id */
+            section_id?: number | null;
             /** Page Number */
             page_number?: number | null;
             /**
@@ -11325,6 +11949,165 @@ export interface components {
             /** Transition Comment */
             transition_comment?: string | null;
         };
+        /**
+         * DocumentContentBlockOut
+         * @description 文档规范化原文内容块（携带所属章节与码点坐标）。
+         */
+        DocumentContentBlockOut: {
+            /** Section Id */
+            section_id: number;
+            /** Section Title */
+            section_title: string;
+            /** Heading Path */
+            heading_path: string;
+            /** Block Id */
+            block_id: string;
+            /** Block Type */
+            block_type: string;
+            /** Text */
+            text: string;
+            /** Start Offset */
+            start_offset: number;
+            /** End Offset */
+            end_offset: number;
+            /**
+             * Coord System
+             * @default unicode_codepoint_v1
+             */
+            coord_system: string;
+            /** Page Number */
+            page_number?: number | null;
+            /** Excerpt Hash */
+            excerpt_hash: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * DocumentContentPageOut
+         * @description 文档有界规范化原文分页响应（严禁降级拼叠重叠 RAG 切片）。
+         */
+        DocumentContentPageOut: {
+            /** Document Id */
+            document_id: number;
+            /** Document Version */
+            document_version: number;
+            /**
+             * Projection Revision
+             * @default
+             */
+            projection_revision: string;
+            /**
+             * Is Chunk Fallback
+             * @default false
+             */
+            is_chunk_fallback: boolean;
+            /** Items */
+            items: components["schemas"]["DocumentContentBlockOut"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+            /** Has More */
+            has_more: boolean;
+            /** Returned Bytes */
+            returned_bytes: number;
+            /** Max Bytes */
+            max_bytes: number;
+            /**
+             * Truncated By Bytes
+             * @default false
+             */
+            truncated_by_bytes: boolean;
+        };
+        /**
+         * DocumentDetailOut
+         * @description 受保护知识文档详情（含活跃阅读投影、章节数、版本数与当前摘要状态）。
+         */
+        DocumentDetailOut: {
+            /** Id */
+            id: number;
+            /** Project Id */
+            project_id: number;
+            /** Knowledge Base Id */
+            knowledge_base_id?: number | null;
+            /**
+             * Knowledge Base Name
+             * @default
+             */
+            knowledge_base_name: string;
+            /** Title */
+            title: string;
+            /** Category */
+            category: string;
+            /** Source Type */
+            source_type: string;
+            /** Source Origin */
+            source_origin: string;
+            /** Source Ref */
+            source_ref: string;
+            /** Artifact Id */
+            artifact_id?: number | null;
+            /** Current Version */
+            current_version: number;
+            /** Content Hash */
+            content_hash: string;
+            /** Index Status */
+            index_status: string;
+            /** Parse Status */
+            parse_status: string;
+            /** Keyword Status */
+            keyword_status: string;
+            /** Vector Status */
+            vector_status: string;
+            /** Parser Used */
+            parser_used: string;
+            /** Chunker Used */
+            chunker_used: string;
+            /** Chunk Count */
+            chunk_count: number;
+            /** Vector Chunk Count */
+            vector_chunk_count: number;
+            /** Section Count */
+            section_count: number;
+            /** Version Count */
+            version_count: number;
+            /**
+             * Active Projection Revision
+             * @default
+             */
+            active_projection_revision: string;
+            /**
+             * Parser Fingerprint
+             * @default
+             */
+            parser_fingerprint: string;
+            current_summary?: components["schemas"]["SummaryStatusBriefOut"];
+            /** Metadata Json */
+            metadata_json?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Index Error
+             * @default
+             */
+            index_error: string;
+            /** Indexed At */
+            indexed_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** DraftReviewAction */
         DraftReviewAction: {
             /** Draft Id */
@@ -11355,7 +12138,7 @@ export interface components {
              * Model Kind
              * @enum {string}
              */
-            model_kind: "embedding" | "rerank";
+            model_kind: "embedding" | "rerank" | "chat";
             /**
              * Source
              * @enum {string}
@@ -11472,6 +12255,115 @@ export interface components {
             is_default?: boolean | null;
             /** Is Production */
             is_production?: boolean | null;
+        };
+        /**
+         * EvidenceResolveOut
+         * @description 不可变原文证据锚点解析响应。
+         */
+        EvidenceResolveOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "verified" | "excerpt_mismatch" | "unavailable";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /** Document Id */
+            document_id: number;
+            /** Document Version */
+            document_version: number;
+            /**
+             * Document Title
+             * @default
+             */
+            document_title: string;
+            /** Section Id */
+            section_id?: number | null;
+            /**
+             * Section Title
+             * @default
+             */
+            section_title: string;
+            /**
+             * Heading Path
+             * @default
+             */
+            heading_path: string;
+            /**
+             * Projection Revision
+             * @default
+             */
+            projection_revision: string;
+            /**
+             * Block Id
+             * @default
+             */
+            block_id: string;
+            /**
+             * Block Type
+             * @default
+             */
+            block_type: string;
+            /** Start Offset */
+            start_offset?: number | null;
+            /** End Offset */
+            end_offset?: number | null;
+            /**
+             * Coord System
+             * @default unicode_codepoint_v1
+             */
+            coord_system: string;
+            /** Page Number */
+            page_number?: number | null;
+            /**
+             * Excerpt
+             * @default
+             */
+            excerpt: string;
+            /**
+             * Block Text
+             * @default
+             */
+            block_text: string;
+            /**
+             * Expected Excerpt Hash
+             * @default
+             */
+            expected_excerpt_hash: string;
+            /**
+             * Actual Excerpt Hash
+             * @default
+             */
+            actual_excerpt_hash: string;
+            /**
+             * Content Hash
+             * @default
+             */
+            content_hash: string;
+        };
+        /**
+         * ExcerptAnchor
+         * @description 用户显式圈选的有界原文摘录锚点。
+         */
+        ExcerptAnchor: {
+            /** Block Id */
+            block_id?: string | null;
+            /** Start Offset */
+            start_offset?: number | null;
+            /** End Offset */
+            end_offset?: number | null;
+            /**
+             * Excerpt Text
+             * @default
+             */
+            excerpt_text: string;
+            /** Excerpt Hash */
+            excerpt_hash?: string | null;
+            /** Page Number */
+            page_number?: number | null;
         };
         /** ExecuteRequest */
         ExecuteRequest: {
@@ -11792,6 +12684,95 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * HandoffContextRef
+         * @description 兼容 PageContext / SuperAgentPanel / ContextResolver 的上下文引用项。
+         */
+        HandoffContextRef: {
+            /** Key */
+            key: string;
+            /** Resource Type */
+            resource_type: string;
+            /** Resource Id */
+            resource_id: number;
+            /** Label */
+            label: string;
+            /** Revision */
+            revision: string | number;
+            /**
+             * Path
+             * @default
+             */
+            path: string;
+            /** Project Id */
+            project_id: number;
+        };
+        /**
+         * HandoffPinnedSection
+         * @description 已钉选并经服务端鉴权核验的章节摘要信息。
+         */
+        HandoffPinnedSection: {
+            /** Section Id */
+            section_id: number;
+            /** Title */
+            title: string;
+            /** Heading Path */
+            heading_path: string;
+            /** Page Start */
+            page_start?: number | null;
+            /** Page End */
+            page_end?: number | null;
+            /** Estimated Tokens */
+            estimated_tokens: number;
+        };
+        /**
+         * HandoffPresetOut
+         * @description 单个智能体知识交接动作预设及其当前角色可用状态。
+         */
+        HandoffPresetOut: {
+            /**
+             * Action Key
+             * @enum {string}
+             */
+            action_key: "extract_test_points" | "generate_test_cases" | "analyze_security_risks" | "analyze_version_diff" | "check_test_coverage" | "knowledge_qa";
+            /** Label */
+            label: string;
+            /** Description */
+            description: string;
+            /**
+             * Access Mode
+             * @enum {string}
+             */
+            access_mode: "read_only" | "draft_generation";
+            /** Allowed */
+            allowed: boolean;
+            /**
+             * Disabled Reason
+             * @default
+             */
+            disabled_reason: string;
+        };
+        /**
+         * HealthActionItemOut
+         * @description 知识概览可执行健康检查项。
+         */
+        HealthActionItemOut: {
+            /** Code */
+            code: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "info" | "warning" | "error";
+            /** Title */
+            title: string;
+            /** Count */
+            count: number;
+            /** Detail */
+            detail: string;
+            /** Document Ids */
+            document_ids?: number[];
         };
         /** HumanRequestOut */
         HumanRequestOut: {
@@ -12423,8 +13404,11 @@ export interface components {
             embedding_model_id?: number | null;
             /** Rerank Model Id */
             rerank_model_id?: number | null;
+            /** Summary Model Id */
+            summary_model_id?: number | null;
             chunking_config?: components["schemas"]["ChunkingConfig"] | null;
             retrieval_config?: components["schemas"]["RetrievalConfig"];
+            summary_config?: components["schemas"]["SummaryConfig"] | null;
             /** Authorized Asset Types */
             authorized_asset_types?: string[];
             /**
@@ -12500,6 +13484,12 @@ export interface components {
             embedding_model_id: number | null;
             /** Rerank Model Id */
             rerank_model_id: number | null;
+            /** Summary Model Id */
+            summary_model_id?: number | null;
+            /** Summary Config Json */
+            summary_config_json?: {
+                [key: string]: unknown;
+            };
             /**
              * Active Index Generation
              * @default 1
@@ -12569,8 +13559,11 @@ export interface components {
             embedding_model_id?: number | null;
             /** Rerank Model Id */
             rerank_model_id?: number | null;
+            /** Summary Model Id */
+            summary_model_id?: number | null;
             chunking_config?: components["schemas"]["ChunkingConfig"] | null;
             retrieval_config?: components["schemas"]["RetrievalConfig"] | null;
+            summary_config?: components["schemas"]["SummaryConfig"] | null;
             /** Authorized Asset Types */
             authorized_asset_types?: string[] | null;
             /** Is Default */
@@ -12605,6 +13598,8 @@ export interface components {
              * @default
              */
             section_path: string;
+            /** Section Id */
+            section_id?: number | null;
             /** Page Number */
             page_number?: number | null;
             /**
@@ -12665,6 +13660,8 @@ export interface components {
              * @default
              */
             section_path: string;
+            /** Section Id */
+            section_id?: number | null;
             /** Page Number */
             page_number?: number | null;
             /** Citation Label */
@@ -12911,6 +13908,8 @@ export interface components {
              * @default
              */
             section_path: string;
+            /** Section Id */
+            section_id?: number | null;
             /** Page Number */
             page_number?: number | null;
             /**
@@ -12999,6 +13998,43 @@ export interface components {
             };
         };
         /**
+         * KnowledgeOverviewOut
+         * @description 知识中心概览聚合视图（零分母覆盖率必须返回 None）。
+         */
+        KnowledgeOverviewOut: {
+            /** Project Id */
+            project_id: number;
+            /** Knowledge Base Id */
+            knowledge_base_id?: number | null;
+            /** Active Documents */
+            active_documents: number;
+            /** Parsed Documents */
+            parsed_documents: number;
+            /** Available Sections */
+            available_sections: number;
+            /** Active Chunks */
+            active_chunks: number;
+            /** Keyword Indexed Documents */
+            keyword_indexed_documents: number;
+            /** Vector Indexed Documents */
+            vector_indexed_documents: number;
+            /** Summarized Documents */
+            summarized_documents: number;
+            /** Keyword Coverage Ratio */
+            keyword_coverage_ratio?: number | null;
+            /** Vector Coverage Ratio */
+            vector_coverage_ratio?: number | null;
+            /** Summary Coverage Ratio */
+            summary_coverage_ratio?: number | null;
+            /** Topic Cards */
+            topic_cards?: components["schemas"]["TopicCardOut"][];
+            /** Recent Updates */
+            recent_updates?: components["schemas"]["RecentUpdateOut"][];
+            /** Health Items */
+            health_items?: components["schemas"]["HealthActionItemOut"][];
+            summary_preview?: components["schemas"]["SummaryStatusBriefOut"] | null;
+        };
+        /**
          * KnowledgeSearchRequest
          * @description 混合检索请求契约（支持 REST、策略对比调试与 Agent Runtime 共用）。
          */
@@ -13051,6 +14087,92 @@ export interface components {
             embedding_model_id?: number | null;
             /** Rerank Model Id */
             rerank_model_id?: number | null;
+        };
+        /**
+         * KnowledgeSummaryOut
+         * @description 不可变摘要修订对外响应模型。
+         */
+        KnowledgeSummaryOut: {
+            /** Id */
+            id: number;
+            /** Project Id */
+            project_id: number;
+            /** Knowledge Base Id */
+            knowledge_base_id: number | null;
+            /** Scope Type */
+            scope_type: string;
+            /** Scope Key */
+            scope_key: string;
+            /** Document Id */
+            document_id: number | null;
+            /** Document Version */
+            document_version: number | null;
+            /** Section Id */
+            section_id: number | null;
+            /** Projection Revision */
+            projection_revision: string;
+            /** Revision Number */
+            revision_number: number;
+            /** Is Current */
+            is_current: boolean;
+            /** Supersedes Summary Id */
+            supersedes_summary_id: number | null;
+            /** Input Manifest Hash */
+            input_manifest_hash: string;
+            /** Prompt Version */
+            prompt_version: string;
+            /** Output Schema Version */
+            output_schema_version: number;
+            /** Model Config Id */
+            model_config_id: number | null;
+            /** Model Fingerprint */
+            model_fingerprint: string;
+            /** Generation Status */
+            generation_status: string;
+            /** Stale Reason */
+            stale_reason: string;
+            /** Failure Category */
+            failure_category: string;
+            /** Failure Message */
+            failure_message: string;
+            /** Summary Json */
+            summary_json: {
+                [key: string]: unknown;
+            };
+            /** Summary Text */
+            summary_text: string;
+            /** Coverage Processed */
+            coverage_processed: number;
+            /** Coverage Total */
+            coverage_total: number;
+            /** Job Id */
+            job_id: number | null;
+            /** Review Status */
+            review_status: string;
+            /** Reviewed By */
+            reviewed_by: number | null;
+            /** Reviewed At */
+            reviewed_at: string | null;
+            /** Review Comment */
+            review_comment: string;
+            /** Review Revision */
+            review_revision: number;
+            /** Usage Json */
+            usage_json: {
+                [key: string]: unknown;
+            };
+            /** Created By */
+            created_by: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
          * LinkedCaseItemOut
@@ -15677,6 +16799,38 @@ export interface components {
             change_note: string;
         };
         /**
+         * ReaderBlockOut
+         * @description 规范化原文块（基于 unicode_codepoint_v1 码点偏移与 SHA-256 摘录指纹）。
+         */
+        ReaderBlockOut: {
+            /** Block Id */
+            block_id: string;
+            /**
+             * Block Type
+             * @default text
+             */
+            block_type: string;
+            /** Text */
+            text: string;
+            /** Start Offset */
+            start_offset: number;
+            /** End Offset */
+            end_offset: number;
+            /**
+             * Coord System
+             * @default unicode_codepoint_v1
+             */
+            coord_system: string;
+            /** Page Number */
+            page_number?: number | null;
+            /** Excerpt Hash */
+            excerpt_hash: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
          * RebuildPreviewOut
          * @description 知识库安全代际重建前的影响范围预览。
          */
@@ -15757,6 +16911,34 @@ export interface components {
             affected_documents: number;
             /** Message */
             message: string;
+        };
+        /**
+         * RecentUpdateOut
+         * @description 知识概览最近更新文档项。
+         */
+        RecentUpdateOut: {
+            /** Document Id */
+            document_id: number;
+            /** Title */
+            title: string;
+            /** Category */
+            category: string;
+            /** Source Type */
+            source_type: string;
+            /** Current Version */
+            current_version: number;
+            /** Parse Status */
+            parse_status: string;
+            /**
+             * Summary Status
+             * @default not_generated
+             */
+            summary_status: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** RecycleBatchRestoreRequest */
         RecycleBatchRestoreRequest: {
@@ -15958,6 +17140,61 @@ export interface components {
              * @default
              */
             renamed_key: string;
+        };
+        /**
+         * RelatedAssetItem
+         * @description 经服务端核验的真实关联业务资产条目（仅来源于 business_sync）。
+         */
+        RelatedAssetItem: {
+            /** Asset Type */
+            asset_type: string;
+            /** Asset Id */
+            asset_id: number;
+            /** Title */
+            title: string;
+            /**
+             * Subtitle
+             * @default
+             */
+            subtitle: string;
+            /** Status */
+            status?: string | null;
+            /**
+             * Provenance
+             * @default business_sync
+             * @constant
+             */
+            provenance: "business_sync";
+            /** Source Ref */
+            source_ref: string;
+            /**
+             * Verified
+             * @default true
+             */
+            verified: boolean;
+            /** Route Path */
+            route_path: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * RelatedAssetsResponse
+         * @description 文档关联业务资产列表响应。
+         */
+        RelatedAssetsResponse: {
+            /** Document Id */
+            document_id: number;
+            /** Total */
+            total: number;
+            /** Items */
+            items?: components["schemas"]["RelatedAssetItem"][];
+            /**
+             * Notice
+             * @default
+             */
+            notice: string;
         };
         /** ReportCreateFromRunRequest */
         ReportCreateFromRunRequest: {
@@ -16631,6 +17868,102 @@ export interface components {
             matches?: components["schemas"]["ScriptSearchMatchOut"][];
         };
         /**
+         * SectionDetailOut
+         * @description 单章节阅读详情（规范化原文块 + 当前章节摘要）。
+         */
+        SectionDetailOut: {
+            section: components["schemas"]["SectionNodeOut"];
+            /** Blocks */
+            blocks: components["schemas"]["ReaderBlockOut"][];
+            /** Normalized Text */
+            normalized_text: string;
+            current_summary?: components["schemas"]["SummaryStatusBriefOut"];
+        };
+        /**
+         * SectionNodeOut
+         * @description 章节树节点视图。
+         */
+        SectionNodeOut: {
+            /** Id */
+            id: number;
+            /** Document Id */
+            document_id: number;
+            /** Document Version */
+            document_version: number;
+            /** Projection Revision */
+            projection_revision: string;
+            /** Parent Section Id */
+            parent_section_id?: number | null;
+            /** Section Key */
+            section_key: string;
+            /** Title */
+            title: string;
+            /** Ordinal */
+            ordinal: number;
+            /** Depth */
+            depth: number;
+            /** Heading Path */
+            heading_path: string;
+            /** Is Synthetic */
+            is_synthetic: boolean;
+            /** Page Start */
+            page_start?: number | null;
+            /** Page End */
+            page_end?: number | null;
+            /**
+             * Block Count
+             * @default 0
+             */
+            block_count: number;
+            /**
+             * Char Count
+             * @default 0
+             */
+            char_count: number;
+            /** Content Hash */
+            content_hash: string;
+            /**
+             * Child Count
+             * @default 0
+             */
+            child_count: number;
+            /**
+             * Summary Status
+             * @default not_generated
+             */
+            summary_status: string;
+            /**
+             * Review Status
+             * @default not_reviewed
+             */
+            review_status: string;
+        };
+        /**
+         * SectionPageOut
+         * @description 章节树分页响应。
+         */
+        SectionPageOut: {
+            /** Document Id */
+            document_id: number;
+            /** Document Version */
+            document_version: number;
+            /**
+             * Projection Revision
+             * @default
+             */
+            projection_revision: string;
+            /** Items */
+            items: components["schemas"]["SectionNodeOut"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+            /** Has More */
+            has_more: boolean;
+        };
+        /**
          * SecurityDefectDraftOut
          * @description 从安全发现生成的待确认缺陷草稿（不直接写入 defects 表）。
          */
@@ -16934,6 +18267,299 @@ export interface components {
              * @default 0
              */
             total_ms: number;
+        };
+        /**
+         * SummaryConfig
+         * @description 知识库摘要自动化与预算配置（默认关闭自动摘要，需显式开启）。
+         */
+        SummaryConfig: {
+            /**
+             * Auto Summarize
+             * @default false
+             */
+            auto_summarize: boolean;
+            /**
+             * Prompt Version
+             * @default kc-summary-v1
+             */
+            prompt_version: string;
+            /**
+             * Max Batch Documents
+             * @default 20
+             */
+            max_batch_documents: number;
+            /**
+             * Max Input Tokens
+             * @default 6000
+             */
+            max_input_tokens: number;
+            /**
+             * Max Output Tokens
+             * @default 1500
+             */
+            max_output_tokens: number;
+            /**
+             * Timeout Seconds
+             * @default 45
+             */
+            timeout_seconds: number;
+            /**
+             * Max Retries
+             * @default 1
+             */
+            max_retries: number;
+        };
+        /**
+         * SummaryJobCreateRequest
+         * @description 提交摘要生成后台任务请求。
+         */
+        SummaryJobCreateRequest: {
+            /**
+             * Scope Type
+             * @enum {string}
+             */
+            scope_type: "section" | "document" | "topic" | "base";
+            /** Knowledge Base Id */
+            knowledge_base_id?: number | null;
+            /** Document Id */
+            document_id?: number | null;
+            /** Document Ids */
+            document_ids?: number[];
+            /** Section Id */
+            section_id?: number | null;
+            /** Topic Key */
+            topic_key?: string | null;
+            /** Category */
+            category?: string | null;
+            /** Model Config Id */
+            model_config_id?: number | null;
+            /**
+             * Max Batch Documents
+             * @default 20
+             */
+            max_batch_documents: number;
+            /**
+             * Force Regenerate
+             * @default false
+             */
+            force_regenerate: boolean;
+            /**
+             * Allow Extractive Fallback
+             * @default true
+             */
+            allow_extractive_fallback: boolean;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
+        };
+        /**
+         * SummaryJobOut
+         * @description 摘要后台任务状态、覆盖度与脱敏用量视图。
+         */
+        SummaryJobOut: {
+            /** Job Id */
+            job_id: number;
+            /** Project Id */
+            project_id: number;
+            /** Status */
+            status: string;
+            /**
+             * Phase
+             * @default
+             */
+            phase: string;
+            /**
+             * Progress
+             * @default 0
+             */
+            progress: number;
+            /**
+             * Deduplicated
+             * @default false
+             */
+            deduplicated: boolean;
+            /** Summary Ids */
+            summary_ids?: number[];
+            /**
+             * Coverage Processed
+             * @default 0
+             */
+            coverage_processed: number;
+            /**
+             * Coverage Total
+             * @default 0
+             */
+            coverage_total: number;
+            /**
+             * Error Message
+             * @default
+             */
+            error_message: string;
+            /** Usage */
+            usage?: {
+                [key: string]: unknown;
+            };
+            /** Result Summary */
+            result_summary?: {
+                [key: string]: unknown;
+            };
+            /** Created At */
+            created_at?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+        };
+        /**
+         * SummaryJobPreviewOut
+         * @description 摘要任务预览结果（范围统计、Token 估算与模型可用性）。
+         */
+        SummaryJobPreviewOut: {
+            /** Scope Type */
+            scope_type: string;
+            /** Scope Key */
+            scope_key: string;
+            /** Document Count */
+            document_count: number;
+            /** Section Count */
+            section_count: number;
+            /** Estimated Input Tokens */
+            estimated_input_tokens: number;
+            /** Max Batch Documents */
+            max_batch_documents: number;
+            /**
+             * Truncated Document Count
+             * @default 0
+             */
+            truncated_document_count: number;
+            /** Manifest Digest */
+            manifest_digest: string;
+            /** Model Available */
+            model_available: boolean;
+            /**
+             * Model Name
+             * @default
+             */
+            model_name: string;
+            /**
+             * Model Fingerprint
+             * @default
+             */
+            model_fingerprint: string;
+            /**
+             * Will Use Extractive Fallback
+             * @default false
+             */
+            will_use_extractive_fallback: boolean;
+            /** Warnings */
+            warnings?: string[];
+        };
+        /**
+         * SummaryJobPreviewRequest
+         * @description 摘要任务预览与预算估算请求（零模型调用）。
+         */
+        SummaryJobPreviewRequest: {
+            /**
+             * Scope Type
+             * @enum {string}
+             */
+            scope_type: "section" | "document" | "topic" | "base";
+            /** Knowledge Base Id */
+            knowledge_base_id?: number | null;
+            /** Document Id */
+            document_id?: number | null;
+            /** Document Ids */
+            document_ids?: number[];
+            /** Section Id */
+            section_id?: number | null;
+            /** Topic Key */
+            topic_key?: string | null;
+            /** Category */
+            category?: string | null;
+            /** Model Config Id */
+            model_config_id?: number | null;
+            /**
+             * Max Batch Documents
+             * @default 20
+             */
+            max_batch_documents: number;
+        };
+        /**
+         * SummaryListOut
+         * @description 摘要分页列表响应。
+         */
+        SummaryListOut: {
+            /** Items */
+            items: components["schemas"]["KnowledgeSummaryOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /**
+         * SummaryReviewRequest
+         * @description 摘要人工审核请求（乐观锁防并发覆盖）。
+         */
+        SummaryReviewRequest: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approved" | "rejected";
+            /**
+             * Comment
+             * @default
+             */
+            comment: string;
+            /** Expected Review Revision */
+            expected_review_revision: number;
+        };
+        /**
+         * SummaryStatusBriefOut
+         * @description 作用域当前摘要状态与审核态简要视图。
+         */
+        SummaryStatusBriefOut: {
+            /** Summary Id */
+            summary_id?: number | null;
+            /**
+             * Generation Status
+             * @default not_generated
+             */
+            generation_status: string;
+            /**
+             * Review Status
+             * @default not_reviewed
+             */
+            review_status: string;
+            /** Revision Number */
+            revision_number?: number | null;
+            /**
+             * Stale Reason
+             * @default
+             */
+            stale_reason: string;
+            /**
+             * Summary Text
+             * @default
+             */
+            summary_text: string;
+            /** Summary Json */
+            summary_json?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Coverage Processed
+             * @default 0
+             */
+            coverage_processed: number;
+            /**
+             * Coverage Total
+             * @default 0
+             */
+            coverage_total: number;
+            /** Updated At */
+            updated_at?: string | null;
         };
         /** SuperAgentArtifactOut */
         SuperAgentArtifactOut: {
@@ -18249,6 +19875,31 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * TopicCardOut
+         * @description 知识概览主题分组卡片。
+         */
+        TopicCardOut: {
+            /** Knowledge Base Id */
+            knowledge_base_id?: number | null;
+            /**
+             * Knowledge Base Name
+             * @default
+             */
+            knowledge_base_name: string;
+            /** Category */
+            category: string;
+            /** Document Count */
+            document_count: number;
+            /** Parsed Count */
+            parsed_count: number;
+            /** Summarized Count */
+            summarized_count: number;
+            /** Summary Coverage Ratio */
+            summary_coverage_ratio?: number | null;
+            /** Latest Updated At */
+            latest_updated_at?: string | null;
+        };
         /** UploadFileSpec */
         UploadFileSpec: {
             /**
@@ -18341,6 +19992,138 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * VersionCompareOut
+         * @description 双版本规范化原文与摘要有界对比响应。
+         */
+        VersionCompareOut: {
+            /** Document Id */
+            document_id: number;
+            /** From Version */
+            from_version: number;
+            /** To Version */
+            to_version: number;
+            /** From Content Hash */
+            from_content_hash: string;
+            /** To Content Hash */
+            to_content_hash: string;
+            /** Changed */
+            changed: boolean;
+            /** Added Lines */
+            added_lines: number;
+            /** Removed Lines */
+            removed_lines: number;
+            /** Diff Lines */
+            diff_lines: string[];
+            /** Truncated */
+            truncated: boolean;
+            /** Max Lines */
+            max_lines: number;
+            from_summary?: components["schemas"]["SummaryStatusBriefOut"];
+            to_summary?: components["schemas"]["SummaryStatusBriefOut"];
+            /**
+             * Summary Changed
+             * @default false
+             */
+            summary_changed: boolean;
+        };
+        /**
+         * VersionDetailOut
+         * @description 文档单版本有界预览详情。
+         */
+        VersionDetailOut: {
+            /** Id */
+            id: number;
+            /** Document Id */
+            document_id: number;
+            /** Version Number */
+            version_number: number;
+            /** Content Hash */
+            content_hash: string;
+            /** Change Note */
+            change_note: string;
+            /** Chunk Count */
+            chunk_count: number;
+            /** Index Status */
+            index_status: string;
+            /** Created By */
+            created_by?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Content Preview
+             * @default
+             */
+            content_preview: string;
+            /**
+             * Total Bytes
+             * @default 0
+             */
+            total_bytes: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Projection Revision
+             * @default
+             */
+            projection_revision: string;
+            /**
+             * Section Count
+             * @default 0
+             */
+            section_count: number;
+        };
+        /**
+         * VersionPageItemOut
+         * @description 文档历史版本分页单项。
+         */
+        VersionPageItemOut: {
+            /** Id */
+            id: number;
+            /** Document Id */
+            document_id: number;
+            /** Version Number */
+            version_number: number;
+            /** Content Hash */
+            content_hash: string;
+            /** Change Note */
+            change_note: string;
+            /** Chunk Count */
+            chunk_count: number;
+            /** Index Status */
+            index_status: string;
+            /** Created By */
+            created_by?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * VersionPageOut
+         * @description 文档历史版本分页响应。
+         */
+        VersionPageOut: {
+            /** Document Id */
+            document_id: number;
+            /** Items */
+            items: components["schemas"]["VersionPageItemOut"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+            /** Has More */
+            has_more: boolean;
         };
         /** WebAuthProfileCreate */
         WebAuthProfileCreate: {
@@ -35626,6 +37409,752 @@ export interface operations {
             };
         };
     };
+    get_overview_endpoint_api_v1_projects__project_id__knowledge_overview_get: {
+        parameters: {
+            query?: {
+                knowledge_base_id?: number | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_catalog_endpoint_api_v1_projects__project_id__knowledge_catalog_get: {
+        parameters: {
+            query?: {
+                knowledge_base_id?: number | null;
+                category?: string | null;
+                source_type?: string | null;
+                parse_status?: string | null;
+                summary_status?: string | null;
+                review_status?: string | null;
+                q?: string | null;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_document_detail_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_document_api_v1_projects__project_id__knowledge_documents__document_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeDocUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeDocOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sections_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__sections_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                parent_section_id?: number | null;
+                root_only?: boolean;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SectionPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_section_detail_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__sections__section_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                document_id: number;
+                section_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SectionDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_document_content_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__content_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                section_id?: number | null;
+                page?: number;
+                page_size?: number;
+                max_bytes?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentContentPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_chunk_page_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__chunk_page_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                section_path?: string | null;
+                chunk_type?: string | null;
+                include_inactive?: boolean;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChunkPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_version_page_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__version_page_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_version_detail_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__version_page__version_number__get: {
+        parameters: {
+            query?: {
+                max_bytes?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                document_id: number;
+                version_number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_versions_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__compare_get: {
+        parameters: {
+            query: {
+                from_version: number;
+                to_version: number;
+                max_lines?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionCompareOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_evidence_endpoint_api_v1_projects__project_id__knowledge_evidence_resolve_get: {
+        parameters: {
+            query: {
+                document_id: number;
+                document_version: number;
+                section_id: number;
+                block_id: string;
+                start_offset?: number | null;
+                end_offset?: number | null;
+                excerpt_hash?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceResolveOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_project_summaries_api_v1_projects__project_id__knowledge_summaries_get: {
+        parameters: {
+            query?: {
+                scope_type?: string | null;
+                scope_key?: string | null;
+                knowledge_base_id?: number | null;
+                document_id?: number | null;
+                section_id?: number | null;
+                generation_status?: string | null;
+                review_status?: string | null;
+                current_only?: boolean;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummaryJobPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryJobPreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummaryJobCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryJobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryJobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs__job_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryJobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs__job_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryJobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_project_summary_api_v1_projects__project_id__knowledge_summaries__summary_id__review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                summary_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummaryReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_document_related_assets_api_v1_projects__project_id__knowledge_documents__document_id__related_assets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelatedAssetsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_agent_handoff_preview_api_v1_projects__project_id__knowledge_handoff_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentHandoffPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHandoffPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_knowledge_bases_api_v1_projects__project_id__knowledge_bases_get: {
         parameters: {
             query?: {
@@ -36056,42 +38585,6 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KnowledgeDocOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_document_api_v1_projects__project_id__knowledge_documents__document_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-                document_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["KnowledgeDocUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
                 headers: {
                     [name: string]: unknown;
                 };

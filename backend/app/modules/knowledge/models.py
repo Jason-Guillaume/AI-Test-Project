@@ -53,6 +53,10 @@ class KnowledgeBase(Base):
     rerank_model_id: Mapped[int | None] = mapped_column(
         ForeignKey("model_configs.id", ondelete="SET NULL"), nullable=True
     )
+    summary_model_id: Mapped[int | None] = mapped_column(
+        ForeignKey("model_configs.id", ondelete="SET NULL"), nullable=True
+    )
+    summary_config_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     # 冻结当前活跃索引代际与 Embedding 指纹，防止默认模型变更导致静默混用向量空间
     active_index_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     active_embedding_fingerprint: Mapped[str] = mapped_column(String(128), nullable=False, default="")
@@ -216,3 +220,7 @@ class KnowledgeChunk(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
     metadata_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+# 重导出知识中心增量表，确保 Alembic Base.metadata 自动发现且对外导入路径统一
+from app.modules.knowledge.reader_models import KnowledgeSection, KnowledgeSummary  # noqa: E402, F401

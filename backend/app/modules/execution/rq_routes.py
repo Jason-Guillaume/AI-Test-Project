@@ -27,6 +27,8 @@ _ROUTES = {
     "superagent_review": AGENT_QUEUE,
     "knowledge_index": BACKGROUND_QUEUE,
     "knowledge_rebuild": BACKGROUND_QUEUE,
+    "knowledge_summary": BACKGROUND_QUEUE,
+    "knowledge_projection": BACKGROUND_QUEUE,
 }
 
 

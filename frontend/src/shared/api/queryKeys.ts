@@ -93,6 +93,35 @@ export const queryKeys = {
     search: (projectId: number, query: string) =>
       ['project', projectId, 'knowledge-search', query] as const,
   },
+  knowledgeCenter: {
+    all: (projectId: number) => ['project', projectId, 'knowledge-center'] as const,
+    overview: (projectId: number, baseId?: number | null) =>
+      ['project', projectId, 'knowledge-center', 'overview', baseId ?? 'all'] as const,
+    catalog: (projectId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'knowledge-center', 'catalog', params ?? {}] as const,
+    documentDetail: (projectId: number, documentId: number, version?: number) =>
+      ['project', projectId, 'knowledge-center', 'document', documentId, version ?? 'current'] as const,
+    sections: (projectId: number, documentId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'knowledge-center', 'sections', documentId, params ?? {}] as const,
+    sectionDetail: (projectId: number, documentId: number, sectionId: number) =>
+      ['project', projectId, 'knowledge-center', 'section', documentId, sectionId] as const,
+    content: (projectId: number, documentId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'knowledge-center', 'content', documentId, params ?? {}] as const,
+    chunkPage: (projectId: number, documentId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'knowledge-center', 'chunk-page', documentId, params ?? {}] as const,
+    versionPage: (projectId: number, documentId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'knowledge-center', 'version-page', documentId, params ?? {}] as const,
+    compare: (projectId: number, documentId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'knowledge-center', 'compare', documentId, params ?? {}] as const,
+    evidence: (projectId: number, params: Record<string, unknown>) =>
+      ['project', projectId, 'knowledge-center', 'evidence', params] as const,
+    summaries: (projectId: number, params?: Record<string, unknown>) =>
+      ['project', projectId, 'knowledge-center', 'summaries', params ?? {}] as const,
+    summaryJob: (projectId: number, jobId: number) =>
+      ['project', projectId, 'knowledge-center', 'summary-job', jobId] as const,
+    relatedAssets: (projectId: number, documentId: number) =>
+      ['project', projectId, 'knowledge-center', 'related-assets', documentId] as const,
+  },
   agentWorkbench: {
     sessions: (projectId: number) => ['project', projectId, 'agent-sessions'] as const,
     messages: (projectId: number, sessionId: number) =>

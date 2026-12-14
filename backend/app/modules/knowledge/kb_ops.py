@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.knowledge.embedding import resolve_embedding_model_config
+from app.modules.knowledge.model_lookup import get_active_model_config
 from app.modules.knowledge.models import KnowledgeBase, KnowledgeDocument
 from app.modules.knowledge.reranking import resolve_rerank_model_config
 from app.modules.knowledge.schemas import (
@@ -17,6 +18,7 @@ from app.modules.knowledge.schemas import (
     KnowledgeBaseCreate,
     KnowledgeBaseUpdate,
     RetrievalConfig,
+    SummaryConfig,
 )
 from app.modules.system.service import record_audit
 
@@ -98,6 +100,13 @@ def create_knowledge_base(
         resolve_embedding_model_config(db, organization_id=org_id, model_config_id=body.embedding_model_id)
     if body.rerank_model_id is not None:
         resolve_rerank_model_config(db, organization_id=org_id, model_config_id=body.rerank_model_id)
+    if body.summary_model_id is not None:
+        get_active_model_config(
+            db,
+            organization_id=org_id,
+            model_config_id=body.summary_model_id,
+            expected_kind="chat",
+        )
 
     invalid_assets = [a for a in body.authorized_asset_types if a not in BUSINESS_ASSET_TYPES]
     if invalid_assets:
@@ -107,6 +116,7 @@ def create_knowledge_base(
         max_size=body.retrieval_config.chunk_size,
         overlap=body.retrieval_config.chunk_overlap,
     )
+    summary_cfg = body.summary_config or SummaryConfig()
     kb = KnowledgeBase(
         project_id=project_id,
         name=body.name.strip(),
@@ -114,6 +124,8 @@ def create_knowledge_base(
         description=body.description.strip(),
         embedding_model_id=body.embedding_model_id,
         rerank_model_id=body.rerank_model_id,
+        summary_model_id=body.summary_model_id,
+        summary_config_json=summary_cfg.model_dump(),
         chunking_config_json=chunk_cfg.model_dump(),
         retrieval_config_json=body.retrieval_config.model_dump(),
         authorized_asset_types=list(dict.fromkeys(body.authorized_asset_types)),
@@ -138,20 +150,22 @@ def create_knowledge_base(
     return kb
 
 
-def update_knowledge_base(
-    db: Session, auth: AuthContext, project_id: int, kb_id: int, body: KnowledgeBaseUpdate
-) -> KnowledgeBase:
-    """更新知识库配置；变更 Embedding 或分块策略时标记待重建，绝不静默混用已有向量空间。"""
-    org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
-    kb = resolve_kb(db, project_id=project_id, kb_id=kb_id, user_id=auth.user_id)
-    patch = body.model_dump(exclude_unset=True)
-    old_emb_id = kb.embedding_model_id
-    old_chunk_cfg = dict(kb.chunking_config_json or {})
-
-    if "embedding_model_id" in patch and patch["embedding_model_id"] is not None:
+def _apply_kb_patch_fields(
+    db: Session, *, org_id: int, kb: KnowledgeBase, patch: dict
+) -> None:
+    """校验并应用知识库更新补丁字段（模型绑定、资产白名单与配置 JSON）。"""
+    if patch.get("embedding_model_id") is not None:
         resolve_embedding_model_config(db, organization_id=org_id, model_config_id=patch["embedding_model_id"])
-    if "rerank_model_id" in patch and patch["rerank_model_id"] is not None:
+    if patch.get("rerank_model_id") is not None:
         resolve_rerank_model_config(db, organization_id=org_id, model_config_id=patch["rerank_model_id"])
+    if patch.get("summary_model_id") is not None:
+        get_active_model_config(
+            db, organization_id=org_id, model_config_id=patch["summary_model_id"], expected_kind="chat"
+        )
+    if "summary_config" in patch:
+        sc = patch.pop("summary_config")
+        if sc is not None:
+            kb.summary_config_json = sc
     if "authorized_asset_types" in patch and patch["authorized_asset_types"] is not None:
         invalid_assets = [a for a in patch["authorized_asset_types"] if a not in BUSINESS_ASSET_TYPES]
         if invalid_assets:
@@ -165,9 +179,22 @@ def update_knowledge_base(
         cc = patch.pop("chunking_config")
         if cc is not None:
             kb.chunking_config_json = cc
-
     for k, v in patch.items():
         setattr(kb, k, v)
+
+
+def update_knowledge_base(
+    db: Session, auth: AuthContext, project_id: int, kb_id: int, body: KnowledgeBaseUpdate
+) -> KnowledgeBase:
+    """更新知识库配置；变更 Embedding 或分块策略时标记待重建，绝不静默混用已有向量空间。"""
+    org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
+    kb = resolve_kb(db, project_id=project_id, kb_id=kb_id, user_id=auth.user_id)
+    patch = body.model_dump(exclude_unset=True)
+    old_emb_id = kb.embedding_model_id
+    old_chunk_cfg = dict(kb.chunking_config_json or {})
+    emb_changed_in_patch = "embedding_model_id" in patch
+
+    _apply_kb_patch_fields(db, org_id=org_id, kb=kb, patch=patch)
 
     has_active_docs = bool(
         db.scalar(
@@ -179,7 +206,7 @@ def update_knowledge_base(
         or 0
     )
     if has_active_docs:
-        if "embedding_model_id" in patch and kb.embedding_model_id != old_emb_id:
+        if emb_changed_in_patch and kb.embedding_model_id != old_emb_id:
             kb.rebuild_required = True
             kb.rebuild_reason = "Embedding 模型绑定已变更，需执行安全代际重建以切换向量空间"
         elif kb.chunking_config_json != old_chunk_cfg and old_chunk_cfg:

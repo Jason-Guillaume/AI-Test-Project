@@ -1,7 +1,7 @@
 /**
- * 知识库配置面板（Reference A：模型健康与覆盖度、授权模型选择与在线测试、分块/检索策略与安全代际重建）。
+ * 知识库配置面板（模型健康与覆盖度、Embedding/Rerank/Summary 独立模型绑定、分块/检索策略与安全代际重建）。
  */
-import { ApiOutlined, EyeOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons';
+import { EyeOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, App, Button, Card, Col, Collapse, Descriptions, Form, InputNumber,
@@ -14,6 +14,8 @@ import {
   type KnowledgeBaseOut,
   type RebuildPreviewOut,
 } from '@/domains/knowledge/api/knowledgeApi';
+import { knowledgeCenterApi } from '@/domains/knowledge/api/knowledgeCenterApi';
+import { KnowledgeModelBindingCard } from '@/domains/knowledge/components/KnowledgeModelBindingCard';
 import { KnowledgeRebuildPreviewModals } from '@/domains/knowledge/components/KnowledgeRebuildPreviewModals';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { EmptyState, ErrorState } from '@/shared/components/StateViews';
@@ -25,10 +27,7 @@ interface Props {
 }
 
 const SOURCE_LABEL: Record<string, string> = {
-  kb: '知识库显式绑定',
-  org_default: '继承组织默认',
-  override: '请求覆盖',
-  unavailable: '未配置（仅关键词）',
+  kb: '知识库显式绑定', org_default: '继承组织默认', override: '请求覆盖', unavailable: '未配置（仅关键词）',
 };
 
 export function KnowledgeSettingsPanel({ projectId, base, canEdit }: Props) {
@@ -46,35 +45,31 @@ export function KnowledgeSettingsPanel({ projectId, base, canEdit }: Props) {
     queryFn: () => knowledgeApi.getBaseHealth(projectId, base!.id),
     enabled: Boolean(base?.id),
   });
-
   const modelsQuery = useQuery({
     queryKey: ['project', projectId, 'knowledge-models'],
     queryFn: () => knowledgeApi.listKnowledgeModels(projectId),
   });
+  const chatModelsQuery = useQuery({
+    queryKey: ['project', projectId, 'knowledge-models', 'chat'],
+    queryFn: () => knowledgeCenterApi.listChatModels(projectId),
+  });
 
   useEffect(() => {
     if (!base) return;
+    const baseExtra = base as KnowledgeBaseOut & { summary_model_id?: number | null; summary_config_json?: Record<string, unknown> };
     const rc = (base.retrieval_config_json ?? {}) as Record<string, unknown>;
     const cc = (base.chunking_config_json ?? {}) as Record<string, unknown>;
+    const sc = (baseExtra.summary_config_json ?? {}) as Record<string, unknown>;
     form.setFieldsValue({
-      embedding_model_id: base.embedding_model_id ?? null,
-      rerank_model_id: base.rerank_model_id ?? null,
-      chunk_strategy: cc.strategy ?? 'docling_hybrid',
-      chunk_unit: cc.unit ?? 'chars',
-      chunk_max_size: cc.max_size ?? rc.chunk_size ?? 600,
-      chunk_overlap: cc.overlap ?? rc.chunk_overlap ?? 80,
-      max_embedding_tokens: cc.max_embedding_tokens ?? 512,
-      include_metadata_prefix: cc.include_metadata_prefix ?? true,
-      retrieval_mode: rc.retrieval_mode ?? 'hybrid',
-      top_k: rc.top_k ?? 5,
-      rerank_enabled: Boolean(rc.rerank_enabled),
-      rerank_failure_policy: rc.rerank_failure_policy ?? 'degrade',
-      vector_weight: rc.vector_weight ?? 0.6,
-      keyword_weight: rc.keyword_weight ?? 0.4,
-      rrf_k: rc.rrf_k ?? 60,
-      candidate_k: rc.candidate_k ?? 20,
-      score_threshold: rc.score_threshold ?? 0,
-      max_chunks_per_document: rc.max_chunks_per_document ?? 3,
+      embedding_model_id: base.embedding_model_id ?? null, rerank_model_id: base.rerank_model_id ?? null,
+      summary_model_id: baseExtra.summary_model_id ?? null, auto_summarize: Boolean(sc.auto_summarize ?? false),
+      chunk_strategy: cc.strategy ?? 'docling_hybrid', chunk_unit: cc.unit ?? 'chars',
+      chunk_max_size: cc.max_size ?? rc.chunk_size ?? 600, chunk_overlap: cc.overlap ?? rc.chunk_overlap ?? 80,
+      max_embedding_tokens: cc.max_embedding_tokens ?? 512, include_metadata_prefix: cc.include_metadata_prefix ?? true,
+      retrieval_mode: rc.retrieval_mode ?? 'hybrid', top_k: rc.top_k ?? 5,
+      rerank_enabled: Boolean(rc.rerank_enabled), rerank_failure_policy: rc.rerank_failure_policy ?? 'degrade',
+      vector_weight: rc.vector_weight ?? 0.6, keyword_weight: rc.keyword_weight ?? 0.4, rrf_k: rc.rrf_k ?? 60,
+      candidate_k: rc.candidate_k ?? 20, score_threshold: rc.score_threshold ?? 0, max_chunks_per_document: rc.max_chunks_per_document ?? 3,
     });
   }, [base, form]);
 
@@ -90,9 +85,19 @@ export function KnowledgeSettingsPanel({ projectId, base, canEdit }: Props) {
 
   const saveMut = useMutation({
     mutationFn: (v: Record<string, unknown>) =>
-      knowledgeApi.updateBase(projectId, base!.id, {
+      knowledgeCenterApi.patchBaseWithSummary(projectId, base!.id, {
         embedding_model_id: (v.embedding_model_id as number | null) ?? null,
         rerank_model_id: (v.rerank_model_id as number | null) ?? null,
+        summary_model_id: (v.summary_model_id as number | null) ?? null,
+        summary_config: {
+          auto_summarize: Boolean(v.auto_summarize ?? false),
+          prompt_version: 'kc-summary-v1',
+          max_batch_documents: 20,
+          max_input_tokens: 6000,
+          max_output_tokens: 1500,
+          timeout_seconds: 45,
+          max_retries: 1,
+        },
         chunking_config: buildChunkConfig(v),
         retrieval_config: {
           chunk_size: Number(v.chunk_max_size ?? 600), chunk_overlap: Number(v.chunk_overlap ?? 80),
@@ -157,6 +162,7 @@ export function KnowledgeSettingsPanel({ projectId, base, canEdit }: Props) {
   const health = healthQuery.data;
   const embModels = (modelsQuery.data ?? []).filter((m) => m.model_kind === 'embedding');
   const rrModels = (modelsQuery.data ?? []).filter((m) => m.model_kind === 'rerank');
+  const chatModels = (chatModelsQuery.data ?? []).filter((m) => m.model_kind === 'chat');
 
   return (
     <Space direction="vertical" style={{ width: '100%' }} size={12}>
@@ -175,7 +181,7 @@ export function KnowledgeSettingsPanel({ projectId, base, canEdit }: Props) {
             <Descriptions.Item label="生效 Rerank">{health.effective_rerank.name || '未配置'} <Tag>{SOURCE_LABEL[health.effective_rerank.source]}</Tag></Descriptions.Item>
             <Descriptions.Item label="冻结代际 / 指纹">v{health.active_index_generation} · {health.active_embedding_fingerprint || '暂无向量指纹'}</Descriptions.Item>
             <Descriptions.Item label="文档覆盖（解析/词/向量）">{health.parsed_documents}/{health.keyword_indexed_documents}/{health.vector_indexed_documents}（共 {health.total_documents} 篇，仅词 {health.keyword_only_documents}）</Descriptions.Item>
-            <Descriptions.Item label="活跃切片向量覆盖率" span={2}>
+            <Descriptions.Item label="活跃切片向量覆盖率" span={{ xs: 1, sm: 2, lg: 2 }}>
               <Progress percent={Math.round(health.vector_coverage_ratio * 100)} size="small" style={{ maxWidth: 240 }} />
               <Typography.Text type="secondary" style={{ marginLeft: 8 }}>{health.vector_active_chunks}/{health.total_active_chunks}</Typography.Text>
             </Descriptions.Item>
@@ -186,18 +192,11 @@ export function KnowledgeSettingsPanel({ projectId, base, canEdit }: Props) {
       <Form form={form} layout="vertical" disabled={!canEdit} onFinish={(v) => saveMut.mutate(v)}>
         <Row gutter={16}>
           <Col xs={24} md={12}>
-            <Card size="small" title="模型绑定（复用组织加密凭据，不重复录入密钥）">
-              <Form.Item name="embedding_model_id" label="Embedding 模型（留空则继承组织默认）">
-                <Select allowClear placeholder="继承组织默认 Embedding 模型" options={embModels.map((m) => ({ value: m.id, label: `${m.name} (${m.model_id})${m.is_default ? ' [默认]' : ''}` }))} />
-              </Form.Item>
-              <Form.Item name="rerank_model_id" label="Rerank 模型（留空则继承组织默认）">
-                <Select allowClear placeholder="继承组织默认 Rerank 模型" options={rrModels.map((m) => ({ value: m.id, label: `${m.name} (${m.model_id})${m.is_default ? ' [默认]' : ''}` }))} />
-              </Form.Item>
-              <Space wrap>
-                <Button size="small" icon={<ApiOutlined />} disabled={!canEdit || !(form.getFieldValue('embedding_model_id') ?? health?.effective_embedding.model_config_id)} loading={testModelMut.isPending} onClick={() => { const id = form.getFieldValue('embedding_model_id') ?? health?.effective_embedding.model_config_id; if (id) testModelMut.mutate(Number(id)); }}>测试 Embedding</Button>
-                <Button size="small" icon={<ApiOutlined />} disabled={!canEdit || !(form.getFieldValue('rerank_model_id') ?? health?.effective_rerank.model_config_id)} loading={testModelMut.isPending} onClick={() => { const id = form.getFieldValue('rerank_model_id') ?? health?.effective_rerank.model_config_id; if (id) testModelMut.mutate(Number(id)); }}>测试 Rerank</Button>
-              </Space>
-            </Card>
+            <KnowledgeModelBindingCard
+              form={form} canEdit={canEdit} health={health}
+              embModels={embModels} rrModels={rrModels} chatModels={chatModels}
+              testingModel={testModelMut.isPending} onTestModel={(id) => testModelMut.mutate(id)}
+            />
           </Col>
           <Col xs={24} md={12}>
             <Card size="small" title="分块与检索策略" extra={<Button size="small" icon={<EyeOutlined />} disabled={false} onClick={() => setPreviewOpen(true)}>分块预览</Button>}>

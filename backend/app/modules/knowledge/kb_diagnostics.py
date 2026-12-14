@@ -124,9 +124,10 @@ def list_project_knowledge_models(
     """列出当前项目所属组织已启用的 Embedding / Rerank 模型（不返回任何明文凭据）。"""
     org_id, _ = require_project_role(db, auth, project_id, min_role="viewer")
     records = list_org_models_by_kind(db, organization_id=org_id, model_kind=model_kind)
+    allowed_kinds = {"chat"} if model_kind == "chat" else {"embedding", "rerank"}
     out: list[KnowledgeModelOptionOut] = []
     for rec in records:
-        if rec.model_kind not in {"embedding", "rerank"}:
+        if rec.model_kind not in allowed_kinds:
             continue
         probe = rec.capability_probe_json or {}
         out.append(
