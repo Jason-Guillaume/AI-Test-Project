@@ -21,6 +21,7 @@ from app.modules.knowledge.kb_ops import get_doc_or_404, resolve_kb
 from app.modules.knowledge.models import KnowledgeDocument, KnowledgeDocumentVersion
 from app.modules.knowledge.parsers import detect_source_type, parse_document
 from app.modules.knowledge.schemas import KnowledgeDocCreate, KnowledgeDocUpdate
+from app.modules.knowledge.summaries.auto_scheduler import schedule_auto_summary_after_commit
 from app.modules.knowledge.summaries.engine import (
     mark_aggregate_summaries_stale,
     mark_document_summaries_stale,
@@ -203,6 +204,9 @@ def create_document(
         db, doc=doc, org_id=org_id, user_id=auth.user_id, async_index=body.async_index, background_tasks=background_tasks
     )
     db.refresh(doc)
+    schedule_auto_summary_after_commit(
+        db, doc=doc, org_id=org_id, user_id=auth.user_id, trigger_event="document_created", auth=auth
+    )
     return doc
 
 
@@ -274,17 +278,13 @@ def upload_document(
         project_id=project_id,
     )
     schedule_or_run_index(
-        db,
-        doc=doc,
-        org_id=org_id,
-        user_id=auth.user_id,
-        raw_bytes=file_bytes,
-        filename=filename,
-        reparse_from_artifact=async_index,
-        async_index=async_index,
-        background_tasks=background_tasks,
+        db, doc=doc, org_id=org_id, user_id=auth.user_id, raw_bytes=file_bytes, filename=filename,
+        reparse_from_artifact=async_index, async_index=async_index, background_tasks=background_tasks,
     )
     db.refresh(doc)
+    schedule_auto_summary_after_commit(
+        db, doc=doc, org_id=org_id, user_id=auth.user_id, trigger_event="document_uploaded", auth=auth
+    )
     return doc
 
 
@@ -302,10 +302,14 @@ def update_document(
     doc = get_doc_or_404(db, project_id=project_id, document_id=document_id)
 
     content_changed = False
+    category_changed = False
     if body.title is not None:
         doc.title = body.title.strip()
     if body.category is not None:
-        doc.category = body.category.strip()
+        new_category = body.category.strip()
+        if new_category != doc.category:
+            category_changed = True
+        doc.category = new_category
     if body.source_type is not None:
         doc.source_type = detect_source_type(explicit_type=body.source_type)
     if body.source_ref is not None:
@@ -330,18 +334,19 @@ def update_document(
             )
     doc.updated_at = datetime.now(UTC)
     db.flush()
-    if content_changed:
+    if content_changed or category_changed:
+        reason = f"文档内容更新至 v{doc.current_version}" if content_changed else f"文档分类变更至 {doc.category}"
         mark_document_summaries_stale(
             db,
             project_id=project_id,
             document_id=doc.id,
-            reason=f"文档内容更新至 v{doc.current_version}",
+            reason=reason,
         )
         mark_aggregate_summaries_stale(
             db,
             project_id=project_id,
             knowledge_base_id=doc.knowledge_base_id,
-            reason=f"文档「{doc.title}」更新至 v{doc.current_version}",
+            reason=f"文档「{doc.title}」{reason}",
         )
 
     if content_changed or body.title is not None or body.category is not None or body.metadata is not None:
@@ -351,4 +356,13 @@ def update_document(
     else:
         db.commit()
     db.refresh(doc)
+    schedule_auto_summary_after_commit(
+        db,
+        doc=doc,
+        org_id=org_id,
+        user_id=auth.user_id,
+        trigger_event="document_updated",
+        source_or_scope_changed=content_changed or category_changed,
+        auth=auth,
+    )
     return doc

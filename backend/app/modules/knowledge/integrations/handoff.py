@@ -28,7 +28,7 @@ from app.modules.knowledge.integrations.schemas import (
     HandoffPinnedSection,
     HandoffPresetOut,
 )
-from app.modules.knowledge.models import KnowledgeDocument
+from app.modules.knowledge.models import KnowledgeBase, KnowledgeDocument
 from app.modules.knowledge.reader_models import KnowledgeSection
 
 MAX_DEFAULT_PINNED_SECTIONS = 8
@@ -117,13 +117,8 @@ def _build_presets_for_role(role: str) -> tuple[list[HandoffPresetOut], list[Han
 
 
 def _resolve_pinned_sections(
-    db: Session,
-    *,
-    project_id: int,
-    doc: KnowledgeDocument,
-    requested_ids: list[int],
-    has_excerpt: bool,
-) -> tuple[list[KnowledgeSection], str]:
+    db: Session, *, project_id: int, doc: KnowledgeDocument, requested_ids: list[int], has_excerpt: bool
+) -> tuple[list[KnowledgeSection], list[KnowledgeSection], str]:
     """解析并校验文档当前版本的活跃章节与投影修订号。"""
     active_rows = list(
         db.scalars(
@@ -137,70 +132,77 @@ def _resolve_pinned_sections(
             .order_by(KnowledgeSection.ordinal.asc(), KnowledgeSection.id.asc())
         ).all()
     )
-    projection_revision = (
-        active_rows[0].projection_revision
-        if active_rows
-        else f"doc:{(doc.content_hash or 'none')[:16]}"
-    )
-
+    proj_rev = active_rows[0].projection_revision if active_rows else f"doc:{(doc.content_hash or 'none')[:16]}"
     dedup_ids = list(dict.fromkeys(requested_ids))
     if dedup_ids:
         active_by_id = {sec.id: sec for sec in active_rows}
         missing = [sid for sid in dedup_ids if sid not in active_by_id]
         if missing:
             raise AppError(
-                422,
-                "HANDOFF_INVALID_SECTIONS",
+                422, "HANDOFF_INVALID_SECTIONS",
                 f"所选章节不存在、已退役或不属于当前文档最新版本（ID: {', '.join(str(x) for x in missing)}）",
             )
-        return [active_by_id[sid] for sid in dedup_ids], projection_revision
-
+        return [active_by_id[sid] for sid in dedup_ids], active_rows, proj_rev
     if has_excerpt:
-        return [], projection_revision
+        return [], active_rows, proj_rev
+    return active_rows[:MAX_DEFAULT_PINNED_SECTIONS], active_rows, proj_rev
 
-    return active_rows[:MAX_DEFAULT_PINNED_SECTIONS], projection_revision
+
+def _verify_canonical_excerpt(
+    anchor: ExcerptAnchor | None, *, candidate_sections: list[KnowledgeSection],
+    has_explicit_sections: bool, scope_drifted: bool,
+) -> tuple[str, str]:
+    """按服务端规范化块坐标（unicode_codepoint_v1）与 SHA-256 核验摘录，绝不信任客户端原文。"""
+    if anchor is None:
+        return "", ""
+    block_id = (anchor.block_id or "").strip()
+    if not block_id:
+        raise AppError(422, "HANDOFF_EXCERPT_MISMATCH", "原文摘录锚点缺少 block_id，无法执行服务端核验")
+    if not any(bool(sec.blocks_json) for sec in candidate_sections):
+        if not has_explicit_sections and scope_drifted:
+            return "", ""
+        raise AppError(422, "HANDOFF_EXCERPT_MISMATCH", "目标章节缺少规范化原文块投影，无法核验摘录锚点")
+    target_block = next(
+        (b for sec in candidate_sections for b in (sec.blocks_json or []) if str(b.get("block_id") or "") == block_id),
+        None,
+    )
+    if target_block is None:
+        raise AppError(422, "HANDOFF_EXCERPT_MISMATCH", f"原文块 {block_id} 不存在于已授权章节中")
+    block_text = str(target_block.get("text") or "")
+    s_off = 0 if anchor.start_offset is None else anchor.start_offset
+    e_off = len(block_text) if anchor.end_offset is None else anchor.end_offset
+    if s_off < 0 or e_off < s_off or e_off > len(block_text):
+        raise AppError(422, "HANDOFF_EXCERPT_MISMATCH", "摘录偏移量超出规范化原文块 Unicode 码点范围")
+    canonical_slice = block_text[s_off:e_off]
+    canonical_hash = hashlib.sha256(canonical_slice.encode("utf-8")).hexdigest()
+    expected_hash = (anchor.excerpt_hash or "").strip()
+    if expected_hash and expected_hash != canonical_hash:
+        raise AppError(422, "HANDOFF_EXCERPT_MISMATCH", "原文摘录哈希与服务端规范化原文不匹配，已拒绝篡改内容")
+    if anchor.excerpt_text and anchor.excerpt_text != canonical_slice:
+        raise AppError(422, "HANDOFF_EXCERPT_MISMATCH", "客户端摘录文本与服务端规范化原文不一致，已拒绝篡改内容")
+    return canonical_slice, canonical_hash
 
 
 def _compute_manifest_digest(
-    *,
-    project_id: int,
-    doc: KnowledgeDocument,
-    projection_revision: str,
-    section_ids: list[int],
-    excerpt_anchor: ExcerptAnchor | None,
-    action_key: HandoffActionKey,
+    *, project_id: int, doc: KnowledgeDocument, projection_revision: str,
+    section_ids: list[int], verified_excerpt_hash: str, action_key: HandoffActionKey,
 ) -> str:
     """计算确定性交接范围清单摘要（kc-handoff.v1:<sha256[:24]>）。"""
-    excerpt_digest = ""
-    if excerpt_anchor is not None:
-        if excerpt_anchor.excerpt_hash:
-            excerpt_digest = excerpt_anchor.excerpt_hash
-        elif excerpt_anchor.excerpt_text.strip():
-            excerpt_digest = hashlib.sha256(excerpt_anchor.excerpt_text.strip().encode("utf-8")).hexdigest()
     payload = {
-        "project_id": project_id,
-        "document_id": doc.id,
-        "document_version": doc.current_version,
-        "projection_revision": projection_revision,
-        "section_ids": section_ids,
-        "excerpt_digest": excerpt_digest,
-        "action_key": action_key,
+        "project_id": project_id, "document_id": doc.id, "document_version": doc.current_version,
+        "projection_revision": projection_revision, "section_ids": section_ids,
+        "excerpt_digest": verified_excerpt_hash, "action_key": action_key,
     }
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return f"kc-handoff.v1:{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:24]}"
 
 
 def _build_prefilled_prompt(
-    *,
-    preset: HandoffPresetSpec,
-    doc: KnowledgeDocument,
-    projection_revision: str,
-    pinned_sections: list[KnowledgeSection],
-    excerpt_anchor: ExcerptAnchor | None,
-    compare_version: int | None,
-    user_note: str,
+    *, preset: HandoffPresetSpec, doc: KnowledgeDocument, projection_revision: str,
+    pinned_sections: list[KnowledgeSection], verified_excerpt: str,
+    excerpt_page: int | None, compare_version: int | None, user_note: str,
 ) -> str:
-    """生成安全脱敏的中文预填交接提示词（绝不触发模型调用）。"""
+    """生成安全脱敏的中文预填交接提示词（仅使用服务端核验后的规范化摘录，绝不触发模型调用）。"""
     lines = [
         f"【动作】{preset.label}",
         f"【文档】{doc.title}（文档 ID: {doc.id}，版本: v{doc.current_version}，投影修订: {projection_revision}）",
@@ -208,27 +210,20 @@ def _build_prefilled_prompt(
     if compare_version is not None and preset.action_key == "analyze_version_diff":
         lines.append(f"【对比版本】v{compare_version} -> v{doc.current_version}")
     if pinned_sections:
-        sec_labels = [
-            f"{sec.heading_path or sec.title}（章节 ID: {sec.id}）"
-            for sec in pinned_sections
-        ]
+        sec_labels = [f"{sec.heading_path or sec.title}（章节 ID: {sec.id}）" for sec in pinned_sections]
         lines.append("【已钉选章节】" + "；".join(sec_labels))
-    if excerpt_anchor is not None and excerpt_anchor.excerpt_text.strip():
-        safe_excerpt = str(redact_sensitive_data(excerpt_anchor.excerpt_text.strip()))[:600]
-        page_label = f"第 {excerpt_anchor.page_number} 页" if excerpt_anchor.page_number else "页码不可用"
+    if verified_excerpt.strip():
+        safe_excerpt = str(redact_sensitive_data(verified_excerpt.strip()))[:600]
+        page_label = f"第 {excerpt_page} 页" if excerpt_page else "页码不可用"
         lines.append(f"【选定摘录（{page_label}）】\n{safe_excerpt}")
     lines.append(f"【执行要求】{preset.prompt_directive}")
     if user_note.strip():
-        safe_note = str(redact_sensitive_data(user_note.strip()))
-        lines.append(f"【补充说明】{safe_note}")
+        lines.append(f"【补充说明】{redact_sensitive_data(user_note.strip())}")
     return "\n".join(lines)
 
 
 def _build_context_refs(
-    *,
-    project_id: int,
-    doc: KnowledgeDocument,
-    pinned_sections: list[KnowledgeSection],
+    *, project_id: int, doc: KnowledgeDocument, pinned_sections: list[KnowledgeSection]
 ) -> list[HandoffContextRef]:
     """构造兼容 PageContext / SuperAgentPanel / ContextResolver 的上下文引用列表。"""
     refs: list[HandoffContextRef] = [
@@ -251,11 +246,8 @@ def _build_context_refs(
 
 
 def _detect_scope_drift(
-    *,
-    doc: KnowledgeDocument,
-    projection_revision: str,
-    expected_document_version: int | None,
-    expected_projection_revision: str | None,
+    *, doc: KnowledgeDocument, projection_revision: str,
+    expected_document_version: int | None, expected_projection_revision: str | None,
 ) -> list[str]:
     """检测客户端预期文档版本或阅读投影修订是否与服务端最新状态发生漂移。"""
     warnings: list[str] = []
@@ -271,18 +263,12 @@ def _detect_scope_drift(
 
 
 def _build_page_context_hint(
-    *,
-    project_id: int,
-    doc: KnowledgeDocument,
-    projection_revision: str,
-    section_ids: list[int],
-    context_refs: list[HandoffContextRef],
-    manifest_digest: str,
+    *, project_id: int, doc: KnowledgeDocument, projection_revision: str,
+    section_ids: list[int], context_refs: list[HandoffContextRef], manifest_digest: str,
 ) -> dict[str, Any]:
     """生成可直接传递给 PageContext / ContextResolver 的上下文提示载荷。"""
     return {
-        "project_id": project_id,
-        "route": f"/projects/{project_id}/knowledge/documents/{doc.id}",
+        "project_id": project_id, "route": f"/projects/{project_id}/knowledge/documents/{doc.id}",
         "resource_type": "knowledge_section" if section_ids else "knowledge_document",
         "resource_ids": section_ids if section_ids else [doc.id],
         "resource_revision": f"v{doc.current_version}:{projection_revision}" if section_ids else doc.current_version,
@@ -293,20 +279,33 @@ def _build_page_context_hint(
 
 
 def _estimate_total_tokens(
-    *,
-    doc: KnowledgeDocument,
-    pinned_outs: list[HandoffPinnedSection],
-    excerpt_anchor: ExcerptAnchor | None,
-    has_excerpt: bool,
-    prefilled_prompt: str,
+    *, doc: KnowledgeDocument, pinned_outs: list[HandoffPinnedSection],
+    verified_excerpt: str, has_excerpt: bool, prefilled_prompt: str,
 ) -> int:
     """汇总钉选章节/摘录与预填提示词的保守 Token 估算值。"""
     content_tokens = sum(item.estimated_tokens for item in pinned_outs)
-    if has_excerpt and excerpt_anchor is not None:
-        content_tokens += _estimate_tokens(excerpt_anchor.excerpt_text)
+    if has_excerpt and verified_excerpt:
+        content_tokens += _estimate_tokens(verified_excerpt)
     if not pinned_outs and not has_excerpt:
         content_tokens += _estimate_tokens((doc.content or "")[:MAX_INLINE_DOC_CHARS])
     return content_tokens + _estimate_tokens(prefilled_prompt)
+
+
+def _load_authorized_doc(db: Session, *, project_id: int, document_id: int) -> KnowledgeDocument:
+    """加载当前项目内未软删且所属知识库活跃的文档，否则抛出 404。"""
+    doc = db.scalar(
+        select(KnowledgeDocument)
+        .outerjoin(KnowledgeBase, KnowledgeBase.id == KnowledgeDocument.knowledge_base_id)
+        .where(
+            KnowledgeDocument.id == document_id,
+            KnowledgeDocument.project_id == project_id,
+            KnowledgeDocument.deleted_at.is_(None),
+            (KnowledgeDocument.knowledge_base_id.is_(None) | KnowledgeBase.deleted_at.is_(None)),
+        )
+    )
+    if doc is None:
+        raise AppError(404, "KNOWLEDGE_DOCUMENT_NOT_FOUND", "知识文档不存在")
+    return doc
 
 
 def preview_agent_handoff(
@@ -319,41 +318,29 @@ def preview_agent_handoff(
 
     if req.action_key not in allowed_actions:
         raise AppError(
-            403,
-            "HANDOFF_ACTION_FORBIDDEN",
-            f"当前项目角色（{effective_role}）仅支持只读交接动作，无权执行「{preset.label}」",
+            403, "HANDOFF_ACTION_FORBIDDEN", f"当前项目角色（{effective_role}）仅支持只读交接动作，无权执行「{preset.label}」"
         )
     if req.document_id is None:
-        raise AppError(
-            422,
-            "HANDOFF_SCOPE_UNBOUNDED",
-            "严禁直接将整个知识库交接给智能体，请先指定具体文档并限定章节或摘录范围",
-        )
+        raise AppError(422, "HANDOFF_SCOPE_UNBOUNDED", "严禁直接将整个知识库交接给智能体，请先指定具体文档并限定章节或摘录范围")
 
-    doc = db.scalar(
-        select(KnowledgeDocument).where(
-            KnowledgeDocument.id == req.document_id,
-            KnowledgeDocument.project_id == project_id,
-            KnowledgeDocument.deleted_at.is_(None),
-        )
-    )
-    if doc is None:
-        raise AppError(404, "KNOWLEDGE_DOCUMENT_NOT_FOUND", "知识文档不存在")
-
-    has_excerpt = bool(req.excerpt_anchor and req.excerpt_anchor.excerpt_text.strip())
-    pinned_sections, projection_revision = _resolve_pinned_sections(
+    doc = _load_authorized_doc(db, project_id=project_id, document_id=req.document_id)
+    has_excerpt = req.excerpt_anchor is not None
+    pinned_sections, active_rows, projection_revision = _resolve_pinned_sections(
         db, project_id=project_id, doc=doc, requested_ids=req.section_ids, has_excerpt=has_excerpt
     )
     drift_warnings = _detect_scope_drift(
-        doc=doc,
-        projection_revision=projection_revision,
+        doc=doc, projection_revision=projection_revision,
         expected_document_version=req.expected_document_version,
         expected_projection_revision=req.expected_projection_revision,
+    )
+    verified_excerpt, verified_hash = _verify_canonical_excerpt(
+        req.excerpt_anchor, candidate_sections=pinned_sections if req.section_ids else active_rows,
+        has_explicit_sections=bool(req.section_ids), scope_drifted=bool(drift_warnings),
     )
     section_ids = [sec.id for sec in pinned_sections]
     manifest_digest = _compute_manifest_digest(
         project_id=project_id, doc=doc, projection_revision=projection_revision,
-        section_ids=section_ids, excerpt_anchor=req.excerpt_anchor, action_key=req.action_key,
+        section_ids=section_ids, verified_excerpt_hash=verified_hash, action_key=req.action_key,
     )
     pinned_outs = [
         HandoffPinnedSection(
@@ -364,11 +351,12 @@ def preview_agent_handoff(
     ]
     prefilled_prompt = _build_prefilled_prompt(
         preset=preset, doc=doc, projection_revision=projection_revision, pinned_sections=pinned_sections,
-        excerpt_anchor=req.excerpt_anchor, compare_version=req.compare_version, user_note=req.user_note,
+        verified_excerpt=verified_excerpt, excerpt_page=req.excerpt_anchor.page_number if req.excerpt_anchor else None,
+        compare_version=req.compare_version, user_note=req.user_note,
     )
     context_refs = _build_context_refs(project_id=project_id, doc=doc, pinned_sections=pinned_sections)
     estimated_tokens = _estimate_total_tokens(
-        doc=doc, pinned_outs=pinned_outs, excerpt_anchor=req.excerpt_anchor,
+        doc=doc, pinned_outs=pinned_outs, verified_excerpt=verified_excerpt,
         has_excerpt=has_excerpt, prefilled_prompt=prefilled_prompt,
     )
     page_context_hint = _build_page_context_hint(

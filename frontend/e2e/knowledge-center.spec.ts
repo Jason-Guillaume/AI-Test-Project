@@ -201,8 +201,16 @@ test('知识中心全链路浏览器验收（概览/三栏阅读/安全防XSS/�
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(300);
-  await assertNoHorizontalOverflow(page, '.atp-page-shell');
+  await assertNoHorizontalOverflow(page);
   await expect(page.getByRole('button', { name: /目录与章节/ })).toBeVisible();
+  const v2ShotDir = path.resolve(process.cwd(), '../docs/v2/knowledge-center-v2/screenshots');
+  fs.mkdirSync(v2ShotDir, { recursive: true });
+  await page.screenshot({ path: path.join(v2ShotDir, 'responsive-header-390.png'), fullPage: false });
+  await page.screenshot({ path: path.join(v2ShotDir, 'reader-responsive-1024.png'), fullPage: false });
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.waitForTimeout(300);
+  await assertNoHorizontalOverflow(page);
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: '切换主题' }).click();

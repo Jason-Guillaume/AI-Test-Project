@@ -233,11 +233,60 @@ html, body, #root {
   .atp-user-button > span:last-child { display: none; }
 }
 
-@media (max-width: 650px) {
-  .atp-topbar { gap: var(--atp-space-sm); padding-inline: var(--atp-space-sm); }
-  .atp-space-name { display: none; }
-  .atp-route-search, .atp-project-selector { min-width: 0; width: 100px; }
-  .atp-topbar-actions { gap: 0; }
+@media (max-width: 768px) {
+  .atp-topbar {
+    gap: var(--atp-space-xs);
+    padding-inline: var(--atp-space-sm);
+    max-width: 100%;
+    overflow-x: clip;
+  }
+  .atp-space-name,
+  .atp-route-search,
+  .atp-action-label,
+  .atp-user-button > span:last-child {
+    display: none;
+  }
+  .atp-project-selector {
+    min-width: 0;
+    width: auto;
+    max-width: 120px;
+    flex: 1 1 auto;
+  }
+  .atp-topbar-actions {
+    gap: 2px;
+    flex-shrink: 1;
+    min-width: 0;
+  }
+  .atp-topbar-actions .ant-btn {
+    padding-inline: 4px;
+    min-width: 26px;
+  }
+}
+
+@media (max-width: 480px) {
+  .atp-topbar {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .atp-brand strong {
+    display: none;
+  }
+  .atp-project-selector {
+    min-width: 0;
+    max-width: 120px;
+    flex: 1 1 auto;
+  }
+  .atp-topbar-actions {
+    gap: 0;
+  }
+  .atp-topbar-actions .ant-btn {
+    padding-inline: 3px;
+    min-width: 24px;
+  }
+  .atp-user-button {
+    gap: 0;
+    padding-inline: 2px;
+  }
 }
 
 .atp-stacked-workspace { display: grid; gap: var(--atp-space-lg); min-width: 0; }

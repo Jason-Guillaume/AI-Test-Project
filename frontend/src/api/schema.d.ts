@@ -7866,6 +7866,7 @@ export interface components {
             /** Latency Ms */
             latency_ms: number;
             diagnostics?: components["schemas"]["RetrievalDiagnosticsOut"];
+            summary_routing_trace?: components["schemas"]["SummaryRoutingTraceOut"] | null;
             /** Hits */
             hits: components["schemas"]["KnowledgeHitOut"][];
             /**
@@ -14087,6 +14088,17 @@ export interface components {
             embedding_model_id?: number | null;
             /** Rerank Model Id */
             rerank_model_id?: number | null;
+            /**
+             * Use Summary Routing
+             * @default false
+             */
+            use_summary_routing: boolean;
+            /**
+             * Summary Trust Policy
+             * @default approved_only
+             * @enum {string}
+             */
+            summary_trust_policy: "approved_only" | "verified_or_approved";
         };
         /**
          * KnowledgeSummaryOut
@@ -14149,6 +14161,11 @@ export interface components {
             job_id: number | null;
             /** Review Status */
             review_status: string;
+            /**
+             * Verification Status
+             * @default unverified
+             */
+            verification_status: string;
             /** Reviewed By */
             reviewed_by: number | null;
             /** Reviewed At */
@@ -18452,6 +18469,40 @@ export interface components {
             will_use_extractive_fallback: boolean;
             /** Warnings */
             warnings?: string[];
+            /**
+             * Total Authorized
+             * @default 0
+             */
+            total_authorized: number;
+            /**
+             * Selected Count
+             * @default 0
+             */
+            selected_count: number;
+            /**
+             * Remaining Count
+             * @default 0
+             */
+            remaining_count: number;
+            /**
+             * Batch Size
+             * @default 20
+             */
+            batch_size: number;
+            /**
+             * Scope Mode
+             * @default full_scope
+             */
+            scope_mode: string;
+            /**
+             * Continuation Available
+             * @default false
+             */
+            continuation_available: boolean;
+            /** Budget Plan */
+            budget_plan?: {
+                [key: string]: unknown;
+            };
         };
         /**
          * SummaryJobPreviewRequest
@@ -18516,6 +18567,94 @@ export interface components {
             expected_review_revision: number;
         };
         /**
+         * SummaryRoutingHintOut
+         * @description 层级摘要路由命中的可信摘要提示条目（仅用于候选加权，不作为原始事实引用）。
+         */
+        SummaryRoutingHintOut: {
+            /** Summary Id */
+            summary_id: number;
+            /** Revision Number */
+            revision_number: number;
+            /** Scope Type */
+            scope_type: string;
+            /**
+             * Scope Key
+             * @default
+             */
+            scope_key: string;
+            /** Document Id */
+            document_id?: number | null;
+            /** Section Id */
+            section_id?: number | null;
+            /** Review Status */
+            review_status: string;
+            /** Verification Status */
+            verification_status: string;
+            /**
+             * Is Partial
+             * @default false
+             */
+            is_partial: boolean;
+            /**
+             * Score
+             * @default 0
+             */
+            score: number;
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+        };
+        /**
+         * SummaryRoutingTraceOut
+         * @description 层级摘要路由阶段的可观测诊断轨迹（与原始命中及引用严格分离）。
+         */
+        SummaryRoutingTraceOut: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * Trust Policy
+             * @default approved_only
+             * @enum {string}
+             */
+            trust_policy: "approved_only" | "verified_or_approved";
+            /**
+             * Eligible Summary Count
+             * @default 0
+             */
+            eligible_summary_count: number;
+            /** Matched Hints */
+            matched_hints?: components["schemas"]["SummaryRoutingHintOut"][];
+            /** Candidate Doc Ids */
+            candidate_doc_ids?: number[];
+            /** Candidate Section Ids */
+            candidate_section_ids?: number[];
+            /**
+             * Boosted Hit Count
+             * @default 0
+             */
+            boosted_hit_count: number;
+            /**
+             * Fallback Used
+             * @default false
+             */
+            fallback_used: boolean;
+            /**
+             * Routing Ms
+             * @default 0
+             */
+            routing_ms: number;
+            /**
+             * Authority Notice
+             * @default 摘要路由仅用于候选提示与温和加权，原文切片与引用为唯一事实依据。
+             */
+            authority_notice: string;
+        };
+        /**
          * SummaryStatusBriefOut
          * @description 作用域当前摘要状态与审核态简要视图。
          */
@@ -18532,6 +18671,11 @@ export interface components {
              * @default not_reviewed
              */
             review_status: string;
+            /**
+             * Verification Status
+             * @default unverified
+             */
+            verification_status: string;
             /** Revision Number */
             revision_number?: number | null;
             /**

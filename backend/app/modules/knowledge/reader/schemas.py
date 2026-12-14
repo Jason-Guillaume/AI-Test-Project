@@ -27,6 +27,7 @@ class SummaryStatusBriefOut(BaseModel):
     summary_id: int | None = None
     generation_status: str = "not_generated"
     review_status: str = "not_reviewed"
+    verification_status: str = "unverified"
     revision_number: int | None = None
     stale_reason: str = ""
     summary_text: str = ""

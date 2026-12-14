@@ -23,6 +23,10 @@ from app.modules.knowledge.retrieval_recall import (
     keyword_recall_sql,
     resolve_target_kbs,
 )
+from app.modules.knowledge.retrieval_routing import (
+    apply_summary_routing_boost,
+    compute_summary_routing_hints,
+)
 from app.modules.knowledge.retrieval_vector import run_grouped_vector_recall
 from app.modules.knowledge.schemas import (
     AgentKnowledgeSearchResponse,
@@ -31,6 +35,7 @@ from app.modules.knowledge.schemas import (
     RetrievalDiagnosticsOut,
     StageTimingsOut,
 )
+from app.modules.knowledge.schemas_search import SummaryRoutingTraceOut
 
 logger = logging.getLogger(__name__)
 
@@ -223,6 +228,39 @@ def _assemble_diagnostics_and_trace(
     return diagnostics
 
 
+def _run_summary_routing_stage(
+    db: Session,
+    *,
+    project_id: int,
+    req: KnowledgeSearchRequest,
+    target_kbs: list[KnowledgeBase],
+    fused: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], SummaryRoutingTraceOut | None]:
+    """可选层级摘要路由阶段（默认关闭）：仅温和加权已授权原始候选，绝不裁剪原始召回语料。"""
+    if not req.use_summary_routing:
+        return fused, None
+    routing = compute_summary_routing_hints(
+        db,
+        project_id,
+        req.query,
+        knowledge_base_ids=[kb.id for kb in target_kbs] or None,
+        trust_policy=req.summary_trust_policy,
+    )
+    fused, boosted_count = apply_summary_routing_boost(fused, hint_document_ids=routing.hint_document_ids)
+    trace = SummaryRoutingTraceOut(
+        enabled=True,
+        trust_policy=req.summary_trust_policy,
+        eligible_summary_count=routing.eligible_summary_count,
+        matched_hints=list(routing.hints),
+        candidate_doc_ids=list(routing.hint_document_ids),
+        candidate_section_ids=list(routing.hint_section_ids),
+        boosted_hit_count=boosted_count,
+        fallback_used=routing.fallback_used,
+        routing_ms=routing.routing_ms,
+    )
+    return fused, trace
+
+
 def hybrid_search(
     db: Session,
     auth: AuthContext,
@@ -262,6 +300,9 @@ def hybrid_search(
     )
     fusion_ms = round((time.perf_counter() - t_fuse) * 1000, 2)
 
+    fused, summary_routing_trace = _run_summary_routing_stage(
+        db, project_id=project_id, req=req, target_kbs=target_kbs, fused=fused,
+    )
     fused, rr_meta, degraded_reason = _run_rerank_stage(
         db, org_id=org_id, query=req.query, fused=fused, cfg=cfg, opts=opts,
         strict_flag=strict_rerank or opts["strict_rerank"], degraded_reason=vec_out["degraded_reason"],
@@ -286,5 +327,5 @@ def hybrid_search(
         project_id=project_id, query=req.query, total_hits=len(hits), retrieval_mode=mode,
         embedding_model=vec_out["model_name"], rerank_model=rr_meta["model"],
         vector_available=vec_out["available"], degraded_reason=degraded_reason,
-        latency_ms=total_ms, diagnostics=diagnostics, hits=hits,
+        latency_ms=total_ms, diagnostics=diagnostics, summary_routing_trace=summary_routing_trace, hits=hits,
     )

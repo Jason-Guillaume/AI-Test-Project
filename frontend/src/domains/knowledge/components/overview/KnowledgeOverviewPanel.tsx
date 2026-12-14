@@ -76,7 +76,7 @@ export function KnowledgeOverviewPanel({
         style={{ background: 'var(--atp-subtle)', borderColor: 'var(--atp-border)' }}
       >
         <Row align="middle" justify="space-between" gutter={[12, 8]}>
-          <Col flex="1 1 320px">
+          <Col flex="1 1 240px" style={{ minWidth: 0 }}>
             <Space direction="vertical" size={2}>
               <Typography.Text strong style={{ color: 'var(--atp-text)' }}>
                 <BookOutlined style={{ marginRight: 6, color: 'var(--atp-brand)' }} />

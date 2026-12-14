@@ -72,30 +72,53 @@ class TestSuggestionItem(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
 
 
+class ConflictItem(BaseModel):
+    """冲突来源声明条目（保留各方来源与版本，严禁臆造胜出规则）。"""
+
+    statement_a: str = Field(..., min_length=1, max_length=1200)
+    evidence_ids_a: list[str] = Field(default_factory=list)
+    statement_b: str = Field(..., min_length=1, max_length=1200)
+    evidence_ids_b: list[str] = Field(default_factory=list)
+    note: str = Field(default="", max_length=600)
+
+
 class CoverageInfo(BaseModel):
-    """摘要覆盖度与分片失败披露信息。"""
+    """摘要覆盖度与分片失败披露信息（兼容 v1 字段并补充多层统计）。"""
 
     processed: int = Field(default=0, ge=0)
     total: int = Field(default=0, ge=0)
     is_partial: bool = False
     failed_units: list[str] = Field(default_factory=list)
+    total_units: int = Field(default=0, ge=0)
+    processed_units: int = Field(default=0, ge=0)
+    failed_units_count: int = Field(default=0, ge=0)
+    skipped_units: int = Field(default=0, ge=0)
+    pending_units: int = Field(default=0, ge=0)
+    source_chars_total: int = Field(default=0, ge=0)
+    source_chars_processed: int = Field(default=0, ge=0)
+    fallback_mode: str = "none"
+    limitations: list[str] = Field(default_factory=list)
 
 
 class SummaryPayload(BaseModel):
-    """版本化摘要结构化载荷（schema_version=1）。"""
+    """版本化摘要结构化载荷（兼容 v1 并扩展句级引证、冲突与验证状态）。"""
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 1
     abstract: str = Field(..., min_length=1, max_length=3000)
+    abstract_clauses: list[CitedFactItem] = Field(default_factory=list)
     source_facts: list[CitedFactItem] = Field(default_factory=list)
     source_rules: list[CitedFactItem] = Field(default_factory=list)
     source_constraints: list[CitedFactItem] = Field(default_factory=list)
     terms: list[TermItem] = Field(default_factory=list)
     stated_flows: list[StatedFlowItem] = Field(default_factory=list)
     test_suggestions: list[TestSuggestionItem] = Field(default_factory=list)
+    conflicts: list[ConflictItem] = Field(default_factory=list)
     unknowns: list[str] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
     coverage: CoverageInfo = Field(default_factory=CoverageInfo)
     is_extractive_fallback: bool = False
+    verification_status: str = "unverified"
+    grounding_checks: dict[str, Any] = Field(default_factory=dict)
     evidence_anchors: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
@@ -129,6 +152,13 @@ class SummaryJobPreviewOut(BaseModel):
     model_fingerprint: str = ""
     will_use_extractive_fallback: bool = False
     warnings: list[str] = Field(default_factory=list)
+    total_authorized: int = 0
+    selected_count: int = 0
+    remaining_count: int = 0
+    batch_size: int = 20
+    scope_mode: str = "full_scope"
+    continuation_available: bool = False
+    budget_plan: dict[str, Any] = Field(default_factory=dict)
 
 
 class SummaryJobCreateRequest(SummaryJobPreviewRequest):
@@ -199,6 +229,7 @@ class KnowledgeSummaryOut(BaseModel):
     coverage_total: int
     job_id: int | None
     review_status: str
+    verification_status: str = "unverified"
     reviewed_by: int | None
     reviewed_at: datetime | None
     review_comment: str

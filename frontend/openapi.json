@@ -36729,6 +36729,16 @@
           "diagnostics": {
             "$ref": "#/components/schemas/RetrievalDiagnosticsOut"
           },
+          "summary_routing_trace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SummaryRoutingTraceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "hits": {
             "items": {
               "$ref": "#/components/schemas/KnowledgeHitOut"
@@ -51829,6 +51839,20 @@
               }
             ],
             "title": "Rerank Model Id"
+          },
+          "use_summary_routing": {
+            "type": "boolean",
+            "title": "Use Summary Routing",
+            "default": false
+          },
+          "summary_trust_policy": {
+            "type": "string",
+            "enum": [
+              "approved_only",
+              "verified_or_approved"
+            ],
+            "title": "Summary Trust Policy",
+            "default": "approved_only"
           }
         },
         "type": "object",
@@ -51997,6 +52021,11 @@
           "review_status": {
             "type": "string",
             "title": "Review Status"
+          },
+          "verification_status": {
+            "type": "string",
+            "title": "Verification Status",
+            "default": "unverified"
           },
           "reviewed_by": {
             "anyOf": [
@@ -62410,6 +62439,41 @@
             },
             "type": "array",
             "title": "Warnings"
+          },
+          "total_authorized": {
+            "type": "integer",
+            "title": "Total Authorized",
+            "default": 0
+          },
+          "selected_count": {
+            "type": "integer",
+            "title": "Selected Count",
+            "default": 0
+          },
+          "remaining_count": {
+            "type": "integer",
+            "title": "Remaining Count",
+            "default": 0
+          },
+          "batch_size": {
+            "type": "integer",
+            "title": "Batch Size",
+            "default": 20
+          },
+          "scope_mode": {
+            "type": "string",
+            "title": "Scope Mode",
+            "default": "full_scope"
+          },
+          "continuation_available": {
+            "type": "boolean",
+            "title": "Continuation Available",
+            "default": false
+          },
+          "budget_plan": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Budget Plan"
           }
         },
         "type": "object",
@@ -62590,6 +62654,149 @@
         "title": "SummaryReviewRequest",
         "description": "摘要人工审核请求（乐观锁防并发覆盖）。"
       },
+      "SummaryRoutingHintOut": {
+        "properties": {
+          "summary_id": {
+            "type": "integer",
+            "title": "Summary Id"
+          },
+          "revision_number": {
+            "type": "integer",
+            "title": "Revision Number"
+          },
+          "scope_type": {
+            "type": "string",
+            "title": "Scope Type"
+          },
+          "scope_key": {
+            "type": "string",
+            "title": "Scope Key",
+            "default": ""
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
+          "review_status": {
+            "type": "string",
+            "title": "Review Status"
+          },
+          "verification_status": {
+            "type": "string",
+            "title": "Verification Status"
+          },
+          "is_partial": {
+            "type": "boolean",
+            "title": "Is Partial",
+            "default": false
+          },
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "default": 0.0
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "summary_id",
+          "revision_number",
+          "scope_type",
+          "review_status",
+          "verification_status"
+        ],
+        "title": "SummaryRoutingHintOut",
+        "description": "层级摘要路由命中的可信摘要提示条目（仅用于候选加权，不作为原始事实引用）。"
+      },
+      "SummaryRoutingTraceOut": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "trust_policy": {
+            "type": "string",
+            "enum": [
+              "approved_only",
+              "verified_or_approved"
+            ],
+            "title": "Trust Policy",
+            "default": "approved_only"
+          },
+          "eligible_summary_count": {
+            "type": "integer",
+            "title": "Eligible Summary Count",
+            "default": 0
+          },
+          "matched_hints": {
+            "items": {
+              "$ref": "#/components/schemas/SummaryRoutingHintOut"
+            },
+            "type": "array",
+            "title": "Matched Hints"
+          },
+          "candidate_doc_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Candidate Doc Ids"
+          },
+          "candidate_section_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Candidate Section Ids"
+          },
+          "boosted_hit_count": {
+            "type": "integer",
+            "title": "Boosted Hit Count",
+            "default": 0
+          },
+          "fallback_used": {
+            "type": "boolean",
+            "title": "Fallback Used",
+            "default": false
+          },
+          "routing_ms": {
+            "type": "number",
+            "title": "Routing Ms",
+            "default": 0.0
+          },
+          "authority_notice": {
+            "type": "string",
+            "title": "Authority Notice",
+            "default": "摘要路由仅用于候选提示与温和加权，原文切片与引用为唯一事实依据。"
+          }
+        },
+        "type": "object",
+        "title": "SummaryRoutingTraceOut",
+        "description": "层级摘要路由阶段的可观测诊断轨迹（与原始命中及引用严格分离）。"
+      },
       "SummaryStatusBriefOut": {
         "properties": {
           "summary_id": {
@@ -62612,6 +62819,11 @@
             "type": "string",
             "title": "Review Status",
             "default": "not_reviewed"
+          },
+          "verification_status": {
+            "type": "string",
+            "title": "Verification Status",
+            "default": "unverified"
           },
           "revision_number": {
             "anyOf": [

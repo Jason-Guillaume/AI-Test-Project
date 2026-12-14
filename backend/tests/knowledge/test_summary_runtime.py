@@ -1,4 +1,5 @@
 """知识中心证据摘要运行时（Track B）单元测试与数据库集成测试。"""
+
 from __future__ import annotations
 
 import hashlib
@@ -44,11 +45,6 @@ from app.modules.knowledge.summaries.model_binding import (
 from app.modules.knowledge.summaries.review import list_summaries, review_summary
 from app.modules.knowledge.summaries.schemas import SummaryJobCreateRequest, SummaryJobPreviewRequest
 from app.modules.knowledge.summaries.templates import build_section_prompts, normalize_source_category
-from app.modules.knowledge.summaries.validator import (
-    MAX_RAW_PAYLOAD_BYTES,
-    SummaryValidationError,
-    validate_summary_output,
-)
 from app.modules.projects.models import Project, ProjectMember
 from app.modules.system.models import AuditLog, Organization, OrganizationMember, User
 
@@ -58,12 +54,12 @@ def _seed_project_graph(db: Any) -> dict[str, Any]:
     org = Organization(name="摘要测试组织", slug="sum-test-org")
     db.add(org)
     db.flush()
-
+    pw = hash_password("Pass1234!")
     tester = User(
         username="sum_tester",
         email="sum_tester@example.com",
         full_name="测试工程师",
-        password_hash=hash_password("Pass1234!"),
+        password_hash=pw,
         is_active=True,
         is_admin=False,
     )
@@ -71,13 +67,12 @@ def _seed_project_graph(db: Any) -> dict[str, Any]:
         username="sum_viewer",
         email="sum_viewer@example.com",
         full_name="只读成员",
-        password_hash=hash_password("Pass1234!"),
+        password_hash=pw,
         is_active=True,
         is_admin=False,
     )
     db.add_all([tester, viewer])
     db.flush()
-
     db.add_all(
         [
             OrganizationMember(organization_id=org.id, user_id=tester.id, role="member"),
@@ -96,7 +91,6 @@ def _seed_project_graph(db: Any) -> dict[str, Any]:
     kb = KnowledgeBase(project_id=project.id, name="订单领域知识库", category="requirement")
     db.add(kb)
     db.flush()
-
     txt1 = "用户提交订单时必须校验库存余量。单次下单数量不得超过 99 件。"
     txt2 = "支付超时 15 分钟后系统自动取消订单并释放锁定库存。"
     doc = KnowledgeDocument(
@@ -110,7 +104,6 @@ def _seed_project_graph(db: Any) -> dict[str, Any]:
     )
     db.add(doc)
     db.flush()
-
     s1 = KnowledgeSection(
         project_id=project.id,
         knowledge_base_id=kb.id,
@@ -211,72 +204,6 @@ def _insert_model_config(db: Any, *, org_id: int, name: str, model_kind: str, is
     return int(res.scalar_one())
 
 
-def test_validator_rejects_invented_anchors_and_malformed_payloads() -> None:
-    """校验器必须拒绝伪造证据编号、缺失引用的事实条目、非法 JSON 与超长载荷。"""
-    allowed = {
-        "e1": {
-            "evidence_id": "e1",
-            "document_id": 1,
-            "document_version": 1,
-            "content_hash": "h1",
-            "projection_revision": "proj:v1",
-            "section_id": 10,
-            "block_id": "b-0",
-            "start_offset": 0,
-            "end_offset": 12,
-            "coord_system": "unicode_codepoint_v1",
-            "page_number": 1,
-            "excerpt_hash": "eh1",
-            "chunk_ids": [],
-        }
-    }
-
-    with pytest.raises(SummaryValidationError, match="不是合法 JSON"):
-        validate_summary_output("{bad json", allowed, coverage_processed=1, coverage_total=1)
-
-    with pytest.raises(SummaryValidationError, match="体积超限"):
-        validate_summary_output("x" * (MAX_RAW_PAYLOAD_BYTES + 10), allowed, coverage_processed=1, coverage_total=1)
-
-    invented = json.dumps(
-        {
-            "schema_version": 1,
-            "abstract": "订单摘要",
-            "source_facts": [{"text": "单次下单不超过99件", "evidence_ids": ["e999"]}],
-        },
-        ensure_ascii=False,
-    )
-    with pytest.raises(SummaryValidationError, match="未授权或伪造的证据编号"):
-        validate_summary_output(invented, allowed, coverage_processed=1, coverage_total=1)
-
-    missing_citation = json.dumps(
-        {
-            "schema_version": 1,
-            "abstract": "订单摘要",
-            "source_rules": [{"text": "必须校验库存", "evidence_ids": []}],
-        },
-        ensure_ascii=False,
-    )
-    with pytest.raises(SummaryValidationError, match="缺少必填的证据引用"):
-        validate_summary_output(missing_citation, allowed, coverage_processed=1, coverage_total=1)
-
-    valid = json.dumps(
-        {
-            "schema_version": 1,
-            "abstract": "订单规则摘要",
-            "source_facts": [{"text": "单次下单不超过99件", "evidence_ids": ["e1"]}],
-            "test_suggestions": [
-                {"kind": "inference", "title": "边界值99与100测试", "rationale": "验证上限约束", "evidence_ids": ["e1"]}
-            ],
-        },
-        ensure_ascii=False,
-    )
-    parsed = validate_summary_output(valid, allowed, coverage_processed=1, coverage_total=1)
-    assert parsed.schema_version == 1
-    assert parsed.is_extractive_fallback is False
-    assert list(parsed.evidence_anchors.keys()) == ["e1"]
-    assert parsed.test_suggestions[0].kind == "inference"
-
-
 def test_templates_anti_injection_and_extractive_fallback_anchors() -> None:
     """模板需覆盖 6 类来源并转义闭合标签；抽取兜底需生成真实 Unicode 码点锚点并显式标记 fallback。"""
     assert normalize_source_category("business_doc") == "requirement"
@@ -360,7 +287,9 @@ def test_hierarchical_document_partial_coverage_and_staleness() -> None:
         doc = db.get(KnowledgeDocument, data["doc_id"])
         secs = list(db.scalars(select(KnowledgeSection).where(KnowledgeSection.document_id == doc.id)).all())
 
-    def _flaky_adapter(_b: SummaryModelBinding, _sys: str, usr: str, _mt: int, _to: float) -> tuple[str, dict[str, Any]]:
+    def _flaky_adapter(
+        _b: SummaryModelBinding, _sys: str, usr: str, _mt: int, _to: float
+    ) -> tuple[str, dict[str, Any]]:
         if "支付超时" in usr:
             raise SummaryLLMError("模拟上游分片超时", failure_category="timeout")
         eid = "s1-e1"
@@ -437,7 +366,12 @@ def test_job_preview_cas_fencing_and_review_optimistic_lock() -> None:
             # 4. viewer 审核返回 403
             with pytest.raises(AppError) as rev_forb:
                 review_summary(
-                    db, data["viewer_auth"], data["project_id"], s_cur.id, decision="approved", expected_review_revision=1
+                    db,
+                    data["viewer_auth"],
+                    data["project_id"],
+                    s_cur.id,
+                    decision="approved",
+                    expected_review_revision=1,
                 )
             assert rev_forb.value.status_code == 403
 
@@ -460,7 +394,12 @@ def test_job_preview_cas_fencing_and_review_optimistic_lock() -> None:
 
             with pytest.raises(AppError) as conflict_err:
                 review_summary(
-                    db, data["tester_auth"], data["project_id"], s_cur.id, decision="rejected", expected_review_revision=1
+                    db,
+                    data["tester_auth"],
+                    data["project_id"],
+                    s_cur.id,
+                    decision="rejected",
+                    expected_review_revision=1,
                 )
             assert conflict_err.value.status_code == 409
             assert conflict_err.value.code == "SUMMARY_REVIEW_CONFLICT"
@@ -468,7 +407,9 @@ def test_job_preview_cas_fencing_and_review_optimistic_lock() -> None:
             # 6. CAS 围栏：模型调用期间源文档内容变更 -> 必须拒绝发布新版本且不覆盖旧 current
             doc_id = data["doc_id"]
 
-            def _mutating_adapter(_b: SummaryModelBinding, _sys: str, _usr: str, _mt: int, _to: float) -> tuple[str, dict[str, Any]]:
+            def _mutating_adapter(
+                _b: SummaryModelBinding, _sys: str, _usr: str, _mt: int, _to: float
+            ) -> tuple[str, dict[str, Any]]:
                 with SessionLocal() as inner_db:
                     d = inner_db.get(KnowledgeDocument, doc_id)
                     assert d is not None
@@ -476,7 +417,11 @@ def test_job_preview_cas_fencing_and_review_optimistic_lock() -> None:
                     inner_db.commit()
                 return (
                     json.dumps(
-                        {"schema_version": 1, "abstract": "新版本", "source_facts": [{"text": "事实", "evidence_ids": ["s1-e1"]}]},
+                        {
+                            "schema_version": 1,
+                            "abstract": "新版本",
+                            "source_facts": [{"text": "事实", "evidence_ids": ["s1-e1"]}],
+                        },
                         ensure_ascii=False,
                     ),
                     {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},

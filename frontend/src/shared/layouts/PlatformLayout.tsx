@@ -113,7 +113,7 @@ export function PlatformLayout({
   return (
     <div className="atp-platform" data-space={space}>
       <header className="atp-topbar">
-        <Link to={admin ? '/admin' : '/workspace'} className="atp-brand">
+        <Link to={admin ? '/admin' : '/workspace'} className="atp-brand" aria-label="AI-Test 首页">
           <BrandMark />
           <strong>AI-Test</strong>
         </Link>
@@ -135,13 +135,13 @@ export function PlatformLayout({
           {!admin && (
             <>
               <Tooltip title="查看运行中任务">
-                <Button size="small" type="text" icon={<SyncOutlined />} onClick={() => navigate('/workspace/ai/tasks')}>
-                  任务
+                <Button size="small" type="text" aria-label="任务" icon={<SyncOutlined />} onClick={() => navigate('/workspace/ai/tasks')}>
+                  <span className="atp-action-label">任务</span>
                 </Button>
               </Tooltip>
               <Tooltip title="打开待处理事项 Inbox">
-                <Button size="small" type="text" icon={<InboxOutlined />} onClick={() => navigate('/workspace/ai/inbox')}>
-                  待处理
+                <Button size="small" type="text" aria-label="待处理" icon={<InboxOutlined />} onClick={() => navigate('/workspace/ai/inbox')}>
+                  <span className="atp-action-label">待处理</span>
                 </Button>
               </Tooltip>
               {!inAiRoute ? (
@@ -149,10 +149,11 @@ export function PlatformLayout({
                   <Button
                     size="small"
                     type={panelOpen ? 'primary' : 'default'}
+                    aria-label="SuperAgent"
                     icon={<RobotOutlined />}
                     onClick={togglePanel}
                   >
-                    SuperAgent
+                    <span className="atp-action-label">SuperAgent</span>
                   </Button>
                 </Tooltip>
               ) : null}

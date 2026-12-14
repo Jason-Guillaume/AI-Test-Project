@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -101,6 +102,14 @@ class KnowledgeSummary(Base):
             "review_status",
         ),
         Index("ix_ksum_doc_ver_current", "document_id", "document_version", "is_current"),
+        Index(
+            "uq_ksum_one_current_per_scope",
+            "project_id",
+            "scope_type",
+            "scope_key",
+            unique=True,
+            postgresql_where=text("is_current IS TRUE"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -146,6 +155,7 @@ class KnowledgeSummary(Base):
         ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True, index=True
     )
     review_status: Mapped[str] = mapped_column(String(24), nullable=False, default="not_reviewed")
+    verification_status: Mapped[str] = mapped_column(String(32), nullable=False, default="unverified", index=True)
     reviewed_by: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

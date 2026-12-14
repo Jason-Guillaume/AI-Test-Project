@@ -32,6 +32,7 @@ from gate_checks import validate_alembic_revisions  # noqa: E402
 DEFAULT_TEST_DB_URL = "postgresql+psycopg://atp_v2:atp_v2_dev_pass@127.0.0.1:5433/testplatform_v2_test"
 BASE_REVISION = "pipeline_attempt_history"
 KC_REVISION = "add_knowledge_center_tables"
+KC_V2_REVISION = "harden_knowledge_summaries_idx"
 
 
 def _run_alembic(args: list[str], db_url: str) -> subprocess.CompletedProcess[str]:
@@ -272,8 +273,12 @@ def test_alembic_single_head_and_revision_length() -> None:
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == [KC_REVISION], f"期望单一 head={KC_REVISION}，实际为 {heads}"
-    assert len(KC_REVISION) <= 32
+    assert heads == [KC_V2_REVISION], f"期望单一 head={KC_V2_REVISION}，实际为 {heads}"
+    assert len(KC_V2_REVISION) <= 32
+
+    kc_v2_script = script.get_revision(KC_V2_REVISION)
+    assert kc_v2_script is not None
+    assert kc_v2_script.down_revision == KC_REVISION
 
     kc_script = script.get_revision(KC_REVISION)
     assert kc_script is not None
@@ -299,15 +304,24 @@ def test_knowledge_center_upgrade_compat_and_safe_downgrade() -> None:
 
         with engine.connect() as conn:
             current_ver = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-        assert current_ver == KC_REVISION
+        assert current_ver == KC_V2_REVISION
         assert len(current_ver) <= 32
 
         _assert_schema_objects(engine)
+        insp_v2 = inspect(engine)
+        ksum_cols = {c["name"] for c in insp_v2.get_columns("knowledge_summaries")}
+        assert "verification_status" in ksum_cols
+        ksum_indexes = {idx["name"] for idx in insp_v2.get_indexes("knowledge_summaries")}
+        assert "uq_ksum_one_current_per_scope" in ksum_indexes
         _assert_orm_compat_and_constraints(engine, ids)
 
-        # 验证演练库降级 -1 后增量对象已移除且存量四表记录仍完整保留
+        # 验证演练库降级 -1（V2 -> V1）及再降级 -1（V1 -> BASE）后存量四表仍完整保留
         res = _run_alembic(["downgrade", "-1"], db_url)
-        assert res.returncode == 0, f"downgrade -1 失败:\n{res.stdout}\n{res.stderr}"
+        assert res.returncode == 0, f"V2 downgrade -1 失败:\n{res.stdout}\n{res.stderr}"
+        assert "verification_status" not in {c["name"] for c in inspect(engine).get_columns("knowledge_summaries")}
+
+        res = _run_alembic(["downgrade", "-1"], db_url)
+        assert res.returncode == 0, f"V1 downgrade -1 失败:\n{res.stdout}\n{res.stderr}"
 
         insp = inspect(engine)
         tables_after_down = set(insp.get_table_names())

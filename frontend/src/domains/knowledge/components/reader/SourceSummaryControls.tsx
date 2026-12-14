@@ -6,6 +6,7 @@ import {
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Input, Progress, Space, Tag, Typography } from 'antd';
+import axios from 'axios';
 import { useState } from 'react';
 import {
   knowledgeCenterApi,
@@ -22,6 +23,9 @@ interface Props {
   sectionId?: number;
   currentSummary?: SummaryStatusBriefOut | null;
 }
+
+const TERMINAL_JOB_STATUSES = new Set(['succeeded', 'failed', 'cancelled', 'timed_out']);
+const ACTIVE_JOB_STATUSES = new Set(['queued', 'running', 'pending']);
 
 export function SourceSummaryControls({
   projectId,
@@ -60,7 +64,11 @@ export function SourceSummaryControls({
     queryKey: queryKeys.knowledgeCenter.summaryJob(projectId, effectiveJobId ?? 0),
     queryFn: () => knowledgeCenterApi.getSummaryJob(projectId, effectiveJobId!),
     enabled: Boolean(effectiveJobId),
-    refetchInterval: (q) => (['queued', 'running', 'pending'].includes(q.state.data?.status ?? '') ? 2500 : false),
+    refetchInterval: (q) => {
+      const status = q.state.data?.status ?? '';
+      if (TERMINAL_JOB_STATUSES.has(status)) return false;
+      return ACTIVE_JOB_STATUSES.has(status) ? 2500 : false;
+    },
   });
 
   const refreshCenter = () => {
@@ -108,7 +116,15 @@ export function SourceSummaryControls({
       setReviewComment('');
       refreshCenter();
     },
-    onError: (e) => message.error(getErrorMessage(e, '审核提交失败（可能存在并发修订冲突）')),
+    onError: (e) => {
+      if (axios.isAxiosError(e) && e.response?.status === 409) {
+        message.warning('该摘要已被他人审核更新，已自动刷新最新修订');
+        refreshCenter();
+        void summariesQuery.refetch();
+        return;
+      }
+      message.error(getErrorMessage(e, '审核提交失败'));
+    },
   });
 
   const job = jobQuery.data;
@@ -143,12 +159,12 @@ export function SourceSummaryControls({
               </Space>
               <Progress percent={jobPercent} size="small" />
               <Space size={6} style={{ marginTop: 4 }}>
-                {['queued', 'running', 'pending'].includes(job.status) && (
+                {ACTIVE_JOB_STATUSES.has(job.status) && (
                   <Button size="small" danger icon={<StopOutlined />} loading={cancelMut.isPending} onClick={() => cancelMut.mutate(job.job_id)}>
                     取消
                   </Button>
                 )}
-                {['failed', 'cancelled'].includes(job.status) && (
+                {['failed', 'cancelled', 'timed_out'].includes(job.status) && (
                   <Button size="small" icon={<ReloadOutlined />} loading={retryMut.isPending} onClick={() => retryMut.mutate(job.job_id)}>
                     重试
                   </Button>

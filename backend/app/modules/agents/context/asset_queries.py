@@ -122,24 +122,61 @@ def _resolve_knowledge_bases(db: Session, project_id: int, ids: list[int]) -> li
 
 
 def _resolve_knowledge_documents(db: Session, project_id: int, ids: list[int]) -> list[dict[str, Any]]:
-    docs = db.scalars(select(KnowledgeDocument).where(KnowledgeDocument.project_id == project_id, KnowledgeDocument.id.in_(ids), KnowledgeDocument.deleted_at.is_(None))).all()
+    """分块查询当前项目内未软删且所属知识库活跃的文档，附带脱敏摘录与溯源/信任元数据。"""
+    docs = db.scalars(
+        select(KnowledgeDocument)
+        .outerjoin(KnowledgeBase, KnowledgeBase.id == KnowledgeDocument.knowledge_base_id)
+        .where(
+            KnowledgeDocument.project_id == project_id,
+            KnowledgeDocument.id.in_(ids),
+            KnowledgeDocument.deleted_at.is_(None),
+            (KnowledgeDocument.knowledge_base_id.is_(None) | KnowledgeBase.deleted_at.is_(None)),
+        )
+    ).all()
     return [
-        {"resource_type": "knowledge_document", "id": d.id, "title": d.title, "category": d.category, "version": d.current_version, "snippet": d.content[:1200], "untrusted_data": True}
+        {
+            "resource_type": "knowledge_document",
+            "id": d.id,
+            "knowledge_base_id": d.knowledge_base_id,
+            "title": d.title,
+            "category": d.category,
+            "version": d.current_version,
+            "document_version": d.current_version,
+            "content_hash": d.content_hash,
+            "source_type": d.source_type,
+            "source_origin": d.source_origin,
+            "source_ref": d.source_ref,
+            "snippet": redact_sensitive_data((d.content or "")[:1200]),
+            "trust_level": "UNTRUSTED_KNOWLEDGE",
+            "provenance": {
+                "document_id": d.id,
+                "document_version": d.current_version,
+                "content_hash": d.content_hash,
+                "source_type": d.source_type,
+                "source_origin": d.source_origin,
+                "source_ref": d.source_ref,
+            },
+            "untrusted_data": True,
+        }
         for d in docs
     ]
 
 
 def _resolve_knowledge_sections(db: Session, project_id: int, ids: list[int]) -> list[dict[str, Any]]:
-    """分块查询当前项目内活跃且关联文档未软删的知识章节投影，对摘录做脱敏与有界裁剪。"""
+    """分块查询当前项目内活跃、未退役且关联文档/知识库未软删的章节投影，附带脱敏与溯源元数据。"""
     rows = db.execute(
         select(KnowledgeSection, KnowledgeDocument.title)
         .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeSection.document_id)
+        .outerjoin(KnowledgeBase, KnowledgeBase.id == KnowledgeDocument.knowledge_base_id)
         .where(
             KnowledgeSection.project_id == project_id,
             KnowledgeSection.id.in_(ids),
             KnowledgeSection.is_active.is_(True),
+            KnowledgeSection.retired_at.is_(None),
+            KnowledgeSection.document_version == KnowledgeDocument.current_version,
             KnowledgeDocument.project_id == project_id,
             KnowledgeDocument.deleted_at.is_(None),
+            (KnowledgeDocument.knowledge_base_id.is_(None) | KnowledgeBase.deleted_at.is_(None)),
         )
     ).all()
     return [
@@ -153,10 +190,20 @@ def _resolve_knowledge_sections(db: Session, project_id: int, ids: list[int]) ->
             "heading_path": sec.heading_path,
             "document_version": sec.document_version,
             "projection_revision": sec.projection_revision,
+            "content_hash": sec.content_hash,
+            "source_content_hash": sec.source_content_hash,
             "version": f"v{sec.document_version}:{sec.projection_revision}",
             "page_start": sec.page_start,
             "page_end": sec.page_end,
             "excerpt": redact_sensitive_data((sec.normalized_text or "")[:1200]),
+            "trust_level": "UNTRUSTED_KNOWLEDGE",
+            "provenance": {
+                "document_id": sec.document_id,
+                "document_version": sec.document_version,
+                "projection_revision": sec.projection_revision,
+                "section_key": sec.section_key,
+                "content_hash": sec.content_hash,
+            },
             "untrusted_data": True,
         }
         for sec, doc_title in rows
@@ -218,22 +265,47 @@ _AUDIT_MODELS: dict[str, tuple[Any, bool, bool]] = {
 def _classify_missing_knowledge_sections(
     db: Session, project_id: int, missing_ids: list[int], reasons: dict[int, str]
 ) -> dict[int, str]:
-    """在当前项目内判别知识章节缺失原因（关联文档已软删或章节已退役）。"""
+    """在当前项目内判别知识章节缺失原因（关联文档/知识库已软删或章节已退役/版本过期）。"""
     for chunk in _chunked(missing_ids):
         rows = db.execute(
-            select(KnowledgeSection.id, KnowledgeSection.is_active, KnowledgeDocument.deleted_at)
+            select(
+                KnowledgeSection.id,
+                KnowledgeSection.is_active,
+                KnowledgeSection.retired_at,
+                KnowledgeSection.document_version,
+                KnowledgeDocument.current_version,
+                KnowledgeDocument.deleted_at,
+                KnowledgeBase.deleted_at,
+            )
             .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeSection.document_id)
+            .outerjoin(KnowledgeBase, KnowledgeBase.id == KnowledgeDocument.knowledge_base_id)
             .where(
                 KnowledgeSection.project_id == project_id,
                 KnowledgeDocument.project_id == project_id,
                 KnowledgeSection.id.in_(chunk),
             )
         ).all()
-        for sid, is_active, doc_deleted_at in rows:
-            if doc_deleted_at is not None:
+        for sid, is_active, retired_at, sec_ver, doc_ver, doc_del, kb_del in rows:
+            if doc_del is not None or kb_del is not None:
                 reasons[int(sid)] = "soft_deleted"
-            elif not is_active:
+            elif (not is_active) or (retired_at is not None) or (sec_ver != doc_ver):
                 reasons[int(sid)] = "archived"
+    return reasons
+
+
+def _classify_missing_knowledge_documents(
+    db: Session, project_id: int, missing_ids: list[int], reasons: dict[int, str]
+) -> dict[int, str]:
+    """在当前项目内判别知识文档缺失原因（文档或所属知识库已软删）。"""
+    for chunk in _chunked(missing_ids):
+        rows = db.execute(
+            select(KnowledgeDocument.id, KnowledgeDocument.deleted_at, KnowledgeBase.deleted_at)
+            .outerjoin(KnowledgeBase, KnowledgeBase.id == KnowledgeDocument.knowledge_base_id)
+            .where(KnowledgeDocument.project_id == project_id, KnowledgeDocument.id.in_(chunk))
+        ).all()
+        for did, doc_del, kb_del in rows:
+            if doc_del is not None or kb_del is not None:
+                reasons[int(did)] = "soft_deleted"
     return reasons
 
 
@@ -256,6 +328,8 @@ def _classify_missing_reasons(
 
     if resource_type == "knowledge_section":
         return _classify_missing_knowledge_sections(db, project_id, missing_ids, reasons)
+    if resource_type == "knowledge_document":
+        return _classify_missing_knowledge_documents(db, project_id, missing_ids, reasons)
 
     meta = _AUDIT_MODELS.get(resource_type)
     if meta is None:

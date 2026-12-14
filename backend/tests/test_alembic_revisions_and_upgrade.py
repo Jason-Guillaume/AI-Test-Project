@@ -117,14 +117,21 @@ def test_postgres_varchar32_historical_upgrade_downgrade_and_reupgrade() -> None
         assert "attempts" not in {c["name"] for c in inspect(engine).get_columns("pipeline_step_runs")}
         assert "web_ui_assets" in inspect(engine).get_table_names()
 
-        # 4b. 升级至最新 head（add_knowledge_center_tables）并验证知识中心表升降级
-        res = _run_alembic(["upgrade", "head"], db_url)
+        # 4b. 升级至 add_knowledge_center_tables 与最新 head（harden_knowledge_summaries_idx）验证升降级
+        res = _run_alembic(["upgrade", "add_knowledge_center_tables"], db_url)
         assert res.returncode == 0, res.stderr
         assert "attempts" in {c["name"] for c in inspect(engine).get_columns("pipeline_step_runs")}
         assert {"knowledge_sections", "knowledge_summaries"}.issubset(set(inspect(engine).get_table_names()))
         res = _run_alembic(["downgrade", "-1"], db_url)
         assert res.returncode == 0, res.stderr
         assert "knowledge_sections" not in inspect(engine).get_table_names()
+
+        res = _run_alembic(["upgrade", "head"], db_url)
+        assert res.returncode == 0, res.stderr
+        assert "verification_status" in {c["name"] for c in inspect(engine).get_columns("knowledge_summaries")}
+        res = _run_alembic(["downgrade", "-1"], db_url)
+        assert res.returncode == 0, res.stderr
+        assert "verification_status" not in {c["name"] for c in inspect(engine).get_columns("knowledge_summaries")}
         res = _run_alembic(["upgrade", "head"], db_url)
         assert res.returncode == 0, res.stderr
 
@@ -135,6 +142,7 @@ def test_postgres_varchar32_historical_upgrade_downgrade_and_reupgrade() -> None
         assert res.returncode == 0, f"空库初始化 head 失败:\n{res.stdout}\n{res.stderr}"
         with engine.connect() as conn:
             fresh_ver = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-        assert fresh_ver == "add_knowledge_center_tables"
+        assert fresh_ver == "harden_knowledge_summaries_idx"
     finally:
+        _run_alembic(["upgrade", "head"], db_url)
         engine.dispose()

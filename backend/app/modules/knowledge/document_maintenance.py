@@ -22,6 +22,10 @@ from app.modules.knowledge.summaries.engine import (
     mark_aggregate_summaries_stale,
     mark_document_summaries_stale,
 )
+from app.modules.knowledge.summaries.visibility import (
+    retire_summaries_for_documents,
+    revalidate_restored_document_summaries,
+)
 from app.modules.system.service import record_audit
 
 
@@ -134,6 +138,7 @@ def batch_delete_documents(
         return {"affected_documents": 0, "affected_chunks": 0, "hard_delete": hard_delete}
 
     if hard_delete:
+        retire_summaries_for_documents(db, project_id, found_ids, reason="来源文档已物理删除")
         chunks_removed = purge_document_chunks(db, found_ids)
         for doc in docs:
             db.delete(doc)
@@ -144,6 +149,7 @@ def batch_delete_documents(
             doc.deleted_at = now
             doc.index_status = "deleted"
             doc.updated_at = now
+        retire_summaries_for_documents(db, project_id, found_ids, reason="来源文档已删除")
 
     kb_ids = {d.knowledge_base_id for d in docs}
     for kb_id in kb_ids:
@@ -197,6 +203,7 @@ def restore_documents(
         doc.index_status = "indexed" if doc.chunk_count > 0 else "pending"
         doc.updated_at = now
     reactivated = activate_document_chunks(db, found_ids)
+    revalidate_restored_document_summaries(db, project_id, found_ids)
     for kb_id in {d.knowledge_base_id for d in docs}:
         mark_aggregate_summaries_stale(
             db,
