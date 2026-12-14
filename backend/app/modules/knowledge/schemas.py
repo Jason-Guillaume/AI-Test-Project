@@ -97,6 +97,8 @@ class RetrievalConfig(BaseModel):
     deduplicate_by_document: bool = False
     max_chunks_per_document: int = Field(3, ge=1, le=20)
     embedding_dim: int = Field(256, ge=64, le=3072)
+    use_summary_routing: bool = False
+    summary_trust_policy: Literal["approved_only", "verified_or_approved"] = "approved_only"
 
 
 class SummaryConfig(BaseModel):

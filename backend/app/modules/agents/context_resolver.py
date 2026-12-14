@@ -14,6 +14,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, resolve_project_context
+from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_data
 from app.modules.agents.context.asset_queries import query_resource_group as _query_resource_group
 from app.modules.agents.context_manifest import (
@@ -30,6 +31,10 @@ from app.modules.agents.context_scope_resolver import (
     compute_selection_digest,
     parse_int_id_list,
     resolve_typed_scopes,
+)
+from app.modules.knowledge.integrations.handoff import (
+    compute_handoff_manifest_digest,
+    validate_handoff_action_permission,
 )
 
 ROLE_ALLOWED_ACTIONS: dict[str, list[str]] = {
@@ -121,6 +126,42 @@ def _emit_context_event(
 ) -> None:
     if on_event is not None:
         on_event(event_type, payload)
+
+
+def _revalidate_knowledge_handoff(
+    *, project_id: int, effective_role: str, raw_hint: dict[str, Any],
+    all_matched: list[dict[str, Any]], rejected_ids: list[dict[str, Any]], stale_details: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """复核知识交接动作权限、客户端篡改摘录与清单摘要版本漂移（绝不信任客户端原文）。"""
+    action_key = str(raw_hint.get("handoff_action_key") or "").strip()
+    expected_digest = str(raw_hint.get("handoff_manifest_digest") or "").strip()
+    if not action_key and not expected_digest:
+        return None
+    if action_key:
+        validate_handoff_action_permission(effective_role, action_key)
+    if raw_hint.get("excerpt_text") or raw_hint.get("handoff_excerpt_text"):
+        raise AppError(422, "HANDOFF_CLIENT_EXCERPT_FORBIDDEN", "禁止在交接上下文中直接提交客户端原文摘录，须由服务端按块坐标读取")
+
+    drifted = False
+    rejected_k = [r for r in rejected_ids if r.get("resource_type") in {"knowledge_document", "knowledge_section"}]
+    if rejected_k:
+        drifted = True
+        stale_details.append({"resource_type": "knowledge_handoff", "id": rejected_k[0].get("id"), "reason": "handoff_scope_drifted", "client_revision": expected_digest, "server_revision": "missing_or_retired"})
+    elif expected_digest and action_key:
+        docs = [m for m in all_matched if m.get("resource_type") == "knowledge_document"]
+        secs = [m for m in all_matched if m.get("resource_type") == "knowledge_section"]
+        if len(docs) == 1:
+            doc = docs[0]
+            proj_rev = str(secs[0].get("projection_revision") or "") if secs else f"doc:{str(doc.get('content_hash') or 'none')[:16]}"
+            live_digest = compute_handoff_manifest_digest(
+                project_id=project_id, document_id=int(doc["id"]), document_version=int(doc.get("document_version") or doc.get("version") or 1),
+                projection_revision=proj_rev, section_ids=[int(s["id"]) for s in secs],
+                verified_excerpt_hash=str(raw_hint.get("handoff_excerpt_hash") or ""), action_key=action_key,
+            )
+            if live_digest != expected_digest:
+                drifted = True
+                stale_details.append({"resource_type": "knowledge_handoff", "id": int(doc["id"]), "reason": "handoff_manifest_drift", "client_revision": expected_digest, "server_revision": live_digest})
+    return {"action_key": action_key, "manifest_digest": expected_digest, "verified": not drifted, "drifted": drifted}
 
 
 def _collect_primary_and_scoped_candidates(
@@ -239,6 +280,10 @@ def resolve_page_context(
     )
     all_matched = _dedup_and_apply_exclusions(candidates, exclusions)
     enforce_selection_hard_limit(len(all_matched), hard_limit=hard_limit)
+    handoff_meta = _revalidate_knowledge_handoff(
+        project_id=ctx.project_id, effective_role=ctx.effective_role, raw_hint=raw_hint,
+        all_matched=all_matched, rejected_ids=rejected_ids, stale_details=stale_details,
+    )
 
     selection_digest = compute_selection_digest(all_matched)
     client_digest = raw_hint.get("selection_digest") or raw_hint.get("digest")
@@ -264,6 +309,8 @@ def resolve_page_context(
         effective_prompt_limit=effective_prompt_limit, hard_limit=hard_limit, deferred_count=deferred_count,
         inlined_tokens=inlined_tokens, requires_partitioning=requires_partitioning, selection_digest=selection_digest,
     )
+    if handoff_meta is not None:
+        payload["knowledge_handoff"] = handoff_meta
     counts = payload["counts"]
     _emit_context_event(on_event, "context.resolved", {
         "resolved_count": counts["resolved"], "matched_count": counts["matched"], "rejected_count": counts["rejected"],

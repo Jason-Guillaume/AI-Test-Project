@@ -23,6 +23,7 @@ from app.modules.knowledge.chunking import ChunkingOutcome, compute_content_hash
 from app.modules.knowledge.models import KnowledgeBase, KnowledgeDocument, KnowledgeDocumentVersion
 from app.modules.knowledge.parsers import ParsedDocument, parse_document
 from app.modules.knowledge.reader.projection import build_document_projection
+from app.modules.knowledge.reader_models import KnowledgeSection
 from app.modules.knowledge.schemas import ChunkingConfig, RetrievalConfig
 
 logger = logging.getLogger(__name__)
@@ -165,20 +166,32 @@ def _finalize_document_index_state(
     return vec_status
 
 
+def _refresh_active_projection(
+    db: Session, doc: KnowledgeDocument, parsed_blocks: list[Any], *, stage_inactive: bool
+) -> tuple[str, bool]:
+    """在非暂存索引模式下刷新文档活跃阅读投影并返回 (projection_revision, projection_changed)。"""
+    if stage_inactive:
+        return "", False
+    prev_proj_rev = db.scalar(
+        select(KnowledgeSection.projection_revision)
+        .where(
+            KnowledgeSection.document_id == doc.id,
+            KnowledgeSection.document_version == doc.current_version,
+            KnowledgeSection.is_active.is_(True),
+        )
+        .limit(1)
+    )
+    sections = build_document_projection(db, doc, parsed_blocks=parsed_blocks)
+    proj_rev = sections[0].projection_revision if sections else ""
+    return proj_rev, bool(proj_rev and proj_rev != (prev_proj_rev or ""))
+
+
 def index_document_pipeline(
-    db: Session,
-    *,
-    doc: KnowledgeDocument,
-    org_id: int,
-    user_id: int | None,
-    raw_bytes: bytes | None = None,
-    filename: str | None = None,
-    reparse_from_artifact: bool = False,
-    force_reembed: bool = False,
-    job_id: int | None = None,
-    target_generation: int | None = None,
-    stage_inactive: bool = False,
-    manage_job: bool = True,
+    db: Session, *, doc: KnowledgeDocument, org_id: int, user_id: int | None,
+    raw_bytes: bytes | None = None, filename: str | None = None,
+    reparse_from_artifact: bool = False, force_reembed: bool = False,
+    job_id: int | None = None, target_generation: int | None = None,
+    stage_inactive: bool = False, manage_job: bool = True,
 ) -> dict[str, Any]:
     """执行单篇文档完整解析、分块、指纹隔离增量向量化与 PG 混合索引落库。"""
     kb = db.get(KnowledgeBase, doc.knowledge_base_id) if doc.knowledge_base_id else None
@@ -225,8 +238,9 @@ def index_document_pipeline(
             db, doc=doc, kb=kb, chunk_outcome=chunk_outcome, emb_res=emb_res,
             vec_count=vec_count, generation=generation, stage_inactive=stage_inactive,
         )
-        if not stage_inactive:
-            build_document_projection(db, doc, parsed_blocks=parsed.blocks)
+        projection_revision, projection_changed = _refresh_active_projection(
+            db, doc, parsed.blocks, stage_inactive=stage_inactive
+        )
         if job is not None:
             ExecutionService.finish_job(db, job, status="succeeded")
         db.flush()
@@ -239,8 +253,8 @@ def index_document_pipeline(
             "embedding_fingerprint": emb_res.used_fingerprint, "embedding_dim": emb_res.used_dim,
             "embedding_model": emb_res.used_model_name, "embedding_model_id": emb_res.used_model_id,
             "degraded_reason": emb_res.degraded_reason or None,
-            "job_id": job.id if job is not None else job_id,
-            "status": "staged" if stage_inactive else "indexed",
+            "projection_revision": projection_revision, "projection_changed": projection_changed,
+            "job_id": job.id if job is not None else job_id, "status": "staged" if stage_inactive else "indexed",
         }
     except Exception as exc:  # noqa: BLE001
         _mark_index_failed(db, doc, job, exc, stage_inactive=stage_inactive)

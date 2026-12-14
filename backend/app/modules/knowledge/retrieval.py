@@ -62,12 +62,16 @@ def _resolve_effective_config(primary_kb: KnowledgeBase | None, req: KnowledgeSe
     cfg = base.model_copy(update=overrides)
     use_vec = req.use_vector if req.use_vector is not None else (cfg.retrieval_mode != "keyword_only")
     use_kw = req.use_keyword if req.use_keyword is not None else (cfg.retrieval_mode != "vector_only")
+    use_sr = req.use_summary_routing if "use_summary_routing" in req.model_fields_set else cfg.use_summary_routing
+    sr_policy = req.summary_trust_policy if "summary_trust_policy" in req.model_fields_set else cfg.summary_trust_policy
     opts = {
         "use_vector": use_vec, "use_keyword": use_kw, "top_k": cfg.top_k,
         "candidate_k": max(cfg.candidate_k, cfg.top_k * 3),
         "override_emb_id": req.embedding_model_id, "override_rr_id": req.rerank_model_id,
         "kb_rr_id": primary_kb.rerank_model_id if primary_kb else None,
         "strict_rerank": cfg.rerank_failure_policy == "strict",
+        "use_summary_routing": bool(use_sr),
+        "summary_trust_policy": sr_policy,
     }
     return cfg, opts
 
@@ -201,6 +205,7 @@ def _assemble_diagnostics_and_trace(
     fusion_ms: float,
     total_ms: float,
     degraded_reason: str | None,
+    summary_routing_trace: SummaryRoutingTraceOut | None = None,
 ) -> RetrievalDiagnosticsOut:
     vec_cand_cnt = sum(len(lst) for lst in vec_out["vector_lists"])
     diagnostics = RetrievalDiagnosticsOut(
@@ -216,6 +221,24 @@ def _assemble_diagnostics_and_trace(
             keyword_recall_ms=kw_ms, fusion_ms=fusion_ms, rerank_ms=rr_meta["ms"], total_ms=total_ms,
         ),
     )
+    sr_summary = (
+        {
+            "enabled": True,
+            "trust_policy": summary_routing_trace.trust_policy,
+            "eligible_summary_count": summary_routing_trace.eligible_summary_count,
+            "matched_hint_count": len(summary_routing_trace.matched_hints),
+            "matched_summary_refs": [
+                {"summary_id": h.summary_id, "revision_number": h.revision_number, "scope_type": h.scope_type}
+                for h in summary_routing_trace.matched_hints[:8]
+            ],
+            "candidate_doc_count": len(summary_routing_trace.candidate_doc_ids),
+            "boosted_hit_count": summary_routing_trace.boosted_hit_count,
+            "fallback_used": summary_routing_trace.fallback_used,
+            "routing_ms": summary_routing_trace.routing_ms,
+        }
+        if summary_routing_trace is not None
+        else {"enabled": False}
+    )
     TraceRecorder(name="knowledge.hybrid_search", user_id=auth.user_id, project_id=project_id).log_event(
         "rag.search.completed",
         {
@@ -223,6 +246,7 @@ def _assemble_diagnostics_and_trace(
             "embedding_model": vec_out["model_name"], "rerank_model": rr_meta["model"] or "",
             "vector_candidates": vec_cand_cnt, "keyword_candidates": keyword_count, "returned_hits": hits_count,
             "stage_timings_ms": diagnostics.stage_timings_ms.model_dump(), "degraded_reason": degraded_reason or "",
+            "summary_routing": sr_summary,
         },
     )
     return diagnostics
@@ -235,21 +259,23 @@ def _run_summary_routing_stage(
     req: KnowledgeSearchRequest,
     target_kbs: list[KnowledgeBase],
     fused: list[dict[str, Any]],
+    use_summary_routing: bool = False,
+    summary_trust_policy: Any = "approved_only",
 ) -> tuple[list[dict[str, Any]], SummaryRoutingTraceOut | None]:
     """可选层级摘要路由阶段（默认关闭）：仅温和加权已授权原始候选，绝不裁剪原始召回语料。"""
-    if not req.use_summary_routing:
+    if not use_summary_routing:
         return fused, None
     routing = compute_summary_routing_hints(
         db,
         project_id,
         req.query,
         knowledge_base_ids=[kb.id for kb in target_kbs] or None,
-        trust_policy=req.summary_trust_policy,
+        trust_policy=summary_trust_policy,
     )
     fused, boosted_count = apply_summary_routing_boost(fused, hint_document_ids=routing.hint_document_ids)
     trace = SummaryRoutingTraceOut(
         enabled=True,
-        trust_policy=req.summary_trust_policy,
+        trust_policy=summary_trust_policy,
         eligible_summary_count=routing.eligible_summary_count,
         matched_hints=list(routing.hints),
         candidate_doc_ids=list(routing.hint_document_ids),
@@ -302,6 +328,8 @@ def hybrid_search(
 
     fused, summary_routing_trace = _run_summary_routing_stage(
         db, project_id=project_id, req=req, target_kbs=target_kbs, fused=fused,
+        use_summary_routing=bool(opts["use_summary_routing"]),
+        summary_trust_policy=opts["summary_trust_policy"],
     )
     fused, rr_meta, degraded_reason = _run_rerank_stage(
         db, org_id=org_id, query=req.query, fused=fused, cfg=cfg, opts=opts,
@@ -321,7 +349,7 @@ def hybrid_search(
         auth=auth, project_id=project_id, mode=mode, target_kbs=target_kbs, vec_out=vec_out, rr_meta=rr_meta,
         keyword_count=len(keyword_rows), fused_count=len(fused), hits_count=len(hits),
         vec_coverage_ratio=vec_coverage_ratio, kw_ms=kw_ms, fusion_ms=fusion_ms, total_ms=total_ms,
-        degraded_reason=degraded_reason,
+        degraded_reason=degraded_reason, summary_routing_trace=summary_routing_trace,
     )
     return AgentKnowledgeSearchResponse(
         project_id=project_id, query=req.query, total_hits=len(hits), retrieval_mode=mode,

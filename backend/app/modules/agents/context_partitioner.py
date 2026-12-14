@@ -46,6 +46,7 @@ _ROLE_BY_RESOURCE_TYPE: dict[str, str] = {
     "report": "report_summarizer",
     "pipeline": "pipeline_engineer",
     "knowledge_document": "rag_researcher",
+    "knowledge_section": "rag_researcher",
     "knowledge_base": "rag_researcher",
 }
 

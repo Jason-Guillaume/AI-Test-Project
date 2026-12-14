@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from app.core.crypto import decrypt_secret
@@ -32,7 +33,7 @@ from app.modules.knowledge.model_lookup import (
     get_org_default_model_config,
     is_test_environment,
 )
-from app.modules.knowledge.summaries.budget import SummaryBudgetLedger, estimate_text_tokens
+from app.modules.knowledge.summaries.budget import SummaryBudgetExceededError, SummaryBudgetLedger, estimate_text_tokens
 from app.modules.knowledge.summaries.templates import PROMPT_VERSION
 
 SummaryLLMAdapter = Callable[["SummaryModelBinding", str, str, int, float], tuple[str, dict[str, Any]]]
@@ -46,9 +47,7 @@ _JSON_FALLBACK_SUFFIX = "\n请严格仅输出单个合法 JSON 对象，不要�
 class SummaryLLMError(AppError):
     """摘要对话模型调用异常（携带脱敏故障分类）。"""
 
-    def __init__(
-        self, message: str, *, status_code: int = 502, code: str = "SUMMARY_LLM_ERROR", failure_category: str = "upstream_error"
-    ) -> None:
+    def __init__(self, message: str, *, status_code: int = 502, code: str = "SUMMARY_LLM_ERROR", failure_category: str = "upstream_error") -> None:
         super().__init__(status_code, code, message)
         self.failure_category = failure_category
 
@@ -91,22 +90,34 @@ def _build_available_binding(cfg: ModelConfigRecord, source: str) -> SummaryMode
     return SummaryModelBinding(available=True, source=source, config=cfg, fingerprint=compute_chat_fingerprint(cfg))
 
 
-def ensure_summary_model_available(
-    binding: SummaryModelBinding, *, allow_extractive_fallback: bool
-) -> SummaryModelBinding:
+def ensure_summary_model_available(binding: SummaryModelBinding, *, allow_extractive_fallback: bool) -> SummaryModelBinding:
     """严格校验 `allow_extractive_fallback=False` 时的模型可用性，禁止静默降级。"""
     if (not binding.available or binding.config is None) and not allow_extractive_fallback:
         raise SummaryModelUnavailableError(binding.unavailable_reason or "未配置可用的摘要对话模型，且已禁用原文抽取兜底")
     return binding
 
 
+def load_model_pricing(db: Session, model_config_id: int | None) -> dict[str, float] | None:
+    """只读查询模型单价；定价未知（unknown 或空值）时返回 None，严禁伪造 0 费用。"""
+    if model_config_id is None:
+        return None
+    row = db.execute(
+        sa.text("SELECT input_price_per_1k, output_price_per_1k, pricing_status FROM model_configs WHERE id = :mid"),
+        {"mid": int(model_config_id)},
+    ).mappings().first()
+    if row is None or str(row.get("pricing_status") or "").strip().lower() == "unknown":
+        return None
+    in_p, out_p = row.get("input_price_per_1k"), row.get("output_price_per_1k")
+    if in_p is None or out_p is None or float(in_p) < 0.0 or float(out_p) < 0.0:
+        return None
+    return {"input_cost_per_1k_usd": float(in_p), "output_cost_per_1k_usd": float(out_p)}
+
+
 def verify_binding_active(db: Session, binding: SummaryModelBinding, *, organization_id: int) -> SummaryModelBinding:
     """发起计费调用前复核模型启用状态与组织归属，防止停用或跨租户模型继续消费。"""
     if not binding.available or binding.config is None:
         raise SummaryModelUnavailableError(binding.unavailable_reason or "摘要对话模型不可用")
-    refreshed = get_active_model_config(
-        db, organization_id=organization_id, model_config_id=binding.config.id, expected_kind="chat"
-    )
+    refreshed = get_active_model_config(db, organization_id=organization_id, model_config_id=binding.config.id, expected_kind="chat")
     if refreshed is None:
         raise SummaryModelUnavailableError(f"摘要对话模型 #{binding.config.id} 不存在或不属于当前组织")
     return _build_available_binding(refreshed, binding.source)
@@ -117,21 +128,15 @@ def resolve_effective_summary_model(
 ) -> SummaryModelBinding:
     """按优先级解析摘要对话模型：显式覆盖 > 知识库绑定 > 组织默认 chat 模型 > unavailable。"""
     if override_model_id is not None:
-        cfg = get_active_model_config(
-            db, organization_id=organization_id, model_config_id=override_model_id, expected_kind="chat"
-        )
+        cfg = get_active_model_config(db, organization_id=organization_id, model_config_id=override_model_id, expected_kind="chat")
         if cfg is None:
             raise AppError(404, "SUMMARY_MODEL_NOT_FOUND", f"未找到可用的摘要对话模型配置 #{override_model_id}")
         return _build_available_binding(cfg, "override")
-
     kb_model_id = getattr(kb, "summary_model_id", None) if kb is not None else None
     if kb_model_id is not None:
-        cfg = get_active_model_config(
-            db, organization_id=organization_id, model_config_id=int(kb_model_id), expected_kind="chat"
-        )
+        cfg = get_active_model_config(db, organization_id=organization_id, model_config_id=int(kb_model_id), expected_kind="chat")
         if cfg is not None:
             return _build_available_binding(cfg, "kb")
-
     try:
         default_cfg = get_org_default_model_config(db, organization_id=organization_id, model_kind="chat")
     except AppError as exc:
@@ -139,8 +144,7 @@ def resolve_effective_summary_model(
     if default_cfg is not None:
         return _build_available_binding(default_cfg, "org_default")
     return SummaryModelBinding(
-        available=False,
-        source="unavailable",
+        available=False, source="unavailable",
         unavailable_reason="未配置可用的对话模型（chat），请先在模型中心启用对话模型或使用原文抽取兜底",
     )
 
@@ -272,29 +276,37 @@ def _send_once(
         return None, "network_error", exc
 
 
+def _wait_backoff(
+    attempt: int, resp: httpx.Response | None, retry_cap: float, ledger: SummaryBudgetLedger | None,
+    sleep_fn: Callable[[float], None], cancel_check: Callable[[], bool] | None,
+) -> None:
+    if cancel_check is not None and cancel_check():
+        raise SummaryLLMError("任务已取消，中止重试退避", status_code=499, failure_category="cancelled")
+    delay = _compute_backoff_delay(attempt, resp, retry_cap)
+    if ledger is not None:
+        rem = ledger.remaining_wall_clock_seconds()
+        if rem <= 0.0 or delay >= rem:
+            raise SummaryBudgetExceededError("剩余墙钟预算不足以继续重试退避", limit_kind="wall_clock")
+        delay = min(delay, rem)
+    sleep_fn(delay)
+
+
 def _post_with_retry(
-    cfg: ModelConfigRecord,
-    endpoint: str,
-    headers: dict[str, str],
-    system_prompt: str,
-    user_prompt: str,
-    eff_max_tokens: int,
-    eff_timeout: float,
-    max_retries: int,
-    retry_cap: float,
-    ledger: SummaryBudgetLedger | None,
-    sleep_fn: Callable[[float], None],
+    cfg: ModelConfigRecord, endpoint: str, headers: dict[str, str], system_prompt: str, user_prompt: str,
+    eff_max_tokens: int, eff_timeout: float, max_retries: int, retry_cap: float,
+    ledger: SummaryBudgetLedger | None, sleep_fn: Callable[[float], None],
+    cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     use_rf, degraded_rf, attempt = _supports_json_response_format(cfg), False, 0
     est_in = estimate_text_tokens(system_prompt) + estimate_text_tokens(user_prompt)
-
     while True:
+        if cancel_check is not None and cancel_check():
+            raise SummaryLLMError("任务已取消，终止出站模型调用", status_code=499, failure_category="cancelled")
         sys_text = system_prompt if use_rf else f"{system_prompt}{_JSON_FALLBACK_SUFFIX}"
         body: dict[str, Any] = {
             "model": cfg.model_id,
             "messages": [{"role": "system", "content": sys_text}, {"role": "user", "content": user_prompt}],
-            "temperature": 0.1,
-            "max_tokens": eff_max_tokens,
+            "temperature": 0.1, "max_tokens": eff_max_tokens,
         }
         if use_rf:
             body["response_format"] = {"type": "json_object"}
@@ -303,12 +315,11 @@ def _post_with_retry(
         resp, err_kind, err_exc = _send_once(endpoint, headers, body, eff_timeout, ledger, res)
         if err_kind is not None:
             if attempt < max_retries:
-                sleep_fn(_compute_backoff_delay(attempt, None, retry_cap))
+                _wait_backoff(attempt, None, retry_cap, ledger, sleep_fn, cancel_check)
                 attempt += 1
                 continue
             status, msg = (504, "摘要对话模型请求超时") if err_kind == "timeout" else (502, "摘要对话模型网络连接失败")
             raise SummaryLLMError(msg, status_code=status, failure_category=err_kind) from err_exc
-
         assert resp is not None
         latency_ms = (time.perf_counter() - started) * 1000.0
         if use_rf and _is_unsupported_response_format_400(resp):
@@ -317,7 +328,7 @@ def _post_with_retry(
             continue
         if resp.status_code in _TRANSIENT_HTTP_STATUSES and attempt < max_retries:
             _reconcile_safe(ledger, res, None, uncertain=(resp.status_code >= 500))
-            sleep_fn(_compute_backoff_delay(attempt, resp, retry_cap))
+            _wait_backoff(attempt, resp, retry_cap, ledger, sleep_fn, cancel_check)
             attempt += 1
             continue
         if resp.status_code >= 400:
@@ -335,33 +346,36 @@ def _post_with_retry(
 
 
 def call_summary_llm(
-    binding: SummaryModelBinding,
-    *,
-    system_prompt: str,
-    user_prompt: str,
-    max_tokens: int = 1600,
-    timeout_seconds: float | None = None,
-    adapter: SummaryLLMAdapter | None = None,
-    budget_ledger: SummaryBudgetLedger | None = None,
-    max_retries: int | None = None,
-    max_retry_after_seconds: float | None = None,
-    sleep_fn: Callable[[float], None] = time.sleep,
-    db: Session | None = None,
-    organization_id: int | None = None,
+    binding: SummaryModelBinding, *, system_prompt: str, user_prompt: str, max_tokens: int = 1600,
+    timeout_seconds: float | None = None, adapter: SummaryLLMAdapter | None = None,
+    budget_ledger: SummaryBudgetLedger | None = None, max_retries: int | None = None,
+    max_retry_after_seconds: float | None = None, sleep_fn: Callable[[float], None] = time.sleep,
+    db: Session | None = None, organization_id: int | None = None,
+    require_budget_ledger: bool | None = None, cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """通过受控出站传输层调用摘要对话模型，返回 `(raw_text, usage_dict)`。"""
     if not binding.available or binding.config is None:
         raise SummaryModelUnavailableError(binding.unavailable_reason or "摘要对话模型不可用")
+    enforce_ledger = (not is_test_environment()) if require_budget_ledger is None else bool(require_budget_ledger)
+    if enforce_ledger and budget_ledger is None:
+        raise SummaryBudgetExceededError("生产摘要模型调用必须绑定有效预算账本（fail-closed）", limit_kind="missing_ledger")
+    if cancel_check is not None and cancel_check():
+        raise SummaryLLMError("任务已取消，终止模型调用", status_code=499, failure_category="cancelled")
     active = verify_binding_active(db, binding, organization_id=organization_id) if (db is not None and organization_id is not None) else binding
     cfg = active.config
     assert cfg is not None
     if cfg.model_kind != "chat":
         raise SummaryLLMError("仅允许使用 chat 类型模型执行摘要生成", status_code=400, failure_category="config_error")
-
     eff_timeout = float(timeout_seconds if timeout_seconds is not None else max(5, cfg.timeout_seconds))
     eff_max_tokens = min(max(128, int(max_tokens)), max(256, int(cfg.max_tokens)))
+    if budget_ledger is not None:
+        eff_max_tokens = min(eff_max_tokens, max(128, int(budget_ledger.policy.max_output_tokens)))
     est_in = estimate_text_tokens(system_prompt) + estimate_text_tokens(user_prompt)
-
+    if cfg.context_window > 0 and est_in > cfg.context_window and adapter is None and cfg.provider != "test_double":
+        raise SummaryLLMError(
+            f"摘要输入估算 Token（{est_in}）超出模型上下文窗口（{cfg.context_window}），已拒绝发送",
+            status_code=422, failure_category="input_too_large",
+        )
     if adapter is not None:
         res = budget_ledger.reserve(est_in, eff_max_tokens) if budget_ledger is not None else None
         try:
@@ -371,7 +385,6 @@ def call_summary_llm(
             raise
         _reconcile_safe(budget_ledger, res, usage, uncertain=False)
         return text, usage
-
     if cfg.provider == "test_double":
         if not is_test_environment():
             raise SummaryLLMError("test_double 仅允许在隔离测试环境中运行", status_code=422, failure_category="config_error")
@@ -379,12 +392,9 @@ def call_summary_llm(
         text, usage = _run_test_double_response(user_prompt, cfg)
         _reconcile_safe(budget_ledger, res, usage, uncertain=False)
         return text, usage
-
     base_retries = max_retries if max_retries is not None else (budget_ledger.policy.max_retries if budget_ledger else cfg.max_retries)
-    retry_cap = max_retry_after_seconds if max_retry_after_seconds is not None else (
-        budget_ledger.policy.max_retry_after_seconds if budget_ledger else 15.0
-    )
+    retry_cap = max_retry_after_seconds if max_retry_after_seconds is not None else (budget_ledger.policy.max_retry_after_seconds if budget_ledger else 15.0)
     return _post_with_retry(
         cfg, _build_chat_endpoint(cfg.base_url), _build_auth_headers(cfg), system_prompt, user_prompt,
-        eff_max_tokens, eff_timeout, max(0, min(3, int(base_retries))), float(retry_cap), budget_ledger, sleep_fn,
+        eff_max_tokens, eff_timeout, max(0, min(3, int(base_retries))), float(retry_cap), budget_ledger, sleep_fn, cancel_check,
     )

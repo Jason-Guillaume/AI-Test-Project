@@ -134,6 +134,7 @@ class SummaryJobPreviewRequest(BaseModel):
     category: str | None = Field(default=None, max_length=64)
     model_config_id: int | None = None
     max_batch_documents: int = Field(default=20, ge=1, le=50)
+    after_document_id: int | None = Field(default=None, ge=0)
 
 
 class SummaryJobPreviewOut(BaseModel):
@@ -167,6 +168,19 @@ class SummaryJobCreateRequest(SummaryJobPreviewRequest):
     force_regenerate: bool = False
     allow_extractive_fallback: bool = True
     idempotency_key: str | None = Field(default=None, max_length=120)
+    expected_manifest_digest: str | None = Field(default=None, max_length=128)
+    parent_job_id: int | None = Field(default=None, ge=1)
+    auto_continue: bool = False
+
+
+class SummaryJobContinueRequest(BaseModel):
+    """对存在剩余批次的摘要任务发起受控续跑请求。"""
+
+    auto_continue: bool = False
+    max_batch_documents: int | None = Field(default=None, ge=1, le=50)
+    allow_extractive_fallback: bool | None = None
+    expected_manifest_digest: str | None = Field(default=None, max_length=128)
+    budget_override: dict[str, Any] | None = None
 
 
 class SummaryJobOut(BaseModel):
@@ -174,6 +188,8 @@ class SummaryJobOut(BaseModel):
 
     job_id: int
     project_id: int
+    parent_job_id: int | None = None
+    root_job_id: int | None = None
     status: str
     phase: str = ""
     progress: int = 0
@@ -183,6 +199,8 @@ class SummaryJobOut(BaseModel):
     coverage_total: int = 0
     error_message: str = ""
     usage: dict[str, Any] = Field(default_factory=dict)
+    budget: dict[str, Any] = Field(default_factory=dict)
+    continuation: dict[str, Any] = Field(default_factory=dict)
     result_summary: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
     started_at: datetime | None = None

@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext
@@ -11,8 +12,12 @@ from app.core.errors import AppError
 from app.core.redaction import redact_sensitive_text
 from app.modules.agents.workspace_models import SuperAgentTask
 from app.modules.knowledge.docling_adapter import count_text_tokens
+from app.modules.knowledge.models import KnowledgeBase
 from app.modules.knowledge.schemas import KnowledgeSearchRequest
 from app.modules.knowledge.service import KnowledgeService
+
+SummaryTrustPolicy = Literal["approved_only", "verified_or_approved"]
+_VALID_TRUST_POLICIES = frozenset({"approved_only", "verified_or_approved"})
 
 # Agent 检索上下文装配默认 Token 预算，避免单次检索撑爆对话上下文或机械截断查询
 DEFAULT_RAG_CONTEXT_TOKEN_BUDGET = 2400
@@ -97,6 +102,97 @@ def _is_rag_degraded(diag: dict[str, Any]) -> bool:
     return False
 
 
+def _extract_policy_pair(container: Any) -> tuple[bool | None, str | None]:
+    """从策略字典或其 knowledge_retrieval_policy 子块提取可选摘要路由开关与信任策略。"""
+    if not isinstance(container, dict):
+        return None, None
+    nested = container.get("knowledge_retrieval_policy")
+    src = nested if isinstance(nested, dict) else container
+    use_val = src.get("use_summary_routing")
+    if use_val is None and "summary_routing_enabled" in src:
+        use_val = src.get("summary_routing_enabled")
+    use_flag = bool(use_val) if isinstance(use_val, bool) else None
+    trust_raw = src.get("summary_trust_policy")
+    trust_val = str(trust_raw) if trust_raw in _VALID_TRUST_POLICIES else None
+    return use_flag, trust_val
+
+
+def resolve_summary_routing_policy(
+    db: Session,
+    *,
+    project_id: int,
+    kb_ids: list[int],
+    page_context: dict[str, Any] | None = None,
+    team_snapshot: dict[str, Any] | None = None,
+    agent_policy: dict[str, Any] | None = None,
+    explicit_use: bool | None = None,
+    explicit_trust_policy: str | None = None,
+) -> tuple[bool, SummaryTrustPolicy]:
+    """按优先级解析摘要辅助路由开关与信任策略（默认关闭，绝不隐式开启）。"""
+    resolved_use: bool | None = explicit_use if isinstance(explicit_use, bool) else None
+    resolved_trust: str | None = explicit_trust_policy if explicit_trust_policy in _VALID_TRUST_POLICIES else None
+
+    for candidate in (
+        page_context,
+        agent_policy,
+        (team_snapshot or {}).get("role_model_policies_json"),
+        team_snapshot,
+    ):
+        u_val, t_val = _extract_policy_pair(candidate)
+        if resolved_use is None and u_val is not None:
+            resolved_use = u_val
+        if resolved_trust is None and t_val is not None:
+            resolved_trust = t_val
+
+    if resolved_use is None or resolved_trust is None:
+        stmt = select(KnowledgeBase.retrieval_config_json).where(
+            KnowledgeBase.project_id == project_id,
+            KnowledgeBase.deleted_at.is_(None),
+        )
+        if kb_ids:
+            stmt = stmt.where(KnowledgeBase.id.in_(kb_ids))
+        for cfg_json in db.scalars(stmt).all():
+            u_val, t_val = _extract_policy_pair(cfg_json)
+            if resolved_use is None and u_val is True:
+                resolved_use = True
+            if resolved_trust is None and t_val is not None:
+                resolved_trust = t_val
+
+    final_trust: SummaryTrustPolicy = (
+        "verified_or_approved" if resolved_trust == "verified_or_approved" else "approved_only"
+    )
+    return bool(resolved_use) if resolved_use is not None else False, final_trust
+
+
+def build_bounded_summary_routing_trace(trace: Any) -> dict[str, Any]:
+    """将 SummaryRoutingTraceOut 裁剪为有界可观测轨迹（零原文正文、零敏感凭据）。"""
+    if trace is None or not getattr(trace, "enabled", False):
+        return {"enabled": False, "status": "disabled"}
+    hints = list(getattr(trace, "matched_hints", None) or [])
+    fallback_used = bool(getattr(trace, "fallback_used", False))
+    return {
+        "enabled": True,
+        "status": "fallback_raw" if fallback_used else "used",
+        "trust_policy": str(getattr(trace, "trust_policy", "approved_only")),
+        "eligible_summary_count": int(getattr(trace, "eligible_summary_count", 0)),
+        "matched_hint_count": len(hints),
+        "matched_summary_refs": [
+            {
+                "summary_id": int(h.summary_id),
+                "revision_number": int(h.revision_number),
+                "scope_type": str(h.scope_type),
+                "review_status": str(h.review_status),
+                "verification_status": str(h.verification_status),
+            }
+            for h in hints[:8]
+        ],
+        "candidate_doc_count": len(getattr(trace, "candidate_doc_ids", None) or []),
+        "boosted_hit_count": int(getattr(trace, "boosted_hit_count", 0)),
+        "fallback_used": fallback_used,
+        "routing_ms": float(getattr(trace, "routing_ms", 0.0)),
+    }
+
+
 def emit_rag_diagnostics_events(
     on_event: Callable[[str, dict[str, Any]], None] | None,
     diag: dict[str, Any],
@@ -119,6 +215,7 @@ def emit_rag_diagnostics_events(
             "stage_timings_ms": dict(diag.get("stage_timings_ms") or {}),
             "knowledge_base_ids": list(diag.get("knowledge_base_ids") or []),
             "vector_coverage_ratio": diag.get("vector_coverage_ratio"),
+            "summary_routing": diag.get("summary_routing_trace") or {"enabled": False, "status": "disabled"},
         },
     )
     if diag.get("is_degraded") or _is_rag_degraded(diag):
@@ -164,6 +261,9 @@ def task_knowledge_with_diagnostics(
     *,
     page_context: dict[str, Any] | None = None,
     agent_base_ids: list[int] | None = None,
+    agent_policy: dict[str, Any] | None = None,
+    use_summary_routing: bool | None = None,
+    summary_trust_policy: str | None = None,
     max_context_tokens: int = DEFAULT_RAG_CONTEXT_TOKEN_BUDGET,
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -182,18 +282,34 @@ def task_knowledge_with_diagnostics(
             "knowledge_base_ids": [], "is_degraded": False,
         }
     kb_ids = [b for b in scope if isinstance(b, int)]
+    eff_use_routing, eff_trust_policy = resolve_summary_routing_policy(
+        db,
+        project_id=task.project_id,
+        kb_ids=kb_ids,
+        page_context=page_context if page_context is not None else task.page_context_json,
+        team_snapshot=task.effective_team_snapshot_json,
+        agent_policy=agent_policy,
+        explicit_use=use_summary_routing,
+        explicit_trust_policy=summary_trust_policy,
+    )
     query_preview = redact_sensitive_text(clean_query)[:120]
     if on_event is not None:
-        on_event("rag.retrieval.started", {"query_preview": query_preview, "knowledge_base_ids": kb_ids})
+        on_event(
+            "rag.retrieval.started",
+            {"query_preview": query_preview, "knowledge_base_ids": kb_ids, "use_summary_routing": eff_use_routing},
+        )
 
     req = KnowledgeSearchRequest(
         query=clean_query,
         knowledge_base_id=kb_ids[0] if len(kb_ids) == 1 else None,
         knowledge_base_ids=kb_ids if len(kb_ids) > 1 else None,
+        use_summary_routing=eff_use_routing,
+        summary_trust_policy=eff_trust_policy,
     )
     response = KnowledgeService.agent_search(db, auth, task.project_id, req)
     raw_hits = _format_raw_hits(response)
     assembled = _assemble_token_bounded_hits(raw_hits, max_context_tokens=max_context_tokens)
+    routing_trace = build_bounded_summary_routing_trace(response.summary_routing_trace)
     diag: dict[str, Any] = {
         "retrieval_mode": response.retrieval_mode,
         "embedding_model": response.embedding_model,
@@ -207,6 +323,7 @@ def task_knowledge_with_diagnostics(
         "raw_hit_count": len(raw_hits),
         "assembled_hit_count": len(assembled),
         "knowledge_base_ids": kb_ids,
+        "summary_routing_trace": routing_trace,
     }
     diag["is_degraded"] = _is_rag_degraded(diag)
     emit_rag_diagnostics_events(on_event, diag)

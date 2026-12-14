@@ -8,6 +8,7 @@ from app.core.database import get_db
 from app.core.deps import AuthContext, get_auth_context
 from app.modules.knowledge.summaries.jobs import (
     cancel_summary_job,
+    continue_summary_job,
     enqueue_summary_job,
     get_summary_job,
     preview_summary_job,
@@ -16,6 +17,7 @@ from app.modules.knowledge.summaries.jobs import (
 from app.modules.knowledge.summaries.review import list_summaries, review_summary
 from app.modules.knowledge.summaries.schemas import (
     KnowledgeSummaryOut,
+    SummaryJobContinueRequest,
     SummaryJobCreateRequest,
     SummaryJobOut,
     SummaryJobPreviewOut,
@@ -118,6 +120,28 @@ def retry_project_summary_job(
 ) -> SummaryJobOut:
     """重试已失败、已取消或超时的摘要任务。"""
     return retry_summary_job(db, auth, project_id, job_id)
+
+
+@router.post(
+    "/projects/{project_id}/knowledge/summary-jobs/{job_id}/continue",
+    response_model=SummaryJobOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def continue_project_summary_job(
+    project_id: int,
+    job_id: int,
+    body: SummaryJobContinueRequest | None = None,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> SummaryJobOut:
+    """对存在剩余批次的摘要任务发起幂等续跑。"""
+    return continue_summary_job(
+        db,
+        auth,
+        project_id,
+        job_id,
+        body or SummaryJobContinueRequest(),
+    )
 
 
 @router.post(

@@ -89,6 +89,7 @@ def _search_project_knowledge(
                 "embedding_model": diag.get("embedding_model"),
                 "rerank_model": diag.get("rerank_model"),
                 "stage_timings_ms": diag.get("stage_timings_ms"),
+                "summary_routing": diag.get("summary_routing_trace") or {"enabled": False, "status": "disabled"},
             },
         )
         worker.tool_calls_count += 1

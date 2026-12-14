@@ -294,7 +294,8 @@ def _generate_model_plan(
         return plan
 
     knowledge, rag_diag = task_knowledge_with_diagnostics(
-        db, auth, task, goal, agent_base_ids=cfg.knowledge_base_ids, on_event=planner_sink,
+        db, auth, task, goal, agent_base_ids=cfg.knowledge_base_ids,
+        agent_policy=cfg.execution_policy_json, on_event=planner_sink,
     )
     context = render_context({
         "selected": (task.page_context_json or {}).get("resolved_resources", []),

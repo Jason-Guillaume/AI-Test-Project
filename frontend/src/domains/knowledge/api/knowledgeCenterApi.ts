@@ -18,6 +18,7 @@ import type {
   RelatedAssetsResponse,
   SectionDetailOut,
   SectionPageOut,
+  SummaryJobContinueRequest,
   SummaryJobCreateRequest,
   SummaryJobOut,
   SummaryJobPreviewOut,
@@ -174,6 +175,11 @@ export const knowledgeCenterApi = {
   retrySummaryJob: (projectId: number, jobId: number) =>
     httpClient
       .post<SummaryJobOut>(`/projects/${projectId}/knowledge/summary-jobs/${jobId}/retry`)
+      .then((r) => r.data),
+
+  continueSummaryJob: (projectId: number, jobId: number, body: Partial<SummaryJobContinueRequest> = {}) =>
+    httpClient
+      .post<SummaryJobOut>(`/projects/${projectId}/knowledge/summary-jobs/${jobId}/continue`, body)
       .then((r) => r.data),
 
   reviewSummary: (projectId: number, summaryId: number, body: SummaryReviewRequest) =>

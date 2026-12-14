@@ -109,6 +109,8 @@ export function KnowledgeSettingsPanel({ projectId, base, canEdit }: Props) {
           rerank_failure_policy: (v.rerank_failure_policy ?? 'degrade') as 'degrade' | 'strict',
           deduplicate_by_document: false, max_chunks_per_document: Number(v.max_chunks_per_document ?? 3),
           embedding_dim: base?.active_embedding_dim ?? 256,
+          use_summary_routing: Boolean(v.use_summary_routing ?? base?.retrieval_config_json?.use_summary_routing ?? false),
+          summary_trust_policy: (v.summary_trust_policy ?? base?.retrieval_config_json?.summary_trust_policy ?? 'approved_only') as 'approved_only' | 'verified_or_approved',
         },
       }),
     onSuccess: (updated) => {

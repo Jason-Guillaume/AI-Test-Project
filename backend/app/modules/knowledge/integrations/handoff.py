@@ -183,18 +183,45 @@ def _verify_canonical_excerpt(
     return canonical_slice, canonical_hash
 
 
+def validate_handoff_action_permission(role: str, action_key: str) -> HandoffPresetSpec:
+    """校验项目角色是否具备执行指定交接动作的权限（viewer 仅限只读动作）。"""
+    preset = _PRESET_BY_KEY.get(action_key)  # type: ignore[arg-type]
+    if preset is None:
+        raise AppError(422, "HANDOFF_ACTION_INVALID", f"不支持的知识交接动作：{action_key}")
+    allowed_modes = _ROLE_ALLOWED_MODES.get(role, frozenset({"read_only"}))
+    if preset.access_mode not in allowed_modes:
+        raise AppError(
+            403,
+            "HANDOFF_ACTION_FORBIDDEN",
+            f"当前项目角色（{role}）仅支持只读交接动作，无权执行「{preset.label}」",
+        )
+    return preset
+
+
+def compute_handoff_manifest_digest(
+    *, project_id: int, document_id: int, document_version: int,
+    projection_revision: str, section_ids: list[int], verified_excerpt_hash: str = "", action_key: str,
+) -> str:
+    """计算确定性交接范围清单摘要（kc-handoff.v1:<sha256[:24]>），供预览与执行端共享校验。"""
+    payload = {
+        "project_id": int(project_id), "document_id": int(document_id),
+        "document_version": int(document_version), "projection_revision": str(projection_revision),
+        "section_ids": [int(s) for s in section_ids], "excerpt_digest": str(verified_excerpt_hash or ""),
+        "action_key": str(action_key),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return f"kc-handoff.v1:{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:24]}"
+
+
 def _compute_manifest_digest(
     *, project_id: int, doc: KnowledgeDocument, projection_revision: str,
     section_ids: list[int], verified_excerpt_hash: str, action_key: HandoffActionKey,
 ) -> str:
-    """计算确定性交接范围清单摘要（kc-handoff.v1:<sha256[:24]>）。"""
-    payload = {
-        "project_id": project_id, "document_id": doc.id, "document_version": doc.current_version,
-        "projection_revision": projection_revision, "section_ids": section_ids,
-        "excerpt_digest": verified_excerpt_hash, "action_key": action_key,
-    }
-    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return f"kc-handoff.v1:{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:24]}"
+    return compute_handoff_manifest_digest(
+        project_id=project_id, document_id=doc.id, document_version=doc.current_version,
+        projection_revision=projection_revision, section_ids=section_ids,
+        verified_excerpt_hash=verified_excerpt_hash, action_key=action_key,
+    )
 
 
 def _build_prefilled_prompt(
@@ -314,12 +341,7 @@ def preview_agent_handoff(
     """校验权限、钉选有界知识范围并生成 SuperAgent 交接预览（零大模型调用）。"""
     _, effective_role = require_project_role(db, auth, project_id, min_role="viewer")
     presets, allowed_actions = _build_presets_for_role(effective_role)
-    preset = _PRESET_BY_KEY[req.action_key]
-
-    if req.action_key not in allowed_actions:
-        raise AppError(
-            403, "HANDOFF_ACTION_FORBIDDEN", f"当前项目角色（{effective_role}）仅支持只读交接动作，无权执行「{preset.label}」"
-        )
+    preset = validate_handoff_action_permission(effective_role, req.action_key)
     if req.document_id is None:
         raise AppError(422, "HANDOFF_SCOPE_UNBOUNDED", "严禁直接将整个知识库交接给智能体，请先指定具体文档并限定章节或摘录范围")
 

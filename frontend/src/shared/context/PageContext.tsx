@@ -15,6 +15,16 @@ export interface ContextReferenceItem {
   path?: string;
 }
 
+export interface KnowledgeHandoffDraft {
+  action_key: string;
+  action_label?: string;
+  access_mode: 'read_only' | 'draft_generation';
+  manifest_digest: string;
+  prefilled_prompt: string;
+  context_refs: ContextReferenceItem[];
+  created_at: number;
+}
+
 export interface PageContextRegistration {
   resource_type: string | null;
   resource_ids?: number[];
@@ -44,10 +54,13 @@ interface PageContextValue {
   panelOpen: boolean;
   panelMaximized: boolean;
   activeTaskId: number | null;
+  handoffDraft: KnowledgeHandoffDraft | null;
   setPanelOpen: (open: boolean) => void;
   togglePanel: () => void;
   setPanelMaximized: (max: boolean) => void;
   setActiveTaskId: (taskId: number | null) => void;
+  setHandoffDraft: (draft: KnowledgeHandoffDraft | null) => void;
+  clearHandoffDraft: () => void;
   registerPageContext: (reg: PageContextRegistration) => void;
   addExtraRef: (item: ContextReferenceItem) => void;
   removeExtraRef: (key: string) => void;
@@ -73,6 +86,7 @@ export function PageContextProvider({ children }: { children: ReactNode }) {
   const [reg, setReg] = useState<PageContextRegistration>(EMPTY_REG);
   const [extraRefs, setExtraRefs] = useState<ContextReferenceItem[]>([]);
   const [activeTaskId, setActiveTaskId] = useState<number | null>(null);
+  const [handoffDraft, setHandoffDraft] = useState<KnowledgeHandoffDraft | null>(null);
   const [panelMaximized, setPanelMaximized] = useState(false);
   const [panelOpen, setPanelOpenState] = useState<boolean>(() => localStorage.getItem(PANEL_KEY) === 'true');
 
@@ -84,6 +98,7 @@ export function PageContextProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setExtraRefs([]);
     setActiveTaskId(null);
+    setHandoffDraft(null);
   }, [projectId]);
 
   const setPanelOpen = useCallback((open: boolean) => {
@@ -112,6 +127,7 @@ export function PageContextProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const clearExtraRefs = useCallback(() => setExtraRefs([]), []);
+  const clearHandoffDraft = useCallback(() => setHandoffDraft(null), []);
 
   const context = useMemo<PageContextState>(() => ({
     project_id: projectId,
@@ -132,15 +148,18 @@ export function PageContextProvider({ children }: { children: ReactNode }) {
     panelOpen,
     panelMaximized,
     activeTaskId,
+    handoffDraft,
     setPanelOpen,
     togglePanel,
     setPanelMaximized,
     setActiveTaskId,
+    setHandoffDraft,
+    clearHandoffDraft,
     registerPageContext,
     addExtraRef,
     removeExtraRef,
     clearExtraRefs,
-  }), [context, panelOpen, panelMaximized, activeTaskId, setPanelOpen, togglePanel, registerPageContext, addExtraRef, removeExtraRef, clearExtraRefs]);
+  }), [context, panelOpen, panelMaximized, activeTaskId, handoffDraft, setPanelOpen, togglePanel, clearHandoffDraft, registerPageContext, addExtraRef, removeExtraRef, clearExtraRefs]);
 
   return <PageContext.Provider value={value}>{children}</PageContext.Provider>;
 }

@@ -43,7 +43,7 @@ export function KnowledgeHandoffActions({
   sectionTitle,
 }: Props) {
   const { message } = App.useApp();
-  const { addExtraRef, setPanelOpen } = usePageContext();
+  const { addExtraRef, setHandoffDraft, setPanelOpen } = usePageContext();
 
   const handoffMut = useMutation({
     mutationFn: (actionKey: HandoffActionKey) =>
@@ -62,16 +62,17 @@ export function KnowledgeHandoffActions({
         return;
       }
       const refs = res.context_refs ?? [];
-      if (refs.length > 0) {
-        for (const ref of refs) {
-          addExtraRef({
-            key: ref.key,
-            resource_type: ref.resource_type,
-            resource_id: ref.resource_id,
-            label: ref.label,
-            revision: ref.revision,
-            path: ref.path,
-          });
+      const mappedRefs = refs.map((ref) => ({
+        key: ref.key,
+        resource_type: ref.resource_type,
+        resource_id: ref.resource_id,
+        label: ref.label,
+        revision: ref.revision,
+        path: ref.path,
+      }));
+      if (mappedRefs.length > 0) {
+        for (const ref of mappedRefs) {
+          addExtraRef(ref);
         }
       } else {
         addExtraRef({
@@ -82,6 +83,15 @@ export function KnowledgeHandoffActions({
           revision: `v${documentVersion}`,
         });
       }
+      setHandoffDraft({
+        action_key: res.action_key,
+        action_label: res.action_label,
+        access_mode: res.access_mode,
+        manifest_digest: res.manifest_digest,
+        prefilled_prompt: res.prefilled_prompt,
+        context_refs: mappedRefs,
+        created_at: Date.now(),
+      });
       setPanelOpen(true);
       if (res.scope_drifted && res.drift_warnings?.length) {
         message.warning(`作用域存在版本漂移提示：${res.drift_warnings.join('；')}`);

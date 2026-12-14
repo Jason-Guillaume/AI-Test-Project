@@ -38,6 +38,7 @@ export type KnowledgeSummaryOut = Schemas['KnowledgeSummaryOut'];
 export type SummaryJobPreviewRequest = Schemas['SummaryJobPreviewRequest'];
 export type SummaryJobPreviewOut = Schemas['SummaryJobPreviewOut'];
 export type SummaryJobCreateRequest = Schemas['SummaryJobCreateRequest'];
+export type SummaryJobContinueRequest = Schemas['SummaryJobContinueRequest'];
 export type SummaryJobOut = Schemas['SummaryJobOut'];
 export type SummaryReviewRequest = Schemas['SummaryReviewRequest'];
 

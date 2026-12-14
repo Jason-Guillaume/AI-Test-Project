@@ -24,7 +24,13 @@ from app.modules.knowledge.embedding import resolve_effective_embedding_model
 from app.modules.knowledge.indexing import index_document_pipeline
 from app.modules.knowledge.kb_ops import resolve_kb
 from app.modules.knowledge.models import KnowledgeBase, KnowledgeChunk, KnowledgeDocument
+from app.modules.knowledge.reader.projection import build_document_projection
+from app.modules.knowledge.reader_models import KnowledgeSection
 from app.modules.knowledge.schemas import RebuildPreviewOut, RebuildRequest, RebuildStartOut
+from app.modules.knowledge.summaries.auto_scheduler import (
+    record_auto_summary_intent,
+    schedule_auto_summary_after_commit,
+)
 from app.modules.system.service import record_audit
 
 logger = logging.getLogger(__name__)
@@ -87,6 +93,17 @@ def _publish_generation_atomically(
         doc.index_error = ""
         doc.indexed_at = now
         doc.updated_at = now
+        active_src_hash = db.scalar(
+            select(KnowledgeSection.source_content_hash)
+            .where(
+                KnowledgeSection.document_id == doc.id,
+                KnowledgeSection.document_version == doc.current_version,
+                KnowledgeSection.is_active.is_(True),
+            )
+            .limit(1)
+        )
+        if active_src_hash is None or (doc.content_hash and active_src_hash != doc.content_hash):
+            build_document_projection(db, doc)
 
     kb.active_index_generation = next_gen
     kb.active_embedding_fingerprint = final_fp
@@ -116,8 +133,11 @@ def execute_knowledge_index_job(job_id: int, ctx: ExecutionContext) -> JobExecut
             return JobExecutionOutcome(status="failed", error_message="任务记录不存在")
         payload = job.payload or {}
         doc_id = int(payload.get("document_id") or 0)
+        expected_version = payload.get("version")
         reparse = bool(payload.get("reparse_from_artifact", False))
         force_reembed = bool(payload.get("force_reembed", False))
+        trigger_event = str(payload.get("trigger_event") or "document_updated")
+        source_or_scope_changed = bool(payload.get("source_or_scope_changed", True))
         org_id = job.organization_id
         user_id = job.triggered_by
 
@@ -127,6 +147,8 @@ def execute_knowledge_index_job(job_id: int, ctx: ExecutionContext) -> JobExecut
         doc = db.get(KnowledgeDocument, doc_id)
         if doc is None or doc.deleted_at is not None:
             return JobExecutionOutcome(status="succeeded", result_summary={"skipped": "document_missing_or_deleted"})
+        if expected_version is not None and int(expected_version) != int(doc.current_version):
+            return JobExecutionOutcome(status="succeeded", result_summary={"skipped": "stale_document_version"})
 
         ctx.heartbeat(progress=15)
         try:
@@ -140,7 +162,20 @@ def execute_knowledge_index_job(job_id: int, ctx: ExecutionContext) -> JobExecut
                 job_id=job_id,
                 manage_job=False,
             )
+            effective_changed = source_or_scope_changed or bool(res.get("projection_changed"))
+            proj_rev = str(res.get("projection_revision") or "")
+            still_current = doc.deleted_at is None and (expected_version is None or int(expected_version) == int(doc.current_version))
+            if still_current:
+                record_auto_summary_intent(
+                    db, doc=doc, projection_revision=proj_rev, trigger_event=trigger_event, source_or_scope_changed=effective_changed
+                )
             db.commit()
+            db.refresh(doc)
+            if doc.deleted_at is None and (expected_version is None or int(expected_version) == int(doc.current_version)):
+                res["auto_summary"] = schedule_auto_summary_after_commit(
+                    db, doc=doc, org_id=org_id, user_id=user_id, trigger_event=trigger_event,
+                    source_or_scope_changed=effective_changed, projection_revision=proj_rev,
+                )
             ctx.heartbeat(progress=100)
             return JobExecutionOutcome(status="succeeded", result_summary=res)
         except Exception as exc:  # noqa: BLE001

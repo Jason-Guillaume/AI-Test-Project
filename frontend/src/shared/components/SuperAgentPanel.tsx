@@ -39,7 +39,7 @@ export function SuperAgentPanel() {
 function SuperAgentPanelBody({ projectId, projectName, organizationId }: { projectId: number; projectName: string; organizationId: number }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { context, panelMaximized, setPanelOpen, setPanelMaximized, setActiveTaskId, addExtraRef, removeExtraRef } = usePageContext();
+  const { context, panelMaximized, handoffDraft, setPanelOpen, setPanelMaximized, setActiveTaskId, clearHandoffDraft, addExtraRef, removeExtraRef } = usePageContext();
 
   const [settings, setSettings] = useState<ComposerAdvancedSettings>(DEFAULT_SETTINGS);
   const [dockWidth, setDockWidth] = useState(() => {
@@ -53,6 +53,16 @@ function SuperAgentPanelBody({ projectId, projectName, organizationId }: { proje
   const conv = useConversationSession({ projectId, scopeKey: 'panel', onTaskCreated: (taskId) => setActiveTaskId(taskId) });
   const inputText = conv.draft;
   const setInputText = conv.setDraft;
+  const lastHandoffTsRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (handoffDraft && handoffDraft.created_at !== lastHandoffTsRef.current) {
+      lastHandoffTsRef.current = handoffDraft.created_at;
+      if (handoffDraft.prefilled_prompt) {
+        setInputText(handoffDraft.prefilled_prompt);
+      }
+    }
+  }, [handoffDraft, setInputText]);
   const activeTaskId = conv.detail?.conversation.active_task_id ?? undefined;
   const detailQuery = useQuery({
     queryKey: ['superagent', projectId, 'task-detail', activeTaskId],
@@ -98,12 +108,18 @@ function SuperAgentPanelBody({ projectId, projectName, organizationId }: { proje
     if (!trimmed) return;
     const pinned = conv.detail?.conversation.pinned_context_json;
     const effectiveCtx = pinned && Object.keys(pinned).length > 0 && scopeDismissedSig === buildScopeSignature(context) ? pinned : { ...context };
+    const handoffFields = handoffDraft
+      ? { handoff_action_key: handoffDraft.action_key, handoff_manifest_digest: handoffDraft.manifest_digest }
+      : {};
     const res = await conv.sendMessage({
       message: trimmed, mode: settings.mode, team_id: settings.teamId ?? null, role_model_ids: settings.roleModelIds,
       max_concurrency: settings.maxConcurrency,
-      page_context: { ...effectiveCtx, ...knowledgeContextFields(settings) },
+      page_context: { ...effectiveCtx, ...knowledgeContextFields(settings), ...handoffFields },
     });
-    if (res) setInputText('');
+    if (res) {
+      setInputText('');
+      if (handoffDraft) clearHandoffDraft();
+    }
   }
 
   const messages = conv.messages;

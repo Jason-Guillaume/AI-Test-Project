@@ -103,7 +103,7 @@ def _run_session_only_supervisor(
     emit_session_skill_diagnostics(db, project_id=project_id, effective_role=effective_role, sess=sess, agent_cfg=agent_cfg, stream=stream)
     knowledge_hits, rag_diag = task_knowledge_with_diagnostics(
         db, auth, pseudo_task, message, page_context=page_ctx, agent_base_ids=agent_cfg.knowledge_base_ids,
-        on_event=stream.emit if stream else None,
+        agent_policy=agent_cfg.execution_policy_json, on_event=stream.emit if stream else None,
     )
     history = list(
         db.scalars(

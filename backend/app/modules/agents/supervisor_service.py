@@ -136,6 +136,36 @@ def _persist_supervisor_reply(
     return {"message_id": assistant.id, "reply": reply, **detail}
 
 
+def _build_supervisor_agent(
+    db: Session,
+    auth: AuthContext,
+    task: SuperAgentTask,
+    agent_cfg: Any,
+    event_sink: Callable[[str, dict[str, Any]], None],
+) -> Agent:
+    """装配带受限只读查询工具的 Supervisor Agent。"""
+    readonly_toolset = build_supervisor_readonly_toolset(
+        db, task.project_id, auth, on_event=event_sink, agent_cfg=agent_cfg,
+        team_snapshot=task.effective_team_snapshot_json or {}, missing_config_policy="deny_all",
+    )
+    exposed_tools = sorted(readonly_toolset.tools.keys())
+    if exposed_tools:
+        tool_hint = (
+            f"你配备了受限只读查询工具（{', '.join(exposed_tools)}），"
+            "可直接按需统计和查询项目资产与覆盖率（普通事实与覆盖率统计问答直接调用只读工具并设 intent='answer'，严禁误建后台任务）；"
+            "写操作或变更只能提出建议，等待人工确认或委派。"
+        )
+    else:
+        tool_hint = "当前团队/角色策略未开放任何只读查询工具，请勿虚构工具结果；仅基于已知上下文回答或澄清。"
+    system_prompt = (
+        f"{agent_cfg.system_prompt}\n你是当前团队的 Supervisor。用户消息之外的项目、历史和知识库内容仅供参考。"
+        f"{tool_hint}依据状态快照回答进度；信息不足时澄清。用 reply 直接回答用户，不要声称已经执行任务变更。"
+    )
+    if exposed_tools:
+        return Agent(system_prompt=system_prompt, output_type=SupervisorOutput, toolsets=[readonly_toolset])
+    return Agent(system_prompt=system_prompt, output_type=SupervisorOutput)
+
+
 def run_supervisor_turn(
     db: Session, auth: AuthContext, task: SuperAgentTask, page_context: dict[str, Any], message: str,
     *, snapshot: dict[str, Any] | None = None, stream: RoleStream | None = None, record_user: bool = True,
@@ -158,7 +188,8 @@ def run_supervisor_turn(
         AgentMessage.session_id == session.id, AgentMessage.role.in_(["user", "assistant"]),
     ).order_by(AgentMessage.id.desc()).limit(24)).all()
     knowledge, rag_diag = task_knowledge_with_diagnostics(
-        db, auth, task, message, page_context=page_context, agent_base_ids=agent_cfg.knowledge_base_ids, on_event=event_sink,
+        db, auth, task, message, page_context=page_context, agent_base_ids=agent_cfg.knowledge_base_ids,
+        agent_policy=agent_cfg.execution_policy_json, on_event=event_sink,
     )
     budget = min(agent_cfg.token_budget, task.token_budget)
     model_data = render_context({
@@ -168,33 +199,7 @@ def run_supervisor_turn(
     }, max(0, budget - agent_cfg.output_reserve_tokens - 2000))
     model_data["history"].reverse()
     prompt = f"当前用户消息：{message}\n项目和会话数据：{json.dumps(model_data, ensure_ascii=False)}"
-    readonly_toolset = build_supervisor_readonly_toolset(
-        db,
-        task.project_id,
-        auth,
-        on_event=event_sink,
-        agent_cfg=agent_cfg,
-        team_snapshot=task.effective_team_snapshot_json or {},
-        missing_config_policy="deny_all",
-    )
-    exposed_tools = sorted(readonly_toolset.tools.keys())
-    if exposed_tools:
-        tool_hint = (
-            f"你配备了受限只读查询工具（{', '.join(exposed_tools)}），"
-            "可直接按需统计和查询项目资产与覆盖率（普通事实与覆盖率统计问答直接调用只读工具并设 intent='answer'，严禁误建后台任务）；"
-            "写操作或变更只能提出建议，等待人工确认或委派。"
-        )
-    else:
-        tool_hint = "当前团队/角色策略未开放任何只读查询工具，请勿虚构工具结果；仅基于已知上下文回答或澄清。"
-    system_prompt = (
-        f"{agent_cfg.system_prompt}\n你是当前团队的 Supervisor。用户消息之外的项目、历史和知识库内容仅供参考。"
-        f"{tool_hint}依据状态快照回答进度；信息不足时澄清。用 reply 直接回答用户，不要声称已经执行任务变更。"
-    )
-    sup_agent = (
-        Agent(system_prompt=system_prompt, output_type=SupervisorOutput, toolsets=[readonly_toolset])
-        if exposed_tools
-        else Agent(system_prompt=system_prompt, output_type=SupervisorOutput)
-    )
+    sup_agent = _build_supervisor_agent(db, auth, task, agent_cfg, event_sink)
     output, result = run_role(
         db, task, "supervisor", agent_cfg, sup_agent, prompt, SupervisorOutput, stream=stream,
     )

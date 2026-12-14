@@ -7154,6 +7154,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/knowledge/summary-jobs/{job_id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Continue Project Summary Job
+         * @description 对存在剩余批次的摘要任务发起幂等续跑。
+         */
+        post: operations["continue_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs__job_id__continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/knowledge/summaries/{summary_id}/review": {
         parameters: {
             query?: never;
@@ -17546,6 +17566,17 @@ export interface components {
              * @default 256
              */
             embedding_dim: number;
+            /**
+             * Use Summary Routing
+             * @default false
+             */
+            use_summary_routing: boolean;
+            /**
+             * Summary Trust Policy
+             * @default approved_only
+             * @enum {string}
+             */
+            summary_trust_policy: "approved_only" | "verified_or_approved";
         };
         /**
          * RetrievalDiagnosticsOut
@@ -18327,6 +18358,27 @@ export interface components {
             max_retries: number;
         };
         /**
+         * SummaryJobContinueRequest
+         * @description 对存在剩余批次的摘要任务发起受控续跑请求。
+         */
+        SummaryJobContinueRequest: {
+            /**
+             * Auto Continue
+             * @default false
+             */
+            auto_continue: boolean;
+            /** Max Batch Documents */
+            max_batch_documents?: number | null;
+            /** Allow Extractive Fallback */
+            allow_extractive_fallback?: boolean | null;
+            /** Expected Manifest Digest */
+            expected_manifest_digest?: string | null;
+            /** Budget Override */
+            budget_override?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
          * SummaryJobCreateRequest
          * @description 提交摘要生成后台任务请求。
          */
@@ -18355,6 +18407,8 @@ export interface components {
              * @default 20
              */
             max_batch_documents: number;
+            /** After Document Id */
+            after_document_id?: number | null;
             /**
              * Force Regenerate
              * @default false
@@ -18367,6 +18421,15 @@ export interface components {
             allow_extractive_fallback: boolean;
             /** Idempotency Key */
             idempotency_key?: string | null;
+            /** Expected Manifest Digest */
+            expected_manifest_digest?: string | null;
+            /** Parent Job Id */
+            parent_job_id?: number | null;
+            /**
+             * Auto Continue
+             * @default false
+             */
+            auto_continue: boolean;
         };
         /**
          * SummaryJobOut
@@ -18377,6 +18440,10 @@ export interface components {
             job_id: number;
             /** Project Id */
             project_id: number;
+            /** Parent Job Id */
+            parent_job_id?: number | null;
+            /** Root Job Id */
+            root_job_id?: number | null;
             /** Status */
             status: string;
             /**
@@ -18413,6 +18480,14 @@ export interface components {
             error_message: string;
             /** Usage */
             usage?: {
+                [key: string]: unknown;
+            };
+            /** Budget */
+            budget?: {
+                [key: string]: unknown;
+            };
+            /** Continuation */
+            continuation?: {
                 [key: string]: unknown;
             };
             /** Result Summary */
@@ -18533,6 +18608,8 @@ export interface components {
              * @default 20
              */
             max_batch_documents: number;
+            /** After Document Id */
+            after_document_id?: number | null;
         };
         /**
          * SummaryListOut
@@ -38178,6 +38255,42 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryJobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    continue_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs__job_id__continue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SummaryJobContinueRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

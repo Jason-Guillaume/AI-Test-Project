@@ -34135,6 +34135,81 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/knowledge/summary-jobs/{job_id}/continue": {
+      "post": {
+        "tags": [
+          "knowledge",
+          "knowledge-summaries"
+        ],
+        "summary": "Continue Project Summary Job",
+        "description": "对存在剩余批次的摘要任务发起幂等续跑。",
+        "operationId": "continue_project_summary_job_api_v1_projects__project_id__knowledge_summary_jobs__job_id__continue_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SummaryJobContinueRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryJobOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/knowledge/summaries/{summary_id}/review": {
       "post": {
         "tags": [
@@ -60526,6 +60601,20 @@
             "minimum": 64.0,
             "title": "Embedding Dim",
             "default": 256
+          },
+          "use_summary_routing": {
+            "type": "boolean",
+            "title": "Use Summary Routing",
+            "default": false
+          },
+          "summary_trust_policy": {
+            "type": "string",
+            "enum": [
+              "approved_only",
+              "verified_or_approved"
+            ],
+            "title": "Summary Trust Policy",
+            "default": "approved_only"
           }
         },
         "type": "object",
@@ -62148,6 +62237,66 @@
         "title": "SummaryConfig",
         "description": "知识库摘要自动化与预算配置（默认关闭自动摘要，需显式开启）。"
       },
+      "SummaryJobContinueRequest": {
+        "properties": {
+          "auto_continue": {
+            "type": "boolean",
+            "title": "Auto Continue",
+            "default": false
+          },
+          "max_batch_documents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Batch Documents"
+          },
+          "allow_extractive_fallback": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Extractive Fallback"
+          },
+          "expected_manifest_digest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Manifest Digest"
+          },
+          "budget_override": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Override"
+          }
+        },
+        "type": "object",
+        "title": "SummaryJobContinueRequest",
+        "description": "对存在剩余批次的摘要任务发起受控续跑请求。"
+      },
       "SummaryJobCreateRequest": {
         "properties": {
           "scope_type": {
@@ -62242,6 +62391,18 @@
             "title": "Max Batch Documents",
             "default": 20
           },
+          "after_document_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Document Id"
+          },
           "force_regenerate": {
             "type": "boolean",
             "title": "Force Regenerate",
@@ -62263,6 +62424,35 @@
               }
             ],
             "title": "Idempotency Key"
+          },
+          "expected_manifest_digest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Manifest Digest"
+          },
+          "parent_job_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Job Id"
+          },
+          "auto_continue": {
+            "type": "boolean",
+            "title": "Auto Continue",
+            "default": false
           }
         },
         "type": "object",
@@ -62281,6 +62471,28 @@
           "project_id": {
             "type": "integer",
             "title": "Project Id"
+          },
+          "parent_job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Job Id"
+          },
+          "root_job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Job Id"
           },
           "status": {
             "type": "string",
@@ -62327,6 +62539,16 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Usage"
+          },
+          "budget": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Budget"
+          },
+          "continuation": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Continuation"
           },
           "result_summary": {
             "additionalProperties": true,
@@ -62583,6 +62805,18 @@
             "minimum": 1.0,
             "title": "Max Batch Documents",
             "default": 20
+          },
+          "after_document_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Document Id"
           }
         },
         "type": "object",

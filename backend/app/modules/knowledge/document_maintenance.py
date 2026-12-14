@@ -18,6 +18,10 @@ from app.modules.knowledge.indexing import (
 )
 from app.modules.knowledge.kb_ops import get_doc_or_404
 from app.modules.knowledge.models import KnowledgeDocument, KnowledgeDocumentVersion
+from app.modules.knowledge.summaries.auto_scheduler import (
+    record_auto_summary_intent,
+    schedule_auto_summary_after_commit,
+)
 from app.modules.knowledge.summaries.engine import (
     mark_aggregate_summaries_stale,
     mark_document_summaries_stale,
@@ -71,7 +75,8 @@ def reparse_or_reindex_document(
             knowledge_base_id=doc.knowledge_base_id,
             reason=f"文档「{doc.title}」重新解析",
         )
-    schedule_or_run_index(
+    trigger_event = "document_reparsed" if reparse_from_artifact else "reindex_unchanged"
+    idx_res = schedule_or_run_index(
         db,
         doc=doc,
         org_id=org_id,
@@ -80,8 +85,21 @@ def reparse_or_reindex_document(
         force_reembed=force_reembed,
         async_index=async_index,
         background_tasks=background_tasks,
+        trigger_event=trigger_event,
+        source_or_scope_changed=reparse_from_artifact,
     )
     db.refresh(doc)
+    if idx_res is not None:
+        schedule_auto_summary_after_commit(
+            db,
+            doc=doc,
+            org_id=org_id,
+            user_id=auth.user_id,
+            trigger_event=trigger_event,
+            source_or_scope_changed=reparse_from_artifact or bool(idx_res.get("projection_changed")),
+            projection_revision=str(idx_res.get("projection_revision") or ""),
+            auth=auth,
+        )
     return doc
 
 
@@ -106,8 +124,27 @@ def retry_failed_documents(
     failed_items: list[dict[str, Any]] = []
     for doc in docs:
         try:
-            index_document_pipeline(db, doc=doc, org_id=org_id, user_id=auth.user_id, force_reembed=True)
+            res = index_document_pipeline(db, doc=doc, org_id=org_id, user_id=auth.user_id, force_reembed=True)
+            proj_rev = str(res.get("projection_revision") or "")
+            record_auto_summary_intent(
+                db,
+                doc=doc,
+                projection_revision=proj_rev,
+                trigger_event="retry_failed",
+                source_or_scope_changed=True,
+            )
             db.commit()
+            db.refresh(doc)
+            schedule_auto_summary_after_commit(
+                db,
+                doc=doc,
+                org_id=org_id,
+                user_id=auth.user_id,
+                trigger_event="retry_failed",
+                source_or_scope_changed=True,
+                projection_revision=proj_rev,
+                auth=auth,
+            )
             succeeded_ids.append(doc.id)
         except Exception as exc:  # noqa: BLE001
             db.commit()

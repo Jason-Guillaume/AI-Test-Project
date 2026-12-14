@@ -64,6 +64,7 @@ def estimate_item_detail_tokens(item: dict[str, Any]) -> int:
         "scenario": 360,
         "script": 400,
         "knowledge_document": 380,
+        "knowledge_section": 300,
         "report": 280,
     }
     rt = str(item.get("resource_type") or "")

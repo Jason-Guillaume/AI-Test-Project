@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, App, Button, Descriptions, Modal, Progress, Space, Switch, Tag, Typography,
 } from 'antd';
+import axios from 'axios';
 import { useEffect, useState } from 'react';
 import {
   knowledgeCenterApi,
@@ -25,25 +26,9 @@ interface Props {
 }
 
 interface BudgetPlanInfo {
-  planned_calls?: number;
-  max_calls_with_retries?: number;
-  estimated_input_tokens?: number;
-  estimated_output_tokens?: number;
-  estimated_total_tokens?: number;
-  cost_known?: boolean;
-  estimated_cost_usd?: number | null;
-  limits?: { max_calls?: number; max_input_tokens?: number; max_total_tokens?: number };
+  planned_calls?: number; max_calls_with_retries?: number; estimated_input_tokens?: number;
+  cost_known?: boolean; estimated_cost_usd?: number | null; limits?: { max_calls?: number };
 }
-
-type ExtendedPreviewOut = SummaryJobPreviewOut & {
-  total_authorized?: number;
-  selected_count?: number;
-  remaining_count?: number;
-  batch_size?: number;
-  scope_mode?: string;
-  continuation_available?: boolean;
-  budget_plan?: BudgetPlanInfo;
-};
 
 const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'cancelled', 'timed_out']);
 const ACTIVE_STATUSES = new Set(['queued', 'running', 'pending']);
@@ -52,7 +37,7 @@ export function SummaryBackfillModal({ projectId, baseId, baseName, open, onClos
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const [forceRegenerate, setForceRegenerate] = useState(false);
-  const [preview, setPreview] = useState<ExtendedPreviewOut>();
+  const [preview, setPreview] = useState<SummaryJobPreviewOut>();
   const [jobId, setJobId] = useState<number>();
 
   const previewMut = useMutation({
@@ -62,7 +47,7 @@ export function SummaryBackfillModal({ projectId, baseId, baseName, open, onClos
         scope_type: 'base',
         max_batch_documents: 20,
       }),
-    onSuccess: (res) => setPreview(res as ExtendedPreviewOut),
+    onSuccess: (res) => setPreview(res),
     onError: (e) => message.error(getErrorMessage(e, '获取回填预算预览失败')),
   });
 
@@ -84,13 +69,21 @@ export function SummaryBackfillModal({ projectId, baseId, baseName, open, onClos
         max_batch_documents: preview?.batch_size ?? preview?.max_batch_documents ?? 20,
         force_regenerate: forceRegenerate,
         allow_extractive_fallback: true,
+        expected_manifest_digest: preview?.manifest_digest,
       }),
     onSuccess: (res) => {
       setJobId(res.job_id);
       message.success(`批量摘要任务 #${res.job_id} 已入队`);
       void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeCenter.all(projectId) });
     },
-    onError: (e) => message.error(getErrorMessage(e, '提交批量摘要任务失败')),
+    onError: (e) => {
+      if (axios.isAxiosError(e) && e.response?.status === 409) {
+        message.warning('知识库成员范围已变化，正在刷新最新预览清单');
+        previewMut.mutate();
+        return;
+      }
+      message.error(getErrorMessage(e, '提交批量摘要任务失败'));
+    },
   });
 
   const jobQuery = useQuery({
@@ -116,17 +109,22 @@ export function SummaryBackfillModal({ projectId, baseId, baseName, open, onClos
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
+  const continueMut = useMutation({
+    mutationFn: () => knowledgeCenterApi.continueSummaryJob(projectId, jobId!),
+    onSuccess: (res) => {
+      setJobId(res.job_id);
+      message.success(`已创建下一批续跑任务 #${res.job_id}`);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeCenter.all(projectId) });
+    },
+    onError: (e) => message.error(getErrorMessage(e, '发起续跑任务失败')),
+  });
+
   const selectedCount = preview ? (preview.selected_count ?? preview.document_count) : 0;
   const batchSize = preview ? (preview.batch_size ?? preview.max_batch_documents) : 20;
   const totalAuthorized = preview
-    ? (preview.total_authorized && preview.total_authorized > 0
-      ? preview.total_authorized
-      : selectedCount + (preview.truncated_document_count ?? 0))
-    : 0;
-  const remainingCount = preview
-    ? (preview.remaining_count ?? Math.max(0, totalAuthorized - selectedCount))
-    : 0;
-  const budget = preview?.budget_plan;
+    ? (preview.total_authorized || selectedCount + (preview.truncated_document_count ?? 0)) : 0;
+  const remainingCount = preview ? (preview.remaining_count ?? Math.max(0, totalAuthorized - selectedCount)) : 0;
+  const budget = preview?.budget_plan as BudgetPlanInfo | undefined;
   const estInputTokens = budget?.estimated_input_tokens ?? preview?.estimated_input_tokens ?? 0;
   const maxCalls = budget?.limits?.max_calls ?? budget?.max_calls_with_retries ?? budget?.planned_calls;
   const costKnown = budget?.cost_known === true && typeof budget.estimated_cost_usd === 'number';
@@ -219,7 +217,7 @@ export function SummaryBackfillModal({ projectId, baseId, baseName, open, onClos
           <div style={{ padding: 12, borderRadius: 'var(--atp-radius-md)', background: 'var(--atp-subtle)', border: '1px solid var(--atp-border)' }}>
             <Space style={{ justifyContent: 'space-between', width: '100%' }}>
               <Typography.Text strong>任务 #{job.job_id} 状态：{job.status}</Typography.Text>
-              <Typography.Text type="secondary">本批覆盖进度 {job.coverage_processed}/{job.coverage_total}</Typography.Text>
+              <Typography.Text type="secondary">全量覆盖进度 {job.coverage_processed}/{job.coverage_total}</Typography.Text>
             </Space>
             <Progress percent={percent} style={{ marginTop: 6 }} />
             {job.error_message && (
@@ -231,6 +229,11 @@ export function SummaryBackfillModal({ projectId, baseId, baseName, open, onClos
               )}
               {['failed', 'cancelled', 'timed_out'].includes(job.status) && (
                 <Button size="small" icon={<ReloadOutlined />} loading={retryMut.isPending} onClick={() => retryMut.mutate()}>重试任务</Button>
+              )}
+              {job.status === 'succeeded' && Boolean((job.continuation as Record<string, unknown> | undefined)?.continuation_available) && (
+                <Button size="small" type="primary" icon={<ThunderboltOutlined />} loading={continueMut.isPending} onClick={() => continueMut.mutate()}>
+                  继续下一批（剩余 {String((job.continuation as Record<string, unknown>)?.remaining_count ?? '')} 篇）
+                </Button>
               )}
             </Space>
           </div>

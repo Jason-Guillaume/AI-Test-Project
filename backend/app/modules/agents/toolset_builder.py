@@ -160,6 +160,8 @@ def _enforce_knowledge_tool_scope(deps: AgentRunDeps, kwargs: dict[str, Any]) ->
     requested = [kwargs["knowledge_base_id"]] if kwargs.get("knowledge_base_id") is not None else []
     requested += [int(v) for v in kwargs.get("knowledge_base_ids") or []]
     if None in scope:
+        if isinstance(deps.agent_cfg.execution_policy_json, dict):
+            kwargs.setdefault("_agent_policy", deps.agent_cfg.execution_policy_json)
         return
     allowed = [int(v) for v in scope if v is not None]
     if any(v not in allowed for v in requested):
@@ -167,6 +169,8 @@ def _enforce_knowledge_tool_scope(deps: AgentRunDeps, kwargs: dict[str, Any]) ->
     chosen = list(dict.fromkeys(requested)) or allowed
     kwargs["knowledge_base_id"] = chosen[0] if len(chosen) == 1 else None
     kwargs["knowledge_base_ids"] = chosen if len(chosen) > 1 else None
+    if isinstance(deps.agent_cfg.execution_policy_json, dict):
+        kwargs.setdefault("_agent_policy", deps.agent_cfg.execution_policy_json)
 
 
 def _record_tool_success(
@@ -182,6 +186,8 @@ def _record_tool_success(
         )
     result_summary = summarize_tool_payload(safe_result)
     payload = {**meta, "status": "succeeded", "duration_ms": duration_ms, "result_summary": result_summary}
+    if meta.get("tool_name") == "search_knowledge" and isinstance(safe_result, dict) and "summary_routing_trace" in safe_result:
+        payload["summary_routing"] = safe_result["summary_routing_trace"]
     live_emitted = emit_terminal_tool_event(deps.on_event, deps.emitted_tool_call_ids, meta["call_id"], "tool.completed", payload)
     deps.tool_events.append({
         "call_id": meta["call_id"], "tool": meta["tool_name"], "tool_source": meta["tool_source"],

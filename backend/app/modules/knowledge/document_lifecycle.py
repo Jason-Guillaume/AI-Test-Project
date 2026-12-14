@@ -21,7 +21,10 @@ from app.modules.knowledge.kb_ops import get_doc_or_404, resolve_kb
 from app.modules.knowledge.models import KnowledgeDocument, KnowledgeDocumentVersion
 from app.modules.knowledge.parsers import detect_source_type, parse_document
 from app.modules.knowledge.schemas import KnowledgeDocCreate, KnowledgeDocUpdate
-from app.modules.knowledge.summaries.auto_scheduler import schedule_auto_summary_after_commit
+from app.modules.knowledge.summaries.auto_scheduler import (
+    record_auto_summary_intent,
+    schedule_auto_summary_after_commit,
+)
 from app.modules.knowledge.summaries.engine import (
     mark_aggregate_summaries_stale,
     mark_document_summaries_stale,
@@ -68,8 +71,13 @@ def schedule_or_run_index(
     force_reembed: bool = False,
     async_index: bool = False,
     background_tasks: BackgroundTasks | None = None,
-) -> None:
-    """按文档规模与参数决定同步执行索引或提交持久化统一 ExecutionEngine / RQ Job。"""
+    trigger_event: str = "document_updated",
+    source_or_scope_changed: bool = True,
+) -> dict[str, object] | None:
+    """按文档规模与参数决定同步执行索引或提交持久化统一 ExecutionEngine / RQ Job。
+
+    同步路径返回索引结果字典（投影已提交）；异步路径返回 None（由 knowledge_index Worker 提交后触发自动摘要）。
+    """
     should_async = async_index or (len(doc.content) >= ASYNC_INDEX_CHAR_THRESHOLD and background_tasks is not None)
     if should_async:
         job, _ = execution_engine.submit_job(
@@ -84,6 +92,8 @@ def schedule_or_run_index(
                 "reparse_from_artifact": reparse_from_artifact,
                 "force_reembed": force_reembed,
                 "async": True,
+                "trigger_event": trigger_event,
+                "source_or_scope_changed": source_or_scope_changed,
             },
             concurrency_key=f"kdoc-index:{doc.id}",
             is_idempotent=True,
@@ -98,20 +108,20 @@ def schedule_or_run_index(
         execution_engine.dispatch_pending_jobs()
         if execution_engine.dispatch_mode == "local_worker":
             execution_engine.wait_idle(timeout=15.0)
-        return
+        return None
 
     try:
-        index_document_pipeline(
-            db,
-            doc=doc,
-            org_id=org_id,
-            user_id=user_id,
-            raw_bytes=raw_bytes,
-            filename=filename,
-            reparse_from_artifact=reparse_from_artifact,
-            force_reembed=force_reembed,
+        res = index_document_pipeline(
+            db, doc=doc, org_id=org_id, user_id=user_id, raw_bytes=raw_bytes, filename=filename,
+            reparse_from_artifact=reparse_from_artifact, force_reembed=force_reembed,
+        )
+        effective_changed = source_or_scope_changed or bool(res.get("projection_changed"))
+        record_auto_summary_intent(
+            db, doc=doc, projection_revision=str(res.get("projection_revision") or ""),
+            trigger_event=trigger_event, source_or_scope_changed=effective_changed,
         )
         db.commit()
+        return res
     except Exception:
         db.commit()
         raise
@@ -139,6 +149,30 @@ def _add_document_version(
             index_status="pending",
             created_by=created_by,
         )
+    )
+
+
+def _post_sync_auto_summary(
+    db: Session,
+    *,
+    doc: KnowledgeDocument,
+    org_id: int,
+    auth: AuthContext,
+    trigger_event: str,
+    idx_res: dict[str, object] | None,
+    source_or_scope_changed: bool = True,
+) -> None:
+    if idx_res is None:
+        return
+    schedule_auto_summary_after_commit(
+        db,
+        doc=doc,
+        org_id=org_id,
+        user_id=auth.user_id,
+        trigger_event=trigger_event,
+        source_or_scope_changed=source_or_scope_changed or bool(idx_res.get("projection_changed")),
+        projection_revision=str(idx_res.get("projection_revision") or ""),
+        auth=auth,
     )
 
 
@@ -200,13 +234,12 @@ def create_document(
         organization_id=org_id,
         project_id=project_id,
     )
-    schedule_or_run_index(
-        db, doc=doc, org_id=org_id, user_id=auth.user_id, async_index=body.async_index, background_tasks=background_tasks
+    idx_res = schedule_or_run_index(
+        db, doc=doc, org_id=org_id, user_id=auth.user_id, async_index=body.async_index,
+        background_tasks=background_tasks, trigger_event="document_created", source_or_scope_changed=True,
     )
     db.refresh(doc)
-    schedule_auto_summary_after_commit(
-        db, doc=doc, org_id=org_id, user_id=auth.user_id, trigger_event="document_created", auth=auth
-    )
+    _post_sync_auto_summary(db, doc=doc, org_id=org_id, auth=auth, trigger_event="document_created", idx_res=idx_res)
     return doc
 
 
@@ -277,14 +310,13 @@ def upload_document(
         organization_id=org_id,
         project_id=project_id,
     )
-    schedule_or_run_index(
+    idx_res = schedule_or_run_index(
         db, doc=doc, org_id=org_id, user_id=auth.user_id, raw_bytes=file_bytes, filename=filename,
         reparse_from_artifact=async_index, async_index=async_index, background_tasks=background_tasks,
+        trigger_event="document_uploaded", source_or_scope_changed=True,
     )
     db.refresh(doc)
-    schedule_auto_summary_after_commit(
-        db, doc=doc, org_id=org_id, user_id=auth.user_id, trigger_event="document_uploaded", auth=auth
-    )
+    _post_sync_auto_summary(db, doc=doc, org_id=org_id, auth=auth, trigger_event="document_uploaded", idx_res=idx_res)
     return doc
 
 
@@ -336,33 +368,23 @@ def update_document(
     db.flush()
     if content_changed or category_changed:
         reason = f"文档内容更新至 v{doc.current_version}" if content_changed else f"文档分类变更至 {doc.category}"
-        mark_document_summaries_stale(
-            db,
-            project_id=project_id,
-            document_id=doc.id,
-            reason=reason,
-        )
+        mark_document_summaries_stale(db, project_id=project_id, document_id=doc.id, reason=reason)
         mark_aggregate_summaries_stale(
-            db,
-            project_id=project_id,
-            knowledge_base_id=doc.knowledge_base_id,
-            reason=f"文档「{doc.title}」{reason}",
+            db, project_id=project_id, knowledge_base_id=doc.knowledge_base_id, reason=f"文档「{doc.title}」{reason}"
         )
 
+    idx_res: dict[str, object] | None = None
     if content_changed or body.title is not None or body.category is not None or body.metadata is not None:
-        schedule_or_run_index(
-            db, doc=doc, org_id=org_id, user_id=auth.user_id, async_index=body.async_index, background_tasks=background_tasks
+        idx_res = schedule_or_run_index(
+            db, doc=doc, org_id=org_id, user_id=auth.user_id, async_index=body.async_index,
+            background_tasks=background_tasks, trigger_event="document_updated",
+            source_or_scope_changed=content_changed or category_changed,
         )
     else:
         db.commit()
     db.refresh(doc)
-    schedule_auto_summary_after_commit(
-        db,
-        doc=doc,
-        org_id=org_id,
-        user_id=auth.user_id,
-        trigger_event="document_updated",
-        source_or_scope_changed=content_changed or category_changed,
-        auth=auth,
+    _post_sync_auto_summary(
+        db, doc=doc, org_id=org_id, auth=auth, trigger_event="document_updated",
+        idx_res=idx_res, source_or_scope_changed=content_changed or category_changed,
     )
     return doc

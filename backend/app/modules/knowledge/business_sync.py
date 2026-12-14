@@ -21,6 +21,14 @@ from app.modules.knowledge.schemas import (
     BusinessAssetSyncOut,
     BusinessAssetSyncRequest,
 )
+from app.modules.knowledge.summaries.auto_scheduler import (
+    record_auto_summary_intent,
+    schedule_auto_summary_after_commit,
+)
+from app.modules.knowledge.summaries.engine import (
+    mark_aggregate_summaries_stale,
+    mark_document_summaries_stale,
+)
 from app.modules.projects.service import ProjectService
 from app.modules.system.service import record_audit
 from app.modules.test_management.service import TestManagementService
@@ -175,80 +183,80 @@ def _validate_sync_authorization(
     return kb
 
 
+def _index_and_record_synced_doc(
+    db: Session, *, doc: KnowledgeDocument, org_id: int, user_id: int | None, job_id: int, change_note: str
+) -> str:
+    """写入文档版本快照、执行索引流水线并同事务记录自动摘要意图。"""
+    db.add(
+        KnowledgeDocumentVersion(
+            document_id=doc.id, project_id=doc.project_id, version_number=doc.current_version,
+            content_hash=doc.content_hash, content_snapshot=doc.content,
+            change_note=change_note, index_status="pending", created_by=user_id,
+        )
+    )
+    res = index_document_pipeline(db, doc=doc, org_id=org_id, user_id=user_id, job_id=job_id)
+    proj_rev = str(res.get("projection_revision") or "")
+    record_auto_summary_intent(
+        db, doc=doc, projection_revision=proj_rev, trigger_event="business_sync", source_or_scope_changed=True
+    )
+    return proj_rev
+
+
 def _upsert_synced_item(
-    db: Session,
-    *,
-    project_id: int,
-    org_id: int,
-    kb_id: int,
-    user_id: int | None,
-    job_id: int,
-    item: dict[str, Any],
-) -> tuple[int | None, bool]:
-    """写入或增量更新单条同步资产，返回 (document_id_if_synced, skipped_unchanged)。"""
+    db: Session, *, project_id: int, org_id: int, kb_id: int, user_id: int | None, job_id: int, item: dict[str, Any],
+) -> tuple[int | None, bool, str]:
+    """写入或增量更新单条同步资产，返回 (document_id_if_synced, skipped_unchanged, projection_revision)。"""
     chash = compute_content_hash(item["content"])
     existing = db.scalar(
         select(KnowledgeDocument).where(
-            KnowledgeDocument.project_id == project_id,
-            KnowledgeDocument.knowledge_base_id == kb_id,
-            KnowledgeDocument.source_ref == item["source_ref"],
-            KnowledgeDocument.deleted_at.is_(None),
+            KnowledgeDocument.project_id == project_id, KnowledgeDocument.knowledge_base_id == kb_id,
+            KnowledgeDocument.source_ref == item["source_ref"], KnowledgeDocument.deleted_at.is_(None),
         )
     )
     if existing is not None:
         if existing.content_hash == chash and existing.index_status == "indexed":
-            return None, True
-        existing.title = item["title"][:200]
-        existing.content = item["content"]
-        existing.content_hash = chash
+            return None, True, ""
+        existing.title, existing.content, existing.content_hash = item["title"][:200], item["content"], chash
         existing.current_version += 1
         existing.metadata_json = item["metadata"]
-        db.add(
-            KnowledgeDocumentVersion(
-                document_id=existing.id,
-                project_id=project_id,
-                version_number=existing.current_version,
-                content_hash=chash,
-                content_snapshot=item["content"],
-                change_note="业务资产增量同步",
-                index_status="pending",
-                created_by=user_id,
-            )
+        mark_document_summaries_stale(
+            db, project_id=project_id, document_id=existing.id,
+            reason=f"业务资产增量同步更新至 v{existing.current_version}",
         )
-        index_document_pipeline(db, doc=existing, org_id=org_id, user_id=user_id, job_id=job_id)
-        return existing.id, False
+        mark_aggregate_summaries_stale(
+            db, project_id=project_id, knowledge_base_id=kb_id,
+            reason=f"业务资产文档「{existing.title}」内容已同步更新",
+        )
+        proj_rev = _index_and_record_synced_doc(
+            db, doc=existing, org_id=org_id, user_id=user_id, job_id=job_id, change_note="业务资产增量同步"
+        )
+        return existing.id, False, proj_rev
 
     doc = KnowledgeDocument(
-        project_id=project_id,
-        knowledge_base_id=kb_id,
-        title=item["title"][:200],
-        category=item["category"],
-        source_type="business_asset",
-        source_origin="business_sync",
-        source_ref=item["source_ref"],
-        content=item["content"],
-        content_hash=chash,
-        current_version=1,
-        index_status="pending",
-        metadata_json=item["metadata"],
-        created_by=user_id,
+        project_id=project_id, knowledge_base_id=kb_id, title=item["title"][:200], category=item["category"],
+        source_type="business_asset", source_origin="business_sync", source_ref=item["source_ref"],
+        content=item["content"], content_hash=chash, current_version=1, index_status="pending",
+        metadata_json=item["metadata"], created_by=user_id,
     )
     db.add(doc)
     db.flush()
-    db.add(
-        KnowledgeDocumentVersion(
-            document_id=doc.id,
-            project_id=project_id,
-            version_number=1,
-            content_hash=chash,
-            content_snapshot=item["content"],
-            change_note="业务资产首次授权同步",
-            index_status="pending",
-            created_by=user_id,
-        )
+    proj_rev = _index_and_record_synced_doc(
+        db, doc=doc, org_id=org_id, user_id=user_id, job_id=job_id, change_note="业务资产首次授权同步"
     )
-    index_document_pipeline(db, doc=doc, org_id=org_id, user_id=user_id, job_id=job_id)
-    return doc.id, False
+    return doc.id, False, proj_rev
+
+
+def _dispatch_synced_auto_summaries(
+    db: Session, *, synced_projections: list[tuple[int, str]], org_id: int, auth: AuthContext
+) -> None:
+    """在同步事务提交后逐篇触发幂等自动摘要调度。"""
+    for synced_doc_id, proj_rev in synced_projections:
+        synced_doc = db.get(KnowledgeDocument, synced_doc_id)
+        if synced_doc is not None:
+            schedule_auto_summary_after_commit(
+                db, doc=synced_doc, org_id=org_id, user_id=auth.user_id, trigger_event="business_sync",
+                source_or_scope_changed=True, projection_revision=proj_rev, auth=auth,
+            )
 
 
 def sync_business_assets(
@@ -258,17 +266,11 @@ def sync_business_assets(
     org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
     kb = _validate_sync_authorization(db, auth, project_id, body)
     job = ExecutionService.create_job(
-        db,
-        org_id=org_id,
-        project_id=project_id,
-        job_type="knowledge_business_sync",
-        user_id=auth.user_id,
-        payload={"knowledge_base_id": kb.id, "asset_types": body.asset_types},
-        is_idempotent=True,
-        max_retries=1,
+        db, org_id=org_id, project_id=project_id, job_type="knowledge_business_sync", user_id=auth.user_id,
+        payload={"knowledge_base_id": kb.id, "asset_types": body.asset_types}, is_idempotent=True, max_retries=1,
     )
-
     synced_ids: list[int] = []
+    synced_projections: list[tuple[int, str]] = []
     skipped_unchanged = 0
     try:
         for asset_type in body.asset_types:
@@ -276,31 +278,20 @@ def sync_business_assets(
                 db, auth, project_id, asset_type=asset_type, limit=body.limit_per_type
             )
             for item in raw_items:
-                doc_id, skipped = _upsert_synced_item(
-                    db,
-                    project_id=project_id,
-                    org_id=org_id,
-                    kb_id=kb.id,
-                    user_id=auth.user_id,
-                    job_id=job.id,
-                    item=item,
+                doc_id, skipped, proj_rev = _upsert_synced_item(
+                    db, project_id=project_id, org_id=org_id, kb_id=kb.id,
+                    user_id=auth.user_id, job_id=job.id, item=item,
                 )
                 if skipped:
                     skipped_unchanged += 1
                 elif doc_id is not None:
                     synced_ids.append(doc_id)
-
+                    synced_projections.append((doc_id, proj_rev))
         ExecutionService.finish_job(db, job, status="succeeded")
         record_audit(
-            db,
-            action="knowledge.business_sync",
-            resource_type="knowledge_base",
-            resource_id=kb.id,
+            db, action="knowledge.business_sync", resource_type="knowledge_base", resource_id=kb.id,
             summary=f"授权同步业务资产（{','.join(body.asset_types)}）：新增/更新 {len(synced_ids)} 篇，跳过未变 {skipped_unchanged} 篇",
-            actor_user_id=auth.user_id,
-            actor_username=auth.username,
-            organization_id=org_id,
-            project_id=project_id,
+            actor_user_id=auth.user_id, actor_username=auth.username, organization_id=org_id, project_id=project_id,
         )
         db.commit()
     except Exception as exc:  # noqa: BLE001
@@ -308,11 +299,8 @@ def sync_business_assets(
         db.commit()
         raise
 
+    _dispatch_synced_auto_summaries(db, synced_projections=synced_projections, org_id=org_id, auth=auth)
     return BusinessAssetSyncOut(
-        knowledge_base_id=kb.id,
-        synced_count=len(synced_ids),
-        skipped_unchanged=skipped_unchanged,
-        asset_types=list(body.asset_types),
-        document_ids=synced_ids,
-        job_id=job.id,
+        knowledge_base_id=kb.id, synced_count=len(synced_ids), skipped_unchanged=skipped_unchanged,
+        asset_types=list(body.asset_types), document_ids=synced_ids, job_id=job.id,
     )

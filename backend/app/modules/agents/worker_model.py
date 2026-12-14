@@ -142,7 +142,8 @@ def _load_project_data(
     inputs = worker.input_json or {}
     query = str(inputs.get("query") or task.goal).strip()
     knowledge, rag_diag = task_knowledge_with_diagnostics(
-        db, auth, task, query, agent_base_ids=agent_cfg.knowledge_base_ids, on_event=on_event,
+        db, auth, task, query, agent_base_ids=agent_cfg.knowledge_base_ids,
+        agent_policy=agent_cfg.execution_policy_json, on_event=on_event,
     )
     rendered = render_context({
         "selected": current["resolved_resources"], "knowledge": knowledge,

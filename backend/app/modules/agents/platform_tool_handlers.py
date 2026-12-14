@@ -188,10 +188,23 @@ def handle_generate_test_data(db: Session, auth: AuthContext, pid: int, args: di
 
 
 def handle_search_knowledge(db: Session, auth: AuthContext, pid: int, args: dict[str, Any]) -> dict[str, Any]:
+    from app.modules.agents.task_context import build_bounded_summary_routing_trace, resolve_summary_routing_policy
     from app.modules.knowledge.schemas import KnowledgeSearchRequest
 
     raw_top_k = args.get("top_k")
     top_k = min(max(int(raw_top_k), 1), 20) if raw_top_k is not None else None
+    kb_ids: list[int] = []
+    if args.get("knowledge_base_id") is not None:
+        kb_ids.append(int(args["knowledge_base_id"]))
+    kb_ids.extend(int(v) for v in (args.get("knowledge_base_ids") or []) if isinstance(v, int))
+    eff_use_routing, eff_trust_policy = resolve_summary_routing_policy(
+        db,
+        project_id=pid,
+        kb_ids=list(dict.fromkeys(kb_ids)),
+        agent_policy=args.get("_agent_policy") if isinstance(args.get("_agent_policy"), dict) else None,
+        explicit_use=args.get("use_summary_routing") if isinstance(args.get("use_summary_routing"), bool) else None,
+        explicit_trust_policy=args.get("summary_trust_policy"),
+    )
     req = KnowledgeSearchRequest(
         query=str(args["query"]),
         top_k=top_k,
@@ -201,9 +214,12 @@ def handle_search_knowledge(db: Session, auth: AuthContext, pid: int, args: dict
         source_types=args.get("source_types"),
         rerank=args.get("rerank"),
         retrieval_mode=args.get("retrieval_mode"),
+        use_summary_routing=eff_use_routing,
+        summary_trust_policy=eff_trust_policy,
     )
     resp = KnowledgeService.agent_search(db, auth, pid, req)
     data = resp.model_dump(mode="json")
+    data["summary_routing_trace"] = build_bounded_summary_routing_trace(resp.summary_routing_trace)
     hits = data.get("hits") or []
     citations = [
         {
