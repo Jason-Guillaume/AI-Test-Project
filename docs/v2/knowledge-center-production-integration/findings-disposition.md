@@ -1,7 +1,7 @@
 # Knowledge Center V2 生产路径集成 — 缺陷处置矩阵（IC01–IC08）
 
 > **基线实现 SHA**：`a3829f60c2925d4e8d226a43bda7304f7061a2a4`（远端证据 HEAD：`cced3820c12f7fa5fd77a4d520cc0e84f7ef7102`）  
-> **最终不可变测试实现 SHA**：`20029b3fb5e52cfad73bd202ef2fb089b6bd7212`  
+> **最终不可变测试实现 SHA**：`ef240049d904aa6b63d87a5b09492fee3c469cd6`（含 Final Budget Safety Closure F01–F07）  
 > **工作分支**：`feature/knowledge-center-production-integration`
 
 ## 1. IC01–IC08 总体处置矩阵
@@ -21,3 +21,16 @@
 - **跨文档检查点键碰撞（P0，由 Agent C 在 IT08/IT09 独立发现）**：多文档聚合时 `engine.py` 原以 `section:<section_key>` 作为共享检查点键，导致同批第 2–20 篇文档误命中第 1 篇文档检查点并跳过模型调用。已修复为 `doc:{doc_id}:sec:{sec_id}:{section_key}` 并在 `worker.py` 按文档命名空间过滤，复测 45 篇与 305 篇每篇文档均精确调用 1 次。
 - **默认输出 Token 预算阈值冲突**：`SummaryConfig.max_output_tokens` 默认 1500 而 `call_summary_llm` 默认请求 `max_tokens=1600`，已在 `model_binding.py` 中按 `budget_ledger.policy.max_output_tokens` 封顶出站 `max_tokens`。
 - **既有 Agent 测试 `SimpleNamespace` 兼容**：`task_context.py` 与 `toolset_builder.py` 读取新增字段改为 `getattr` 安全访问，保持既有单测 100% 兼容。
+
+## 3. Final Budget Safety Closure（F01–F08，基于 `550fe25` → `ef24004`）
+
+| 编号 | 问题描述 | 实施修复 | 独立 QA 回归证据（`test_budget_safety_closure.py`） | 状态 |
+|---|---|---|---|---|
+| **F01** | 崩溃前未结清的在途预留（`active_reservations`）在重启水合时被丢弃 | `budget.py` 快照保留 `active_reservations` 与有界 `recovered_reservation_ids`；`from_snapshot()` 一次性保守折算为 `uncertain_calls`/`uncertain_tokens` 并由 `worker.py` Phase 1 立即回写 DB，跨多次恢复绝不重复计数 | `test_f01_crash_before_reconciliation_recovers_without_double_counting` | **PASS** |
+| **F02** | 跨批次续跑与重试未统一强制根任务累计预算 | `checkpoints.py` 按 `Job.id ASC` 锁 `[root_job, current_job]` 双写 `usage_json`；`jobs.py`/`continuation.py`/`worker.py` 跨续跑与重试强制保留 `root_job_id`、冻结 `budget_policy` 与根任务累计消耗 | `test_f02_cumulative_root_budget_across_continuations_and_retries` | **PASS** |
+| **F03** | 预算预留持久化失败/失锁/取消未严格阻断出站 | 新增 `SummaryBudgetPersistenceError`；`persist_job_budget_snapshot` 校验取消/租约/DB 失败严格抛异常；`reserve()` 在 `_emit_state()` 失败时回滚内存预留并抛错阻断模型出站（0 调用） | `test_f03_reservation_persistence_strictly_fail_closed` | **PASS** |
+| **F04** | Provider 请求超时未受剩余墙钟预算封顶 | `model_binding.py` 新增 `_bound_attempt_timeout()`，每次 HTTP/Adapter 出站前以 `min(eff_timeout, remaining_wall_clock_seconds)` 封顶超时，剩余 <= 0 直接阻断 | `test_f04_provider_timeout_bounded_by_remaining_wall_clock` | **PASS** |
+| **F05** | 续跑未校验父任务终态及并发未终结兄弟任务 | `continuation.py` 锁根/父任务后校验 `parent.status == "succeeded"`（409 `PARENT_JOB_NOT_FINISHED`/`PARENT_JOB_NOT_CONTINUABLE`）、无活跃并发子任务（409 `CONTINUATION_IN_PROGRESS`）、游标顺序与根任务累计预算（409 `BUDGET_EXHAUSTED`） | `test_f05_continuation_eligibility_and_parent_ordering` | **PASS** |
+| **F06** | `reconcile_pending_auto_summaries` 缺少真实调度入口 | `auto_scheduler.py` 新增 `reconcile_all_pending_auto_summaries()` 并于 `app/workers/scheduler_entry.py` 注册周期任务 `atp_reconcile_pending_auto_summaries`（60s，单实例合并） | `test_f06_auto_summary_reconcile_scheduler_entrypoint` | **PASS** |
+| **F07** | 自动续跑派发失败静默吞错且伪造 `is_admin=True` | `maybe_enqueue_auto_continuation` 改为 `is_admin=False` + `internal_continuation=True` 并返回 `(next_job_id, dispatch_error)`；失败时写入 `auto_continue_dispatch_failed=True` / `auto_continue_error` / `continuation_available=True` 可观测且可手动 `/continue` 恢复 | `test_f07_failed_auto_continuation_dispatch_observable_and_recoverable` | **PASS** |
+| **F08** | 发布文档中远端推送状态与测试 SHA 过时 | 更新 `release-decision.md`、`findings-disposition.md`、`test-results.md`、`server-acceptance.md`、`agent-task-ledger.md` 对齐最终测试 SHA `ef24004` 与已推送远端状态 | 文档核对 + 纯证据提交校验 | **PASS** |

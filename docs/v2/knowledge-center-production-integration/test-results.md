@@ -1,14 +1,14 @@
 # Knowledge Center V2 生产路径集成 — 测试结果与验收矩阵（IT01–IT28）
 
-> **权威测试实现 SHA**：`20029b3fb5e52cfad73bd202ef2fb089b6bd7212`  
+> **权威测试实现 SHA**：`ef240049d904aa6b63d87a5b09492fee3c469cd6`（包含 Final Budget Safety Closure F01–F07）  
 > **测试环境**：macOS（Python 3.14.5 / pytest 9.1.1 / Node / Playwright 1.64.0 Chromium / Docker PostgreSQL 16 `atp-v2-postgres` + Redis 7 `atp-v2-redis`）  
 > **外部付费模型调用次数**：`0`（全部使用确定性计数适配器，零未授权真实 Provider 调用）
 
 ## 1. 同 SHA 全量质量门禁（IT26 / IT27）
 
-- **测试 SHA**：`20029b3fb5e52cfad73bd202ef2fb089b6bd7212`
-- **执行命令**：`python3 scripts/quality_gate.py`
-- **完成时间**：`2026-12-14 16:57:44 +08:00`（总耗时 `18m22s`）
+- **测试 SHA**：`ef240049d904aa6b63d87a5b09492fee3c469cd6`
+- **执行命令**：`caffeinate -i python3 scripts/quality_gate.py`
+- **完成时间**：`2026-12-15 09:35:19 +08:00`（总耗时 `21m26s`）
 - **退出码**：`0`
 - **11/11 检查结果**：
   1. `[PASS]` Ruff 静态检查与圈复杂度（C901 <= 15）：`All checks passed!`
@@ -21,7 +21,7 @@
   8. `[PASS]` 前端 TypeScript (`tsc -b`)、ESLint (`--max-warnings=0`)、单元测试 (`18/18 PASS`) 与生产构建 (`vite build`)：全部通过
   9. `[PASS]` 生产部署契约与配置边界校验 (`deploy/check_production.py`)：全部通过
   10. `[PASS]` Alembic 单一 head、空库初始化与 upgrade/downgrade/re-upgrade：全部通过（103 张表不变）
-  11. `[PASS]` 后端 pytest 全量回归：**`367 passed, 0 failed, 17 warnings in 1029.86s`**（含 5 项基线缺陷复现转绿用例 + 19 项 IT01–IT23 生产路径集成用例 + 全部历史 343 项用例）
+  11. `[PASS]` 后端 pytest 全量回归：**`374 passed, 0 failed, 17 warnings in 1211.72s`**（含 7 项 F01–F07 预算安全收口回归用例 + 5 项基线缺陷转绿用例 + 19 项 IT01–IT23 生产路径集成用例 + 全部历史 343 项用例）
 
 ## 2. 基线缺陷硬复现（红测 → 绿测对照）
 

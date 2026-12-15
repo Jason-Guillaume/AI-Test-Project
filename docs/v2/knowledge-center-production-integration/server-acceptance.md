@@ -1,7 +1,7 @@
 # Knowledge Center V2 生产集成 — 授权 Staging 综合验收清单（IT28 / S01–S11）
 
-> **候选测试实现 SHA**：`20029b3fb5e52cfad73bd202ef2fb089b6bd7212`  
-> **覆盖范围**：整合 Runtime Reliability（`dbaf70d`）+ Knowledge Center V1（`5e7570c`）+ Knowledge Center V2 Hardening（`a3829f6`）+ 本次生产路径集成闭环（`20029b3`）全部历史与新增服务器验收门禁。  
+> **候选测试实现 SHA**：`ef240049d904aa6b63d87a5b09492fee3c469cd6`  
+> **覆盖范围**：整合 Runtime Reliability（`dbaf70d`）+ Knowledge Center V1（`5e7570c`）+ Knowledge Center V2 Hardening（`a3829f6`）+ 生产路径集成与预算安全收口（`ef24004`）全部历史与新增服务器验收门禁。  
 > **当前状态**：**`NOT RUN`**（待维护者审阅并授权独立 Staging 环境、批准的测试预算及外部模型凭据后执行；禁止在未经授权时访问目标服务器或发起付费调用）。
 
 ## 1. Staging 最小验收矩阵（S01–S11）

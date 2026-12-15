@@ -73,5 +73,9 @@
 - **Wave 1（三轨并行实施）**：Lead 先更新共享契约 `summaries/schemas.py` 与 `summaries/router.py`；Agent A 实施 IC01–03/IC05–06（新增 `checkpoints.py`、`continuation.py`、`publication.py`、`snapshots.py`、`synthesis.py`）；Agent B 实施 IC04/IC07（后端生命周期/SuperAgent 链路及 `PageContext`/`KnowledgeHandoffActions`/`SuperAgentPanel`）。
 - **Wave 2（联调与独立 QA）**：Lead 导出最新 `frontend/openapi.json` 并重生成 `frontend/src/api/schema.d.ts`，接入 `SummaryBackfillModal.tsx` 续跑与 409 刷新，修补 `KnowledgeSettingsPanel.tsx` 新字段；隔离测试库全量 `tests/knowledge/` 53/53 通过。Agent C 编写并执行 IT01–IT23（3 个测试文件 + 1 个 helper），独立发现并上报 P0 级「跨文档 `section_key` 检查点键碰撞」缺陷。Agent A 写入 `doc:{id}:sec:{id}` 修复时遇瞬时 429 配额上限，由 Lead 复核命名空间并接手复测，19/19 IT01–IT23 全绿。
 - **Wave 3（浏览器与基准验收）**：运行 305 文档 / 2,141 章节基准（0 LLM calls，Peak RSS 393.53 MB）与 Chromium Playwright 真实前后端 `e2e/knowledge-center.spec.ts`（17.5s PASS）。
-- **Wave 4（发布冻结与全量门禁）**：首次提交 `af5bd91` 后全量门禁检出 2 处既有 Agent `SimpleNamespace` 兼容属性与 3 处格式/行数小项；Lead 一次性修补并固化最终不可变实现 SHA `20029b3fb5e52cfad73bd202ef2fb089b6bd7212`；在该 SHA 上零改动重跑 `python3 scripts/quality_gate.py`，**11/11 PASS、367/367 pytest PASS（exit code 0）**。随后执行纯证据文档提交（仅含 `docs/` Markdown）。
+- **Wave 4（发布冻结与全量门禁）**：首次提交 `af5bd91` 后全量门禁检出 2 处既有 Agent `SimpleNamespace` 兼容属性与 3 处格式/行数小项；Lead 一次性修补并固化不可变实现 SHA `20029b3`，全量门禁 11/11 & 367/367 PASS，随后提交证据文档 `550fe25` 并推送至 `origin/feature/knowledge-center-production-integration`。
+- **Final Budget Safety Closure（F01–F08，基于 `550fe25`）**：
+  - 1 名实现代理（`agent_a_summary_runtime`）完成 F01–F07 10 个后端运行时文件精准修复；
+  - 1 名独立 QA 代理（`agent_c_integration_qa`）编写并运行 `test_budget_safety_closure.py`（7/7 PASS，31/31 全套件集成测试 PASS）并发现 `persist_job_budget_snapshot` 取消/租约校验顺序瑕疵；
+  - Lead 修复该校验顺序并固化最终不可变代码 SHA `ef240049d904aa6b63d87a5b09492fee3c469cd6`；在该 SHA 上零改动运行 `caffeinate -i python3 scripts/quality_gate.py`，**11/11 PASS、374/374 pytest PASS（exit code 0）**；随后完成 F08 纯证据文档更新并推送特性分支供评审。
 
