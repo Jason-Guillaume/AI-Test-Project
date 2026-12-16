@@ -133,3 +133,17 @@ def test_readyz_returns_ready_when_db_and_redis_healthy(client: TestClient, monk
     response = client.get("/readyz")
     assert response.status_code == 200
     assert response.json() == {"status": "ready"}
+
+
+def test_production_compose_redis_config_avoids_sticky_tmp_and_is_restart_safe() -> None:
+    """D02 契约：生产 Compose 的 Redis 配置必须避开 sticky /tmp 并在重启时幂等重建受控权限文件。"""
+    from pathlib import Path
+
+    compose_text = (Path(__file__).resolve().parents[2] / "deploy" / "compose.production.yml").read_text(encoding="utf-8")
+    assert "/tmp/redis.conf" not in compose_text
+    assert "/run/redis" in compose_text
+    assert "chmod 0750" in compose_text
+    assert "chmod 0600" in compose_text
+    assert "rm -f" in compose_text
+    assert "appendonly yes" in compose_text
+    assert "docker-entrypoint.sh redis-server" in compose_text

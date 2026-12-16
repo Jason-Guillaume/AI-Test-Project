@@ -91,10 +91,17 @@ services:
       - -ec
       - |
         case "$$REDISCLI_AUTH" in *[!A-Za-z0-9_-]*) exit 1 ;; esac
+        conf_dir=/run/redis
+        conf_file="$$conf_dir/redis.conf"
+        mkdir -p "$$conf_dir"
+        chown root:redis "$$conf_dir"
+        chmod 0750 "$$conf_dir"
+        rm -f "$$conf_file"
         umask 077
-        printf 'requirepass %s\nappendonly yes\n' "$$REDISCLI_AUTH" > /tmp/redis.conf
-        chown redis:redis /tmp/redis.conf
-        exec docker-entrypoint.sh redis-server /tmp/redis.conf
+        printf 'requirepass %s\nappendonly yes\n' "$$REDISCLI_AUTH" > "$$conf_file"
+        chown redis:redis "$$conf_file"
+        chmod 0600 "$$conf_file"
+        exec docker-entrypoint.sh redis-server "$$conf_file"
     volumes: [atp_v2_redisdata:/data]
     healthcheck:
       test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
