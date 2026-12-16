@@ -13,6 +13,7 @@ import sys
 
 from app.core.config import settings
 from app.core.logging import configure_logging
+from app.core.model_registry import register_all_models
 from app.modules.execution.engine import execution_engine
 from app.modules.execution.rq_routes import consumer_queues
 
@@ -29,7 +30,9 @@ HANDLER_MODULES: tuple[str, ...] = (
 
 
 def register_all_handlers() -> list[str]:
-    """自动导入全部业务执行器模块，完成 execution_engine.register_handler 注册。"""
+    """先注册全量 ORM 模型并校验外键解析，再导入全部业务执行器模块。"""
+    registered_tables = register_all_models(validate_foreign_keys=True)
+    logger.info("RQ Worker 已注册 ORM 数据表 %d 张（外键校验通过）", len(registered_tables))
     for mod_path in HANDLER_MODULES:
         try:
             importlib.import_module(mod_path)

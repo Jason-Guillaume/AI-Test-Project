@@ -3,31 +3,15 @@ from __future__ import annotations
 
 from logging.config import fileConfig
 
-from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from alembic import context
 from app.core.config import settings
 from app.core.database import Base
-# 导入全部 V2 ORM 模型确保 Base.metadata 完整可见
-from app.modules.agents import closure_models as _agent_closure_models  # noqa: F401
-from app.modules.agents import models as _agent_models  # noqa: F401
-from app.modules.agents import workspace_models as _agent_workspace_models  # noqa: F401
-from app.modules.api_testing import models as _api_models  # noqa: F401
-from app.modules.automation import models as _automation_models  # noqa: F401
-from app.modules.data_factory import models as _data_factory_models  # noqa: F401
-from app.modules.defects import models as _defect_models  # noqa: F401
-from app.modules.execution import models as _execution_models  # noqa: F401
-from app.modules.knowledge import models as _knowledge_models  # noqa: F401
-from app.modules.mocking import models as _mock_models  # noqa: F401
-from app.modules.notifications import models as _notification_models  # noqa: F401
-from app.modules.projects import models as _project_models  # noqa: F401
-from app.modules.recycle_bin import models as _recycle_bin_models  # noqa: F401
-from app.modules.reports import models as _report_models  # noqa: F401
-from app.modules.security_testing import models as _security_models  # noqa: F401
-from app.modules.system import models as _system_models  # noqa: F401
-from app.modules.test_management import asset_models as _test_asset_models  # noqa: F401
-from app.modules.test_management import models as _test_mgmt_models  # noqa: F401
-from app.modules.web_testing import models as _web_models  # noqa: F401
+from app.core.model_registry import register_all_models
+
+# 复用全平台统一 ORM 模型注册表，确保 Base.metadata 完整可见且外键可解析
+register_all_models(validate_foreign_keys=True)
 
 config = context.config
 if config.config_file_name is not None:

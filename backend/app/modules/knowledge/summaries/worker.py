@@ -93,6 +93,14 @@ def _recheck_auto_summary_gate(
     return reason
 
 
+def _mark_rows_failed(db: Any, rows: list[KnowledgeSummary], category: str, message: str) -> None:
+    """将尚未进入终态的关联摘要行统一落盘为 failed，避免 Job 失败而摘要永久停留在 queued。"""
+    for row in rows:
+        if row.generation_status in ("queued", "running"):
+            row.generation_status, row.is_current, row.failure_category, row.failure_message = "failed", False, category, message[:500]
+    db.commit()
+
+
 def _snapshot_job_inputs(job_id: int, ctx: ExecutionContext) -> _SnapshotOutcome:
     """Phase 1：按 id ASC 锁序短事务锁根任务与当前任务、水合累计预算并落盘崩溃折算。"""
     with SessionLocal() as db:
@@ -107,11 +115,13 @@ def _snapshot_job_inputs(job_id: int, ctx: ExecutionContext) -> _SnapshotOutcome
             return _SnapshotOutcome(fenced=True, error_message="Worker 租约已失效")
         from app.modules.projects.models import Project
 
+        rows = list(db.scalars(select(KnowledgeSummary).where(KnowledgeSummary.job_id == job_id, KnowledgeSummary.project_id == job.project_id).order_by(KnowledgeSummary.id.asc())).all())
         project = db.get(Project, job.project_id)
         if project is None or project.deleted_at is not None or project.archived_at is not None:
-            return _SnapshotOutcome(error_message="项目不存在或已归档，终止摘要任务")
-
-        rows = list(db.scalars(select(KnowledgeSummary).where(KnowledgeSummary.job_id == job_id, KnowledgeSummary.project_id == job.project_id).order_by(KnowledgeSummary.id.asc())).all())
+            reason = "项目不存在或已归档，终止摘要任务"
+            if rows:
+                _mark_rows_failed(db, rows, "project_unavailable", reason)
+            return _SnapshotOutcome(error_message=reason)
         if not rows:
             return _SnapshotOutcome(error_message="未找到关联的排队摘要修订记录")
 
@@ -119,7 +129,11 @@ def _snapshot_job_inputs(job_id: int, ctx: ExecutionContext) -> _SnapshotOutcome
         kb_id = payload.get("knowledge_base_id")
         kb = db.get(KnowledgeBase, kb_id) if kb_id is not None else None
         org_id = int(payload.get("organization_id") or job.organization_id)
-        binding = _mb.resolve_effective_summary_model(db, org_id, kb=kb, override_model_id=payload.get("model_config_id"))
+        try:
+            binding = _mb.resolve_effective_summary_model(db, org_id, kb=kb, override_model_id=payload.get("model_config_id"))
+        except Exception as exc:  # noqa: BLE001
+            _mark_rows_failed(db, rows, "model_unavailable", str(exc) or "摘要对话模型解析失败")
+            return _SnapshotOutcome(error_message=str(exc) or "摘要对话模型解析失败")
 
         auto_err = _recheck_auto_summary_gate(db, job, kb, binding, rows)
         if auto_err is not None:
