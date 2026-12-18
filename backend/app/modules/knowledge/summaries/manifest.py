@@ -293,7 +293,7 @@ def resolve_scope_plan(db: Session, project_id: int, req: SummaryJobPreviewReque
     processed_before = len(all_members) - len(eligible)
     selected_ids = [m["document_id"] for m in eligible[:cap]]
     docs = list(db.scalars(select(KnowledgeDocument).where(KnowledgeDocument.project_id == project_id, KnowledgeDocument.id.in_(selected_ids)).order_by(KnowledgeDocument.id.asc())).all())
-    if kb is None and len(docs) == 1 and docs[0].knowledge_base_id is not None:
+    if kb is None and req.scope_type == "document" and len(docs) == 1 and docs[0].knowledge_base_id is not None:
         kb = db.get(KnowledgeBase, docs[0].knowledge_base_id)
     sections_by_doc = {doc.id: load_active_sections(db, project_id, doc) for doc in docs}
     scope_mode = "explicit_subset" if (req.scope_type == "document" or bool(explicit_ids)) else "full_scope"

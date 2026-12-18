@@ -32686,7 +32686,7 @@
           "knowledge-center"
         ],
         "summary": "Get Document Detail Endpoint",
-        "description": "获取受保护知识文档详情与活跃阅读投影元数据。",
+        "description": "获取受保护知识文档详情与指定版本（默认当前版）阅读投影元数据。",
         "operationId": "get_document_detail_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__get",
         "security": [
           {
@@ -32710,6 +32710,23 @@
             "schema": {
               "type": "integer",
               "title": "Document Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
             }
           }
         ],
@@ -33000,7 +33017,7 @@
           "knowledge-center"
         ],
         "summary": "Get Document Content Endpoint",
-        "description": "分页获取文档有界规范化原文块（字节上限 64KB）。",
+        "description": "按游标分页获取文档有界规范化原文块（字节上限 64KB）。",
         "operationId": "get_document_content_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__content_get",
         "security": [
           {
@@ -33093,6 +33110,22 @@
               "minimum": 1024,
               "default": 65536,
               "title": "Max Bytes"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           }
         ],
@@ -41175,6 +41208,17 @@
             "minItems": 1,
             "title": "Document Ids"
           },
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Base Id"
+          },
           "hard_delete": {
             "type": "boolean",
             "title": "Hard Delete",
@@ -41186,7 +41230,7 @@
           "document_ids"
         ],
         "title": "BatchDocumentIdsRequest",
-        "description": "批量删除或回收站恢复请求。"
+        "description": "批量删除或回收站恢复请求（支持显式绑定当前知识库范围防跨库误操作）。"
       },
       "BatchReviewRequest": {
         "properties": {
@@ -43879,6 +43923,106 @@
         "type": "object",
         "title": "ChunkingConfig",
         "description": "知识库分块策略配置（区分 Docling Token 感知分块与结构感知回退，语义切分仅可选）。"
+      },
+      "ChunkingConfigPatch": {
+        "properties": {
+          "strategy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "docling_hybrid",
+                  "structure_aware",
+                  "semantic_optional"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "tokens",
+                  "chars"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "max_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4000.0,
+                "minimum": 64.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Size"
+          },
+          "overlap": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overlap"
+          },
+          "max_embedding_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 8192.0,
+                "minimum": 64.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Embedding Tokens"
+          },
+          "tokenizer_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokenizer Name"
+          },
+          "include_metadata_prefix": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Metadata Prefix"
+          }
+        },
+        "type": "object",
+        "title": "ChunkingConfigPatch",
+        "description": "分块策略局部更新补丁（仅覆盖显式传入字段）。"
       },
       "ConfigRevisionOut": {
         "properties": {
@@ -47111,6 +47255,17 @@
             "type": "boolean",
             "title": "Truncated By Bytes",
             "default": false
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           }
         },
         "type": "object",
@@ -47188,6 +47343,16 @@
           "current_version": {
             "type": "integer",
             "title": "Current Version"
+          },
+          "viewing_version": {
+            "type": "integer",
+            "title": "Viewing Version",
+            "default": 1
+          },
+          "is_historical_version": {
+            "type": "boolean",
+            "title": "Is Historical Version",
+            "default": false
           },
           "content_hash": {
             "type": "string",
@@ -50577,32 +50742,44 @@
           "chunking_config": {
             "anyOf": [
               {
+                "$ref": "#/components/schemas/ChunkingConfigPatch"
+              },
+              {
                 "$ref": "#/components/schemas/ChunkingConfig"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Chunking Config"
           },
           "retrieval_config": {
             "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetrievalConfigPatch"
+              },
               {
                 "$ref": "#/components/schemas/RetrievalConfig"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Retrieval Config"
           },
           "summary_config": {
             "anyOf": [
+              {
+                "$ref": "#/components/schemas/SummaryConfigPatch"
+              },
               {
                 "$ref": "#/components/schemas/SummaryConfig"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Summary Config"
           },
           "authorized_asset_types": {
             "anyOf": [
@@ -60489,7 +60666,7 @@
           "chunk_size": {
             "type": "integer",
             "maximum": 4000.0,
-            "minimum": 100.0,
+            "minimum": 64.0,
             "title": "Chunk Size",
             "default": 600
           },
@@ -60617,9 +60794,255 @@
             "default": "approved_only"
           }
         },
+        "additionalProperties": true,
         "type": "object",
         "title": "RetrievalConfig",
         "description": "知识库检索与分块可配置参数。"
+      },
+      "RetrievalConfigPatch": {
+        "properties": {
+          "chunk_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4000.0,
+                "minimum": 64.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Size"
+          },
+          "chunk_overlap": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Overlap"
+          },
+          "retrieval_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "hybrid",
+                  "keyword_only",
+                  "vector_only"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieval Mode"
+          },
+          "vector_weight": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vector Weight"
+          },
+          "keyword_weight": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword Weight"
+          },
+          "rrf_k": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 500.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rrf K"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top K"
+          },
+          "candidate_k": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate K"
+          },
+          "score_threshold": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score Threshold"
+          },
+          "keyword_strategy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "hybrid_fts_trgm",
+                  "fts_only",
+                  "trgm_only"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword Strategy"
+          },
+          "rerank_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Enabled"
+          },
+          "rerank_top_n": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Top N"
+          },
+          "rerank_failure_policy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "degrade",
+                  "strict"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Failure Policy"
+          },
+          "deduplicate_by_document": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deduplicate By Document"
+          },
+          "max_chunks_per_document": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Chunks Per Document"
+          },
+          "embedding_dim": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3072.0,
+                "minimum": 64.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Dim"
+          },
+          "use_summary_routing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Summary Routing"
+          },
+          "summary_trust_policy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "approved_only",
+                  "verified_or_approved"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Trust Policy"
+          }
+        },
+        "type": "object",
+        "title": "RetrievalConfigPatch",
+        "description": "检索配置局部更新补丁（仅覆盖显式传入字段，保留未编辑项）。"
       },
       "RetrievalDiagnosticsOut": {
         "properties": {
@@ -62206,17 +62629,61 @@
           },
           "max_input_tokens": {
             "type": "integer",
-            "maximum": 32000.0,
-            "minimum": 500.0,
+            "maximum": 10000000.0,
+            "minimum": 100.0,
             "title": "Max Input Tokens",
             "default": 6000
           },
           "max_output_tokens": {
             "type": "integer",
-            "maximum": 8192.0,
-            "minimum": 256.0,
+            "maximum": 2000000.0,
+            "minimum": 64.0,
             "title": "Max Output Tokens",
             "default": 1500
+          },
+          "max_total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 12000000.0,
+                "minimum": 164.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Total Tokens"
+          },
+          "max_calls": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Max Calls",
+            "default": 20
+          },
+          "max_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cost Usd"
+          },
+          "max_wall_clock_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 3600.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Wall Clock Seconds"
           },
           "timeout_seconds": {
             "type": "integer",
@@ -62233,9 +62700,155 @@
             "default": 1
           }
         },
+        "additionalProperties": true,
         "type": "object",
         "title": "SummaryConfig",
-        "description": "知识库摘要自动化与预算配置（默认关闭自动摘要，需显式开启）。"
+        "description": "知识库摘要自动化与有界预算配置（默认关闭自动摘要，绝不静默丢弃或放宽预算）。"
+      },
+      "SummaryConfigPatch": {
+        "properties": {
+          "auto_summarize": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Summarize"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "max_batch_documents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Batch Documents"
+          },
+          "max_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "minimum": 100.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Input Tokens"
+          },
+          "max_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2000000.0,
+                "minimum": 64.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Output Tokens"
+          },
+          "max_total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 12000000.0,
+                "minimum": 164.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Total Tokens"
+          },
+          "max_calls": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Calls"
+          },
+          "max_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cost Usd"
+          },
+          "max_wall_clock_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 3600.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Wall Clock Seconds"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 180.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          },
+          "max_retries": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Retries"
+          }
+        },
+        "type": "object",
+        "title": "SummaryConfigPatch",
+        "description": "摘要配置局部更新补丁（仅覆盖显式传入字段，保留原有预算与兼容字段）。"
       },
       "SummaryJobContinueRequest": {
         "properties": {

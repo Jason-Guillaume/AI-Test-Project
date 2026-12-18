@@ -77,7 +77,7 @@ def _resolve_effective_config(primary_kb: KnowledgeBase | None, req: KnowledgeSe
 
 
 def _attach_hit_section_ids(db: Session, project_id: int, hits: list[Any]) -> None:
-    """批量关联检索命中对应的活跃阅读章节 ID（单次查询，避免 N+1）。"""
+    """批量关联检索命中对应的唯一活跃阅读章节 ID（无精确匹配时保持 None，严禁伪造首个无关章节）。"""
     doc_ids = list({h.document_id for h in hits})
     if not doc_ids:
         return
@@ -94,19 +94,22 @@ def _attach_hit_section_ids(db: Session, project_id: int, hits: list[Any]) -> No
             KnowledgeSection.is_active.is_(True),
         )
     ).all()
-    exact_map: dict[tuple[int, int, str], int] = {}
-    fallback_map: dict[tuple[int, int], int] = {}
+    exact_map: dict[tuple[int, int, str], int | None] = {}
     for sec_id, doc_id, doc_ver, heading_path, title in rows:
-        fallback_map.setdefault((doc_id, doc_ver), sec_id)
-        if heading_path:
-            exact_map.setdefault((doc_id, doc_ver, heading_path), sec_id)
-        if title:
-            exact_map.setdefault((doc_id, doc_ver, title), sec_id)
+        for key_text in (heading_path, title):
+            if not key_text:
+                continue
+            k = (doc_id, doc_ver, key_text)
+            if k not in exact_map:
+                exact_map[k] = sec_id
+            elif exact_map[k] != sec_id:
+                # 存在重名章节无法唯一消歧时置 None，避免误跳无关章节
+                exact_map[k] = None
     for hit in hits:
-        sec_id = exact_map.get((hit.document_id, hit.document_version, hit.section_path))
-        if sec_id is None:
-            sec_id = fallback_map.get((hit.document_id, hit.document_version))
-        hit.section_id = sec_id
+        if getattr(hit, "section_id", None) is not None:
+            continue
+        sec_path = (getattr(hit, "section_path", "") or "").strip()
+        hit.section_id = exact_map.get((hit.document_id, hit.document_version, sec_path)) if sec_path else None
 
 
 def _resolve_mode_label(*, effective_vector: bool, effective_keyword: bool, degraded: bool, rerank_status: str) -> str:

@@ -183,11 +183,25 @@ def get_catalog(
     )
 
 
-def get_document_detail(db: Session, auth: AuthContext, project_id: int, document_id: int) -> DocumentDetailOut:
-    """获取受保护文档详情（含活跃阅读投影元数据、章节数、版本数与当前文档摘要态）。"""
+def get_document_detail(
+    db: Session, auth: AuthContext, project_id: int, document_id: int, *, version: int | None = None
+) -> DocumentDetailOut:
+    """获取受保护文档详情（显式支持历史版本，严禁静默替换为新版内容）。"""
     require_project_role(db, auth, project_id, min_role="viewer")
     doc = get_doc_or_404(db, project_id=project_id, document_id=document_id, include_deleted=False)
-    sections = ensure_document_projection(db, doc)
+    target_version = version if version is not None else doc.current_version
+    ver_row = db.scalar(
+        select(KnowledgeDocumentVersion).where(
+            KnowledgeDocumentVersion.document_id == doc.id,
+            KnowledgeDocumentVersion.project_id == project_id,
+            KnowledgeDocumentVersion.version_number == target_version,
+        )
+    )
+    if version is not None and ver_row is None and target_version != doc.current_version:
+        from app.core.errors import AppError
+
+        raise AppError(404, "DOCUMENT_VERSION_NOT_FOUND", f"文档 #{document_id} 不存在版本 v{target_version}")
+    sections = ensure_document_projection(db, doc, version_number=target_version)
 
     kb = db.get(KnowledgeBase, doc.knowledge_base_id) if doc.knowledge_base_id is not None else None
     version_count = int(
@@ -204,7 +218,7 @@ def get_document_detail(db: Session, auth: AuthContext, project_id: int, documen
             KnowledgeSummary.project_id == project_id,
             KnowledgeSummary.scope_type == "document",
             KnowledgeSummary.document_id == doc.id,
-            KnowledgeSummary.document_version == doc.current_version,
+            KnowledgeSummary.document_version == target_version,
             KnowledgeSummary.is_current.is_(True),
         )
     )
@@ -220,14 +234,16 @@ def get_document_detail(db: Session, auth: AuthContext, project_id: int, documen
         source_ref=doc.source_ref,
         artifact_id=doc.artifact_id,
         current_version=doc.current_version,
-        content_hash=doc.content_hash,
-        index_status=doc.index_status,
+        viewing_version=target_version,
+        is_historical_version=(target_version != doc.current_version),
+        content_hash=ver_row.content_hash if ver_row is not None else doc.content_hash,
+        index_status=ver_row.index_status if ver_row is not None else doc.index_status,
         parse_status=doc.parse_status,
         keyword_status=doc.keyword_status,
         vector_status=doc.vector_status,
         parser_used=doc.parser_used,
         chunker_used=doc.chunker_used,
-        chunk_count=doc.chunk_count,
+        chunk_count=ver_row.chunk_count if ver_row is not None else doc.chunk_count,
         vector_chunk_count=doc.vector_chunk_count,
         section_count=len(sections),
         version_count=version_count,

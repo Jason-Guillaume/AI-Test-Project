@@ -82,11 +82,12 @@ def get_catalog_endpoint(
 def get_document_detail_endpoint(
     project_id: int,
     document_id: int,
+    version: int | None = Query(None, ge=1),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> DocumentDetailOut:
-    """获取受保护知识文档详情与活跃阅读投影元数据。"""
-    return get_document_detail(db, auth, project_id, document_id)
+    """获取受保护知识文档详情与指定版本（默认当前版）阅读投影元数据。"""
+    return get_document_detail(db, auth, project_id, document_id, version=version)
 
 
 @router.get("/projects/{project_id}/knowledge/documents/{document_id}/sections", response_model=SectionPageOut)
@@ -142,10 +143,11 @@ def get_document_content_endpoint(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     max_bytes: int = Query(65536, ge=1024, le=65536),
+    cursor: str | None = Query(None),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> DocumentContentPageOut:
-    """分页获取文档有界规范化原文块（字节上限 64KB）。"""
+    """按游标分页获取文档有界规范化原文块（字节上限 64KB）。"""
     return get_document_content(
         db,
         auth,
@@ -156,6 +158,7 @@ def get_document_content_endpoint(
         page=page,
         page_size=page_size,
         max_bytes=max_bytes,
+        cursor=cursor,
     )
 
 

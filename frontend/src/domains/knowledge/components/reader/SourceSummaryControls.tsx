@@ -7,7 +7,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Input, Progress, Space, Tag, Typography } from 'antd';
 import axios from 'axios';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   knowledgeCenterApi,
   type SummaryStatusBriefOut,
@@ -36,8 +36,17 @@ export function SourceSummaryControls({
 }: Props) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
+  const scopeKey = `${projectId}:${baseId ?? 'all'}:${documentId}:${sectionId ?? 'doc'}`;
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const lastTerminalJobRef = useRef<string>('');
   const [reviewComment, setReviewComment] = useState('');
-  const [activeJobId, setActiveJobId] = useState<number>();
+  const [scopedJob, setScopedJob] = useState<{ scopeKey: string; jobId: number }>();
+
+  useEffect(() => {
+    setScopedJob(undefined);
+    setReviewComment('');
+  }, [scopeKey]);
 
   const summariesQuery = useQuery({
     queryKey: queryKeys.knowledgeCenter.summaries(projectId, {
@@ -58,10 +67,11 @@ export function SourceSummaryControls({
 
   const fullSummary = summariesQuery.data?.items.find((x) => x.id === currentSummary?.summary_id)
     ?? summariesQuery.data?.items[0];
+  const activeJobId = scopedJob?.scopeKey === scopeKey ? scopedJob.jobId : undefined;
   const effectiveJobId = activeJobId ?? fullSummary?.job_id ?? undefined;
 
   const jobQuery = useQuery({
-    queryKey: queryKeys.knowledgeCenter.summaryJob(projectId, effectiveJobId ?? 0),
+    queryKey: [...queryKeys.knowledgeCenter.summaryJob(projectId, effectiveJobId ?? 0), scopeKey],
     queryFn: () => knowledgeCenterApi.getSummaryJob(projectId, effectiveJobId!),
     enabled: Boolean(effectiveJobId),
     refetchInterval: (q) => {
@@ -75,17 +85,30 @@ export function SourceSummaryControls({
     void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeCenter.all(projectId) });
   };
 
+  useEffect(() => {
+    const j = jobQuery.data;
+    if (!j || !TERMINAL_JOB_STATUSES.has(j.status)) return;
+    const token = `${scopeKey}:${j.job_id}:${j.status}`;
+    if (lastTerminalJobRef.current === token) return;
+    lastTerminalJobRef.current = token;
+    void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeCenter.all(projectId) });
+  }, [jobQuery.data, projectId, scopeKey, queryClient]);
+
   const generateMut = useMutation({
-    mutationFn: () =>
-      knowledgeCenterApi.createSummaryJob(projectId, {
-        knowledge_base_id: baseId ?? null,
-        scope_type: sectionId ? 'section' : 'document',
-        document_id: documentId,
-        section_id: sectionId ?? null,
-        force_regenerate: true,
-      }),
-    onSuccess: (job) => {
-      setActiveJobId(job.job_id);
+    mutationFn: (originScopeKey: string) =>
+      knowledgeCenterApi
+        .createSummaryJob(projectId, {
+          knowledge_base_id: baseId ?? null,
+          scope_type: sectionId ? 'section' : 'document',
+          document_id: documentId,
+          section_id: sectionId ?? null,
+          force_regenerate: true,
+        })
+        .then((job) => ({ job, originScopeKey })),
+    onSuccess: ({ job, originScopeKey }) => {
+      if (scopeKeyRef.current === originScopeKey) {
+        setScopedJob({ scopeKey: originScopeKey, jobId: job.job_id });
+      }
       message.success(`摘要任务 #${job.job_id} 已入队`);
       refreshCenter();
     },
@@ -93,14 +116,24 @@ export function SourceSummaryControls({
   });
 
   const cancelMut = useMutation({
-    mutationFn: (jobId: number) => knowledgeCenterApi.cancelSummaryJob(projectId, jobId),
+    mutationFn: (p: { jobId: number; originScopeKey: string }) =>
+      scopeKeyRef.current !== p.originScopeKey
+        ? Promise.reject(new Error('当前阅读对象已切换，已阻止取消旧任务'))
+        : knowledgeCenterApi.cancelSummaryJob(projectId, p.jobId),
     onSuccess: () => { message.success('摘要任务已取消'); refreshCenter(); },
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
   const retryMut = useMutation({
-    mutationFn: (jobId: number) => knowledgeCenterApi.retrySummaryJob(projectId, jobId),
-    onSuccess: (job) => { setActiveJobId(job.job_id); message.success('已重新提交摘要任务'); refreshCenter(); },
+    mutationFn: (p: { jobId: number; originScopeKey: string }) =>
+      scopeKeyRef.current !== p.originScopeKey
+        ? Promise.reject(new Error('当前阅读对象已切换，已阻止重试旧任务'))
+        : knowledgeCenterApi.retrySummaryJob(projectId, p.jobId).then((job) => ({ job, originScopeKey: p.originScopeKey })),
+    onSuccess: ({ job, originScopeKey }) => {
+      if (scopeKeyRef.current === originScopeKey) setScopedJob({ scopeKey: originScopeKey, jobId: job.job_id });
+      message.success('已重新提交摘要任务');
+      refreshCenter();
+    },
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
@@ -146,12 +179,12 @@ export function SourceSummaryControls({
             size="small"
             icon={<ThunderboltOutlined />}
             loading={generateMut.isPending}
-            onClick={() => generateMut.mutate()}
+            onClick={() => generateMut.mutate(scopeKey)}
             block
           >
             {sectionId ? '生成/更新当前章节总结' : '生成/更新当前文档总结'}
           </Button>
-          {job && (
+          {job && effectiveJobId === job.job_id && (
             <div style={{ padding: 8, borderRadius: 'var(--atp-radius-sm)', background: 'var(--atp-subtle)' }}>
               <Space style={{ justifyContent: 'space-between', width: '100%' }}>
                 <Typography.Text style={{ fontSize: 12 }}>任务 #{job.job_id} ({job.status})</Typography.Text>
@@ -160,12 +193,12 @@ export function SourceSummaryControls({
               <Progress percent={jobPercent} size="small" />
               <Space size={6} style={{ marginTop: 4 }}>
                 {ACTIVE_JOB_STATUSES.has(job.status) && (
-                  <Button size="small" danger icon={<StopOutlined />} loading={cancelMut.isPending} onClick={() => cancelMut.mutate(job.job_id)}>
+                  <Button size="small" danger icon={<StopOutlined />} loading={cancelMut.isPending} onClick={() => cancelMut.mutate({ jobId: job.job_id, originScopeKey: scopeKey })}>
                     取消
                   </Button>
                 )}
                 {['failed', 'cancelled', 'timed_out'].includes(job.status) && (
-                  <Button size="small" icon={<ReloadOutlined />} loading={retryMut.isPending} onClick={() => retryMut.mutate(job.job_id)}>
+                  <Button size="small" icon={<ReloadOutlined />} loading={retryMut.isPending} onClick={() => retryMut.mutate({ jobId: job.job_id, originScopeKey: scopeKey })}>
                     重试
                   </Button>
                 )}

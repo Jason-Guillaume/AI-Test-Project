@@ -90,6 +90,8 @@ class DocumentDetailOut(BaseModel):
     source_ref: str
     artifact_id: int | None = None
     current_version: int
+    viewing_version: int = 1
+    is_historical_version: bool = False
     content_hash: str
     index_status: str
     parse_status: str
@@ -191,6 +193,7 @@ class DocumentContentPageOut(BaseModel):
     returned_bytes: int
     max_bytes: int
     truncated_by_bytes: bool = False
+    next_cursor: str | None = None
 
 
 class ChunkPageItemOut(BaseModel):

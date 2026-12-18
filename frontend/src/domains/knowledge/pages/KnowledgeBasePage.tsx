@@ -5,9 +5,14 @@
  */
 import { FolderAddOutlined, PlusOutlined, ThunderboltOutlined, UploadOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Form, Input, Modal, Select, Space, Tabs } from 'antd';
+import { App, Button, Card, Form, Select, Space, Tabs } from 'antd';
 import { useEffect, useState } from 'react';
 import { knowledgeApi } from '@/domains/knowledge/api/knowledgeApi';
+import {
+  type CreateDocValues,
+  type CreateKbValues,
+  KnowledgeCreateModals,
+} from '@/domains/knowledge/components/KnowledgeCreateModals';
 import { KnowledgeDocumentsPanel } from '@/domains/knowledge/components/KnowledgeDocumentsPanel';
 import { KnowledgeRetrievalPanel } from '@/domains/knowledge/components/KnowledgeRetrievalPanel';
 import { KnowledgeSettingsPanel } from '@/domains/knowledge/components/KnowledgeSettingsPanel';
@@ -22,11 +27,12 @@ import {
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 import { PageHeader } from '@/shared/components/PageHeader';
-import { ProjectRequiredState } from '@/shared/components/StateViews';
+import { EmptyState, ErrorState, LoadingState, ProjectRequiredState } from '@/shared/components/StateViews';
 import { useRegisterPageContext } from '@/shared/context/PageContext';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
-const EDITABLE_ROLES = new Set(['owner', 'tester', 'admin']);
+// 仅项目 owner / tester 拥有知识中心编辑权限（平台管理员与组织管理员由后端映射为 my_role = 'owner'）
+const EDITABLE_ROLES = new Set<string>(['owner', 'tester']);
 
 export function KnowledgeBasePage() {
   const { message } = App.useApp();
@@ -39,11 +45,11 @@ export function KnowledgeBasePage() {
   const [createKbOpen, setCreateKbOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [backfillOpen, setBackfillOpen] = useState(false);
-  const [docForm] = Form.useForm();
-  const [kbForm] = Form.useForm();
+  const [docForm] = Form.useForm<CreateDocValues>();
+  const [kbForm] = Form.useForm<CreateKbValues>();
 
-  // 安全默认：未知或未就绪的项目角色默认按 viewer（只读）处理
-  const effectiveRole = (currentProject as { effective_role?: string } | null)?.effective_role ?? 'viewer';
+  // 安全默认：严格读取强类型项目角色契约 my_role，未知或未就绪按只读 viewer 处理
+  const effectiveRole = currentProject?.my_role ?? 'viewer';
   const canEdit = EDITABLE_ROLES.has(effectiveRole);
 
   useEffect(() => {
@@ -124,13 +130,85 @@ export function KnowledgeBasePage() {
 
   if (!projectId) return <ProjectRequiredState />;
 
+  const bases = basesQuery.data ?? [];
+  const hasBases = bases.length > 0;
   const baseOptions = [
     { value: 'all' as const, label: '全部知识库' },
-    ...(basesQuery.data ?? []).map((b) => ({
+    ...bases.map((b) => ({
       value: b.id,
       label: `${b.name}${b.rebuild_required ? '（待重建）' : ''}`,
     })),
   ];
+
+  const renderMainContent = () => {
+    if (basesQuery.isPending) return <LoadingState tip="正在加载项目知识库列表..." />;
+    if (basesQuery.isError) return <ErrorState error={basesQuery.error} onRetry={basesQuery.refetch} />;
+    if (!hasBases) {
+      return (
+        <EmptyState
+          description={canEdit ? '当前项目尚未创建知识库，请先新建首个知识库再录入文档或配置模型' : '当前项目暂无知识库，请联系项目管理员创建知识库'}
+          action={canEdit ? <Button type="primary" icon={<FolderAddOutlined />} onClick={() => setCreateKbOpen(true)}>新建首个知识库</Button> : undefined}
+        />
+      );
+    }
+    return (
+      <Tabs
+        activeKey={urlState.tab}
+        onChange={(k) => urlState.setTab(k as KnowledgeCenterTab)}
+        items={[
+          {
+            key: 'overview',
+            label: '知识概览',
+            children: (
+              <KnowledgeOverviewPanel
+                projectId={projectId} baseId={urlState.baseId} baseName={activeBase?.name} canEdit={canEdit}
+                onSelectTopic={(cat) => { setTopicFilter(cat); urlState.setTab('browse'); }}
+                onOpenDocument={(docId) => urlState.openBrowseWithDocument(docId)}
+                onOpenBackfill={() => setBackfillOpen(true)}
+              />
+            ),
+          },
+          {
+            key: 'browse',
+            label: '知识浏览',
+            children: (
+              <KnowledgeBrowserPanel
+                projectId={projectId} baseId={urlState.baseId} initialCategory={topicFilter}
+                docId={urlState.docId} version={urlState.version} sectionId={urlState.sectionId} canEdit={canEdit}
+                onSelectDocument={urlState.selectDocument} onSelectSection={urlState.selectSection} onSelectEvidenceId={urlState.selectEvidence}
+              />
+            ),
+          },
+          {
+            key: 'documents',
+            label: '文档管理',
+            children: (
+              <KnowledgeDocumentsPanel
+                key={`${projectId}-${String(urlState.baseSelectValue)}`}
+                projectId={projectId} baseId={urlState.baseId} baseName={activeBase?.name} canEdit={canEdit}
+                onOpenInReader={(docId) => urlState.openBrowseWithDocument(docId)}
+              />
+            ),
+          },
+          {
+            key: 'retrieval',
+            label: '检索调试',
+            children: (
+              <KnowledgeRetrievalPanel
+                projectId={projectId} baseId={urlState.baseId}
+                onOpenInReader={(docId, ver, secId) => urlState.selectDocument(docId, { version: ver, sectionId: secId ?? undefined, openBrowse: true })}
+              />
+            ),
+          },
+          {
+            key: 'settings',
+            label: '知识配置',
+            children: <KnowledgeSettingsPanel projectId={projectId} base={activeBase} canEdit={canEdit} />,
+          },
+        ]}
+      />
+    );
+  };
 
   return (
     <div className="atp-page-shell">
@@ -144,21 +222,22 @@ export function KnowledgeBasePage() {
               value={urlState.baseSelectValue}
               style={{ minWidth: 190 }}
               loading={basesQuery.isPending}
+              disabled={basesQuery.isError}
               onChange={(next) => urlState.setBase(next)}
               options={baseOptions}
             />
             {canEdit && (
               <>
-                <Button icon={<ThunderboltOutlined />} onClick={() => setBackfillOpen(true)}>
+                <Button icon={<ThunderboltOutlined />} disabled={!hasBases} onClick={() => setBackfillOpen(true)}>
                   摘要回填
                 </Button>
                 <Button icon={<FolderAddOutlined />} onClick={() => setCreateKbOpen(true)}>
                   新建知识库
                 </Button>
-                <Button icon={<UploadOutlined />} onClick={() => setUploadOpen(true)}>
+                <Button icon={<UploadOutlined />} disabled={!hasBases} onClick={() => setUploadOpen(true)}>
                   上传文档
                 </Button>
-                <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateDocOpen(true)}>
+                <Button type="primary" icon={<PlusOutlined />} disabled={!hasBases} onClick={() => setCreateDocOpen(true)}>
                   录入文档
                 </Button>
               </>
@@ -167,86 +246,7 @@ export function KnowledgeBasePage() {
         }
       />
 
-      <Card size="small">
-        <Tabs
-          activeKey={urlState.tab}
-          onChange={(k) => urlState.setTab(k as KnowledgeCenterTab)}
-          items={[
-            {
-              key: 'overview',
-              label: '知识概览',
-              children: (
-                <KnowledgeOverviewPanel
-                  projectId={projectId}
-                  baseId={urlState.baseId}
-                  baseName={activeBase?.name}
-                  canEdit={canEdit}
-                  onSelectTopic={(cat) => {
-                    setTopicFilter(cat);
-                    urlState.setTab('browse');
-                  }}
-                  onOpenDocument={(docId) => urlState.openBrowseWithDocument(docId)}
-                  onOpenBackfill={() => setBackfillOpen(true)}
-                />
-              ),
-            },
-            {
-              key: 'browse',
-              label: '知识浏览',
-              children: (
-                <KnowledgeBrowserPanel
-                  projectId={projectId}
-                  baseId={urlState.baseId}
-                  initialCategory={topicFilter}
-                  docId={urlState.docId}
-                  version={urlState.version}
-                  sectionId={urlState.sectionId}
-                  canEdit={canEdit}
-                  onSelectDocument={urlState.selectDocument}
-                  onSelectSection={urlState.selectSection}
-                  onSelectEvidenceId={urlState.selectEvidence}
-                />
-              ),
-            },
-            {
-              key: 'documents',
-              label: '文档管理',
-              children: (
-                <KnowledgeDocumentsPanel
-                  projectId={projectId}
-                  baseId={urlState.baseId}
-                  canEdit={canEdit}
-                  onOpenInReader={(docId) => urlState.openBrowseWithDocument(docId)}
-                />
-              ),
-            },
-            {
-              key: 'retrieval',
-              label: '检索调试',
-              children: (
-                <KnowledgeRetrievalPanel
-                  projectId={projectId}
-                  baseId={urlState.baseId}
-                  onOpenInReader={(docId, ver, secId) =>
-                    urlState.selectDocument(docId, {
-                      version: ver,
-                      sectionId: secId ?? undefined,
-                      openBrowse: true,
-                    })
-                  }
-                />
-              ),
-            },
-            {
-              key: 'settings',
-              label: '知识配置',
-              children: (
-                <KnowledgeSettingsPanel projectId={projectId} base={activeBase} canEdit={canEdit} />
-              ),
-            },
-          ]}
-        />
-      </Card>
+      <Card size="small">{renderMainContent()}</Card>
 
       <KnowledgeUploadModal
         projectId={projectId}
@@ -259,36 +259,23 @@ export function KnowledgeBasePage() {
         projectId={projectId}
         baseId={urlState.baseId}
         baseName={activeBase?.name}
+        bases={bases}
         open={backfillOpen}
         onClose={() => setBackfillOpen(false)}
       />
 
-      <Modal title="新建项目知识库" open={createKbOpen} onCancel={() => setCreateKbOpen(false)} onOk={() => kbForm.submit()} confirmLoading={createKbMut.isPending} destroyOnHidden>
-        <Form form={kbForm} layout="vertical" onFinish={(v) => createKbMut.mutate(v)}>
-          <Form.Item name="name" label="知识库名称" rules={[{ required: true, message: '请输入知识库名称' }]}>
-            <Input placeholder="例如：订单规则与支付风控规范" />
-          </Form.Item>
-          <Form.Item name="category" label="业务分类" initialValue="general">
-            <Select options={[
-              { value: 'general', label: '通用知识' }, { value: 'requirement', label: '需求规范' },
-              { value: 'api_doc', label: '接口契约' }, { value: 'business_doc', label: '业务规则' },
-              { value: 'test_standard', label: '测试标准' }, { value: 'defect', label: '缺陷复盘' },
-            ]} />
-          </Form.Item>
-          <Form.Item name="description" label="描述"><Input.TextArea rows={3} /></Form.Item>
-        </Form>
-      </Modal>
-
-      <Modal title="录入知识文档" open={createDocOpen} width={640} onCancel={() => setCreateDocOpen(false)} onOk={() => docForm.submit()} confirmLoading={createDocMut.isPending} destroyOnHidden>
-        <Form form={docForm} layout="vertical" onFinish={(v) => createDocMut.mutate(v)}>
-          <Form.Item name="title" label="文档标题" rules={[{ required: true, message: '请输入文档标题' }]}>
-            <Input placeholder="例如：订单状态机与逆向退款业务规范" />
-          </Form.Item>
-          <Form.Item name="content" label="正文内容（支持 Markdown）" rules={[{ required: true, message: '请输入正文内容' }]}>
-            <Input.TextArea rows={8} placeholder="粘贴需求文档、接口规范或测试策略..." />
-          </Form.Item>
-        </Form>
-      </Modal>
+      <KnowledgeCreateModals
+        createKbOpen={createKbOpen}
+        createDocOpen={createDocOpen}
+        kbLoading={createKbMut.isPending}
+        docLoading={createDocMut.isPending}
+        kbForm={kbForm}
+        docForm={docForm}
+        onCloseKb={() => setCreateKbOpen(false)}
+        onCloseDoc={() => setCreateDocOpen(false)}
+        onSubmitKb={(v) => createKbMut.mutate(v)}
+        onSubmitDoc={(v) => createDocMut.mutate(v)}
+      />
     </div>
   );
 }

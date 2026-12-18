@@ -327,24 +327,18 @@ def retry_failed_documents(
 
 @router.post("/projects/{project_id}/knowledge/documents/batch-delete")
 def batch_delete_documents(
-    project_id: int,
-    body: BatchDocumentIdsRequest,
-    auth: AuthContext = Depends(get_auth_context),
-    db: Session = Depends(get_db),
+    project_id: int, body: BatchDocumentIdsRequest, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     return KnowledgeService.batch_delete_documents(
-        db, auth, project_id, document_ids=body.document_ids, hard_delete=body.hard_delete
+        db, auth, project_id, document_ids=body.document_ids, knowledge_base_id=body.knowledge_base_id, hard_delete=body.hard_delete
     )
 
 
 @router.post("/projects/{project_id}/knowledge/documents/restore")
 def restore_documents(
-    project_id: int,
-    body: BatchDocumentIdsRequest,
-    auth: AuthContext = Depends(get_auth_context),
-    db: Session = Depends(get_db),
+    project_id: int, body: BatchDocumentIdsRequest, auth: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return KnowledgeService.restore_documents(db, auth, project_id, document_ids=body.document_ids)
+    return KnowledgeService.restore_documents(db, auth, project_id, document_ids=body.document_ids, knowledge_base_id=body.knowledge_base_id)
 
 
 # ─── 项目业务资产授权同步 ──────────────────────────────────────────────────────

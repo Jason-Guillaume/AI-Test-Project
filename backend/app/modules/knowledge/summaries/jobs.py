@@ -225,7 +225,7 @@ def _resolve_binding_and_policy(
         pricing = load_model_pricing(db, binding.model_config_id)
         kb_cfg = plan.kb.summary_config_json if (plan.kb is not None and isinstance(plan.kb.summary_config_json, dict)) else {}
         policy = SummaryBudgetPolicy.from_kb_config({**kb_cfg, **(budget_override or {})}, pricing=pricing)
-    if policy.max_cost_usd is not None and policy.max_cost_usd > 0 and not policy.pricing_known and binding.available and not req.allow_extractive_fallback:
+    if policy.max_cost_usd is not None and not policy.pricing_known and binding.available and not req.allow_extractive_fallback:
         raise SummaryBudgetExceededError("已配置费用上限但模型单价未知，已阻断付费摘要任务入队", limit_kind="pricing_unknown")
     return binding, policy
 
@@ -331,6 +331,8 @@ def continue_summary_job(
     """对存在剩余批次的摘要任务发起幂等续跑（锁根任务校验执行顺序、并发兄弟与累计预算）。"""
     if not internal_continuation:
         require_project_role(db, auth, project_id, min_role="tester")
+    if body.budget_override:
+        raise AppError(409, "BUDGET_OVERRIDE_NOT_ALLOWED", "续跑任务不支持通过 budget_override 放宽或修改冻结根预算，请调整知识库预算后发起新任务")
     parent = _load_summary_job(db, project_id, job_id)
     cont = _cont.extract_job_continuation_state(parent)
     next_after = cont.get("next_after_document_id")

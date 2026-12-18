@@ -84,35 +84,36 @@ export function KnowledgeSettingsPanel({ projectId, base, canEdit }: Props) {
   });
 
   const saveMut = useMutation({
-    mutationFn: (v: Record<string, unknown>) =>
-      knowledgeCenterApi.patchBaseWithSummary(projectId, base!.id, {
+    mutationFn: (v: Record<string, unknown>) => {
+      const existingChunk = (base?.chunking_config_json ?? {}) as Record<string, unknown>;
+      return knowledgeCenterApi.patchBaseWithSummary(projectId, base!.id, {
         embedding_model_id: (v.embedding_model_id as number | null) ?? null,
         rerank_model_id: (v.rerank_model_id as number | null) ?? null,
         summary_model_id: (v.summary_model_id as number | null) ?? null,
+        // 仅提交界面可编辑字段，后端执行嵌套 PATCH 合并，绝不覆盖未编辑的预算/提示词/检索参数
         summary_config: {
           auto_summarize: Boolean(v.auto_summarize ?? false),
-          prompt_version: 'kc-summary-v1',
-          max_batch_documents: 20,
-          max_input_tokens: 6000,
-          max_output_tokens: 1500,
-          timeout_seconds: 45,
-          max_retries: 1,
         },
-        chunking_config: buildChunkConfig(v),
+        chunking_config: {
+          ...buildChunkConfig(v),
+          tokenizer_name: String(existingChunk.tokenizer_name ?? 'cl100k_base'),
+        },
         retrieval_config: {
-          chunk_size: Number(v.chunk_max_size ?? 600), chunk_overlap: Number(v.chunk_overlap ?? 80),
+          chunk_size: Number(v.chunk_max_size ?? 600),
+          chunk_overlap: Number(v.chunk_overlap ?? 80),
           retrieval_mode: (v.retrieval_mode ?? 'hybrid') as 'hybrid' | 'keyword_only' | 'vector_only',
-          vector_weight: Number(v.vector_weight ?? 0.6), keyword_weight: Number(v.keyword_weight ?? 0.4),
-          rrf_k: Number(v.rrf_k ?? 60), top_k: Number(v.top_k ?? 5), candidate_k: Number(v.candidate_k ?? 20),
-          score_threshold: Number(v.score_threshold ?? 0), keyword_strategy: 'hybrid_fts_trgm',
-          rerank_enabled: Boolean(v.rerank_enabled), rerank_top_n: 10,
+          vector_weight: Number(v.vector_weight ?? 0.6),
+          keyword_weight: Number(v.keyword_weight ?? 0.4),
+          rrf_k: Number(v.rrf_k ?? 60),
+          top_k: Number(v.top_k ?? 5),
+          candidate_k: Number(v.candidate_k ?? 20),
+          score_threshold: Number(v.score_threshold ?? 0),
+          rerank_enabled: Boolean(v.rerank_enabled),
           rerank_failure_policy: (v.rerank_failure_policy ?? 'degrade') as 'degrade' | 'strict',
-          deduplicate_by_document: false, max_chunks_per_document: Number(v.max_chunks_per_document ?? 3),
-          embedding_dim: base?.active_embedding_dim ?? 256,
-          use_summary_routing: Boolean(v.use_summary_routing ?? base?.retrieval_config_json?.use_summary_routing ?? false),
-          summary_trust_policy: (v.summary_trust_policy ?? base?.retrieval_config_json?.summary_trust_policy ?? 'approved_only') as 'approved_only' | 'verified_or_approved',
+          max_chunks_per_document: Number(v.max_chunks_per_document ?? 3),
         },
-      }),
+      });
+    },
     onSuccess: (updated) => {
       message.success(updated.rebuild_required ? '配置已保存（模型或分块已变更，请确认执行安全重建）' : '知识库配置已保存');
       void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'knowledge-bases'] });

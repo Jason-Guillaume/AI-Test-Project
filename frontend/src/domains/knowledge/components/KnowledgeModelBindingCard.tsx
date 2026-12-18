@@ -29,9 +29,13 @@ export function KnowledgeModelBindingCard({
   testingModel,
   onTestModel,
 }: Props) {
-  const embId = form.getFieldValue('embedding_model_id') ?? health?.effective_embedding.model_config_id;
-  const rrId = form.getFieldValue('rerank_model_id') ?? health?.effective_rerank.model_config_id;
-  const summaryId = form.getFieldValue('summary_model_id');
+  const watchedEmbId = Form.useWatch('embedding_model_id', form);
+  const watchedRrId = Form.useWatch('rerank_model_id', form);
+  const watchedSummaryId = Form.useWatch('summary_model_id', form);
+  const embId = watchedEmbId ?? health?.effective_embedding.model_config_id;
+  const rrId = watchedRrId ?? health?.effective_rerank.model_config_id;
+  const defaultChatId = chatModels.find((m) => m.is_default)?.id;
+  const summaryId = watchedSummaryId ?? defaultChatId;
 
   return (
     <Card size="small" title="模型绑定（复用组织加密凭据，不重复录入密钥）">

@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlparse
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.crypto import decrypt_secret
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.knowledge.chunking import run_chunking_pipeline
@@ -151,17 +153,52 @@ def list_project_knowledge_models(
     return out
 
 
+def _probe_chat_summary_model(rec: ModelConfigRecord) -> dict[str, Any]:
+    """对摘要 Chat 模型执行零付费配置、凭据与出站安全诊断（避免隐式触发计费调用）。"""
+    if rec.provider == "test_double":
+        return {
+            "ok": True,
+            "model_kind": "chat",
+            "provider": rec.provider,
+            "model_id": rec.model_id,
+            "detail": f"摘要模型 [{rec.name}] 确定性测试替身校验通过（零付费调用）",
+        }
+    base_url = (rec.base_url or "").strip()
+    parsed = urlparse(base_url)
+    if not base_url or parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return {"ok": False, "model_kind": "chat", "detail": f"摘要模型 [{rec.name}] 接口地址无效：{base_url or '未配置'}"}
+    host = (parsed.hostname or "").lower()
+    if host in {"localhost", "127.0.0.1", "0.0.0.0", "169.254.169.254", "::1"}:
+        return {"ok": False, "model_kind": "chat", "detail": f"摘要模型 [{rec.name}] 出站地址命中内网安全拦截：{host}"}
+    if rec.encrypted_api_key:
+        try:
+            decrypt_secret(rec.encrypted_api_key)
+        except Exception:  # noqa: BLE001
+            return {"ok": False, "model_kind": "chat", "detail": f"摘要模型 [{rec.name}] API 密钥解密失败，请重新配置"}
+    return {
+        "ok": True,
+        "model_kind": "chat",
+        "provider": rec.provider,
+        "model_id": rec.model_id,
+        "detail": f"摘要模型 [{rec.name}] 配置、凭据与出站安全校验通过（未产生模型计费调用）",
+    }
+
+
 def test_project_knowledge_model(
     db: Session, auth: AuthContext, project_id: int, model_id: int
 ) -> dict[str, Any]:
-    """在知识库配置上下文中直接测试已授权 Embedding/Rerank 模型连通性与协议能力（零密钥重复录入）。"""
+    """在知识库配置上下文中按模型类型路由探针（支持 Embedding / Rerank / Chat 摘要模型）。"""
     org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
     rec = get_active_model_config(db, organization_id=org_id, model_config_id=model_id)
     if rec is None:
         raise AppError(404, "MODEL_NOT_FOUND", "模型配置不存在或无权访问")
-    if rec.model_kind not in {"embedding", "rerank"}:
-        raise AppError(400, "MODEL_KIND_MISMATCH", f"模型 [{rec.name}] 类型为 {rec.model_kind}，非知识库 Embedding/Rerank 模型")
-    return probe_embedding_model(rec) if rec.model_kind == "embedding" else probe_rerank_model(rec)
+    if rec.model_kind == "embedding":
+        return {**probe_embedding_model(rec), "model_kind": "embedding"}
+    if rec.model_kind == "rerank":
+        return {**probe_rerank_model(rec), "model_kind": "rerank"}
+    if rec.model_kind == "chat":
+        return _probe_chat_summary_model(rec)
+    raise AppError(400, "MODEL_KIND_MISMATCH", f"模型 [{rec.name}] 类型为 {rec.model_kind}，不支持知识中心探针测试")
 
 
 def preview_kb_chunking(

@@ -6,14 +6,16 @@
 import { ReloadOutlined, StopOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert, App, Button, Descriptions, Modal, Progress, Space, Switch, Tag, Typography,
+  Alert, App, Button, Modal, Progress, Select, Space, Switch, Tag, Typography,
 } from 'antd';
 import axios from 'axios';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { KnowledgeBaseOut } from '@/domains/knowledge/api/knowledgeApi';
 import {
   knowledgeCenterApi,
   type SummaryJobPreviewOut,
 } from '@/domains/knowledge/api/knowledgeCenterApi';
+import { SummaryBackfillPreviewCard } from '@/domains/knowledge/components/summary/SummaryBackfillPreviewCard';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
 
@@ -21,65 +23,79 @@ interface Props {
   projectId: number;
   baseId?: number;
   baseName?: string;
+  bases?: KnowledgeBaseOut[];
   open: boolean;
   onClose: () => void;
-}
-
-interface BudgetPlanInfo {
-  planned_calls?: number; max_calls_with_retries?: number; estimated_input_tokens?: number;
-  cost_known?: boolean; estimated_cost_usd?: number | null; limits?: { max_calls?: number };
 }
 
 const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'cancelled', 'timed_out']);
 const ACTIVE_STATUSES = new Set(['queued', 'running', 'pending']);
 
-export function SummaryBackfillModal({ projectId, baseId, baseName, open, onClose }: Props) {
+export function SummaryBackfillModal({ projectId, baseId, baseName, bases = [], open, onClose }: Props) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
+  const [selectedBaseId, setSelectedBaseId] = useState<number | undefined>(baseId);
   const [forceRegenerate, setForceRegenerate] = useState(false);
   const [preview, setPreview] = useState<SummaryJobPreviewOut>();
   const [jobId, setJobId] = useState<number>();
+  const previewSeqRef = useRef(0);
+
+  const effectiveBaseId = baseId ?? selectedBaseId;
+  const effectiveBaseName = baseName ?? bases.find((b) => b.id === effectiveBaseId)?.name;
 
   const previewMut = useMutation({
-    mutationFn: () =>
-      knowledgeCenterApi.previewSummaryJob(projectId, {
-        knowledge_base_id: baseId ?? null,
-        scope_type: 'base',
-        max_batch_documents: 20,
-      }),
-    onSuccess: (res) => setPreview(res),
+    mutationFn: (targetBaseId: number) => {
+      const seq = ++previewSeqRef.current;
+      return knowledgeCenterApi
+        .previewSummaryJob(projectId, { knowledge_base_id: targetBaseId, scope_type: 'base', max_batch_documents: 20 })
+        .then((res) => ({ seq, res }));
+    },
+    onSuccess: ({ seq, res }) => { if (seq === previewSeqRef.current) setPreview(res); },
     onError: (e) => message.error(getErrorMessage(e, '获取回填预算预览失败')),
   });
 
   useEffect(() => {
-    if (open) {
-      setJobId(undefined);
-      previewMut.mutate();
-    } else {
+    if (!open) {
+      previewSeqRef.current += 1;
       setPreview(undefined);
+      setJobId(undefined);
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setSelectedBaseId(baseId);
   }, [open, baseId]);
 
+  useEffect(() => {
+    if (!open) return;
+    setPreview(undefined);
+    setJobId(undefined);
+    if (effectiveBaseId) {
+      previewMut.mutate(effectiveBaseId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, effectiveBaseId]);
+
   const startMut = useMutation({
-    mutationFn: () =>
-      knowledgeCenterApi.createSummaryJob(projectId, {
-        knowledge_base_id: baseId ?? null,
+    mutationFn: () => {
+      if (!effectiveBaseId) return Promise.reject(new Error('请先选择具体知识库再启动批量摘要回填'));
+      return knowledgeCenterApi.createSummaryJob(projectId, {
+        knowledge_base_id: effectiveBaseId,
         scope_type: 'base',
         max_batch_documents: preview?.batch_size ?? preview?.max_batch_documents ?? 20,
         force_regenerate: forceRegenerate,
         allow_extractive_fallback: true,
         expected_manifest_digest: preview?.manifest_digest,
-      }),
+      });
+    },
     onSuccess: (res) => {
       setJobId(res.job_id);
       message.success(`批量摘要任务 #${res.job_id} 已入队`);
       void queryClient.invalidateQueries({ queryKey: queryKeys.knowledgeCenter.all(projectId) });
     },
     onError: (e) => {
-      if (axios.isAxiosError(e) && e.response?.status === 409) {
+      if (axios.isAxiosError(e) && e.response?.status === 409 && effectiveBaseId) {
         message.warning('知识库成员范围已变化，正在刷新最新预览清单');
-        previewMut.mutate();
+        setPreview(undefined);
+        previewMut.mutate(effectiveBaseId);
         return;
       }
       message.error(getErrorMessage(e, '提交批量摘要任务失败'));
@@ -120,16 +136,6 @@ export function SummaryBackfillModal({ projectId, baseId, baseName, open, onClos
   });
 
   const selectedCount = preview ? (preview.selected_count ?? preview.document_count) : 0;
-  const batchSize = preview ? (preview.batch_size ?? preview.max_batch_documents) : 20;
-  const totalAuthorized = preview
-    ? (preview.total_authorized || selectedCount + (preview.truncated_document_count ?? 0)) : 0;
-  const remainingCount = preview ? (preview.remaining_count ?? Math.max(0, totalAuthorized - selectedCount)) : 0;
-  const budget = preview?.budget_plan as BudgetPlanInfo | undefined;
-  const estInputTokens = budget?.estimated_input_tokens ?? preview?.estimated_input_tokens ?? 0;
-  const maxCalls = budget?.limits?.max_calls ?? budget?.max_calls_with_retries ?? budget?.planned_calls;
-  const costKnown = budget?.cost_known === true && typeof budget.estimated_cost_usd === 'number';
-  const costLabel = costKnown ? `$${budget!.estimated_cost_usd!.toFixed(4)}` : '费用未知';
-
   const job = jobQuery.data;
   const percent = job
     ? job.coverage_total > 0
@@ -150,7 +156,7 @@ export function SummaryBackfillModal({ projectId, baseId, baseName, open, onClos
             <Button
               type="primary"
               icon={<ThunderboltOutlined />}
-              disabled={!preview || selectedCount === 0}
+              disabled={!effectiveBaseId || previewMut.isPending || !preview || selectedCount === 0}
               loading={startMut.isPending}
               onClick={() => startMut.mutate()}
             >
@@ -163,55 +169,35 @@ export function SummaryBackfillModal({ projectId, baseId, baseName, open, onClos
     >
       <Space direction="vertical" style={{ width: '100%' }} size={12}>
         <Space style={{ justifyContent: 'space-between', width: '100%' }} wrap>
-          <Typography.Text>回填范围：<Tag>{baseName || '项目全部知识库'}</Tag></Typography.Text>
+          {baseId ? (
+            <Typography.Text>回填范围：<Tag>{effectiveBaseName || `知识库 #${baseId}`}</Tag></Typography.Text>
+          ) : (
+            <Space size={6}>
+              <Typography.Text>选择知识库：</Typography.Text>
+              <Select<number>
+                size="small"
+                style={{ minWidth: 220 }}
+                placeholder="请先选择具体知识库"
+                value={selectedBaseId}
+                disabled={Boolean(jobId)}
+                onChange={(val) => setSelectedBaseId(val)}
+                options={bases.map((b) => ({ value: b.id, label: b.name }))}
+              />
+            </Space>
+          )}
           <Space size={6}>
             <span>强制覆盖已有摘要</span>
             <Switch size="small" checked={forceRegenerate} disabled={Boolean(jobId) || previewMut.isPending} onChange={setForceRegenerate} />
           </Space>
         </Space>
 
+        {!effectiveBaseId && (
+          <Alert type="info" showIcon message="批量摘要回填需按具体知识库独立冻结模型与预算，请先在上方选择一个目标知识库。" />
+        )}
+
         {previewMut.isPending && <Alert type="info" showIcon message="正在统计授权范围文档与预算估算（零模型调用）..." />}
 
-        {preview && (
-          <>
-            {remainingCount > 0 && (
-              <Alert
-                type="warning"
-                showIcon
-                message={`授权范围共 ${totalAuthorized} 篇文档，本批仅选中 ${selectedCount} 篇（单批上限 ${batchSize} 篇），剩余 ${remainingCount} 篇需后续分批续跑；本批完成不代表全量覆盖。`}
-              />
-            )}
-            {preview.will_use_extractive_fallback && (
-              <Alert type="warning" showIcon message="当前未配置可用 Chat 摘要模型，任务将回退为原文摘录模式（不会标注为 AI 总结）。" />
-            )}
-            {preview.warnings && preview.warnings.length > 0 && (
-              <Alert type="warning" showIcon message={preview.warnings.join('；')} />
-            )}
-            <Descriptions size="small" bordered column={2}>
-              <Descriptions.Item label="授权范围总文档数">{totalAuthorized} 篇</Descriptions.Item>
-              <Descriptions.Item label="本批选中 / 单批上限">{selectedCount} / {batchSize} 篇</Descriptions.Item>
-              <Descriptions.Item label="剩余待续批文档">
-                {remainingCount} 篇 {remainingCount > 0 && <Tag color="orange">需分批</Tag>}
-              </Descriptions.Item>
-              <Descriptions.Item label="涉及章节数">{preview.section_count} 节</Descriptions.Item>
-              <Descriptions.Item label="估算输入 Token">{estInputTokens.toLocaleString()}</Descriptions.Item>
-              <Descriptions.Item label="调用次数预算">
-                {maxCalls !== undefined ? `计划 ${budget?.planned_calls ?? '-'} 次 / 上限 ${maxCalls} 次` : '按批次策略控制'}
-              </Descriptions.Item>
-              <Descriptions.Item label="估算费用">
-                <Tag color={costKnown ? 'blue' : 'default'}>{costLabel}</Tag>
-              </Descriptions.Item>
-              <Descriptions.Item label="模型可用态">
-                <Tag color={preview.model_available ? 'green' : 'orange'}>
-                  {preview.model_available ? (preview.model_name || 'Chat 模型就绪') : '未配置模型'}
-                </Tag>
-              </Descriptions.Item>
-              <Descriptions.Item label="输入清单指纹" span={2}>
-                <Typography.Text code style={{ fontSize: 12 }}>{preview.manifest_digest}</Typography.Text>
-              </Descriptions.Item>
-            </Descriptions>
-          </>
-        )}
+        {preview && <SummaryBackfillPreviewCard preview={preview} />}
 
         {job && (
           <div style={{ padding: 12, borderRadius: 'var(--atp-radius-md)', background: 'var(--atp-subtle)', border: '1px solid var(--atp-border)' }}>
