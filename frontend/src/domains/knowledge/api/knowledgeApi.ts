@@ -80,17 +80,19 @@ export const knowledgeApi = {
         params: { knowledge_base_id: baseId },
       })
       .then((r) => r.data),
-  batchDelete: (projectId: number, documentIds: number[], hardDelete = false) =>
+  batchDelete: (projectId: number, documentIds: number[], hardDelete = false, knowledgeBaseId?: number) =>
     httpClient
       .post<Record<string, unknown>>(`/projects/${projectId}/knowledge/documents/batch-delete`, {
         document_ids: documentIds,
+        knowledge_base_id: knowledgeBaseId ?? null,
         hard_delete: hardDelete,
       })
       .then((r) => r.data),
-  restoreDocuments: (projectId: number, documentIds: number[]) =>
+  restoreDocuments: (projectId: number, documentIds: number[], knowledgeBaseId?: number) =>
     httpClient
       .post<Record<string, unknown>>(`/projects/${projectId}/knowledge/documents/restore`, {
         document_ids: documentIds,
+        knowledge_base_id: knowledgeBaseId ?? null,
       })
       .then((r) => r.data),
 

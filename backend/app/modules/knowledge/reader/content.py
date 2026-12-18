@@ -9,6 +9,7 @@ from app.core.errors import AppError
 from app.modules.knowledge.kb_ops import get_doc_or_404
 from app.modules.knowledge.models import KnowledgeChunk, KnowledgeDocumentVersion
 from app.modules.knowledge.reader.catalog import to_summary_brief
+from app.modules.knowledge.reader.content_cursor import consume_content_page, decode_content_cursor
 from app.modules.knowledge.reader.projection import ensure_document_projection
 from app.modules.knowledge.reader.schemas import (
     ChunkPageItemOut,
@@ -216,8 +217,9 @@ def get_document_content(
     page: int = 1,
     page_size: int = 50,
     max_bytes: int = MAX_CONTENT_BYTES,
+    cursor: str | None = None,
 ) -> DocumentContentPageOut:
-    """分页返回文档规范化原文块（按 64KB 字节上限截断，严禁降级拼叠重叠 RAG 切片）。"""
+    """按真实消费位置游标分页返回规范化原文块（64KB 有界，支持单块内 UTF-8 安全续读，绝不跳过块）。"""
     require_project_role(db, auth, project_id, min_role="viewer")
     doc = get_doc_or_404(db, project_id=project_id, document_id=document_id, include_deleted=False)
     target_version = version if version is not None else doc.current_version
@@ -232,23 +234,20 @@ def get_document_content(
             raise AppError(404, "SECTION_NOT_FOUND", "指定版本下不存在该章节")
 
     flat = _flatten_section_blocks(sections)
-    start_idx = (safe_page - 1) * safe_size
-    bounded: list[DocumentContentBlockOut] = []
-    used_bytes, truncated_by_bytes = 0, False
+    if cursor:
+        start_idx, start_offset = decode_content_cursor(cursor, expected_version=target_version, expected_proj_rev=proj_rev)
+    else:
+        start_idx, start_offset = (safe_page - 1) * safe_size, 0
 
-    for blk in flat[start_idx : start_idx + safe_size]:
-        blk_bytes = len(blk.text.encode("utf-8"))
-        if bounded and (used_bytes + blk_bytes) > safe_max:
-            truncated_by_bytes = True
-            break
-        if not bounded and blk_bytes > safe_max:
-            cut_text, _, _ = _truncate_utf8(blk.text, safe_max)
-            bounded.append(blk.model_copy(update={"text": cut_text}))
-            used_bytes, truncated_by_bytes = len(cut_text.encode("utf-8")), True
-            break
-        bounded.append(blk)
-        used_bytes += blk_bytes
-
+    bounded, used_bytes, truncated_by_bytes, next_cursor = consume_content_page(
+        flat,
+        start_idx=start_idx,
+        start_offset=start_offset,
+        safe_size=safe_size,
+        safe_max=safe_max,
+        target_version=target_version,
+        proj_rev=proj_rev,
+    )
     return DocumentContentPageOut(
         document_id=doc.id,
         document_version=target_version,
@@ -258,10 +257,11 @@ def get_document_content(
         page=safe_page,
         page_size=safe_size,
         total=len(flat),
-        has_more=truncated_by_bytes or (start_idx + len(bounded) < len(flat)),
+        has_more=next_cursor is not None,
         returned_bytes=used_bytes,
         max_bytes=safe_max,
         truncated_by_bytes=truncated_by_bytes,
+        next_cursor=next_cursor,
     )
 
 

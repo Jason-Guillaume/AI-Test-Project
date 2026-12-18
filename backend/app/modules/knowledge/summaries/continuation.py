@@ -227,12 +227,13 @@ def _validate_continuation_rules(
     if after_document_id is None or int(after_document_id) != int(expected_after):
         raise AppError(409, "CONTINUATION_CURSOR_MISMATCH", f"续跑游标不匹配：期望 after_document_id={expected_after}，实际收到 {after_document_id}")
 
-    if not budget_override:
-        policy_dict = extract_inherited_budget_policy_dict(root_job, parent)
-        if policy_dict is not None:
-            auth_usage = select_authoritative_budget_snapshot(root_job.usage_json, parent.usage_json)
-            if _is_cumulative_budget_exhausted(SummaryBudgetPolicy.from_dict(policy_dict), auth_usage):
-                raise AppError(409, "BUDGET_EXHAUSTED", "根任务累计预算已耗尽，无法继续续跑；如需继续请显式提供 budget_override")
+    if budget_override:
+        raise AppError(409, "BUDGET_OVERRIDE_NOT_ALLOWED", "续跑任务不支持通过 budget_override 放宽或修改冻结根预算，请调整知识库预算后发起新任务")
+    policy_dict = extract_inherited_budget_policy_dict(root_job, parent)
+    if policy_dict is not None:
+        auth_usage = select_authoritative_budget_snapshot(root_job.usage_json, parent.usage_json)
+        if _is_cumulative_budget_exhausted(SummaryBudgetPolicy.from_dict(policy_dict), auth_usage):
+            raise AppError(409, "BUDGET_EXHAUSTED", "根任务累计预算已耗尽，无法继续续跑")
 
 
 def validate_and_lock_continuation(
@@ -305,11 +306,22 @@ def resolve_submission_chain(
     if inherit_from_job is not None:
         root_id = int(inherit_from_job.root_job_id or inherit_from_job.id)
         locked_root = db.scalar(select(Job).where(Job.id == root_id).with_for_update())
+        active_sibling = db.scalar(
+            select(Job).where(
+                Job.project_id == project_id, Job.job_type == "knowledge_summary",
+                (Job.root_job_id == root_id) | (Job.id == root_id), Job.status.notin_(TERMINAL_JOB_STATUSES),
+            ).order_by(Job.id.desc()).limit(1)
+        )
+        if active_sibling is not None:
+            return None, locked_root, root_id, "", "", {}, {}, active_sibling
+        usage = select_authoritative_budget_snapshot(locked_root.usage_json if locked_root else None, inherit_from_job.usage_json)
+        pol_dict = extract_inherited_budget_policy_dict(locked_root, inherit_from_job)
+        if pol_dict is not None and _is_cumulative_budget_exhausted(SummaryBudgetPolicy.from_dict(pol_dict), usage):
+            raise AppError(409, "BUDGET_EXHAUSTED", "根任务累计预算已耗尽，无法继续重试")
         parent_job = db.get(Job, inherit_from_job.parent_job_id) if inherit_from_job.parent_job_id else None
         p_cont = extract_job_continuation_state(inherit_from_job)
         run_id = str(p_cont.get("run_id") or uuid.uuid4().hex[:16])
         frozen = str(p_cont.get("frozen_manifest_digest") or (inherit_from_job.payload or {}).get("frozen_manifest_digest") or plan.scope_digest)
-        usage = select_authoritative_budget_snapshot(locked_root.usage_json if locked_root else None, inherit_from_job.usage_json)
         return parent_job, locked_root, root_id, run_id, frozen, p_cont, usage, None
     locked_parent = locked_root = None
     if req.parent_job_id is not None:

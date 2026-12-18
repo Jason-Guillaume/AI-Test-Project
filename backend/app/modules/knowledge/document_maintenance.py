@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
+from app.core.errors import AppError
 from app.modules.knowledge.document_lifecycle import schedule_or_run_index
 from app.modules.knowledge.indexing import (
     activate_document_chunks,
@@ -158,9 +159,10 @@ def batch_delete_documents(
     project_id: int,
     *,
     document_ids: list[int],
+    knowledge_base_id: int | None = None,
     hard_delete: bool = False,
 ) -> dict[str, Any]:
-    """批量删除文档：默认软删除进入回收站并立即停用切片索引；支持物理硬删除。"""
+    """批量删除文档：默认软删除进入回收站并立即停用切片索引；支持显式知识库范围校验防跨库误删。"""
     org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
     docs = list(
         db.scalars(
@@ -170,6 +172,8 @@ def batch_delete_documents(
             )
         ).all()
     )
+    if knowledge_base_id is not None and any(d.knowledge_base_id != knowledge_base_id for d in docs):
+        raise AppError(400, "DOCUMENT_SCOPE_MISMATCH", "所选文档不属于当前知识库范围，请刷新列表后重试")
     found_ids = [d.id for d in docs]
     if not found_ids:
         return {"affected_documents": 0, "affected_chunks": 0, "hard_delete": hard_delete}
@@ -218,8 +222,9 @@ def restore_documents(
     project_id: int,
     *,
     document_ids: list[int],
+    knowledge_base_id: int | None = None,
 ) -> dict[str, Any]:
-    """从回收站批量恢复文档，并同步恢复对应切片索引激活状态。"""
+    """从回收站批量恢复文档，并同步恢复对应切片索引激活状态；支持显式知识库范围校验。"""
     org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
     docs = list(
         db.scalars(
@@ -230,6 +235,8 @@ def restore_documents(
             )
         ).all()
     )
+    if knowledge_base_id is not None and any(d.knowledge_base_id != knowledge_base_id for d in docs):
+        raise AppError(400, "DOCUMENT_SCOPE_MISMATCH", "所选文档不属于当前知识库范围，请刷新列表后重试")
     found_ids = [d.id for d in docs]
     if not found_ids:
         return {"restored_documents": 0, "reactivated_chunks": 0}

@@ -46,7 +46,6 @@ _JSON_FALLBACK_SUFFIX = "\n请严格仅输出单个合法 JSON 对象，不要�
 
 class SummaryLLMError(AppError):
     """摘要对话模型调用异常（携带脱敏故障分类）。"""
-
     def __init__(self, message: str, *, status_code: int = 502, code: str = "SUMMARY_LLM_ERROR", failure_category: str = "upstream_error") -> None:
         super().__init__(status_code, code, message)
         self.failure_category = failure_category
@@ -54,7 +53,6 @@ class SummaryLLMError(AppError):
 
 class SummaryModelUnavailableError(SummaryLLMError):
     """摘要对话模型不可用且禁止静默回退时抛出的显式异常。"""
-
     def __init__(self, message: str = "未配置可用的摘要对话模型，且已禁用原文抽取兜底") -> None:
         super().__init__(message, status_code=503, code="SUMMARY_MODEL_UNAVAILABLE", failure_category="model_unavailable")
 
@@ -130,16 +128,20 @@ def resolve_effective_summary_model(
         return _build_available_binding(cfg, "override")
     kb_model_id = getattr(kb, "summary_model_id", None) if kb is not None else None
     if kb_model_id is not None:
-        cfg = get_active_model_config(db, organization_id=organization_id, model_config_id=int(kb_model_id), expected_kind="chat")
+        try:
+            cfg = get_active_model_config(db, organization_id=organization_id, model_config_id=int(kb_model_id), expected_kind="chat")
+        except AppError as exc:
+            return SummaryModelBinding(available=False, source="unavailable", unavailable_reason=exc.message)
         if cfg is not None:
             return _build_available_binding(cfg, "kb")
+        return SummaryModelBinding(available=False, source="unavailable", unavailable_reason=f"知识库显式绑定的摘要模型 #{kb_model_id} 不存在、已停用或不属于当前组织")
     try:
         default_cfg = get_org_default_model_config(db, organization_id=organization_id, model_kind="chat")
     except AppError as exc:
         return SummaryModelBinding(available=False, source="unavailable", unavailable_reason=exc.message)
     if default_cfg is not None:
         return _build_available_binding(default_cfg, "org_default")
-    return SummaryModelBinding(available=False, source="unavailable", unavailable_reason="未配置可用的对话模型（chat），请先在模型中心启用对话模型或使用原文抽取兜底")
+    return SummaryModelBinding(available=False, source="unavailable", unavailable_reason="未配置可用的对话模型（chat），请先启用对话模型或使用原文抽取兜底")
 
 
 def _run_test_double_response(user_prompt: str, cfg: ModelConfigRecord) -> tuple[str, dict[str, Any]]:

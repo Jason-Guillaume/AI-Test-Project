@@ -259,17 +259,35 @@ class KnowledgeService:
 
     @staticmethod
     def batch_delete_documents(
-        db: Session, auth: AuthContext, project_id: int, *, document_ids: list[int], hard_delete: bool = False
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        *,
+        document_ids: list[int],
+        knowledge_base_id: int | None = None,
+        hard_delete: bool = False,
     ) -> dict[str, Any]:
         return doc_ops.batch_delete_documents(
-            db, auth, project_id, document_ids=document_ids, hard_delete=hard_delete
+            db,
+            auth,
+            project_id,
+            document_ids=document_ids,
+            knowledge_base_id=knowledge_base_id,
+            hard_delete=hard_delete,
         )
 
     @staticmethod
     def restore_documents(
-        db: Session, auth: AuthContext, project_id: int, *, document_ids: list[int]
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        *,
+        document_ids: list[int],
+        knowledge_base_id: int | None = None,
     ) -> dict[str, Any]:
-        return doc_ops.restore_documents(db, auth, project_id, document_ids=document_ids)
+        return doc_ops.restore_documents(
+            db, auth, project_id, document_ids=document_ids, knowledge_base_id=knowledge_base_id
+        )
 
     @staticmethod
     def sync_business_assets(

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ChunkingConfig(BaseModel):
@@ -16,6 +16,24 @@ class ChunkingConfig(BaseModel):
     max_embedding_tokens: int = Field(512, ge=64, le=8192)
     tokenizer_name: str = Field("cl100k_base", max_length=64)
     include_metadata_prefix: bool = True
+
+    @model_validator(mode="after")
+    def _validate_overlap_lt_max_size(self) -> ChunkingConfig:
+        if self.overlap >= self.max_size:
+            raise ValueError("重叠窗口 overlap 必须小于单块上限 max_size")
+        return self
+
+
+class ChunkingConfigPatch(BaseModel):
+    """分块策略局部更新补丁（仅覆盖显式传入字段）。"""
+
+    strategy: Literal["docling_hybrid", "structure_aware", "semantic_optional"] | None = None
+    unit: Literal["tokens", "chars"] | None = None
+    max_size: int | None = Field(None, ge=64, le=4000)
+    overlap: int | None = Field(None, ge=0, le=1000)
+    max_embedding_tokens: int | None = Field(None, ge=64, le=8192)
+    tokenizer_name: str | None = Field(None, max_length=64)
+    include_metadata_prefix: bool | None = None
 
 
 class KnowledgeChunkOut(BaseModel):

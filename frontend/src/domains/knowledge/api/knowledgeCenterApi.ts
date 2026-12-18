@@ -75,7 +75,7 @@ export const knowledgeCenterApi = {
   getDocumentContent: (
     projectId: number,
     documentId: number,
-    params: { version?: number; section_id?: number; page?: number; page_size?: number; max_bytes?: number } = {},
+    params: { version?: number; section_id?: number; page?: number; page_size?: number; max_bytes?: number; cursor?: string } = {},
   ) =>
     httpClient
       .get<DocumentContentPageOut>(`/projects/${projectId}/knowledge/documents/${documentId}/content`, { params })

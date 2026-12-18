@@ -6,9 +6,16 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.modules.knowledge.schemas_config import (
+    RetrievalConfig,
+    RetrievalConfigPatch,
+    SummaryConfig,
+    SummaryConfigPatch,
+)
 from app.modules.knowledge.schemas_search import (
     AgentKnowledgeSearchResponse,
     ChunkingConfig,
+    ChunkingConfigPatch,
     ChunkPreviewItemOut,
     ChunkPreviewRequest,
     ChunkPreviewResponse,
@@ -78,41 +85,6 @@ BUSINESS_ASSET_TYPES = (
 )
 
 
-class RetrievalConfig(BaseModel):
-    """知识库检索与分块可配置参数。"""
-
-    chunk_size: int = Field(600, ge=100, le=4000)
-    chunk_overlap: int = Field(80, ge=0, le=1000)
-    retrieval_mode: Literal["hybrid", "keyword_only", "vector_only"] = "hybrid"
-    vector_weight: float = Field(0.6, ge=0.0, le=1.0)
-    keyword_weight: float = Field(0.4, ge=0.0, le=1.0)
-    rrf_k: int = Field(60, ge=1, le=500)
-    top_k: int = Field(5, ge=1, le=50)
-    candidate_k: int = Field(20, ge=5, le=100)
-    score_threshold: float = Field(0.0, ge=0.0, le=1.0)
-    keyword_strategy: Literal["hybrid_fts_trgm", "fts_only", "trgm_only"] = "hybrid_fts_trgm"
-    rerank_enabled: bool = False
-    rerank_top_n: int = Field(10, ge=1, le=50)
-    rerank_failure_policy: Literal["degrade", "strict"] = "degrade"
-    deduplicate_by_document: bool = False
-    max_chunks_per_document: int = Field(3, ge=1, le=20)
-    embedding_dim: int = Field(256, ge=64, le=3072)
-    use_summary_routing: bool = False
-    summary_trust_policy: Literal["approved_only", "verified_or_approved"] = "approved_only"
-
-
-class SummaryConfig(BaseModel):
-    """知识库摘要自动化与预算配置（默认关闭自动摘要，需显式开启）。"""
-
-    auto_summarize: bool = False
-    prompt_version: str = Field("kc-summary-v1", max_length=32)
-    max_batch_documents: int = Field(20, ge=1, le=50)
-    max_input_tokens: int = Field(6000, ge=500, le=32000)
-    max_output_tokens: int = Field(1500, ge=256, le=8192)
-    timeout_seconds: int = Field(45, ge=5, le=180)
-    max_retries: int = Field(1, ge=0, le=3)
-
-
 class KnowledgeBaseCreate(BaseModel):
     """创建项目级知识库请求。"""
 
@@ -138,9 +110,9 @@ class KnowledgeBaseUpdate(BaseModel):
     embedding_model_id: int | None = None
     rerank_model_id: int | None = None
     summary_model_id: int | None = None
-    chunking_config: ChunkingConfig | None = None
-    retrieval_config: RetrievalConfig | None = None
-    summary_config: SummaryConfig | None = None
+    chunking_config: ChunkingConfigPatch | ChunkingConfig | None = None
+    retrieval_config: RetrievalConfigPatch | RetrievalConfig | None = None
+    summary_config: SummaryConfigPatch | SummaryConfig | None = None
     authorized_asset_types: list[str] | None = None
     is_default: bool | None = None
 
@@ -313,9 +285,10 @@ class KnowledgeDocVersionOut(BaseModel):
 
 
 class BatchDocumentIdsRequest(BaseModel):
-    """批量删除或回收站恢复请求。"""
+    """批量删除或回收站恢复请求（支持显式绑定当前知识库范围防跨库误操作）。"""
 
     document_ids: list[int] = Field(..., min_length=1, max_length=200)
+    knowledge_base_id: int | None = None
     hard_delete: bool = False
 
 

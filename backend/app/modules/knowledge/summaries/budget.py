@@ -17,9 +17,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.core.errors import AppError
+from app.modules.knowledge.summaries import budget_validation as _bv
 
-DEFAULT_SYSTEM_PROMPT_OVERHEAD_TOKENS = 350
-DEFAULT_USER_PROMPT_OVERHEAD_TOKENS = 250
+DEFAULT_SYSTEM_PROMPT_OVERHEAD_TOKENS, DEFAULT_USER_PROMPT_OVERHEAD_TOKENS = 350, 250
 
 
 class SummaryBudgetExceededError(AppError):
@@ -75,19 +75,27 @@ class SummaryBudgetPolicy:
     def from_kb_config(
         cls, config_json: dict[str, Any] | None, *, pricing: dict[str, float] | None = None
     ) -> SummaryBudgetPolicy:
-        """从知识库 `summary_config_json` 与可选模型定价构造有界预算策略。"""
+        """从知识库 `summary_config_json` 与可选模型定价严格构造有界预算策略（拒绝零值/负数/非有限/静默放宽）。"""
         cfg = config_json if isinstance(config_json, dict) else {}
-        max_in, max_out = max(500, int(cfg.get("max_input_tokens") or 24_000)), max(256, int(cfg.get("max_output_tokens") or 8_000))
-        max_total = max(max_in + max_out, int(cfg.get("max_total_tokens") or (max_in + max_out)))
-        max_calls = max(1, min(1000, int(cfg.get("max_calls") or 20)))
-        wall_clock = max(5.0, float(cfg.get("max_wall_clock_seconds") or cfg.get("timeout_seconds") or 180.0))
-        max_retries = max(0, min(3, int(cfg.get("max_retries", 2))))
-        raw_cost = cfg.get("max_cost_usd")
+        max_in = _bv.parse_bounded_int(cfg, "max_input_tokens", default=24_000, min_v=100, max_v=10_000_000)
+        max_out = _bv.parse_bounded_int(cfg, "max_output_tokens", default=8_000, min_v=64, max_v=2_000_000)
+        raw_total = cfg.get("max_total_tokens")
+        if raw_total is None:
+            max_total = max_in + max_out
+        else:
+            max_total = _bv.parse_bounded_int(cfg, "max_total_tokens", default=max_in + max_out, min_v=164, max_v=12_000_000)
+            if max_total < max_in + max_out:
+                raise AppError(422, "INVALID_BUDGET_POLICY", f"总 Token 上限（{max_total}）不得小于单次输入与输出上限之和（{max_in + max_out}）")
+        max_calls = _bv.parse_bounded_int(cfg, "max_calls", default=20, min_v=1, max_v=1000)
+        wall_key = "max_wall_clock_seconds" if "max_wall_clock_seconds" in cfg and cfg.get("max_wall_clock_seconds") is not None else "timeout_seconds"
+        wall_clock = _bv.parse_bounded_float(cfg, wall_key, default=180.0, min_v=5.0, max_v=3600.0)
+        max_retries = _bv.parse_bounded_int(cfg, "max_retries", default=2, min_v=0, max_v=3)
+        max_cost = _bv.parse_optional_positive_float(cfg, "max_cost_usd", max_v=1000.0)
         in_p = pricing.get("input_cost_per_1k_usd") if isinstance(pricing, dict) else None
         out_p = pricing.get("output_cost_per_1k_usd") if isinstance(pricing, dict) else None
         return cls(
             max_input_tokens=max_in, max_output_tokens=max_out, max_calls=max_calls, max_total_tokens=max_total,
-            max_cost_usd=float(raw_cost) if raw_cost is not None else None, max_wall_clock_seconds=wall_clock,
+            max_cost_usd=max_cost, max_wall_clock_seconds=wall_clock,
             input_cost_per_1k_usd=float(in_p) if in_p is not None else None,
             output_cost_per_1k_usd=float(out_p) if out_p is not None else None, max_retries=max_retries,
         )
@@ -164,7 +172,7 @@ def plan_budget(
         violations.append(f"预估输出 Token（{estimated_output}）超出上限（{policy.max_output_tokens}）")
     if estimated_total > policy.max_total_tokens:
         violations.append(f"预估总 Token（{estimated_total}）超出上限（{policy.max_total_tokens}）")
-    if policy.max_cost_usd is not None and policy.max_cost_usd > 0 and not cost_known:
+    if policy.max_cost_usd is not None and not cost_known:
         violations.append("已配置费用上限但模型单价未知，无法安全放行付费调用")
     elif policy.max_cost_usd is not None and cost_known and estimated_cost is not None and estimated_cost > policy.max_cost_usd:
         violations.append(f"预估费用（${estimated_cost:.6f}）超出上限（${policy.max_cost_usd:.6f}）")
@@ -274,7 +282,7 @@ class SummaryBudgetLedger:
         elapsed = self._elapsed_offset + max(0.0, self._clock() - self._started_at)
         if elapsed >= self.policy.max_wall_clock_seconds:
             raise SummaryBudgetExceededError(f"摘要任务执行耗时已达 {elapsed:.1f}s，超出墙钟上限 {self.policy.max_wall_clock_seconds:.1f}s", limit_kind="wall_clock")
-        if self.policy.max_cost_usd is not None and self.policy.max_cost_usd > 0 and not self.policy.pricing_known:
+        if self.policy.max_cost_usd is not None and not self.policy.pricing_known:
             raise SummaryBudgetExceededError("已配置费用上限但模型单价未知，已阻断付费调用", limit_kind="pricing_unknown")
         proj_calls = self._completed_calls + self._reserved_calls + 1
         if proj_calls > self.policy.max_calls:

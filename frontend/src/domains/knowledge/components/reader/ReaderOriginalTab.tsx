@@ -1,12 +1,16 @@
 /**
- * 文档规范化原文分页视图：
- * 严禁拼叠重叠 RAG 切片作为原文，按阅读投影块有界分页展示，支持证据高亮与返回知识总结。
+ * 文档规范化原文游标分页视图（KC-07 / KC-14）：
+ * 基于后端 next_cursor 增量拉取并无损拼接跨页截断块，严禁跳块或伪造证据定位状态。
  */
 import { ArrowLeftOutlined } from '@ant-design/icons';
-import { useQuery } from '@tanstack/react-query';
-import { Alert, Button, Pagination, Space, Tag, Typography } from 'antd';
-import { useState } from 'react';
-import { knowledgeCenterApi } from '@/domains/knowledge/api/knowledgeCenterApi';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { Alert, Button, Space, Tag, Typography } from 'antd';
+import { useMemo } from 'react';
+import {
+  knowledgeCenterApi,
+  type DocumentContentBlockOut,
+  type DocumentContentPageOut,
+} from '@/domains/knowledge/api/knowledgeCenterApi';
 import { formatPageRange } from '@/domains/knowledge/components/knowledgeLabels';
 import { SafeMarkdownView } from '@/domains/knowledge/components/reader/SafeMarkdownView';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -21,6 +25,23 @@ interface Props {
   onReturnToSummary?: () => void;
 }
 
+type ExtendedContentPage = DocumentContentPageOut & { next_cursor?: string | null };
+
+function mergeContinuousBlocks(pages: ExtendedContentPage[]): DocumentContentBlockOut[] {
+  const merged: DocumentContentBlockOut[] = [];
+  for (const p of pages) {
+    for (const blk of p.items) {
+      const prev = merged[merged.length - 1];
+      if (prev && prev.section_id === blk.section_id && prev.block_id === blk.block_id) {
+        merged[merged.length - 1] = { ...prev, text: `${prev.text}${blk.text}` };
+      } else {
+        merged.push(blk);
+      }
+    }
+  }
+  return merged;
+}
+
 export function ReaderOriginalTab({
   projectId,
   documentId,
@@ -29,54 +50,67 @@ export function ReaderOriginalTab({
   highlightedBlockId,
   onReturnToSummary,
 }: Props) {
-  const [page, setPage] = useState(1);
-
-  const contentQuery = useQuery({
-    queryKey: queryKeys.knowledgeCenter.content(projectId, documentId, { version, sectionId, page }),
-    queryFn: () =>
+  const contentQuery = useInfiniteQuery<ExtendedContentPage>({
+    queryKey: queryKeys.knowledgeCenter.content(projectId, documentId, { version, sectionId, mode: 'cursor' }),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
       knowledgeCenterApi.getDocumentContent(projectId, documentId, {
         version,
         section_id: sectionId,
-        page,
         page_size: 20,
-      }),
+        cursor: pageParam as string | undefined,
+      }) as Promise<ExtendedContentPage>,
+    getNextPageParam: (lastPage) => (lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined),
   });
 
-  if (contentQuery.isPending) return <LoadingState tip="正在加载规范化原文..." />;
-  if (contentQuery.isError) {
-    return <ErrorState error={contentQuery.error} onRetry={contentQuery.refetch} />;
-  }
+  const blocks = useMemo(
+    () => mergeContinuousBlocks(contentQuery.data?.pages ?? []),
+    [contentQuery.data?.pages],
+  );
 
-  const data = contentQuery.data;
+  if (contentQuery.isPending) return <LoadingState tip="正在加载规范化原文..." />;
+  if (contentQuery.isError) return <ErrorState error={contentQuery.error} onRetry={contentQuery.refetch} />;
+
+  const lastPage = contentQuery.data.pages[contentQuery.data.pages.length - 1];
+  const hasMore = Boolean(contentQuery.hasNextPage);
+  const hitBlock = Boolean(highlightedBlockId && blocks.some((b) => b.block_id === highlightedBlockId));
 
   return (
     <Space direction="vertical" style={{ width: '100%' }} size={10}>
-      {highlightedBlockId && onReturnToSummary && (
+      {highlightedBlockId && (
         <Alert
-          type="info"
+          type={hitBlock ? 'info' : 'warning'}
           showIcon
-          message={`已定位到证据原文块：${highlightedBlockId}`}
+          message={
+            hitBlock
+              ? `已定位到证据原文块：${highlightedBlockId}`
+              : hasMore
+                ? `当前已加载分页中尚未包含证据块 ${highlightedBlockId}，请点击下方「加载后续原文」继续定位`
+                : `未能精确定位到证据原文块（${highlightedBlockId}），原文结构或版本可能已变化`
+          }
           action={
-            <Button size="small" icon={<ArrowLeftOutlined />} onClick={onReturnToSummary}>
-              返回知识总结
-            </Button>
+            onReturnToSummary ? (
+              <Button size="small" icon={<ArrowLeftOutlined />} onClick={onReturnToSummary}>
+                返回知识总结
+              </Button>
+            ) : undefined
           }
         />
       )}
 
-      {data.truncated_by_bytes && (
+      {lastPage?.truncated_by_bytes && hasMore && (
         <Alert
           type="warning"
           showIcon
-          message="当前页已触及单页 64KB 有界原文上限，请使用下方分页继续阅读后续内容。"
+          message="当前页已触及单页 64KB 有界原文上限，请点击下方按钮按游标续读后续内容（无损拼接）。"
         />
       )}
 
-      {data.items.length === 0 ? (
+      {blocks.length === 0 ? (
         <EmptyState description="当前范围暂无可展示的规范化原文块" />
       ) : (
         <Space direction="vertical" style={{ width: '100%' }} size={8}>
-          {data.items.map((block) => {
+          {blocks.map((block) => {
             const isHighlighted = Boolean(highlightedBlockId && block.block_id === highlightedBlockId);
             return (
               <div
@@ -107,15 +141,16 @@ export function ReaderOriginalTab({
         </Space>
       )}
 
-      {data.total > data.page_size && (
-        <Pagination
-          size="small"
-          current={page}
-          pageSize={data.page_size}
-          total={data.total}
-          onChange={setPage}
-          showTotal={(t) => `共 ${t} 个原文块`}
-        />
+      {hasMore && (
+        <Space style={{ justifyContent: 'center', width: '100%', paddingTop: 4 }}>
+          <Button
+            size="small"
+            loading={contentQuery.isFetchingNextPage}
+            onClick={() => void contentQuery.fetchNextPage()}
+          >
+            加载后续原文（已展示 {blocks.length} / {lastPage?.total ?? blocks.length} 块）
+          </Button>
+        </Space>
       )}
     </Space>
   );

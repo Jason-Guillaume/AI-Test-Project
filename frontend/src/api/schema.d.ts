@@ -6862,7 +6862,7 @@ export interface paths {
         };
         /**
          * Get Document Detail Endpoint
-         * @description 获取受保护知识文档详情与活跃阅读投影元数据。
+         * @description 获取受保护知识文档详情与指定版本（默认当前版）阅读投影元数据。
          */
         get: operations["get_document_detail_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__get"];
         put?: never;
@@ -6923,7 +6923,7 @@ export interface paths {
         };
         /**
          * Get Document Content Endpoint
-         * @description 分页获取文档有界规范化原文块（字节上限 64KB）。
+         * @description 按游标分页获取文档有界规范化原文块（字节上限 64KB）。
          */
         get: operations["get_document_content_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__content_get"];
         put?: never;
@@ -9690,11 +9690,13 @@ export interface components {
         };
         /**
          * BatchDocumentIdsRequest
-         * @description 批量删除或回收站恢复请求。
+         * @description 批量删除或回收站恢复请求（支持显式绑定当前知识库范围防跨库误操作）。
          */
         BatchDocumentIdsRequest: {
             /** Document Ids */
             document_ids: number[];
+            /** Knowledge Base Id */
+            knowledge_base_id?: number | null;
             /**
              * Hard Delete
              * @default false
@@ -10809,6 +10811,26 @@ export interface components {
              * @default true
              */
             include_metadata_prefix: boolean;
+        };
+        /**
+         * ChunkingConfigPatch
+         * @description 分块策略局部更新补丁（仅覆盖显式传入字段）。
+         */
+        ChunkingConfigPatch: {
+            /** Strategy */
+            strategy?: ("docling_hybrid" | "structure_aware" | "semantic_optional") | null;
+            /** Unit */
+            unit?: ("tokens" | "chars") | null;
+            /** Max Size */
+            max_size?: number | null;
+            /** Overlap */
+            overlap?: number | null;
+            /** Max Embedding Tokens */
+            max_embedding_tokens?: number | null;
+            /** Tokenizer Name */
+            tokenizer_name?: string | null;
+            /** Include Metadata Prefix */
+            include_metadata_prefix?: boolean | null;
         };
         /** ConfigRevisionOut */
         ConfigRevisionOut: {
@@ -12043,6 +12065,8 @@ export interface components {
              * @default false
              */
             truncated_by_bytes: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /**
          * DocumentDetailOut
@@ -12074,6 +12098,16 @@ export interface components {
             artifact_id?: number | null;
             /** Current Version */
             current_version: number;
+            /**
+             * Viewing Version
+             * @default 1
+             */
+            viewing_version: number;
+            /**
+             * Is Historical Version
+             * @default false
+             */
+            is_historical_version: boolean;
             /** Content Hash */
             content_hash: string;
             /** Index Status */
@@ -13582,9 +13616,12 @@ export interface components {
             rerank_model_id?: number | null;
             /** Summary Model Id */
             summary_model_id?: number | null;
-            chunking_config?: components["schemas"]["ChunkingConfig"] | null;
-            retrieval_config?: components["schemas"]["RetrievalConfig"] | null;
-            summary_config?: components["schemas"]["SummaryConfig"] | null;
+            /** Chunking Config */
+            chunking_config?: components["schemas"]["ChunkingConfigPatch"] | components["schemas"]["ChunkingConfig"] | null;
+            /** Retrieval Config */
+            retrieval_config?: components["schemas"]["RetrievalConfigPatch"] | components["schemas"]["RetrievalConfig"] | null;
+            /** Summary Config */
+            summary_config?: components["schemas"]["SummaryConfigPatch"] | components["schemas"]["SummaryConfig"] | null;
             /** Authorized Asset Types */
             authorized_asset_types?: string[] | null;
             /** Is Default */
@@ -17577,6 +17614,50 @@ export interface components {
              * @enum {string}
              */
             summary_trust_policy: "approved_only" | "verified_or_approved";
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * RetrievalConfigPatch
+         * @description 检索配置局部更新补丁（仅覆盖显式传入字段，保留未编辑项）。
+         */
+        RetrievalConfigPatch: {
+            /** Chunk Size */
+            chunk_size?: number | null;
+            /** Chunk Overlap */
+            chunk_overlap?: number | null;
+            /** Retrieval Mode */
+            retrieval_mode?: ("hybrid" | "keyword_only" | "vector_only") | null;
+            /** Vector Weight */
+            vector_weight?: number | null;
+            /** Keyword Weight */
+            keyword_weight?: number | null;
+            /** Rrf K */
+            rrf_k?: number | null;
+            /** Top K */
+            top_k?: number | null;
+            /** Candidate K */
+            candidate_k?: number | null;
+            /** Score Threshold */
+            score_threshold?: number | null;
+            /** Keyword Strategy */
+            keyword_strategy?: ("hybrid_fts_trgm" | "fts_only" | "trgm_only") | null;
+            /** Rerank Enabled */
+            rerank_enabled?: boolean | null;
+            /** Rerank Top N */
+            rerank_top_n?: number | null;
+            /** Rerank Failure Policy */
+            rerank_failure_policy?: ("degrade" | "strict") | null;
+            /** Deduplicate By Document */
+            deduplicate_by_document?: boolean | null;
+            /** Max Chunks Per Document */
+            max_chunks_per_document?: number | null;
+            /** Embedding Dim */
+            embedding_dim?: number | null;
+            /** Use Summary Routing */
+            use_summary_routing?: boolean | null;
+            /** Summary Trust Policy */
+            summary_trust_policy?: ("approved_only" | "verified_or_approved") | null;
         };
         /**
          * RetrievalDiagnosticsOut
@@ -18318,7 +18399,7 @@ export interface components {
         };
         /**
          * SummaryConfig
-         * @description 知识库摘要自动化与预算配置（默认关闭自动摘要，需显式开启）。
+         * @description 知识库摘要自动化与有界预算配置（默认关闭自动摘要，绝不静默丢弃或放宽预算）。
          */
         SummaryConfig: {
             /**
@@ -18346,6 +18427,17 @@ export interface components {
              * @default 1500
              */
             max_output_tokens: number;
+            /** Max Total Tokens */
+            max_total_tokens?: number | null;
+            /**
+             * Max Calls
+             * @default 20
+             */
+            max_calls: number;
+            /** Max Cost Usd */
+            max_cost_usd?: number | null;
+            /** Max Wall Clock Seconds */
+            max_wall_clock_seconds?: number | null;
             /**
              * Timeout Seconds
              * @default 45
@@ -18356,6 +18448,36 @@ export interface components {
              * @default 1
              */
             max_retries: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * SummaryConfigPatch
+         * @description 摘要配置局部更新补丁（仅覆盖显式传入字段，保留原有预算与兼容字段）。
+         */
+        SummaryConfigPatch: {
+            /** Auto Summarize */
+            auto_summarize?: boolean | null;
+            /** Prompt Version */
+            prompt_version?: string | null;
+            /** Max Batch Documents */
+            max_batch_documents?: number | null;
+            /** Max Input Tokens */
+            max_input_tokens?: number | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+            /** Max Total Tokens */
+            max_total_tokens?: number | null;
+            /** Max Calls */
+            max_calls?: number | null;
+            /** Max Cost Usd */
+            max_cost_usd?: number | null;
+            /** Max Wall Clock Seconds */
+            max_wall_clock_seconds?: number | null;
+            /** Timeout Seconds */
+            timeout_seconds?: number | null;
+            /** Max Retries */
+            max_retries?: number | null;
         };
         /**
          * SummaryJobContinueRequest
@@ -37706,7 +37828,9 @@ export interface operations {
     };
     get_document_detail_endpoint_api_v1_projects__project_id__knowledge_documents__document_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                version?: number | null;
+            };
             header?: never;
             path: {
                 project_id: number;
@@ -37851,6 +37975,7 @@ export interface operations {
                 page?: number;
                 page_size?: number;
                 max_bytes?: number;
+                cursor?: string | null;
             };
             header?: never;
             path: {

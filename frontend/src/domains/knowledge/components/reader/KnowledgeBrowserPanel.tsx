@@ -127,6 +127,9 @@ export function KnowledgeBrowserPanel({
     />
   );
 
+  const isHistoricalVersion = Boolean(
+    docDetailQuery.data && version !== undefined && version !== docDetailQuery.data.current_version,
+  );
   const sourceNode = (
     <KnowledgeSourcePane
       projectId={projectId}
@@ -134,7 +137,7 @@ export function KnowledgeBrowserPanel({
       documentDetail={docDetailQuery.data}
       sectionDetail={secDetailQuery.data}
       activeEvidence={activeEvidence}
-      canEdit={canEdit}
+      canEdit={canEdit && !isHistoricalVersion}
       onJumpToOriginalBlock={handleJumpToOriginalBlock}
       onReturnToSummary={handleReturnToSummary}
     />
@@ -204,6 +207,7 @@ export function KnowledgeBrowserPanel({
           <KnowledgeReaderPane
             projectId={projectId}
             documentDetail={docDetailQuery.data}
+            viewingVersion={version}
             sectionDetail={secDetailQuery.data}
             loading={Boolean(docId && docDetailQuery.isPending)}
             activeTab={readerTab}

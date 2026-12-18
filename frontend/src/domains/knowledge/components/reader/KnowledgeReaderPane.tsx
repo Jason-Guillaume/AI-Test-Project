@@ -20,6 +20,7 @@ export type ReaderInnerTab = 'summary' | 'original' | 'chunks' | 'compare';
 interface Props {
   projectId: number;
   documentDetail?: DocumentDetailOut;
+  viewingVersion?: number;
   sectionDetail?: SectionDetailOut;
   loading: boolean;
   activeTab: ReaderInnerTab;
@@ -33,6 +34,7 @@ interface Props {
 export function KnowledgeReaderPane({
   projectId,
   documentDetail,
+  viewingVersion,
   sectionDetail,
   loading,
   activeTab,
@@ -47,6 +49,12 @@ export function KnowledgeReaderPane({
     return <EmptyState description="请在左侧目录选择一篇文档或章节开始阅读" />;
   }
 
+  const detailExtra = documentDetail as DocumentDetailOut & {
+    viewing_version?: number;
+    is_historical_version?: boolean;
+  };
+  const activeVersion = viewingVersion ?? detailExtra.viewing_version ?? documentDetail.current_version;
+  const isHistorical = Boolean(detailExtra.is_historical_version || activeVersion !== documentDetail.current_version);
   const isSectionScope = Boolean(sectionDetail);
   const currentSummary = isSectionScope ? sectionDetail!.current_summary : documentDetail.current_summary;
   const fallbackText = isSectionScope ? sectionDetail!.normalized_text : undefined;
@@ -73,8 +81,13 @@ export function KnowledgeReaderPane({
             </Space>
             <Space size={8} wrap>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                文档：{documentDetail.title}（v{documentDetail.current_version}）
+                文档：{documentDetail.title}（v{activeVersion}）
               </Typography.Text>
+              {isHistorical && (
+                <Tag color="orange" style={{ marginInlineEnd: 0 }}>
+                  历史版本只读（当前最新 v{documentDetail.current_version}）
+                </Tag>
+              )}
               <Tag style={{ marginInlineEnd: 0 }}>
                 {CATEGORY_LABELS[documentDetail.category] ?? documentDetail.category}
               </Tag>
@@ -116,7 +129,7 @@ export function KnowledgeReaderPane({
               <ReaderOriginalTab
                 projectId={projectId}
                 documentId={documentDetail.id}
-                version={documentDetail.current_version}
+                version={activeVersion}
                 sectionId={sectionDetail?.section.id}
                 highlightedBlockId={highlightedBlockId}
                 onReturnToSummary={onReturnToSummary}
