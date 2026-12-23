@@ -2,19 +2,34 @@
  * 新建飞书机器人通知渠道弹窗：加密落库 Webhook URL 与可选加签密钥。
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { App, Form, Input, Modal, Switch } from 'antd';
+import { App, Checkbox, Form, Input, Modal, Switch } from 'antd';
 import { pipelinesApi } from '@/domains/pipelines/api/pipelinesApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import type { Schemas } from '@/shared/api/types';
+
+type SubscribedEvent = NonNullable<Schemas['NotificationChannelCreate']['subscribed_events']>[number];
+
+const EVENT_OPTIONS: Array<{ value: SubscribedEvent; label: string }> = [
+  { value: 'job_failed', label: '流水线/任务失败' },
+  { value: 'defect_shared', label: '缺陷分享推送' },
+  { value: 'defect_status_changed', label: '缺陷状态变更' },
+];
 
 interface FeishuChannelModalProps {
   projectId: number;
   open: boolean;
   onClose: () => void;
   onCreated?: (channel: Schemas['NotificationChannelOut']) => void;
+  defaultSubscribedEvents?: SubscribedEvent[];
 }
 
-export function FeishuChannelModal({ projectId, open, onClose, onCreated }: FeishuChannelModalProps) {
+export function FeishuChannelModal({
+  projectId,
+  open,
+  onClose,
+  onCreated,
+  defaultSubscribedEvents = ['job_failed'],
+}: FeishuChannelModalProps) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const [form] = Form.useForm();
@@ -25,13 +40,19 @@ export function FeishuChannelModal({ projectId, open, onClose, onCreated }: Feis
   };
 
   const createMutation = useMutation({
-    mutationFn: (v: { name: string; webhook_url: string; signing_secret?: string; is_enabled?: boolean }) =>
+    mutationFn: (v: {
+      name: string;
+      webhook_url: string;
+      signing_secret?: string;
+      subscribed_events?: SubscribedEvent[];
+      is_enabled?: boolean;
+    }) =>
       pipelinesApi.createNotificationChannel(projectId, {
         name: v.name.trim(),
         channel_type: 'feishu_bot',
         webhook_url: v.webhook_url.trim(),
         signing_secret: v.signing_secret?.trim() || null,
-        subscribed_events: ['job_failed'],
+        subscribed_events: v.subscribed_events?.length ? v.subscribed_events : defaultSubscribedEvents,
         is_enabled: v.is_enabled ?? true,
       }),
     onSuccess: (created) => {
@@ -75,6 +96,13 @@ export function FeishuChannelModal({ projectId, open, onClose, onCreated }: Feis
         </Form.Item>
         <Form.Item name="signing_secret" label="加签密钥（可选，加密存储）">
           <Input.Password placeholder="若飞书机器人开启了签名校验，请在此填入密钥" />
+        </Form.Item>
+        <Form.Item
+          name="subscribed_events"
+          label="订阅通知事件"
+          initialValue={defaultSubscribedEvents}
+        >
+          <Checkbox.Group options={EVENT_OPTIONS} />
         </Form.Item>
         <Form.Item name="is_enabled" label="启用渠道" valuePropName="checked" initialValue={true}>
           <Switch />

@@ -1,21 +1,28 @@
 /**
  * 缺陷列表筛选与跨页批量操作工具栏子组件。
  */
-import { ShareAltOutlined } from '@ant-design/icons';
+import { SendOutlined } from '@ant-design/icons';
 import { App, Button, Input, Select, Space, Tag } from 'antd';
+import {
+  DEFECT_CATEGORY_OPTIONS,
+  DEFECT_SEVERITY_OPTIONS,
+  DEFECT_STATUSES,
+} from '@/domains/defects/constants/defectOptions';
 
-export const DEFECT_STATUSES = ['待确认', '已确认', '处理中', '待复测', '已修复', '已关闭', '已拒绝', '重新打开'];
+export { DEFECT_STATUSES };
 
 interface DefectFilterToolbarProps {
   statusFilter?: string;
   severityFilter?: string;
   priorityFilter?: string;
+  categoryFilter?: string;
   selectedCount: number;
   batchDeleteLoading: boolean;
   onSearch: (val: string) => void;
   onStatusChange: (val?: string) => void;
   onSeverityChange: (val?: string) => void;
   onPriorityChange: (val?: string) => void;
+  onCategoryChange: (val?: string) => void;
   onClearSelection: () => void;
   onBatchStatus: (nextStatus: string) => void;
   onOpenShare: () => void;
@@ -26,12 +33,14 @@ export function DefectFilterToolbar({
   statusFilter,
   severityFilter,
   priorityFilter,
+  categoryFilter,
   selectedCount,
   batchDeleteLoading,
   onSearch,
   onStatusChange,
   onSeverityChange,
   onPriorityChange,
+  onCategoryChange,
   onClearSelection,
   onBatchStatus,
   onOpenShare,
@@ -52,11 +61,19 @@ export function DefectFilterToolbar({
         />
         <Select
           allowClear
+          placeholder="归类"
+          style={{ width: 105 }}
+          value={categoryFilter}
+          onChange={onCategoryChange}
+          options={DEFECT_CATEGORY_OPTIONS.map(({ value, label }) => ({ value, label }))}
+        />
+        <Select
+          allowClear
           placeholder="严重度"
           style={{ width: 105 }}
           value={severityFilter}
           onChange={onSeverityChange}
-          options={['critical', 'high', 'medium', 'low'].map((s) => ({ value: s, label: s }))}
+          options={DEFECT_SEVERITY_OPTIONS}
         />
         <Select
           allowClear
@@ -90,8 +107,8 @@ export function DefectFilterToolbar({
             }}
             options={DEFECT_STATUSES.map((s) => ({ value: s, label: s }))}
           />
-          <Button size="small" icon={<ShareAltOutlined />} onClick={onOpenShare}>
-            生成分享链接
+          <Button size="small" type="primary" ghost icon={<SendOutlined />} onClick={onOpenShare}>
+            推送飞书 / 分享
           </Button>
           <Button
             size="small"

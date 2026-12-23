@@ -21,6 +21,7 @@ export const defectsApi = {
       status?: string;
       severity?: string;
       priority?: string;
+      category?: string;
       sort_by?: string;
       sort_order?: 'asc' | 'desc';
     },
@@ -47,6 +48,22 @@ export const defectsApi = {
     httpClient.get<DefectCommentOut[]>(`/projects/${projectId}/defects/${defectId}/comments`).then((r) => r.data),
   addComment: (projectId: number, defectId: number, content: string) =>
     httpClient.post<DefectCommentOut>(`/projects/${projectId}/defects/${defectId}/comments`, { content }).then((r) => r.data),
+  uploadAttachment: (projectId: number, defectId: number, file: File, isInternal = true) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('is_internal', String(isInternal));
+    return httpClient
+      .post<Schemas['DefectAttachmentOut']>(`/projects/${projectId}/defects/${defectId}/attachments`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => r.data);
+  },
+  searchTestCases: (projectId: number, keyword?: string) =>
+    httpClient
+      .get<Paginated<Schemas['TestCaseOut']>>(`/projects/${projectId}/test-cases`, {
+        params: { page: 1, page_size: 20, keyword: keyword || undefined },
+      })
+      .then((r) => r.data.items),
 
   listShares: (projectId: number) =>
     httpClient.get<DefectShareBatchOut[]>(`/projects/${projectId}/defect-shares`).then((r) => r.data),

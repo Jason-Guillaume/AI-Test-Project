@@ -67,6 +67,12 @@ export function DefectSharesTable({ projectId, items, loading }: DefectSharesTab
             width: 110,
             render: (v: boolean) => <Tag color={v ? 'blue' : 'default'}>{v ? '审核后回写' : '直接回写'}</Tag>,
           },
+          {
+            title: '飞书推送',
+            dataIndex: 'feishu_webhook_notified',
+            width: 90,
+            render: (v: boolean) => <Tag color={v ? 'success' : 'default'}>{v ? '已推送' : '未推送'}</Tag>,
+          },
           { title: '过期时间', dataIndex: 'expires_at', width: 165, render: (v: string) => formatDateTime(v) },
           {
             title: '状态',
