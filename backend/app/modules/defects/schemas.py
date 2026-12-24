@@ -32,6 +32,7 @@ class DefectCreate(BaseModel):
     reproduction_steps: str = ""
     actual_result: str = ""
     expected_result: str = ""
+    root_cause: str = ""
     api_evidence: dict[str, Any] | None = None
     assignee_user_id: int | None = None
     linked_case_id: int | None = None
@@ -50,6 +51,7 @@ class DefectUpdate(BaseModel):
     reproduction_steps: str | None = None
     actual_result: str | None = None
     expected_result: str | None = None
+    root_cause: str | None = None
     fix_record: str | None = None
     assignee_user_id: int | None = None
     linked_case_id: int | None = None
@@ -80,6 +82,10 @@ class DefectBatchUpdateRequest(BaseModel):
 class DefectBatchDeleteRequest(BaseModel):
     defect_ids: list[int] = Field(..., min_length=1, max_length=200)
     reason: str = Field(default="", max_length=255)
+
+
+class DefectAttachmentVisibilityUpdate(BaseModel):
+    is_internal: bool
 
 
 class DefectAttachmentOut(BaseModel):
@@ -113,6 +119,7 @@ class DefectOut(BaseModel):
     reproduction_steps: str
     actual_result: str
     expected_result: str
+    root_cause: str = ""
     api_evidence: dict[str, Any] | None = None
     fix_record: str
     assignee_user_id: int | None = None
@@ -182,6 +189,7 @@ class DefectShareCreate(BaseModel):
     defect_ids: list[int] = Field(..., min_length=1, max_length=100)
     expires_hours: int = Field(default=72, ge=1, le=720)
     require_review_before_writeback: bool = True
+    include_attachments: bool = True
     allowed_fields: list[str] | None = None
     feishu_channel_id: int | None = None
     feishu_webhook_url: str | None = None
@@ -195,6 +203,7 @@ class DefectShareBatchOut(BaseModel):
     title: str
     share_token: str
     require_review_before_writeback: bool
+    include_attachments: bool = False
     allowed_fields: list[str]
     feishu_channel_id: int | None = None
     expires_at: datetime
@@ -240,6 +249,16 @@ class DefectShareItemOut(BaseModel):
     reviewed_at: datetime | None = None
 
 
+class PublicDefectAttachmentOut(BaseModel):
+    """匿名分享页仅暴露被显式标记为可公开分享（is_internal=False）的附件元数据。"""
+
+    id: int
+    file_name: str
+    content_type: str
+    size_bytes: int
+    is_screenshot: bool
+
+
 class PublicSharedDefectItem(BaseModel):
     """匿名分享页仅暴露授权缺陷的最小可见非敏感字段，严禁包含凭据、敏感环境与内部附件。"""
 
@@ -255,6 +274,8 @@ class PublicSharedDefectItem(BaseModel):
     reproduction_steps: str = ""
     actual_result: str = ""
     expected_result: str = ""
+    root_cause: str = ""
+    attachments: list[PublicDefectAttachmentOut] = Field(default_factory=list)
     proposed_status: str | None = None
     proposed_fix_note: str = ""
     submitted_by_name: str = ""
@@ -267,6 +288,7 @@ class PublicShareBatchView(BaseModel):
     title: str
     expires_at: datetime
     require_review_before_writeback: bool
+    include_attachments: bool = False
     allowed_external_statuses: list[str]
     items: list[PublicSharedDefectItem]
 

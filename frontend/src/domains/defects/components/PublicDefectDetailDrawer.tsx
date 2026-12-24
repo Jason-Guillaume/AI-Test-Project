@@ -1,14 +1,38 @@
 /**
- * 公开分享缺陷详情与修复反馈抽屉：按企业级缺陷单版式展示复现步骤、实际/预期对比与历史反馈，并支持直接提交反馈。
+ * 公开分享缺陷详情与修复反馈抽屉：支持上一条/下一条快速流转、原因记录、截图灯箱预览、附件下载与内联反馈提交。
  */
+import {
+  CopyOutlined,
+  DownloadOutlined,
+  LeftOutlined,
+  PaperClipOutlined,
+  RightOutlined,
+} from '@ant-design/icons';
 import { useMutation } from '@tanstack/react-query';
-import { Alert, App, Button, Card, Col, Drawer, Form, Input, Row, Select, Space, Tag, Typography } from 'antd';
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Col,
+  Drawer,
+  Form,
+  Image,
+  Input,
+  List,
+  Row,
+  Select,
+  Space,
+  Tag,
+  Typography,
+} from 'antd';
 import { useEffect } from 'react';
 import { defectsApi } from '@/domains/defects/api/defectsApi';
 import { DEFECT_CATEGORY_COLOR, DEFECT_CATEGORY_LABEL } from '@/domains/defects/constants/defectOptions';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import type { Schemas } from '@/shared/api/types';
 import { StatusTag } from '@/shared/components/StatusTag';
+import { copyTextWithFallback } from '@/shared/lib/fileDownload';
 import { formatDateTime } from '@/shared/lib/formatters';
 
 export type PublicDefectItem = Schemas['PublicSharedDefectItem'];
@@ -20,10 +44,21 @@ const WRITEBACK_TAG_MAP: Record<string, { color: string; label: string }> = {
   rejected: { color: 'error', label: '已驳回' },
 };
 
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 interface PublicDefectDetailDrawerProps {
   token: string;
   item: PublicDefectItem | null;
   requireReview: boolean;
+  positionLabel?: string;
+  hasPrev?: boolean;
+  hasNext?: boolean;
+  onPrev?: () => void;
+  onNext?: () => void;
   onClose: () => void;
   onFeedbackSubmitted: () => void;
 }
@@ -32,6 +67,11 @@ export function PublicDefectDetailDrawer({
   token,
   item,
   requireReview,
+  positionLabel,
+  hasPrev = false,
+  hasNext = false,
+  onPrev,
+  onNext,
   onClose,
   onFeedbackSubmitted,
 }: PublicDefectDetailDrawerProps) {
@@ -58,16 +98,20 @@ export function PublicDefectDetailDrawer({
     onSuccess: () => {
       message.success(requireReview ? '修复反馈已提交，等待测试人员审核后回写' : '修复反馈已提交并回写');
       onFeedbackSubmitted();
-      onClose();
+      if (hasNext && onNext) onNext();
+      else onClose();
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
   const wb = WRITEBACK_TAG_MAP[item?.writeback_status ?? 'none'] ?? WRITEBACK_TAG_MAP.none;
+  const attachments = item?.attachments ?? [];
+  const screenshots = attachments.filter((att) => att.is_screenshot);
+  const files = attachments.filter((att) => !att.is_screenshot);
 
   return (
     <Drawer
-      width={760}
+      width={800}
       open={Boolean(item)}
       onClose={onClose}
       destroyOnHidden
@@ -75,16 +119,42 @@ export function PublicDefectDetailDrawer({
         item ? (
           <Space size={8} wrap>
             <Tag style={{ marginInlineEnd: 0, fontVariantNumeric: 'tabular-nums' }}>{item.defect_key}</Tag>
-            <span>{item.title}</span>
+            <Button
+              size="small"
+              type="text"
+              icon={<CopyOutlined />}
+              onClick={async () => {
+                const ok = await copyTextWithFallback(item.defect_key);
+                message[ok ? 'success' : 'warning'](ok ? `已复制编号 ${item.defect_key}` : '复制失败');
+              }}
+            />
+            <span style={{ fontWeight: 600 }}>{item.title}</span>
           </Space>
         ) : (
           '缺陷详情'
         )
       }
+      extra={
+        item && (
+          <Space size={4}>
+            {positionLabel && (
+              <Typography.Text type="secondary" style={{ fontSize: 12, marginRight: 4 }}>
+                {positionLabel}
+              </Typography.Text>
+            )}
+            <Button size="small" icon={<LeftOutlined />} disabled={!hasPrev} onClick={onPrev}>
+              上一条
+            </Button>
+            <Button size="small" disabled={!hasNext} onClick={onNext}>
+              下一条 <RightOutlined />
+            </Button>
+          </Space>
+        )
+      }
     >
       {item && (
-        <Space direction="vertical" size={16} style={{ width: '100%' }}>
-          <Space wrap size={8}>
+        <Space direction="vertical" size={14} style={{ width: '100%' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '8px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #eef2f6' }}>
             <StatusTag value={item.severity} />
             <StatusTag value={item.priority} />
             <StatusTag value={item.status} />
@@ -95,32 +165,24 @@ export function PublicDefectDetailDrawer({
             )}
             {item.module_name && <Tag>模块：{item.module_name}</Tag>}
             <Tag color={wb.color}>反馈：{wb.label}</Tag>
-          </Space>
+          </div>
 
           <Card size="small" title="复现步骤">
-            <Typography.Paragraph style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+            <Typography.Paragraph style={{ margin: 0, whiteSpace: 'pre-wrap', lineHeight: 1.7 }}>
               {item.reproduction_steps || '暂无复现步骤'}
             </Typography.Paragraph>
           </Card>
 
           <Row gutter={12}>
             <Col xs={24} md={12}>
-              <Card
-                size="small"
-                title="实际结果"
-                style={{ borderLeft: '3px solid var(--ant-color-error, #ff4d4f)', height: '100%' }}
-              >
+              <Card size="small" title="实际结果" style={{ borderLeft: '3px solid #ff4d4f', height: '100%' }}>
                 <Typography.Paragraph style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
                   {item.actual_result || '未填写'}
                 </Typography.Paragraph>
               </Card>
             </Col>
             <Col xs={24} md={12}>
-              <Card
-                size="small"
-                title="预期结果"
-                style={{ borderLeft: '3px solid var(--ant-color-success, #52c41a)', height: '100%' }}
-              >
+              <Card size="small" title="预期结果" style={{ borderLeft: '3px solid #52c41a', height: '100%' }}>
                 <Typography.Paragraph style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
                   {item.expected_result || '未填写'}
                 </Typography.Paragraph>
@@ -128,16 +190,82 @@ export function PublicDefectDetailDrawer({
             </Col>
           </Row>
 
+          {item.root_cause && (
+            <Card size="small" title="原因记录" style={{ borderLeft: '3px solid #1677ff' }}>
+              <Typography.Paragraph style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                {item.root_cause}
+              </Typography.Paragraph>
+            </Card>
+          )}
+
+          {(screenshots.length > 0 || files.length > 0) && (
+            <Card size="small" title={`附件与截图 (${attachments.length})`}>
+              {screenshots.length > 0 && (
+                <div style={{ marginBottom: files.length > 0 ? 12 : 0 }}>
+                  <Image.PreviewGroup>
+                    <Space wrap size={10}>
+                      {screenshots.map((img) => {
+                        const previewUrl = defectsApi.getPublicAttachmentUrl(token, item.defect_id, img.id, true);
+                        return (
+                          <div
+                            key={img.id}
+                            style={{ border: '1px solid #e5e7eb', borderRadius: 6, padding: 4, background: '#fff' }}
+                          >
+                            <Image
+                              src={previewUrl}
+                              alt={img.file_name}
+                              width={148}
+                              height={96}
+                              style={{ objectFit: 'cover', borderRadius: 4 }}
+                            />
+                            <Typography.Text
+                              type="secondary"
+                              ellipsis
+                              style={{ display: 'block', width: 148, fontSize: 11, marginTop: 2 }}
+                            >
+                              {img.file_name}
+                            </Typography.Text>
+                          </div>
+                        );
+                      })}
+                    </Space>
+                  </Image.PreviewGroup>
+                </div>
+              )}
+              {files.length > 0 && (
+                <List
+                  size="small"
+                  dataSource={files}
+                  renderItem={(f) => (
+                    <List.Item
+                      actions={[
+                        <a
+                          key="dl"
+                          href={defectsApi.getPublicAttachmentUrl(token, item.defect_id, f.id, false)}
+                          download={f.file_name}
+                        >
+                          <DownloadOutlined /> 下载
+                        </a>,
+                      ]}
+                    >
+                      <Space size={8}>
+                        <PaperClipOutlined />
+                        <Typography.Text>{f.file_name}</Typography.Text>
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          {formatFileSize(f.size_bytes)}
+                        </Typography.Text>
+                      </Space>
+                    </List.Item>
+                  )}
+                />
+              )}
+            </Card>
+          )}
+
           {item.writeback_status !== 'none' && (
             <Alert
               showIcon
-              type={
-                item.writeback_status === 'applied'
-                  ? 'success'
-                  : item.writeback_status === 'rejected'
-                    ? 'error'
-                    : 'warning'
-              }
+              type={item.writeback_status === 'applied' ? 'success' : item.writeback_status === 'rejected' ? 'error' : 'warning'}
               message={`最新反馈：${wb.label}${item.proposed_status ? ` · 提议状态「${item.proposed_status}」` : ''}`}
               description={
                 <Space direction="vertical" size={2}>
@@ -155,11 +283,7 @@ export function PublicDefectDetailDrawer({
             <Form form={form} layout="vertical" onFinish={(v) => feedbackMutation.mutate(v)}>
               <Row gutter={12}>
                 <Col xs={24} sm={12}>
-                  <Form.Item
-                    name="operator_name"
-                    label="处理人姓名"
-                    rules={[{ required: true, message: '请输入处理人姓名' }]}
-                  >
+                  <Form.Item name="operator_name" label="处理人姓名" rules={[{ required: true, message: '请输入处理人姓名' }]}>
                     <Input placeholder="例如：张三" maxLength={120} />
                   </Form.Item>
                 </Col>
@@ -175,17 +299,13 @@ export function PublicDefectDetailDrawer({
                   </Form.Item>
                 </Col>
               </Row>
-              <Form.Item
-                name="fix_note"
-                label="修复说明"
-                rules={[{ required: true, message: '请输入根因与修复说明' }]}
-              >
+              <Form.Item name="fix_note" label="修复说明" rules={[{ required: true, message: '请输入根因与修复说明' }]}>
                 <Input.TextArea rows={3} maxLength={2000} showCount placeholder="说明根因、修复提交记录与自测结论" />
               </Form.Item>
               <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
                 <Button onClick={onClose}>关闭</Button>
                 <Button type="primary" htmlType="submit" loading={feedbackMutation.isPending}>
-                  提交反馈
+                  {hasNext ? '提交并查看下一条' : '提交反馈'}
                 </Button>
               </Space>
             </Form>

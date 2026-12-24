@@ -13021,6 +13021,81 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/defects/{defect_id}/attachments/{attachment_id}": {
+      "patch": {
+        "tags": [
+          "defects"
+        ],
+        "summary": "Update Defect Attachment Visibility",
+        "operationId": "update_defect_attachment_visibility_api_v1_projects__project_id__defects__defect_id__attachments__attachment_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "defect_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Defect Id"
+            }
+          },
+          {
+            "name": "attachment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Attachment Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DefectAttachmentVisibilityUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefectAttachmentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/defects/{defect_id}/attachments/{attachment_id}/download": {
       "get": {
         "tags": [
@@ -13512,6 +13587,74 @@
                 "schema": {
                   "$ref": "#/components/schemas/PublicSharedDefectItem"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/defect-shares/{share_token}/defects/{defect_id}/attachments/{attachment_id}/download": {
+      "get": {
+        "tags": [
+          "defects"
+        ],
+        "summary": "Download Public Defect Attachment",
+        "operationId": "download_public_defect_attachment_api_v1_public_defect_shares__share_token__defects__defect_id__attachments__attachment_id__download_get",
+        "parameters": [
+          {
+            "name": "share_token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Share Token"
+            }
+          },
+          {
+            "name": "defect_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Defect Id"
+            }
+          },
+          {
+            "name": "attachment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Attachment Id"
+            }
+          },
+          {
+            "name": "inline",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Inline"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -45891,6 +46034,19 @@
         ],
         "title": "DefectAttachmentOut"
       },
+      "DefectAttachmentVisibilityUpdate": {
+        "properties": {
+          "is_internal": {
+            "type": "boolean",
+            "title": "Is Internal"
+          }
+        },
+        "type": "object",
+        "required": [
+          "is_internal"
+        ],
+        "title": "DefectAttachmentVisibilityUpdate"
+      },
       "DefectBatchDeleteRequest": {
         "properties": {
           "defect_ids": {
@@ -46178,6 +46334,11 @@
             "title": "Expected Result",
             "default": ""
           },
+          "root_cause": {
+            "type": "string",
+            "title": "Root Cause",
+            "default": ""
+          },
           "api_evidence": {
             "anyOf": [
               {
@@ -46358,6 +46519,11 @@
           "expected_result": {
             "type": "string",
             "title": "Expected Result"
+          },
+          "root_cause": {
+            "type": "string",
+            "title": "Root Cause",
+            "default": ""
           },
           "api_evidence": {
             "anyOf": [
@@ -46568,6 +46734,11 @@
             "type": "boolean",
             "title": "Require Review Before Writeback"
           },
+          "include_attachments": {
+            "type": "boolean",
+            "title": "Include Attachments",
+            "default": false
+          },
           "allowed_fields": {
             "items": {
               "type": "string"
@@ -46671,6 +46842,11 @@
           "require_review_before_writeback": {
             "type": "boolean",
             "title": "Require Review Before Writeback",
+            "default": true
+          },
+          "include_attachments": {
+            "type": "boolean",
+            "title": "Include Attachments",
             "default": true
           },
           "allowed_fields": {
@@ -47042,6 +47218,17 @@
               }
             ],
             "title": "Expected Result"
+          },
+          "root_cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Cause"
           },
           "fix_record": {
             "anyOf": [
@@ -58860,6 +59047,40 @@
         "type": "object",
         "title": "ProjectUpdateRequest"
       },
+      "PublicDefectAttachmentOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "file_name": {
+            "type": "string",
+            "title": "File Name"
+          },
+          "content_type": {
+            "type": "string",
+            "title": "Content Type"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "is_screenshot": {
+            "type": "boolean",
+            "title": "Is Screenshot"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "file_name",
+          "content_type",
+          "size_bytes",
+          "is_screenshot"
+        ],
+        "title": "PublicDefectAttachmentOut",
+        "description": "匿名分享页仅暴露被显式标记为可公开分享（is_internal=False）的附件元数据。"
+      },
       "PublicReportCreate": {
         "properties": {
           "expires_hours": {
@@ -59042,6 +59263,11 @@
             "type": "boolean",
             "title": "Require Review Before Writeback"
           },
+          "include_attachments": {
+            "type": "boolean",
+            "title": "Include Attachments",
+            "default": false
+          },
           "allowed_external_statuses": {
             "items": {
               "type": "string"
@@ -59160,6 +59386,18 @@
             "type": "string",
             "title": "Expected Result",
             "default": ""
+          },
+          "root_cause": {
+            "type": "string",
+            "title": "Root Cause",
+            "default": ""
+          },
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/PublicDefectAttachmentOut"
+            },
+            "type": "array",
+            "title": "Attachments"
           },
           "proposed_status": {
             "anyOf": [

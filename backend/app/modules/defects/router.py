@@ -15,6 +15,7 @@ from app.modules.defects.io_service import DefectIOService
 from app.modules.defects.schemas import (
     DefectAnalyticsOut,
     DefectAttachmentOut,
+    DefectAttachmentVisibilityUpdate,
     DefectBatchDeleteRequest,
     DefectBatchUpdateRequest,
     DefectCommentCreate,
@@ -269,6 +270,23 @@ async def upload_defect_attachment(
     )
 
 
+@router.patch(
+    "/projects/{project_id}/defects/{defect_id}/attachments/{attachment_id}",
+    response_model=DefectAttachmentOut,
+)
+def update_defect_attachment_visibility(
+    project_id: int,
+    defect_id: int,
+    attachment_id: int,
+    body: DefectAttachmentVisibilityUpdate,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> DefectAttachmentOut:
+    return DefectActivityService.update_attachment_visibility(
+        db, auth, project_id, defect_id, attachment_id, is_internal=body.is_internal
+    )
+
+
 @router.get("/projects/{project_id}/defects/{defect_id}/attachments/{attachment_id}/download")
 def download_defect_attachment(
     project_id: int,
@@ -370,4 +388,24 @@ def submit_public_defect_feedback(
     ua = request.headers.get("user-agent", "")
     return DefectShareService.submit_public_feedback(
         db, share_token, defect_id, body, client_ip=client_ip, user_agent=ua
+    )
+
+
+@router.get("/public/defect-shares/{share_token}/defects/{defect_id}/attachments/{attachment_id}/download")
+def download_public_defect_attachment(
+    share_token: str,
+    defect_id: int,
+    attachment_id: int,
+    inline: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    att, path = DefectShareService.get_public_attachment_file(db, share_token, defect_id, attachment_id)
+    safe_inline_types = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+    use_inline = inline and att.content_type.lower() in safe_inline_types
+    return FileResponse(
+        path=path,
+        media_type=att.content_type,
+        filename=att.file_name,
+        content_disposition_type="inline" if use_inline else "attachment",
+        headers={"X-Content-Type-Options": "nosniff"},
     )

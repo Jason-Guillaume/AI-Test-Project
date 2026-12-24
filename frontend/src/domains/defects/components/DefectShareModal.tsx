@@ -19,6 +19,7 @@ interface DefectShareFormValues {
   title: string;
   expires_hours: number;
   require_review_before_writeback: boolean;
+  include_attachments: boolean;
   push_mode: PushMode;
   feishu_channel_id?: number;
   feishu_webhook_url?: string;
@@ -56,6 +57,7 @@ export function DefectShareModal({ projectId, selectedIds, open, onClose, onShar
         defect_ids: selectedIds,
         expires_hours: v.expires_hours,
         require_review_before_writeback: v.require_review_before_writeback,
+        include_attachments: v.include_attachments,
         feishu_channel_id: v.push_mode === 'channel' ? (v.feishu_channel_id ?? null) : null,
         feishu_webhook_url: v.push_mode === 'webhook' ? (v.feishu_webhook_url?.trim() || null) : null,
       }),
@@ -134,6 +136,7 @@ export function DefectShareModal({ projectId, selectedIds, open, onClose, onShar
               title: `缺陷协作分享 (${selectedIds.length} 条)`,
               expires_hours: 72,
               require_review_before_writeback: true,
+              include_attachments: true,
               push_mode: 'channel',
             }}
             onFinish={(v) => shareMutation.mutate(v)}
@@ -198,6 +201,14 @@ export function DefectShareModal({ projectId, selectedIds, open, onClose, onShar
               name="require_review_before_writeback"
               label="外部反馈先经测试人员审核再回写缺陷"
               valuePropName="checked"
+            >
+              <Switch />
+            </Form.Item>
+            <Form.Item
+              name="include_attachments"
+              label="携带已允许公开分享的附件与截图"
+              valuePropName="checked"
+              extra="仅展示缺陷中标记为「可分享」的附件和图片；标记为「仅内部」的文件绝不会对外暴露。"
             >
               <Switch />
             </Form.Item>

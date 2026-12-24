@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Descriptions, Drawer, Form, Input, List, Select, Space, Tag, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { defectsApi } from '@/domains/defects/api/defectsApi';
+import { DefectAttachmentsPanel } from '@/domains/defects/components/DefectAttachmentsPanel';
 import {
   DEFECT_CATEGORY_COLOR,
   DEFECT_CATEGORY_LABEL,
@@ -149,6 +150,7 @@ export function DefectDetailDrawer({
               <Form.Item name="reproduction_steps" label="复现步骤"><Input.TextArea rows={3} /></Form.Item>
               <Form.Item name="actual_result" label="实际结果"><Input.TextArea rows={2} /></Form.Item>
               <Form.Item name="expected_result" label="预期结果"><Input.TextArea rows={2} /></Form.Item>
+              <Form.Item name="root_cause" label="原因记录（选填）"><Input.TextArea rows={2} placeholder="选填：记录缺陷根因或触发条件" /></Form.Item>
               <Form.Item name="fix_record" label="修复记录"><Input.TextArea rows={2} /></Form.Item>
             </Form>
           ) : (
@@ -163,6 +165,9 @@ export function DefectDetailDrawer({
               <Descriptions.Item label="预期结果">
                 <span style={{ whiteSpace: 'pre-wrap' }}>{current.expected_result || '—'}</span>
               </Descriptions.Item>
+              <Descriptions.Item label="原因记录">
+                <span style={{ whiteSpace: 'pre-wrap' }}>{current.root_cause || '—'}</span>
+              </Descriptions.Item>
               {current.api_evidence && Object.keys(current.api_evidence).length > 0 && (
                 <Descriptions.Item label="接口证据">
                   <pre style={{ margin: 0, maxHeight: 220, overflow: 'auto', fontSize: 12 }}>
@@ -174,6 +179,8 @@ export function DefectDetailDrawer({
               <Descriptions.Item label="创建时间">{formatDateTime(current.created_at)}</Descriptions.Item>
             </Descriptions>
           )}
+
+          <DefectAttachmentsPanel projectId={projectId} defectId={current.id} />
 
           <div>
             <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>

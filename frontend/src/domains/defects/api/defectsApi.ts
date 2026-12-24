@@ -83,6 +83,28 @@ export const defectsApi = {
       })
       .then((r) => r.data);
   },
+  listAttachments: (projectId: number, defectId: number) =>
+    httpClient
+      .get<Schemas['DefectAttachmentOut'][]>(`/projects/${projectId}/defects/${defectId}/attachments`)
+      .then((r) => r.data),
+  updateAttachmentVisibility: (projectId: number, defectId: number, attachmentId: number, isInternal: boolean) =>
+    httpClient
+      .patch<Schemas['DefectAttachmentOut']>(
+        `/projects/${projectId}/defects/${defectId}/attachments/${attachmentId}`,
+        { is_internal: isInternal },
+      )
+      .then((r) => r.data),
+  downloadAttachment: (projectId: number, defectId: number, attachmentId: number) =>
+    httpClient
+      .get<Blob>(`/projects/${projectId}/defects/${defectId}/attachments/${attachmentId}/download`, {
+        responseType: 'blob',
+      })
+      .then((r) => r.data),
+  getPublicAttachmentUrl: (token: string, defectId: number, attachmentId: number, inline = false) => {
+    const base = (httpClient.defaults.baseURL ?? '/api/v1').replace(/\/$/, '');
+    const suffix = inline ? '?inline=true' : '';
+    return `${base}/public/defect-shares/${encodeURIComponent(token)}/defects/${defectId}/attachments/${attachmentId}/download${suffix}`;
+  },
   searchTestCases: (projectId: number, keyword?: string) =>
     httpClient
       .get<Paginated<Schemas['TestCaseOut']>>(`/projects/${projectId}/test-cases`, {

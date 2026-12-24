@@ -2,16 +2,19 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
+from app.core.storage import resolve_artifact_path
 from app.modules.defects.defect_service import to_defect_out
 from app.modules.defects.models import (
     DEFAULT_SHARE_ALLOWED_FIELDS,
     Defect,
+    DefectAttachment,
     DefectComment,
     DefectShareAccessLog,
     DefectShareBatch,
@@ -19,11 +22,13 @@ from app.modules.defects.models import (
 )
 from app.modules.defects.schemas import (
     DefectOut,
+    PublicDefectAttachmentOut,
     PublicShareBatchView,
     PublicSharedDefectItem,
     PublicShareFeedbackRequest,
     ShareReviewDecision,
 )
+from app.modules.execution.models import Artifact
 from app.modules.defects.state_machine import (
     validate_external_proposed_status,
     validate_status_transition,
@@ -47,8 +52,13 @@ def _sanitize_allowed_fields(requested: list[str] | None) -> list[str]:
     return filtered
 
 
-def _build_public_item(item: DefectShareItem, defect: Defect, allowed_fields: set[str]) -> PublicSharedDefectItem:
-    """按允许字段白名单构造匿名脱敏缺陷视图。"""
+def _build_public_item(
+    item: DefectShareItem,
+    defect: Defect,
+    allowed_fields: set[str],
+    public_attachments: list[DefectAttachment] | None = None,
+) -> PublicSharedDefectItem:
+    """按允许字段白名单构造匿名脱敏缺陷视图（仅暴露 is_internal=False 的附件元数据）。"""
     return PublicSharedDefectItem(
         share_item_id=item.id,
         defect_id=defect.id,
@@ -64,6 +74,17 @@ def _build_public_item(item: DefectShareItem, defect: Defect, allowed_fields: se
         ),
         actual_result=sanitize_message_text(defect.actual_result) if "actual_result" in allowed_fields else "",
         expected_result=sanitize_message_text(defect.expected_result) if "expected_result" in allowed_fields else "",
+        root_cause=sanitize_message_text(defect.root_cause) if "root_cause" in allowed_fields else "",
+        attachments=[
+            PublicDefectAttachmentOut(
+                id=att.id,
+                file_name=att.file_name,
+                content_type=att.content_type,
+                size_bytes=att.size_bytes,
+                is_screenshot=att.is_screenshot,
+            )
+            for att in (public_attachments or [])
+        ],
         proposed_status=item.proposed_status,
         proposed_fix_note=item.proposed_fix_note,
         submitted_by_name=item.submitted_by_name or "",
@@ -269,6 +290,21 @@ class DefectShareFeedbackMixin:
         ).all()
         db.commit()
 
+        attachments_by_defect: dict[int, list[DefectAttachment]] = {}
+        if batch.include_attachments and rows:
+            defect_ids = [defect.id for _, defect in rows]
+            public_atts = db.scalars(
+                select(DefectAttachment)
+                .where(
+                    DefectAttachment.project_id == batch.project_id,
+                    DefectAttachment.defect_id.in_(defect_ids),
+                    DefectAttachment.is_internal.is_(False),
+                )
+                .order_by(DefectAttachment.id.asc())
+            ).all()
+            for att in public_atts:
+                attachments_by_defect.setdefault(att.defect_id, []).append(att)
+
         project = db.get(Project, batch.project_id)
         allowed_fields = set(batch.allowed_fields or DEFAULT_SHARE_ALLOWED_FIELDS)
         return PublicShareBatchView(
@@ -276,9 +312,50 @@ class DefectShareFeedbackMixin:
             title=batch.title,
             expires_at=batch.expires_at,
             require_review_before_writeback=batch.require_review_before_writeback,
+            include_attachments=batch.include_attachments,
             allowed_external_statuses=["已解决", "待复测"],
-            items=[_build_public_item(item, defect, allowed_fields) for item, defect in rows],
+            items=[
+                _build_public_item(item, defect, allowed_fields, attachments_by_defect.get(defect.id))
+                for item, defect in rows
+            ],
         )
+
+    @staticmethod
+    def get_public_attachment_file(
+        db: Session,
+        share_token: str,
+        defect_id: int,
+        attachment_id: int,
+    ) -> tuple[DefectAttachment, Path]:
+        """受控读取公开分享批次中已显式标记为非内部（is_internal=False）的附件文件。"""
+        batch = _load_valid_share_batch(db, share_token)
+        if not batch.include_attachments:
+            raise AppError(403, "SHARE_ATTACHMENTS_DISABLED", "该分享批次未开启附件与截图展示")
+        in_batch = db.scalar(
+            select(DefectShareItem.id).where(
+                DefectShareItem.batch_id == batch.id,
+                DefectShareItem.defect_id == defect_id,
+            )
+        )
+        if in_batch is None:
+            raise AppError(404, "DEFECT_NOT_IN_SHARE", "目标缺陷不在当前分享批次中")
+        att = db.scalar(
+            select(DefectAttachment).where(
+                DefectAttachment.id == attachment_id,
+                DefectAttachment.defect_id == defect_id,
+                DefectAttachment.project_id == batch.project_id,
+                DefectAttachment.is_internal.is_(False),
+            )
+        )
+        if att is None:
+            raise AppError(404, "ATTACHMENT_NOT_FOUND", "附件不存在或未允许公开分享")
+        art = db.get(Artifact, att.artifact_id)
+        if art is None:
+            raise AppError(404, "ARTIFACT_NOT_FOUND", "关联产物不存在")
+        path = resolve_artifact_path(art.storage_path)
+        if not path.exists():
+            raise AppError(404, "ARTIFACT_FILE_MISSING", "附件文件不存在")
+        return att, path
 
     @staticmethod
     def submit_public_feedback(

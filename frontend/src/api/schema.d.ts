@@ -2613,6 +2613,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/defects/{defect_id}/attachments/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Defect Attachment Visibility */
+        patch: operations["update_defect_attachment_visibility_api_v1_projects__project_id__defects__defect_id__attachments__attachment_id__patch"];
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/defects/{defect_id}/attachments/{attachment_id}/download": {
         parameters: {
             query?: never;
@@ -2744,6 +2761,23 @@ export interface paths {
         put?: never;
         /** Submit Public Defect Feedback */
         post: operations["submit_public_defect_feedback_api_v1_public_defect_shares__share_token__defects__defect_id__feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/defect-shares/{share_token}/defects/{defect_id}/attachments/{attachment_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Public Defect Attachment */
+        get: operations["download_public_defect_attachment_api_v1_public_defect_shares__share_token__defects__defect_id__attachments__attachment_id__download_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11598,6 +11632,11 @@ export interface components {
              */
             created_at: string;
         };
+        /** DefectAttachmentVisibilityUpdate */
+        DefectAttachmentVisibilityUpdate: {
+            /** Is Internal */
+            is_internal: boolean;
+        };
         /** DefectBatchDeleteRequest */
         DefectBatchDeleteRequest: {
             /** Defect Ids */
@@ -11703,6 +11742,11 @@ export interface components {
              * @default
              */
             expected_result: string;
+            /**
+             * Root Cause
+             * @default
+             */
+            root_cause: string;
             /** Api Evidence */
             api_evidence?: {
                 [key: string]: unknown;
@@ -11764,6 +11808,11 @@ export interface components {
             actual_result: string;
             /** Expected Result */
             expected_result: string;
+            /**
+             * Root Cause
+             * @default
+             */
+            root_cause: string;
             /** Api Evidence */
             api_evidence?: {
                 [key: string]: unknown;
@@ -11833,6 +11882,11 @@ export interface components {
             share_token: string;
             /** Require Review Before Writeback */
             require_review_before_writeback: boolean;
+            /**
+             * Include Attachments
+             * @default false
+             */
+            include_attachments: boolean;
             /** Allowed Fields */
             allowed_fields: string[];
             /** Feishu Channel Id */
@@ -11872,6 +11926,11 @@ export interface components {
              * @default true
              */
             require_review_before_writeback: boolean;
+            /**
+             * Include Attachments
+             * @default true
+             */
+            include_attachments: boolean;
             /** Allowed Fields */
             allowed_fields?: string[] | null;
             /** Feishu Channel Id */
@@ -11977,6 +12036,8 @@ export interface components {
             actual_result?: string | null;
             /** Expected Result */
             expected_result?: string | null;
+            /** Root Cause */
+            root_cause?: string | null;
             /** Fix Record */
             fix_record?: string | null;
             /** Assignee User Id */
@@ -16693,6 +16754,22 @@ export interface components {
             /** Description */
             description?: string | null;
         };
+        /**
+         * PublicDefectAttachmentOut
+         * @description 匿名分享页仅暴露被显式标记为可公开分享（is_internal=False）的附件元数据。
+         */
+        PublicDefectAttachmentOut: {
+            /** Id */
+            id: number;
+            /** File Name */
+            file_name: string;
+            /** Content Type */
+            content_type: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Is Screenshot */
+            is_screenshot: boolean;
+        };
         /** PublicReportCreate */
         PublicReportCreate: {
             /**
@@ -16796,6 +16873,11 @@ export interface components {
             expires_at: string;
             /** Require Review Before Writeback */
             require_review_before_writeback: boolean;
+            /**
+             * Include Attachments
+             * @default false
+             */
+            include_attachments: boolean;
             /** Allowed External Statuses */
             allowed_external_statuses: string[];
             /** Items */
@@ -16866,6 +16948,13 @@ export interface components {
              * @default
              */
             expected_result: string;
+            /**
+             * Root Cause
+             * @default
+             */
+            root_cause: string;
+            /** Attachments */
+            attachments?: components["schemas"]["PublicDefectAttachmentOut"][];
             /** Proposed Status */
             proposed_status?: string | null;
             /**
@@ -27847,6 +27936,43 @@ export interface operations {
             };
         };
     };
+    update_defect_attachment_visibility_api_v1_projects__project_id__defects__defect_id__attachments__attachment_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                defect_id: number;
+                attachment_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DefectAttachmentVisibilityUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefectAttachmentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_defect_attachment_api_v1_projects__project_id__defects__defect_id__attachments__attachment_id__download_get: {
         parameters: {
             query?: never;
@@ -28130,6 +28256,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicSharedDefectItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_public_defect_attachment_api_v1_public_defect_shares__share_token__defects__defect_id__attachments__attachment_id__download_get: {
+        parameters: {
+            query?: {
+                inline?: boolean;
+            };
+            header?: never;
+            path: {
+                share_token: string;
+                defect_id: number;
+                attachment_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

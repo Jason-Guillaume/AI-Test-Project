@@ -122,6 +122,7 @@ export function SecurityTestingPage() {
         reproduction_steps: draft.reproduction_steps,
         actual_result: draft.actual_result,
         expected_result: draft.expected_result,
+        root_cause: '',
       });
     },
     onSuccess: (created) => {

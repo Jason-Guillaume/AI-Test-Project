@@ -3,7 +3,7 @@
  */
 import { InboxOutlined, SendOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Col, Form, Input, Modal, Row, Space, Typography, Upload } from 'antd';
+import { App, Button, Col, Form, Input, Modal, Row, Space, Switch, Typography, Upload } from 'antd';
 import type { UploadFile } from 'antd/es/upload/interface';
 import { useState } from 'react';
 import { defectsApi } from '@/domains/defects/api/defectsApi';
@@ -33,6 +33,7 @@ interface DefectCreateFormValues extends ApiEvidenceFormFields {
   reproduction_steps?: string;
   actual_result?: string;
   expected_result?: string;
+  root_cause?: string;
 }
 
 interface DefectCreateModalProps {
@@ -54,6 +55,7 @@ export function DefectCreateModal({
   const queryClient = useQueryClient();
   const [form] = Form.useForm<DefectCreateFormValues>();
   const [files, setFiles] = useState<UploadFile[]>([]);
+  const [allowPublicAttachments, setAllowPublicAttachments] = useState(false);
   const [shareAfterCreate, setShareAfterCreate] = useState(false);
   const [caseKeyword, setCaseKeyword] = useState('');
   const selectedCategory = Form.useWatch('category', form) ?? defaultCategory;
@@ -73,6 +75,7 @@ export function DefectCreateModal({
   const resetAndClose = () => {
     form.resetFields();
     setFiles([]);
+    setAllowPublicAttachments(false);
     setShareAfterCreate(false);
     setCaseKeyword('');
     onClose();
@@ -91,13 +94,14 @@ export function DefectCreateModal({
         reproduction_steps: v.reproduction_steps?.trim() ?? '',
         actual_result: v.actual_result?.trim() ?? '',
         expected_result: v.expected_result?.trim() ?? '',
+        root_cause: v.root_cause?.trim() ?? '',
         api_evidence: v.category === 'api' ? buildApiEvidence(v) : null,
       });
       const failedFiles: string[] = [];
       for (const item of files) {
         if (!item.originFileObj) continue;
         try {
-          await defectsApi.uploadAttachment(projectId, created.id, item.originFileObj, true);
+          await defectsApi.uploadAttachment(projectId, created.id, item.originFileObj, !allowPublicAttachments);
         } catch {
           failedFiles.push(item.name);
         }
@@ -205,8 +209,23 @@ export function DefectCreateModal({
                 </Form.Item>
               </Col>
             </Row>
+            <Form.Item name="root_cause" label="原因记录（选填）">
+              <Input.TextArea rows={2} placeholder="选填：记录已知或初步定位的缺陷原因、触发条件或排查备注" />
+            </Form.Item>
             {selectedCategory === 'api' && <DefectApiEvidenceFields />}
-            <Form.Item label="附件与截图（可选，仅内部可见）">
+            <Form.Item
+              label={
+                <Space size={10} wrap>
+                  <span>附件与截图（可选）</span>
+                  <Space size={4}>
+                    <Switch size="small" checked={allowPublicAttachments} onChange={setAllowPublicAttachments} />
+                    <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>
+                      允许在公开分享页展示（请确认已脱敏）
+                    </Typography.Text>
+                  </Space>
+                </Space>
+              }
+            >
               <Upload.Dragger
                 multiple
                 fileList={files}
@@ -218,7 +237,7 @@ export function DefectCreateModal({
                 </p>
                 <p className="ant-upload-text" style={{ fontSize: 13 }}>点击或拖拽上传截图、日志等附件</p>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  缺陷提交后自动上传，最多 10 个文件，默认不向匿名分享页公开
+                  最多 10 个文件（单个 ≤10MB）；{allowPublicAttachments ? '提交后可随公开分享页预览图片与下载' : '默认仅内部可见，不对外公开'}
                 </Typography.Text>
               </Upload.Dragger>
             </Form.Item>

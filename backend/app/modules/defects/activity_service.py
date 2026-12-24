@@ -150,6 +150,44 @@ class DefectActivityService:
         return [DefectAttachmentOut.model_validate(r) for r in rows]
 
     @staticmethod
+    def update_attachment_visibility(
+        db: Session,
+        auth: AuthContext,
+        project_id: int,
+        defect_id: int,
+        attachment_id: int,
+        *,
+        is_internal: bool,
+    ) -> DefectAttachmentOut:
+        """切换缺陷附件的公开可见性（仅 is_internal=False 的附件可随公开分享批次展示）。"""
+        org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
+        defect = DefectActivityService._ensure_defect(db, project_id, defect_id)
+        att = db.scalar(
+            select(DefectAttachment).where(
+                DefectAttachment.id == attachment_id,
+                DefectAttachment.defect_id == defect_id,
+                DefectAttachment.project_id == project_id,
+            )
+        )
+        if att is None:
+            raise AppError(404, "ATTACHMENT_NOT_FOUND", "缺陷附件不存在")
+        att.is_internal = is_internal
+        record_audit(
+            db,
+            action="defect.attachment.visibility",
+            resource_type="defect",
+            resource_id=defect.id,
+            summary=f"调整缺陷附件可见性：{defect.defect_key} / {att.file_name} -> {'内部附件' if is_internal else '可公开分享'}",
+            actor_user_id=auth.user_id,
+            actor_username=auth.username,
+            organization_id=org_id,
+            project_id=project_id,
+        )
+        db.commit()
+        db.refresh(att)
+        return DefectAttachmentOut.model_validate(att)
+
+    @staticmethod
     def get_attachment_file(
         db: Session, auth: AuthContext, project_id: int, defect_id: int, attachment_id: int
     ) -> tuple[DefectAttachment, Path]:

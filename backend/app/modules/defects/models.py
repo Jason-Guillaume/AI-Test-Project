@@ -27,6 +27,7 @@ DEFAULT_SHARE_ALLOWED_FIELDS = [
     "reproduction_steps",
     "actual_result",
     "expected_result",
+    "root_cause",
 ]
 
 
@@ -51,6 +52,7 @@ class Defect(Base):
     reproduction_steps: Mapped[str] = mapped_column(Text, nullable=False, default="")
     actual_result: Mapped[str] = mapped_column(Text, nullable=False, default="")
     expected_result: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    root_cause: Mapped[str] = mapped_column(Text, nullable=False, default="")
     api_evidence: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     fix_record: Mapped[str] = mapped_column(Text, nullable=False, default="")
     assignee_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -111,6 +113,7 @@ class DefectShareBatch(Base):
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     share_token: Mapped[str] = mapped_column(String(96), unique=True, nullable=False, index=True)
     require_review_before_writeback: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    include_attachments: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     allowed_fields: Mapped[list] = mapped_column(JSONB, nullable=False, default=lambda: list(DEFAULT_SHARE_ALLOWED_FIELDS))
     feishu_channel_id: Mapped[int | None] = mapped_column(ForeignKey("notification_channels.id", ondelete="SET NULL"), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

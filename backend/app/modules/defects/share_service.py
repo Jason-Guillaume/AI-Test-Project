@@ -68,6 +68,7 @@ class DefectShareService(DefectShareFeedbackMixin):
             title=body.title.strip(),
             share_token=token,
             require_review_before_writeback=body.require_review_before_writeback,
+            include_attachments=body.include_attachments,
             allowed_fields=allowed_fields,
             feishu_channel_id=body.feishu_channel_id,
             expires_at=datetime.now(UTC) + timedelta(hours=body.expires_hours),
