@@ -13,7 +13,11 @@ from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.core.pagination import PaginatedResponse
 from app.modules.notifications.channel_service import NotificationChannelMixin, _to_channel_out
-from app.modules.notifications.feishu_sender import FeishuDeliveryResult, send_feishu_text_message
+from app.modules.notifications.feishu_sender import (
+    FeishuDeliveryResult,
+    send_feishu_card_message,
+    send_feishu_text_message,
+)
 from app.modules.notifications.models import Notification, NotificationChannel, NotificationDelivery
 from app.modules.notifications.sanitizer import sanitize_message_text
 from app.modules.notifications.schemas import (
@@ -159,6 +163,28 @@ class NotificationService(NotificationChannelMixin):
         return sorted(member_ids)
 
     @staticmethod
+    def _send_single_feishu(
+        *,
+        webhook_url: str,
+        safe_title: str,
+        safe_content: str,
+        signing_secret: str | None = None,
+        card_payload: dict | None = None,
+    ) -> FeishuDeliveryResult:
+        if card_payload is not None:
+            return send_feishu_card_message(
+                webhook_url=webhook_url,
+                card_payload=card_payload,
+                signing_secret=signing_secret,
+            )
+        return send_feishu_text_message(
+            webhook_url=webhook_url,
+            signing_secret=signing_secret,
+            title=safe_title,
+            content=safe_content,
+        )
+
+    @staticmethod
     def _deliver_feishu_channels(
         ndb: Session,
         *,
@@ -168,13 +194,15 @@ class NotificationService(NotificationChannelMixin):
         safe_content: str,
         feishu_channel_id: int | None,
         ad_hoc_webhook_url: str | None,
+        card_payload: dict | None = None,
     ) -> list[FeishuDeliveryResult]:
-        """按临时 Webhook 或项目订阅渠道推送飞书消息并记录投递明细。"""
+        """按临时 Webhook 或项目订阅渠道推送飞书消息（支持交互式卡片）并记录投递明细。"""
         if ad_hoc_webhook_url:
-            res = send_feishu_text_message(
+            res = NotificationService._send_single_feishu(
                 webhook_url=ad_hoc_webhook_url,
-                title=safe_title,
-                content=safe_content,
+                safe_title=safe_title,
+                safe_content=safe_content,
+                card_payload=card_payload,
             )
             ndb.add(
                 NotificationDelivery(
@@ -202,11 +230,12 @@ class NotificationService(NotificationChannelMixin):
                 continue
             webhook_url = decrypt_secret(ch.webhook_url_encrypted)
             signing_secret = decrypt_secret(ch.signing_secret_encrypted) if ch.signing_secret_encrypted else None
-            res = send_feishu_text_message(
+            res = NotificationService._send_single_feishu(
                 webhook_url=webhook_url,
                 signing_secret=signing_secret,
-                title=safe_title,
-                content=safe_content,
+                safe_title=safe_title,
+                safe_content=safe_content,
+                card_payload=card_payload,
             )
             results.append(res)
             ndb.add(
@@ -234,6 +263,7 @@ class NotificationService(NotificationChannelMixin):
         recipient_user_ids: list[int] | None = None,
         feishu_channel_id: int | None = None,
         ad_hoc_webhook_url: str | None = None,
+        card_payload: dict | None = None,
     ) -> list[FeishuDeliveryResult]:
         """在独立数据库会话中落库站内通知并推送飞书群，任何异常均被捕获记录而不影响主事务。"""
         results: list[FeishuDeliveryResult] = []
@@ -268,6 +298,7 @@ class NotificationService(NotificationChannelMixin):
                     safe_content=safe_content,
                     feishu_channel_id=feishu_channel_id,
                     ad_hoc_webhook_url=ad_hoc_webhook_url,
+                    card_payload=card_payload,
                 )
                 ndb.commit()
         except Exception as exc:  # noqa: BLE001

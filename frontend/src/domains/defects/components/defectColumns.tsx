@@ -1,7 +1,7 @@
 /**
  * 缺陷列表表格列定义工厂：保持 DefectsPage 简洁并集中维护列宽、排序与行内操作。
  */
-import { Button, Space, Tag } from 'antd';
+import { Button, Space, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { DEFECT_CATEGORY_COLOR, DEFECT_CATEGORY_LABEL } from '@/domains/defects/constants/defectOptions';
 import type { DefectOut } from '@/shared/api/types';
@@ -13,9 +13,30 @@ export function buildDefectColumns(
   onShare: (defectId: number) => void,
 ): ColumnsType<DefectOut> {
   return [
-    { title: '编号', dataIndex: 'defect_key', width: 115, render: (v: string) => <Tag>{v}</Tag> },
-    { title: '缺陷标题', dataIndex: 'title', ellipsis: true, sorter: true },
-    { title: '所属模块', dataIndex: 'module_name', width: 120, ellipsis: true, render: (v: string) => v || '—' },
+    {
+      title: '编号',
+      dataIndex: 'defect_key',
+      width: 175,
+      ellipsis: { showTitle: false },
+      render: (v: string) => (
+        <Tooltip title={v}>
+          <Tag
+            style={{
+              marginInlineEnd: 0,
+              maxWidth: '100%',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              verticalAlign: 'middle',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            {v}
+          </Tag>
+        </Tooltip>
+      ),
+    },
+    { title: '缺陷标题', dataIndex: 'title', minWidth: 260, ellipsis: true, sorter: true },
+    { title: '所属模块', dataIndex: 'module_name', width: 150, ellipsis: true, render: (v: string) => v || '—' },
     {
       title: '归类',
       dataIndex: 'category',

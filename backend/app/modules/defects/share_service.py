@@ -10,11 +10,12 @@
 from __future__ import annotations
 
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.defects.models import (
@@ -34,7 +35,9 @@ from app.modules.defects.share_feedback_service import (
     DefectShareFeedbackMixin,
     _sanitize_allowed_fields,
 )
+from app.modules.notifications.feishu_sender import build_defect_share_feishu_card
 from app.modules.notifications.notification_service import NotificationService
+from app.modules.projects.models import Project
 from app.modules.system.service import record_audit
 
 __all__ = ["DefectShareService", "SAFE_SHAREABLE_FIELD_WHITELIST"]
@@ -89,18 +92,31 @@ class DefectShareService(DefectShareFeedbackMixin):
         db.commit()
         db.refresh(batch)
 
-        defect_summary = "、".join(defect.defect_key for defect in defects[:5])
-        if len(defects) > 5:
-            defect_summary += f" 等共 {len(defects)} 条"
+        project = db.get(Project, project_id)
+        project_name = project.name if project else f"项目 #{project_id}"
+        base_url = (settings.PUBLIC_APP_BASE_URL or "").strip().rstrip("/")
+        share_path = f"/share/defects/{token}"
+        share_url = f"{base_url}{share_path}" if base_url else share_path
+        expires_display = batch.expires_at.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
+
+        card_payload = build_defect_share_feishu_card(
+            project_name=project_name,
+            batch_title=batch.title,
+            defect_count=len(defects),
+            share_url=share_url,
+            expires_at_display=expires_display,
+            require_review=batch.require_review_before_writeback,
+        )
         delivery_results = NotificationService.dispatch_event_safe(
             project_id=project_id,
             event_type="defect_shared",
             title=f"缺陷分享：{batch.title}",
-            content=f"包含缺陷：{defect_summary}；有效期至 {batch.expires_at.isoformat()}；受控分享路径：/share/defects/{token}",
+            content=f"所属项目：{project_name}；缺陷数量：{len(defects)} 条；有效期至：{expires_display}；访问链接：{share_url}",
             resource_type="defect_share_batch",
             resource_id=batch.id,
             feishu_channel_id=body.feishu_channel_id,
             ad_hoc_webhook_url=body.feishu_webhook_url,
+            card_payload=card_payload,
         )
         if any(result.status == "sent" for result in delivery_results):
             batch.feishu_webhook_notified = True

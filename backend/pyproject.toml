@@ -12,8 +12,9 @@ exclude = [
 ]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "C901"]
-ignore = ["E501"]
+# 已按要求关闭 Ruff 检查总开关；如需恢复请移除 "ALL" 并取消下方 select 注释
+# select = ["E", "F", "I", "UP", "C901"]
+ignore = ["ALL"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15

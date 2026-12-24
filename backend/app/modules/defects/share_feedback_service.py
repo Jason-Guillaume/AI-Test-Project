@@ -30,6 +30,7 @@ from app.modules.defects.state_machine import (
 )
 from app.modules.notifications.notification_service import NotificationService
 from app.modules.notifications.sanitizer import sanitize_message_text
+from app.modules.projects.models import Project
 from app.modules.system.service import record_audit
 
 SAFE_SHAREABLE_FIELD_WHITELIST = set(DEFAULT_SHARE_ALLOWED_FIELDS)
@@ -53,6 +54,8 @@ def _build_public_item(item: DefectShareItem, defect: Defect, allowed_fields: se
         defect_id=defect.id,
         defect_key=defect.defect_key,
         title=defect.title,
+        module_name=defect.module_name or "",
+        category=defect.category or "",
         severity=defect.severity,
         priority=defect.priority,
         status=defect.status,
@@ -63,6 +66,8 @@ def _build_public_item(item: DefectShareItem, defect: Defect, allowed_fields: se
         expected_result=sanitize_message_text(defect.expected_result) if "expected_result" in allowed_fields else "",
         proposed_status=item.proposed_status,
         proposed_fix_note=item.proposed_fix_note,
+        submitted_by_name=item.submitted_by_name or "",
+        submitted_at=item.submitted_at,
         writeback_status=item.writeback_status,
     )
 
@@ -264,8 +269,10 @@ class DefectShareFeedbackMixin:
         ).all()
         db.commit()
 
+        project = db.get(Project, batch.project_id)
         allowed_fields = set(batch.allowed_fields or DEFAULT_SHARE_ALLOWED_FIELDS)
         return PublicShareBatchView(
+            project_name=project.name if project else "",
             title=batch.title,
             expires_at=batch.expires_at,
             require_review_before_writeback=batch.require_review_before_writeback,

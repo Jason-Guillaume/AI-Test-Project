@@ -59024,6 +59024,11 @@
       },
       "PublicShareBatchView": {
         "properties": {
+          "project_name": {
+            "type": "string",
+            "title": "Project Name",
+            "default": ""
+          },
           "title": {
             "type": "string",
             "title": "Title"
@@ -59119,6 +59124,16 @@
             "type": "string",
             "title": "Title"
           },
+          "module_name": {
+            "type": "string",
+            "title": "Module Name",
+            "default": ""
+          },
+          "category": {
+            "type": "string",
+            "title": "Category",
+            "default": ""
+          },
           "severity": {
             "type": "string",
             "title": "Severity"
@@ -59161,6 +59176,23 @@
             "type": "string",
             "title": "Proposed Fix Note",
             "default": ""
+          },
+          "submitted_by_name": {
+            "type": "string",
+            "title": "Submitted By Name",
+            "default": ""
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
           },
           "writeback_status": {
             "type": "string",

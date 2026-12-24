@@ -3,7 +3,7 @@
  */
 import { DownloadOutlined, PlusOutlined, SettingOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Segmented, Space, Table, Tabs } from 'antd';
+import { App, Alert, Button, Card, Segmented, Space, Table, Tabs } from 'antd';
 import { useEffect, useState } from 'react';
 import { defectsApi } from '@/domains/defects/api/defectsApi';
 import { buildDefectColumns } from '@/domains/defects/components/defectColumns';
@@ -45,6 +45,13 @@ export function DefectsPage() {
   const [shareOpen, setShareOpen] = useState(false);
   const [channelModalOpen, setChannelModalOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [selectAllLoading, setSelectAllLoading] = useState(false);
+
+  const resetFiltersAndPage = (next?: () => void) => {
+    next?.();
+    setPage(1);
+    setSelectedIds([]);
+  };
 
   useEffect(() => {
     setPage(1);
@@ -116,9 +123,38 @@ export function DefectsPage() {
   });
 
   const openShareModal = (ids: number[]) => {
+    if (ids.length > 100) {
+      message.warning(`单次飞书推送/分享最多支持 100 条缺陷（当前已选 ${ids.length} 条），请先缩小筛选范围`);
+      return;
+    }
     setShareIds(ids);
     setShareOpen(true);
   };
+
+  const handleSelectAllFiltered = async () => {
+    if (!projectId || selectAllLoading) return;
+    setSelectAllLoading(true);
+    try {
+      const res = await defectsApi.listAllMatchingIds(
+        projectId,
+        { keyword: keyword || undefined, status: statusFilter, severity: severityFilter, priority: priorityFilter, category: categoryFilter },
+        200,
+      );
+      setSelectedIds(res.ids);
+      message.success(
+        res.truncated
+          ? `已跨页选中前 ${res.ids.length} 条（筛选共 ${res.total} 条，已达单次批量上限）`
+          : `已跨页全选全部 ${res.ids.length} 条缺陷`,
+      );
+    } catch (e) {
+      message.error(getErrorMessage(e, '全选失败'));
+    } finally {
+      setSelectAllLoading(false);
+    }
+  };
+
+  const totalCount = listQuery.data?.total ?? 0;
+  const pageIds = (listQuery.data?.items ?? []).map((d) => d.id);
 
   const handleExport = async () => {
     if (exporting) return;
@@ -171,10 +207,7 @@ export function DefectsPage() {
                   <Segmented
                     style={{ marginBottom: 12 }}
                     value={categoryFilter ?? 'ALL'}
-                    onChange={(val) => {
-                      setCategoryFilter(val === 'ALL' ? undefined : String(val));
-                      setPage(1);
-                    }}
+                    onChange={(val) => resetFiltersAndPage(() => setCategoryFilter(val === 'ALL' ? undefined : String(val)))}
                     options={[
                       { value: 'ALL', label: '全部归类' },
                       ...DEFECT_CATEGORY_OPTIONS.map(({ value, label }) => ({ value, label })),
@@ -187,11 +220,11 @@ export function DefectsPage() {
                     categoryFilter={categoryFilter}
                     selectedCount={selectedIds.length}
                     batchDeleteLoading={batchDeleteMutation.isPending}
-                    onSearch={(val) => { setKeyword(val); setPage(1); }}
-                    onStatusChange={(v) => { setStatusFilter(v); setPage(1); }}
-                    onSeverityChange={(v) => { setSeverityFilter(v); setPage(1); }}
-                    onPriorityChange={(v) => { setPriorityFilter(v); setPage(1); }}
-                    onCategoryChange={(v) => { setCategoryFilter(v); setPage(1); }}
+                    onSearch={(val) => resetFiltersAndPage(() => setKeyword(val))}
+                    onStatusChange={(v) => resetFiltersAndPage(() => setStatusFilter(v))}
+                    onSeverityChange={(v) => resetFiltersAndPage(() => setSeverityFilter(v))}
+                    onPriorityChange={(v) => resetFiltersAndPage(() => setPriorityFilter(v))}
+                    onCategoryChange={(v) => resetFiltersAndPage(() => setCategoryFilter(v))}
                     onClearSelection={() => setSelectedIds([])}
                     onBatchStatus={(nextStatus) =>
                       batchStatusMutation.mutate(nextStatus as NonNullable<Schemas['DefectBatchUpdateRequest']['status']>)
@@ -199,14 +232,49 @@ export function DefectsPage() {
                     onOpenShare={() => openShareModal(selectedIds)}
                     onBatchDelete={() => batchDeleteMutation.mutate()}
                   />
+                  {selectedIds.length > 0 && totalCount > 0 && (
+                    <Alert
+                      type="info"
+                      showIcon
+                      style={{ marginBottom: 10 }}
+                      message={
+                        <Space wrap size={8}>
+                          <span>
+                            {selectedIds.length >= totalCount
+                              ? `已跨页选中全部 ${selectedIds.length} 条符合当前筛选的缺陷`
+                              : `已选中 ${selectedIds.length} 条缺陷（当前筛选共 ${totalCount} 条）`}
+                          </span>
+                          {selectedIds.length < totalCount && (
+                            <Button
+                              size="small"
+                              type="link"
+                              loading={selectAllLoading}
+                              style={{ padding: 0, height: 'auto' }}
+                              onClick={() => void handleSelectAllFiltered()}
+                            >
+                              跨页全选全部 {Math.min(totalCount, 200)} 条
+                            </Button>
+                          )}
+                          <Button
+                            size="small"
+                            type="link"
+                            style={{ padding: 0, height: 'auto' }}
+                            onClick={() => setSelectedIds([])}
+                          >
+                            清空选择
+                          </Button>
+                        </Space>
+                      }
+                    />
+                  )}
                   <Table
                     size="small"
                     rowKey="id"
                     loading={listQuery.isFetching}
                     dataSource={listQuery.data?.items ?? []}
-                    scroll={{ x: 980 }}
+                    scroll={{ x: 1180 }}
                     pagination={{
-                      current: page, pageSize, total: listQuery.data?.total ?? 0,
+                      current: page, pageSize, total: totalCount,
                       showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100],
                       showTotal: (t) => `共 ${t} 条缺陷`,
                       onChange: (nextPage, nextSize) => {
@@ -225,6 +293,36 @@ export function DefectsPage() {
                       selectedRowKeys: selectedIds,
                       preserveSelectedRowKeys: true,
                       onChange: (keys) => setSelectedIds(keys as number[]),
+                      selections: [
+                        {
+                          key: 'page',
+                          text: '选择当前页',
+                          onSelect: () => setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds]))),
+                        },
+                        {
+                          key: 'invert-page',
+                          text: '反选当前页',
+                          onSelect: () =>
+                            setSelectedIds((prev) => {
+                              const set = new Set(prev);
+                              for (const id of pageIds) {
+                                if (set.has(id)) set.delete(id);
+                                else set.add(id);
+                              }
+                              return Array.from(set);
+                            }),
+                        },
+                        {
+                          key: 'all-filtered',
+                          text: `跨页全选全部 (${Math.min(totalCount, 200)} 条)`,
+                          onSelect: () => void handleSelectAllFiltered(),
+                        },
+                        {
+                          key: 'clear-all',
+                          text: '清空全部选择',
+                          onSelect: () => setSelectedIds([]),
+                        },
+                      ],
                     }}
                     columns={buildDefectColumns(
                       (r) => {

@@ -16782,6 +16782,11 @@ export interface components {
         };
         /** PublicShareBatchView */
         PublicShareBatchView: {
+            /**
+             * Project Name
+             * @default
+             */
+            project_name: string;
             /** Title */
             title: string;
             /**
@@ -16830,6 +16835,16 @@ export interface components {
             defect_key: string;
             /** Title */
             title: string;
+            /**
+             * Module Name
+             * @default
+             */
+            module_name: string;
+            /**
+             * Category
+             * @default
+             */
+            category: string;
             /** Severity */
             severity: string;
             /** Priority */
@@ -16858,6 +16873,13 @@ export interface components {
              * @default
              */
             proposed_fix_note: string;
+            /**
+             * Submitted By Name
+             * @default
+             */
+            submitted_by_name: string;
+            /** Submitted At */
+            submitted_at?: string | null;
             /**
              * Writeback Status
              * @default none

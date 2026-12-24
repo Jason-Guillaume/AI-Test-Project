@@ -137,6 +137,66 @@ def build_pipeline_feishu_card(
     }
 
 
+def build_defect_share_feishu_card(
+    *,
+    project_name: str,
+    batch_title: str,
+    defect_count: int,
+    share_url: str,
+    expires_at_display: str,
+    require_review: bool = True,
+) -> dict[str, Any]:
+    """构造飞书缺陷协作分享交互式卡片（仅展示所属项目、缺陷数量、有效期与完整分享链接）。"""
+    safe_project = sanitize_message_text(project_name or "未命名项目", max_length=80)
+    safe_title = sanitize_message_text(batch_title or "缺陷协作分享", max_length=120)
+    safe_url = (share_url or "").strip()
+    is_http_url = safe_url.startswith("http://") or safe_url.startswith("https://")
+    policy_label = "需测试审核后回写" if require_review else "反馈即时受控回写"
+
+    info_lines = [
+        f"所属项目：**{safe_project}**",
+        f"缺陷数量：**{defect_count} 条**",
+        f"分享主题：{safe_title}",
+        f"有效期至：{expires_at_display}",
+        f"回写策略：{policy_label}",
+    ]
+    if safe_url:
+        info_lines.append(f"访问地址：{safe_url}")
+
+    elements: list[dict[str, Any]] = [
+        {"tag": "div", "text": {"tag": "lark_md", "content": "\n".join(info_lines)}},
+    ]
+    if is_http_url:
+        elements.append({"tag": "hr"})
+        elements.append(
+            {
+                "tag": "action",
+                "actions": [
+                    {
+                        "tag": "button",
+                        "text": {"tag": "plain_text", "content": "打开缺陷详情列表"},
+                        "type": "primary",
+                        "url": safe_url,
+                    }
+                ],
+            }
+        )
+    elements.append(
+        {"tag": "note", "elements": [{"tag": "lark_md", "content": "AI-Test Quality Platform · Controlled Defect Sharing"}]}
+    )
+    return {
+        "msg_type": "interactive",
+        "card": {
+            "config": {"wide_screen_mode": True, "enable_forward": True},
+            "header": {
+                "template": "blue",
+                "title": {"tag": "plain_text", "content": f"缺陷协作分享 · 共 {defect_count} 条"},
+            },
+            "elements": elements,
+        },
+    }
+
+
 def _parse_feishu_business_response(resp: httpx.Response) -> tuple[bool, int | None, str, bool]:
     """校验飞书 JSON 业务返回码。返回 (ok, code, msg, is_uncertain)。"""
     try:

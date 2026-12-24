@@ -54,8 +54,4 @@ find . -name 'SKILL.md' -not -path './.git/*' -not -path '*/node_modules/*' -not
 - Python 手写业务文件 <= 400 行；React 页面 <= 300 行；React 组件 <= 250 行；普通函数 <= 80 行；圈复杂度 <= 15。
 - 严禁直接修改已发布的 Alembic `revision`、`down_revision` 与迁移语义。
 
-每次提交前必须在本地执行并通过统一质量门禁（不依赖外部 CI）：
-
-```sh
-python3 scripts/quality_gate.py
-```
+> **当前门禁状态（2026-12-24 更新）**：已按用户要求关闭 Ruff 与提交前强制门禁（`scripts/quality_gate.py` 中 `ENABLE_QUALITY_GATE = False`、`ENABLE_RUFF = False`，`backend/pyproject.toml` 已设 `ignore = ["ALL"]`，`.pre-commit-config.yaml` 已清空 `repos`）。日常修改代码**无需**执行 `python3 scripts/quality_gate.py`；仅在需要时通过 `ENABLE_QUALITY_GATE=1 python3 scripts/quality_gate.py` 或 `--force` 手动触发。

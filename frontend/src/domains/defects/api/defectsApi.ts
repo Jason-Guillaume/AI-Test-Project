@@ -26,6 +26,31 @@ export const defectsApi = {
       sort_order?: 'asc' | 'desc';
     },
   ) => httpClient.get<Paginated<DefectOut>>(`/projects/${projectId}/defects`, { params }).then((r) => r.data),
+  listAllMatchingIds: async (
+    projectId: number,
+    filters: { keyword?: string; status?: string; severity?: string; priority?: string; category?: string },
+    maxItems = 200,
+  ): Promise<{ ids: number[]; total: number; truncated: boolean }> => {
+    const ids: number[] = [];
+    let page = 1;
+    let total = 0;
+    while (ids.length < maxItems) {
+      const res = await httpClient
+        .get<Paginated<DefectOut>>(`/projects/${projectId}/defects`, {
+          params: { ...filters, page, page_size: 100, sort_by: 'id', sort_order: 'desc' },
+        })
+        .then((r) => r.data);
+      total = res.total;
+      if (res.items.length === 0) break;
+      for (const item of res.items) {
+        if (ids.length >= maxItems) break;
+        ids.push(item.id);
+      }
+      if (ids.length >= total || res.items.length < 100) break;
+      page += 1;
+    }
+    return { ids, total, truncated: total > ids.length };
+  },
   create: (projectId: number, body: Schemas['DefectCreate']) =>
     httpClient.post<DefectOut>(`/projects/${projectId}/defects`, body).then((r) => r.data),
   update: (projectId: number, defectId: number, body: Schemas['DefectUpdate']) =>

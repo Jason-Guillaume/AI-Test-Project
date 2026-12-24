@@ -277,22 +277,40 @@ def check_pytest() -> tuple[bool, str]:
     return _run([py, "-m", "pytest", "tests/", "-q"], cwd=BACKEND_DIR, env={"TEST_DATABASE_URL": db_url})
 
 
+# 本地门禁与 Ruff 总开关：默认关闭，如需临时恢复可设置环境变量 ENABLE_QUALITY_GATE=1 / ENABLE_RUFF=1 或传入 --force
+ENABLE_QUALITY_GATE = False
+ENABLE_RUFF = False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="AI-Test-Project V2 本地工程质量门禁")
     parser.add_argument("--fast", action="store_true", help="仅运行静态、架构、命名与契约门禁")
+    parser.add_argument("--force", action="store_true", help="忽略默认关闭开关，强制执行质量门禁")
     args = parser.parse_args()
 
-    checks = [
-        ("1. Ruff 静态检查与复杂度", check_ruff),
-        ("2. Import Linter 架构边界", check_import_linter),
-        ("3. 前后端循环依赖检查", check_circular_dependencies),
-        ("4. 命名、行数、函数长度与豁免校验", check_naming_and_size),
-        ("5. 语法与失效导入检查", check_dead_imports_and_syntax),
-        ("6. 禁止依赖与许可证台账", check_forbidden_deps_and_licenses),
-        ("7. 前后端 OpenAPI 契约一致性", check_openapi_contract),
-        ("8. 前端 TS/ESLint/单测/生产构建", check_frontend),
-        ("9. 生产部署契约与配置校验", check_production_deploy),
-    ]
+    gate_enabled = args.force or ENABLE_QUALITY_GATE or os.environ.get("ENABLE_QUALITY_GATE") == "1"
+    if not gate_enabled:
+        print("本地工程质量门禁已通过总开关关闭（ENABLE_QUALITY_GATE=False），跳过执行。")
+        return 0
+
+    ruff_enabled = ENABLE_RUFF or os.environ.get("ENABLE_RUFF") == "1"
+    checks = []
+    if ruff_enabled:
+        checks.append(("1. Ruff 静态检查与复杂度", check_ruff))
+    else:
+        print("[SKIP] 1. Ruff 静态检查与复杂度（ENABLE_RUFF=False 已关闭）")
+    checks.extend(
+        [
+            ("2. Import Linter 架构边界", check_import_linter),
+            ("3. 前后端循环依赖检查", check_circular_dependencies),
+            ("4. 命名、行数、函数长度与豁免校验", check_naming_and_size),
+            ("5. 语法与失效导入检查", check_dead_imports_and_syntax),
+            ("6. 禁止依赖与许可证台账", check_forbidden_deps_and_licenses),
+            ("7. 前后端 OpenAPI 契约一致性", check_openapi_contract),
+            ("8. 前端 TS/ESLint/单测/生产构建", check_frontend),
+            ("9. 生产部署契约与配置校验", check_production_deploy),
+        ]
+    )
     if not args.fast:
         checks.extend(
             [

@@ -247,6 +247,8 @@ class PublicSharedDefectItem(BaseModel):
     defect_id: int
     defect_key: str
     title: str
+    module_name: str = ""
+    category: str = ""
     severity: str
     priority: str
     status: str
@@ -255,10 +257,13 @@ class PublicSharedDefectItem(BaseModel):
     expected_result: str = ""
     proposed_status: str | None = None
     proposed_fix_note: str = ""
+    submitted_by_name: str = ""
+    submitted_at: datetime | None = None
     writeback_status: str = "none"
 
 
 class PublicShareBatchView(BaseModel):
+    project_name: str = ""
     title: str
     expires_at: datetime
     require_review_before_writeback: bool
