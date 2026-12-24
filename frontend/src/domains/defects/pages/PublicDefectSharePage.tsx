@@ -32,6 +32,7 @@ import {
   DEFECT_CATEGORY_OPTIONS,
   DEFECT_SEVERITY_OPTIONS,
   DEFECT_STATUSES,
+  isPreviewableImage,
 } from '@/domains/defects/constants/defectOptions';
 import { queryKeys } from '@/shared/api/queryKeys';
 import { ErrorState, LoadingState } from '@/shared/components/StateViews';
@@ -66,6 +67,7 @@ export function PublicDefectSharePage() {
   const [statusFilter, setStatusFilter] = useState<string | undefined>(undefined);
   const [writebackFilter, setWritebackFilter] = useState<string | undefined>(undefined);
   const [activeDefectId, setActiveDefectId] = useState<number | null>(null);
+  const [focusAttachmentsToken, setFocusAttachmentsToken] = useState(0);
 
   const shareQuery = useQuery({
     queryKey: queryKeys.defects.publicShare(token),
@@ -242,17 +244,26 @@ export function PublicDefectSharePage() {
                 },
                 {
                   title: '附件',
-                  width: 85,
+                  width: 90,
                   render: (_, r) => {
                     const list = r.attachments ?? [];
                     if (list.length === 0) return <Typography.Text type="secondary">—</Typography.Text>;
-                    const imgs = list.filter((a) => a.is_screenshot).length;
+                    const imgs = list.filter((a) => isPreviewableImage(a.file_name, a.content_type, a.is_screenshot)).length;
                     const others = list.length - imgs;
                     return (
-                      <Space size={4}>
-                        {imgs > 0 && <Tag icon={<PictureOutlined />} color="blue" style={{ marginInlineEnd: 0 }}>{imgs}</Tag>}
-                        {others > 0 && <Tag icon={<PaperClipOutlined />} style={{ marginInlineEnd: 0 }}>{others}</Tag>}
-                      </Space>
+                      <Tooltip title="点击查看附件与截图">
+                        <Space
+                          size={4}
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => {
+                            setActiveDefectId(r.defect_id);
+                            setFocusAttachmentsToken((n) => n + 1);
+                          }}
+                        >
+                          {imgs > 0 && <Tag icon={<PictureOutlined />} color="blue" style={{ marginInlineEnd: 0 }}>{imgs}</Tag>}
+                          {others > 0 && <Tag icon={<PaperClipOutlined />} style={{ marginInlineEnd: 0 }}>{others}</Tag>}
+                        </Space>
+                      </Tooltip>
                     );
                   },
                 },
@@ -289,6 +300,7 @@ export function PublicDefectSharePage() {
         token={token}
         item={activeItem}
         requireReview={data.require_review_before_writeback}
+        focusAttachmentsToken={focusAttachmentsToken}
         positionLabel={activeIdx >= 0 ? `${activeIdx + 1} / ${filteredItems.length}` : undefined}
         hasPrev={activeIdx > 0}
         hasNext={activeIdx >= 0 && activeIdx < filteredItems.length - 1}

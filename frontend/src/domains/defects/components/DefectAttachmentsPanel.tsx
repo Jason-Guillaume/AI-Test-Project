@@ -1,19 +1,15 @@
 /**
- * 缺陷附件与截图面板：支持在详情抽屉内查看、下载、上传及切换「内部附件 / 可公开分享」可见性。
+ * 缺陷附件与截图面板：图片支持鉴权在线缩略图与灯箱大图预览，非图片支持列表下载；均支持切换「仅内部 / 可分享」。
  */
-import { DownloadOutlined, PaperClipOutlined, PictureOutlined, UploadOutlined } from '@ant-design/icons';
+import { DownloadOutlined, PaperClipOutlined, UploadOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, List, Space, Switch, Tag, Typography, Upload } from 'antd';
+import { App, Button, Empty, Image, List, Space, Spin, Switch, Tag, Typography, Upload } from 'antd';
 import { useState } from 'react';
 import { defectsApi } from '@/domains/defects/api/defectsApi';
+import { DefectAuthImageCard } from '@/domains/defects/components/DefectAuthImageCard';
+import { formatFileSize, isPreviewableImage } from '@/domains/defects/constants/defectOptions';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { downloadBlob } from '@/shared/lib/fileDownload';
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
 
 export function DefectAttachmentsPanel({ projectId, defectId }: { projectId: number; defectId: number }) {
   const { message } = App.useApp();
@@ -55,11 +51,19 @@ export function DefectAttachmentsPanel({ projectId, defectId }: { projectId: num
     }
   };
 
+  const attachments = attachmentsQuery.data ?? [];
+  const imageAttachments = attachments.filter((att) =>
+    isPreviewableImage(att.file_name, att.content_type, att.is_screenshot),
+  );
+  const fileAttachments = attachments.filter(
+    (att) => !isPreviewableImage(att.file_name, att.content_type, att.is_screenshot),
+  );
+
   return (
     <div>
       <Space style={{ justifyContent: 'space-between', width: '100%', marginBottom: 8 }} wrap>
         <Typography.Text strong>
-          附件与截图 ({attachmentsQuery.data?.length ?? 0})
+          附件与截图 ({attachments.length})
         </Typography.Text>
         <Space size={10} wrap>
           <Space size={4}>
@@ -81,49 +85,81 @@ export function DefectAttachmentsPanel({ projectId, defectId }: { projectId: num
           </Upload>
         </Space>
       </Space>
-      <List
-        size="small"
-        bordered
-        loading={attachmentsQuery.isFetching}
-        dataSource={attachmentsQuery.data ?? []}
-        locale={{ emptyText: '暂无附件或截图' }}
-        renderItem={(att) => (
-          <List.Item
-            actions={[
-              <Space key="vis" size={4}>
-                <Tag color={att.is_internal ? 'default' : 'blue'} style={{ marginInlineEnd: 0 }}>
-                  {att.is_internal ? '仅内部' : '可分享'}
-                </Tag>
-                <Switch
-                  size="small"
-                  checked={!att.is_internal}
-                  loading={toggleMutation.isPending}
-                  onChange={(checked) => toggleMutation.mutate({ attachmentId: att.id, isInternal: !checked })}
-                />
-              </Space>,
-              <Button
-                key="dl"
-                size="small"
-                type="link"
-                icon={<DownloadOutlined />}
-                onClick={() => void handleDownload(att.id, att.file_name)}
-              >
-                下载
-              </Button>,
-            ]}
-          >
-            <Space size={8}>
-              {att.is_screenshot ? <PictureOutlined style={{ color: '#1677ff' }} /> : <PaperClipOutlined />}
-              <Typography.Text ellipsis style={{ maxWidth: 240 }}>
-                {att.file_name}
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {formatBytes(att.size_bytes)}
-              </Typography.Text>
-            </Space>
-          </List.Item>
-        )}
-      />
+
+      {attachmentsQuery.isPending ? (
+        <div style={{ padding: 24, textAlign: 'center', border: '1px solid #f0f0f0', borderRadius: 6 }}>
+          <Spin size="small" />
+        </div>
+      ) : attachments.length === 0 ? (
+        <div style={{ padding: 16, border: '1px solid #f0f0f0', borderRadius: 6 }}>
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无附件或截图" />
+        </div>
+      ) : (
+        <Space direction="vertical" size={10} style={{ width: '100%' }}>
+          {imageAttachments.length > 0 && (
+            <Image.PreviewGroup>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                {imageAttachments.map((att) => (
+                  <DefectAuthImageCard
+                    key={att.id}
+                    projectId={projectId}
+                    defectId={defectId}
+                    attachment={att}
+                    toggleLoading={toggleMutation.isPending}
+                    onToggleVisibility={(attachmentId, isInternal) =>
+                      toggleMutation.mutate({ attachmentId, isInternal })
+                    }
+                    onDownload={(attachmentId, fileName) => void handleDownload(attachmentId, fileName)}
+                  />
+                ))}
+              </div>
+            </Image.PreviewGroup>
+          )}
+          {fileAttachments.length > 0 && (
+            <List
+              size="small"
+              bordered
+              dataSource={fileAttachments}
+              renderItem={(att) => (
+                <List.Item
+                  actions={[
+                    <Space key="vis" size={4}>
+                      <Tag color={att.is_internal ? 'default' : 'blue'} style={{ marginInlineEnd: 0 }}>
+                        {att.is_internal ? '仅内部' : '可分享'}
+                      </Tag>
+                      <Switch
+                        size="small"
+                        checked={!att.is_internal}
+                        loading={toggleMutation.isPending}
+                        onChange={(checked) => toggleMutation.mutate({ attachmentId: att.id, isInternal: !checked })}
+                      />
+                    </Space>,
+                    <Button
+                      key="dl"
+                      size="small"
+                      type="link"
+                      icon={<DownloadOutlined />}
+                      onClick={() => void handleDownload(att.id, att.file_name)}
+                    >
+                      下载
+                    </Button>,
+                  ]}
+                >
+                  <Space size={8}>
+                    <PaperClipOutlined />
+                    <Typography.Text ellipsis style={{ maxWidth: 240 }}>
+                      {att.file_name}
+                    </Typography.Text>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {formatFileSize(att.size_bytes)}
+                    </Typography.Text>
+                  </Space>
+                </List.Item>
+              )}
+            />
+          )}
+        </Space>
+      )}
     </div>
   );
 }

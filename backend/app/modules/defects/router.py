@@ -1,6 +1,8 @@
 """缺陷管理与飞书受控匿名分享 REST API 路由。"""
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -37,6 +39,27 @@ from app.modules.defects.schemas import (
 from app.modules.defects.share_service import DefectShareService
 
 router = APIRouter(tags=["defects"])
+
+_SAFE_INLINE_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+_SAFE_INLINE_IMAGE_EXT_MAP = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+
+def _resolve_safe_inline_image_type(content_type: str, file_name: str) -> str | None:
+    """仅允许安全光栅图片内联预览（禁止 SVG/HTML 等主动内容），并按扩展名补齐缺失 MIME。"""
+    normalized = (content_type or "").split(";")[0].strip().lower()
+    if normalized == "image/jpg":
+        return "image/jpeg"
+    if normalized in _SAFE_INLINE_IMAGE_TYPES:
+        return normalized
+    if normalized == "image/svg+xml":
+        return None
+    return _SAFE_INLINE_IMAGE_EXT_MAP.get(Path(file_name or "").suffix.lower())
 
 
 @router.get("/projects/{project_id}/defects", response_model=PaginatedResponse[DefectOut])
@@ -292,11 +315,19 @@ def download_defect_attachment(
     project_id: int,
     defect_id: int,
     attachment_id: int,
+    inline: bool = Query(default=False),
     auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> FileResponse:
     att, path = DefectActivityService.get_attachment_file(db, auth, project_id, defect_id, attachment_id)
-    return FileResponse(path=path, media_type=att.content_type, filename=att.file_name)
+    inline_type = _resolve_safe_inline_image_type(att.content_type, att.file_name) if inline else None
+    return FileResponse(
+        path=path,
+        media_type=inline_type or att.content_type,
+        filename=att.file_name,
+        content_disposition_type="inline" if inline_type else "attachment",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 # ─── 飞书受控匿名分享管理与审核回写 ──────────────────────────────────────────
@@ -400,12 +431,11 @@ def download_public_defect_attachment(
     db: Session = Depends(get_db),
 ) -> FileResponse:
     att, path = DefectShareService.get_public_attachment_file(db, share_token, defect_id, attachment_id)
-    safe_inline_types = {"image/png", "image/jpeg", "image/webp", "image/gif"}
-    use_inline = inline and att.content_type.lower() in safe_inline_types
+    inline_type = _resolve_safe_inline_image_type(att.content_type, att.file_name) if inline else None
     return FileResponse(
         path=path,
-        media_type=att.content_type,
+        media_type=inline_type or att.content_type,
         filename=att.file_name,
-        content_disposition_type="inline" if use_inline else "attachment",
+        content_disposition_type="inline" if inline_type else "attachment",
         headers={"X-Content-Type-Options": "nosniff"},
     )

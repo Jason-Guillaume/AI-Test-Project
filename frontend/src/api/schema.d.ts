@@ -27975,7 +27975,9 @@ export interface operations {
     };
     download_defect_attachment_api_v1_projects__project_id__defects__defect_id__attachments__attachment_id__download_get: {
         parameters: {
-            query?: never;
+            query?: {
+                inline?: boolean;
+            };
             header?: never;
             path: {
                 project_id: number;

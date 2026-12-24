@@ -13135,6 +13135,16 @@
               "type": "integer",
               "title": "Attachment Id"
             }
+          },
+          {
+            "name": "inline",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Inline"
+            }
           }
         ],
         "responses": {

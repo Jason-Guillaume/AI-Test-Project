@@ -4,6 +4,7 @@
 import {
   CopyOutlined,
   DownloadOutlined,
+  EyeOutlined,
   LeftOutlined,
   PaperClipOutlined,
   RightOutlined,
@@ -28,7 +29,12 @@ import {
 } from 'antd';
 import { useEffect } from 'react';
 import { defectsApi } from '@/domains/defects/api/defectsApi';
-import { DEFECT_CATEGORY_COLOR, DEFECT_CATEGORY_LABEL } from '@/domains/defects/constants/defectOptions';
+import {
+  DEFECT_CATEGORY_COLOR,
+  DEFECT_CATEGORY_LABEL,
+  formatFileSize,
+  isPreviewableImage,
+} from '@/domains/defects/constants/defectOptions';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import type { Schemas } from '@/shared/api/types';
 import { StatusTag } from '@/shared/components/StatusTag';
@@ -44,16 +50,11 @@ const WRITEBACK_TAG_MAP: Record<string, { color: string; label: string }> = {
   rejected: { color: 'error', label: '已驳回' },
 };
 
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 interface PublicDefectDetailDrawerProps {
   token: string;
   item: PublicDefectItem | null;
   requireReview: boolean;
+  focusAttachmentsToken?: number;
   positionLabel?: string;
   hasPrev?: boolean;
   hasNext?: boolean;
@@ -67,6 +68,7 @@ export function PublicDefectDetailDrawer({
   token,
   item,
   requireReview,
+  focusAttachmentsToken = 0,
   positionLabel,
   hasPrev = false,
   hasNext = false,
@@ -77,6 +79,14 @@ export function PublicDefectDetailDrawer({
 }: PublicDefectDetailDrawerProps) {
   const { message } = App.useApp();
   const [form] = Form.useForm();
+
+  useEffect(() => {
+    if (!item || !focusAttachmentsToken) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById('public-defect-attachments')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [item, focusAttachmentsToken]);
 
   useEffect(() => {
     if (!item) return;
@@ -106,8 +116,12 @@ export function PublicDefectDetailDrawer({
 
   const wb = WRITEBACK_TAG_MAP[item?.writeback_status ?? 'none'] ?? WRITEBACK_TAG_MAP.none;
   const attachments = item?.attachments ?? [];
-  const screenshots = attachments.filter((att) => att.is_screenshot);
-  const files = attachments.filter((att) => !att.is_screenshot);
+  const screenshots = attachments.filter((att) =>
+    isPreviewableImage(att.file_name, att.content_type, att.is_screenshot),
+  );
+  const files = attachments.filter(
+    (att) => !isPreviewableImage(att.file_name, att.content_type, att.is_screenshot),
+  );
 
   return (
     <Drawer
@@ -199,32 +213,47 @@ export function PublicDefectDetailDrawer({
           )}
 
           {(screenshots.length > 0 || files.length > 0) && (
-            <Card size="small" title={`附件与截图 (${attachments.length})`}>
+            <Card id="public-defect-attachments" size="small" title={`附件与截图 (${attachments.length})`}>
               {screenshots.length > 0 && (
                 <div style={{ marginBottom: files.length > 0 ? 12 : 0 }}>
                   <Image.PreviewGroup>
                     <Space wrap size={10}>
                       {screenshots.map((img) => {
                         const previewUrl = defectsApi.getPublicAttachmentUrl(token, item.defect_id, img.id, true);
+                        const downloadUrl = defectsApi.getPublicAttachmentUrl(token, item.defect_id, img.id, false);
                         return (
                           <div
                             key={img.id}
-                            style={{ border: '1px solid #e5e7eb', borderRadius: 6, padding: 4, background: '#fff' }}
+                            style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: 6, background: '#fff', width: 172 }}
                           >
                             <Image
                               src={previewUrl}
                               alt={img.file_name}
-                              width={148}
-                              height={96}
-                              style={{ objectFit: 'cover', borderRadius: 4 }}
+                              width={158}
+                              height={100}
+                              style={{ objectFit: 'cover', borderRadius: 4, background: '#f5f7fa' }}
+                              preview={{
+                                mask: (
+                                  <Space size={4}>
+                                    <EyeOutlined />
+                                    <span>预览</span>
+                                  </Space>
+                                ),
+                              }}
                             />
-                            <Typography.Text
-                              type="secondary"
-                              ellipsis
-                              style={{ display: 'block', width: 148, fontSize: 11, marginTop: 2 }}
-                            >
-                              {img.file_name}
-                            </Typography.Text>
+                            <Space style={{ width: '100%', justifyContent: 'space-between', marginTop: 4 }} size={4}>
+                              <Typography.Text
+                                type="secondary"
+                                ellipsis
+                                style={{ width: 112, fontSize: 11.5 }}
+                                title={`${img.file_name} (${formatFileSize(img.size_bytes)})`}
+                              >
+                                {img.file_name}
+                              </Typography.Text>
+                              <a href={downloadUrl} download={img.file_name} title="下载原图" style={{ fontSize: 12 }}>
+                                <DownloadOutlined />
+                              </a>
+                            </Space>
                           </div>
                         );
                       })}

@@ -74,3 +74,23 @@ export function buildApiEvidence(values: ApiEvidenceFormFields): Record<string, 
   if (entries.length === 0) return null;
   return Object.fromEntries(entries);
 }
+
+const SAFE_IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
+const SAFE_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+
+/** 判断附件是否为浏览器安全可内联预览的光栅图片（排除 SVG 等主动内容）。 */
+export function isPreviewableImage(fileName: string, contentType?: string, isScreenshot?: boolean): boolean {
+  const lowerMime = (contentType ?? '').split(';')[0].trim().toLowerCase();
+  const dotIdx = fileName.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? fileName.slice(dotIdx).toLowerCase() : '';
+  if (lowerMime === 'image/svg+xml' || ext === '.svg') return false;
+  if (SAFE_IMAGE_MIME_TYPES.has(lowerMime)) return true;
+  if (SAFE_IMAGE_EXTENSIONS.has(ext)) return true;
+  return Boolean(isScreenshot && (!lowerMime || lowerMime === 'application/octet-stream'));
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}

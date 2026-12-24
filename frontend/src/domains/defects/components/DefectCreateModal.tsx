@@ -3,9 +3,9 @@
  */
 import { InboxOutlined, SendOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Col, Form, Input, Modal, Row, Space, Switch, Typography, Upload } from 'antd';
+import { App, Button, Col, Form, Image, Input, Modal, Row, Space, Switch, Typography, Upload } from 'antd';
 import type { UploadFile } from 'antd/es/upload/interface';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { defectsApi } from '@/domains/defects/api/defectsApi';
 import { DefectApiEvidenceFields } from '@/domains/defects/components/DefectApiEvidenceFields';
 import { DefectAttributeFields } from '@/domains/defects/components/DefectAttributeFields';
@@ -55,8 +55,25 @@ export function DefectCreateModal({
   const queryClient = useQueryClient();
   const [form] = Form.useForm<DefectCreateFormValues>();
   const [files, setFiles] = useState<UploadFile[]>([]);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [allowPublicAttachments, setAllowPublicAttachments] = useState(false);
   const [shareAfterCreate, setShareAfterCreate] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  const handlePreviewFile = (file: UploadFile) => {
+    const isImg = (file.type ?? '').startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+    if (!isImg || !file.originFileObj) return;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    const nextUrl = URL.createObjectURL(file.originFileObj);
+    setPreviewUrl(nextUrl);
+    setPreviewOpen(true);
+  };
   const [caseKeyword, setCaseKeyword] = useState('');
   const selectedCategory = Form.useWatch('category', form) ?? defaultCategory;
 
@@ -75,6 +92,8 @@ export function DefectCreateModal({
   const resetAndClose = () => {
     form.resetFields();
     setFiles([]);
+    setPreviewOpen(false);
+    setPreviewUrl(null);
     setAllowPublicAttachments(false);
     setShareAfterCreate(false);
     setCaseKeyword('');
@@ -228,8 +247,10 @@ export function DefectCreateModal({
             >
               <Upload.Dragger
                 multiple
+                listType="picture"
                 fileList={files}
                 beforeUpload={() => false}
+                onPreview={handlePreviewFile}
                 onChange={({ fileList }) => setFiles(fileList.slice(0, 10))}
               >
                 <p className="ant-upload-drag-icon" style={{ marginBottom: 6 }}>
@@ -253,6 +274,16 @@ export function DefectCreateModal({
           </Col>
         </Row>
       </Form>
+      {previewUrl && (
+        <Image
+          style={{ display: 'none' }}
+          src={previewUrl}
+          preview={{
+            visible: previewOpen,
+            onVisibleChange: (vis) => setPreviewOpen(vis),
+          }}
+        />
+      )}
     </Modal>
   );
 }
