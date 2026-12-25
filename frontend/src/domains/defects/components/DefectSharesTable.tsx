@@ -73,6 +73,12 @@ export function DefectSharesTable({ projectId, items, loading }: DefectSharesTab
             width: 90,
             render: (v: boolean) => <Tag color={v ? 'success' : 'default'}>{v ? '已推送' : '未推送'}</Tag>,
           },
+          {
+            title: '公开附件',
+            dataIndex: 'include_attachments',
+            width: 90,
+            render: (v: boolean) => <Tag color={v ? 'purple' : 'default'}>{v ? '已开启' : '未开启'}</Tag>,
+          },
           { title: '过期时间', dataIndex: 'expires_at', width: 165, render: (v: string) => formatDateTime(v) },
           {
             title: '状态',

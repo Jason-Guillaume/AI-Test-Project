@@ -184,12 +184,22 @@ class DefectAnalyticsOut(BaseModel):
     trend: list[DefectTrendPoint]
 
 
+class DefectShareAttachmentSummaryOut(BaseModel):
+    total_count: int = 0
+    image_count: int = 0
+    public_count: int = 0
+    public_image_count: int = 0
+    internal_count: int = 0
+    internal_image_count: int = 0
+
+
 class DefectShareCreate(BaseModel):
     title: str = Field(..., min_length=2, max_length=200)
     defect_ids: list[int] = Field(..., min_length=1, max_length=100)
     expires_hours: int = Field(default=72, ge=1, le=720)
     require_review_before_writeback: bool = True
     include_attachments: bool = True
+    publish_internal_attachments: bool = False
     allowed_fields: list[str] | None = None
     feishu_channel_id: int | None = None
     feishu_webhook_url: str | None = None

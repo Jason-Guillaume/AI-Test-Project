@@ -20,12 +20,14 @@ from app.core.deps import AuthContext, require_project_role
 from app.core.errors import AppError
 from app.modules.defects.models import (
     Defect,
+    DefectAttachment,
     DefectShareAccessLog,
     DefectShareBatch,
     DefectShareItem,
 )
 from app.modules.defects.schemas import (
     DefectShareAccessLogOut,
+    DefectShareAttachmentSummaryOut,
     DefectShareBatchOut,
     DefectShareCreate,
     DefectShareItemOut,
@@ -79,16 +81,38 @@ class DefectShareService(DefectShareFeedbackMixin):
         for defect in defects:
             db.add(DefectShareItem(batch_id=batch.id, defect_id=defect.id))
 
+        published_attachment_count = 0
+        if body.include_attachments and body.publish_internal_attachments:
+            defect_id_list = [defect.id for defect in defects]
+            internal_atts = db.scalars(
+                select(DefectAttachment).where(
+                    DefectAttachment.project_id == project_id,
+                    DefectAttachment.defect_id.in_(defect_id_list),
+                    DefectAttachment.is_internal.is_(True),
+                )
+            ).all()
+            for att in internal_atts:
+                att.is_internal = False
+            published_attachment_count = len(internal_atts)
+
         record_audit(
             db,
             action="defect.share.create",
             resource_type="defect_share_batch",
             resource_id=batch.id,
-            summary=f"创建飞书缺陷分享批次：{batch.title}（{len(defects)} 条）",
+            summary=(
+                f"创建飞书缺陷分享批次：{batch.title}（{len(defects)} 条"
+                + (f"，并同步公开 {published_attachment_count} 个附件" if published_attachment_count else "")
+                + "）"
+            ),
             actor_user_id=auth.user_id,
             actor_username=auth.username,
             organization_id=org_id,
             project_id=project_id,
+            detail={
+                "include_attachments": body.include_attachments,
+                "published_internal_attachments": published_attachment_count,
+            },
         )
         db.commit()
         db.refresh(batch)
@@ -125,6 +149,35 @@ class DefectShareService(DefectShareFeedbackMixin):
             db.refresh(batch)
 
         return DefectShareBatchOut.model_validate(batch)
+
+    @staticmethod
+    def get_attachment_summary(
+        db: Session, auth: AuthContext, project_id: int, defect_ids: list[int]
+    ) -> DefectShareAttachmentSummaryOut:
+        """统计所选缺陷的附件/截图数量及公开状态，供分享弹窗明确提示。"""
+        require_project_role(db, auth, project_id, min_role="viewer")
+        if not defect_ids:
+            return DefectShareAttachmentSummaryOut()
+        atts = db.scalars(
+            select(DefectAttachment)
+            .join(Defect, Defect.id == DefectAttachment.defect_id)
+            .where(
+                DefectAttachment.project_id == project_id,
+                DefectAttachment.defect_id.in_(defect_ids[:100]),
+                Defect.deleted_at.is_(None),
+            )
+        ).all()
+        image_count = sum(1 for a in atts if a.is_screenshot)
+        public_atts = [a for a in atts if not a.is_internal]
+        internal_atts = [a for a in atts if a.is_internal]
+        return DefectShareAttachmentSummaryOut(
+            total_count=len(atts),
+            image_count=image_count,
+            public_count=len(public_atts),
+            public_image_count=sum(1 for a in public_atts if a.is_screenshot),
+            internal_count=len(internal_atts),
+            internal_image_count=sum(1 for a in internal_atts if a.is_screenshot),
+        )
 
     @staticmethod
     def list_share_batches(db: Session, auth: AuthContext, project_id: int) -> list[DefectShareBatchOut]:

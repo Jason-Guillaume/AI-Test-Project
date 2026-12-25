@@ -258,7 +258,7 @@ export function DefectCreateModal({
                 </p>
                 <p className="ant-upload-text" style={{ fontSize: 13 }}>点击或拖拽上传截图、日志等附件</p>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  最多 10 个文件（单个 ≤10MB）；{allowPublicAttachments ? '提交后可随公开分享页预览图片与下载' : '默认仅内部可见，不对外公开'}
+                  最多 10 个文件（单个 ≤10MB）；{allowPublicAttachments ? '提交后可随公开分享页预览图片与下载' : '默认仅内部可见（推送时也可勾选一键同步公开）'}
                 </Typography.Text>
               </Upload.Dragger>
             </Form.Item>

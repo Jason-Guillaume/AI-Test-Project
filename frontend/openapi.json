@@ -13169,6 +13169,63 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/defect-shares/attachment-summary": {
+      "get": {
+        "tags": [
+          "defects"
+        ],
+        "summary": "Get Share Attachment Summary",
+        "operationId": "get_share_attachment_summary_api_v1_projects__project_id__defect_shares_attachment_summary_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "defect_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Defect Ids"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefectShareAttachmentSummaryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/defect-shares": {
       "get": {
         "tags": [
@@ -46722,6 +46779,42 @@
         ],
         "title": "DefectShareAccessLogOut"
       },
+      "DefectShareAttachmentSummaryOut": {
+        "properties": {
+          "total_count": {
+            "type": "integer",
+            "title": "Total Count",
+            "default": 0
+          },
+          "image_count": {
+            "type": "integer",
+            "title": "Image Count",
+            "default": 0
+          },
+          "public_count": {
+            "type": "integer",
+            "title": "Public Count",
+            "default": 0
+          },
+          "public_image_count": {
+            "type": "integer",
+            "title": "Public Image Count",
+            "default": 0
+          },
+          "internal_count": {
+            "type": "integer",
+            "title": "Internal Count",
+            "default": 0
+          },
+          "internal_image_count": {
+            "type": "integer",
+            "title": "Internal Image Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "DefectShareAttachmentSummaryOut"
+      },
       "DefectShareBatchOut": {
         "properties": {
           "id": {
@@ -46858,6 +46951,11 @@
             "type": "boolean",
             "title": "Include Attachments",
             "default": true
+          },
+          "publish_internal_attachments": {
+            "type": "boolean",
+            "title": "Publish Internal Attachments",
+            "default": false
           },
           "allowed_fields": {
             "anyOf": [

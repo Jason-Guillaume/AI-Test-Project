@@ -2647,6 +2647,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/defect-shares/attachment-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Share Attachment Summary */
+        get: operations["get_share_attachment_summary_api_v1_projects__project_id__defect_shares_attachment_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/defect-shares": {
         parameters: {
             query?: never;
@@ -11870,6 +11887,39 @@ export interface components {
              */
             created_at: string;
         };
+        /** DefectShareAttachmentSummaryOut */
+        DefectShareAttachmentSummaryOut: {
+            /**
+             * Total Count
+             * @default 0
+             */
+            total_count: number;
+            /**
+             * Image Count
+             * @default 0
+             */
+            image_count: number;
+            /**
+             * Public Count
+             * @default 0
+             */
+            public_count: number;
+            /**
+             * Public Image Count
+             * @default 0
+             */
+            public_image_count: number;
+            /**
+             * Internal Count
+             * @default 0
+             */
+            internal_count: number;
+            /**
+             * Internal Image Count
+             * @default 0
+             */
+            internal_image_count: number;
+        };
         /** DefectShareBatchOut */
         DefectShareBatchOut: {
             /** Id */
@@ -11931,6 +11981,11 @@ export interface components {
              * @default true
              */
             include_attachments: boolean;
+            /**
+             * Publish Internal Attachments
+             * @default false
+             */
+            publish_internal_attachments: boolean;
             /** Allowed Fields */
             allowed_fields?: string[] | null;
             /** Feishu Channel Id */
@@ -27995,6 +28050,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_share_attachment_summary_api_v1_projects__project_id__defect_shares_attachment_summary_get: {
+        parameters: {
+            query?: {
+                defect_ids?: string;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefectShareAttachmentSummaryOut"];
                 };
             };
             /** @description Validation Error */

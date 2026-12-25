@@ -26,6 +26,7 @@ from app.modules.defects.schemas import (
     DefectImportResult,
     DefectOut,
     DefectShareAccessLogOut,
+    DefectShareAttachmentSummaryOut,
     DefectShareBatchOut,
     DefectShareCreate,
     DefectShareItemOut,
@@ -331,6 +332,17 @@ def download_defect_attachment(
 
 
 # ─── 飞书受控匿名分享管理与审核回写 ──────────────────────────────────────────
+
+
+@router.get("/projects/{project_id}/defect-shares/attachment-summary", response_model=DefectShareAttachmentSummaryOut)
+def get_share_attachment_summary(
+    project_id: int,
+    defect_ids: str = Query(default=""),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> DefectShareAttachmentSummaryOut:
+    parsed_ids = [int(x) for x in defect_ids.split(",") if x.strip().isdigit()]
+    return DefectShareService.get_attachment_summary(db, auth, project_id, parsed_ids)
 
 
 @router.get("/projects/{project_id}/defect-shares", response_model=list[DefectShareBatchOut])

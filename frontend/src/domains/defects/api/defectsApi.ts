@@ -114,6 +114,12 @@ export const defectsApi = {
 
   listShares: (projectId: number) =>
     httpClient.get<DefectShareBatchOut[]>(`/projects/${projectId}/defect-shares`).then((r) => r.data),
+  getShareAttachmentSummary: (projectId: number, defectIds: number[]) =>
+    httpClient
+      .get<Schemas['DefectShareAttachmentSummaryOut']>(`/projects/${projectId}/defect-shares/attachment-summary`, {
+        params: { defect_ids: defectIds.join(',') },
+      })
+      .then((r) => r.data),
   listShareItems: (projectId: number, batchId: number) =>
     httpClient
       .get<Schemas['DefectShareItemOut'][]>(`/projects/${projectId}/defect-shares/${batchId}/items`)

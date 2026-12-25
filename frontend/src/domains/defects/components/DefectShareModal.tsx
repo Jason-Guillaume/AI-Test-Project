@@ -20,6 +20,7 @@ interface DefectShareFormValues {
   expires_hours: number;
   require_review_before_writeback: boolean;
   include_attachments: boolean;
+  publish_internal_attachments: boolean;
   push_mode: PushMode;
   feishu_channel_id?: number;
   feishu_webhook_url?: string;
@@ -40,12 +41,21 @@ export function DefectShareModal({ projectId, selectedIds, open, onClose, onShar
   const [createdBatch, setCreatedBatch] = useState<DefectShareBatchOut | null>(null);
   const [channelModalOpen, setChannelModalOpen] = useState(false);
   const pushMode = Form.useWatch('push_mode', form) ?? 'channel';
+  const includeAttachments = Form.useWatch('include_attachments', form) ?? true;
+  const publishInternal = Form.useWatch('publish_internal_attachments', form) ?? false;
 
   const channelsQuery = useQuery({
     queryKey: ['notification-channels', projectId],
     queryFn: () => pipelinesApi.listNotificationChannels(projectId),
     enabled: open && Boolean(projectId),
   });
+
+  const attachmentSummaryQuery = useQuery({
+    queryKey: ['project', projectId, 'defect-share-att-summary', [...selectedIds].sort((a, b) => a - b).join(',')],
+    queryFn: () => defectsApi.getShareAttachmentSummary(projectId, selectedIds),
+    enabled: open && Boolean(projectId) && selectedIds.length > 0,
+  });
+  const attSummary = attachmentSummaryQuery.data;
 
   const enabledChannels = (channelsQuery.data ?? []).filter((ch) => ch.is_enabled);
   const createdUrl = createdBatch ? `${window.location.origin}/share/defects/${createdBatch.share_token}` : null;
@@ -58,6 +68,7 @@ export function DefectShareModal({ projectId, selectedIds, open, onClose, onShar
         expires_hours: v.expires_hours,
         require_review_before_writeback: v.require_review_before_writeback,
         include_attachments: v.include_attachments,
+        publish_internal_attachments: Boolean(v.include_attachments && v.publish_internal_attachments),
         feishu_channel_id: v.push_mode === 'channel' ? (v.feishu_channel_id ?? null) : null,
         feishu_webhook_url: v.push_mode === 'webhook' ? (v.feishu_webhook_url?.trim() || null) : null,
       }),
@@ -71,6 +82,7 @@ export function DefectShareModal({ projectId, selectedIds, open, onClose, onShar
         message.info(copied ? '分享链接已创建并复制（未触发飞书推送成功）' : '分享链接已创建（未触发飞书推送成功），请手动复制');
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.defects.shares(projectId) });
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'defect-attachments'] });
       onShared();
     },
     onError: (e) => message.error(getErrorMessage(e)),
@@ -137,6 +149,7 @@ export function DefectShareModal({ projectId, selectedIds, open, onClose, onShar
               expires_hours: 72,
               require_review_before_writeback: true,
               include_attachments: true,
+              publish_internal_attachments: false,
               push_mode: 'channel',
             }}
             onFinish={(v) => shareMutation.mutate(v)}
@@ -208,10 +221,38 @@ export function DefectShareModal({ projectId, selectedIds, open, onClose, onShar
               name="include_attachments"
               label="携带已允许公开分享的附件与截图"
               valuePropName="checked"
-              extra="仅展示缺陷中标记为「可分享」的附件和图片；标记为「仅内部」的文件绝不会对外暴露。"
+              extra={
+                attSummary && attSummary.total_count > 0
+                  ? `所选缺陷共 ${attSummary.total_count} 个附件（含 ${attSummary.image_count} 张截图）：${attSummary.public_count} 个已设为可分享，${attSummary.internal_count} 个仍为「仅内部」。`
+                  : '所选缺陷当前暂无附件或截图。'
+              }
             >
               <Switch />
             </Form.Item>
+            {includeAttachments && attSummary && attSummary.internal_count > 0 && (
+              <Alert
+                type={publishInternal ? 'info' : 'warning'}
+                showIcon
+                style={{ marginBottom: 16 }}
+                message={
+                  publishInternal
+                    ? `创建时将同步把这 ${attSummary.internal_count} 个内部附件（含 ${attSummary.internal_image_count} 张截图）设为「可分享」并带入公开网页`
+                    : `检测到 ${attSummary.internal_count} 个附件（含 ${attSummary.internal_image_count} 张截图）当前为「仅内部」，默认不会带到公开网页`
+                }
+                description={
+                  <Form.Item
+                    name="publish_internal_attachments"
+                    valuePropName="checked"
+                    style={{ marginBottom: 0, marginTop: 6 }}
+                  >
+                    <Switch
+                      checkedChildren="同步公开并带图"
+                      unCheckedChildren="仅带已公开项"
+                    />
+                  </Form.Item>
+                }
+              />
+            )}
           </Form>
         )}
       </Modal>
