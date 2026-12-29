@@ -307,8 +307,8 @@ class PublicShareFeedbackRequest(BaseModel):
     """外部开发人员仅允许提交明确授权的“已解决”或“待复测”状态。"""
 
     proposed_status: ExternalAllowedStatus = "已解决"
-    fix_note: str = Field(..., min_length=1, max_length=2000)
-    operator_name: str = Field(..., min_length=1, max_length=120)
+    fix_note: str = Field(default="", max_length=2000)
+    operator_name: str = Field(default="", max_length=120)
     source: str = Field(default="feishu_share_page", max_length=64)
 
 

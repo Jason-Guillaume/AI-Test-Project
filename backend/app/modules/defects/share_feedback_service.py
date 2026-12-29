@@ -147,13 +147,15 @@ def _apply_feedback_writeback(
 ) -> None:
     """根据批次审核开关决定待审提案或直接受控回写，并生成系统评论。"""
     old_status = defect.status
+    actor_label = item.submitted_by_name or "外部开发"
+    note_label = item.proposed_fix_note or "（未填写）"
     if batch.require_review_before_writeback:
         item.writeback_status = "pending_review"
         db.add(
             DefectComment(
                 defect_id=defect.id,
-                author_name=f"[外部回写待审]{item.submitted_by_name}",
-                content=f"提议状态：{raw_status}（归一化为 {normalized_status}）；说明：{item.proposed_fix_note}",
+                author_name=f"[外部回写待审]{actor_label}",
+                content=f"提议状态：{raw_status}（归一化为 {normalized_status}）；说明：{note_label}",
                 is_system_event=True,
                 event_type="share_feedback",
             )
@@ -167,8 +169,8 @@ def _apply_feedback_writeback(
     db.add(
         DefectComment(
             defect_id=defect.id,
-            author_name=f"[授权回写]{item.submitted_by_name}",
-            content=f"外部回写状态：{old_status} -> {normalized_status}；说明：{item.proposed_fix_note}",
+            author_name=f"[授权回写]{actor_label}",
+            content=f"外部回写状态：{old_status} -> {normalized_status}；说明：{note_label}",
             is_system_event=True,
             event_type="share_feedback",
             field_changes={"status": {"old": old_status, "new": normalized_status}},
@@ -188,12 +190,13 @@ def _record_feedback_logs(
     user_agent: str,
 ) -> None:
     """记录公开反馈的访问日志与操作审计。"""
+    actor_name = item.submitted_by_name or "anonymous"
     db.add(
         DefectShareAccessLog(
             batch_id=batch.id,
             action="feedback",
             defect_id=defect.id,
-            actor_name=item.submitted_by_name,
+            actor_name=actor_name,
             client_ip=client_ip[:64],
             user_agent=user_agent[:255],
             detail_json={
@@ -209,7 +212,7 @@ def _record_feedback_logs(
         resource_type="defect",
         resource_id=defect.id,
         summary=f"外部提交缺陷处理：{defect.defect_key} -> {normalized_status}（{item.writeback_status}）",
-        actor_username=item.submitted_by_name,
+        actor_username=actor_name,
         project_id=batch.project_id,
     )
 
@@ -224,6 +227,7 @@ def _apply_review_decision(
 ) -> bool:
     """应用审核批准或拒绝决策并写入系统评论，返回缺陷状态是否发生变更。"""
     old_status = defect.status
+    actor_label = item.submitted_by_name or "外部开发"
     item.reviewed_by = auth.user_id
     item.reviewed_at = datetime.now(UTC)
     if body.approve and item.proposed_status:
@@ -236,7 +240,7 @@ def _apply_review_decision(
                 defect_id=defect.id,
                 author_user_id=auth.user_id,
                 author_name=auth.username,
-                content=f"审核通过并回写状态：{old_status} -> {defect.status}（提交人：{item.submitted_by_name}）",
+                content=f"审核通过并回写状态：{old_status} -> {defect.status}（提交人：{actor_label}）",
                 is_system_event=True,
                 event_type="status_change",
                 field_changes={"status": {"old": old_status, "new": defect.status}},
@@ -251,7 +255,7 @@ def _apply_review_decision(
             defect_id=defect.id,
             author_user_id=auth.user_id,
             author_name=auth.username,
-            content=f"拒绝外部回写提案（提交人：{item.submitted_by_name}）{suffix}",
+            content=f"拒绝外部回写提案（提交人：{actor_label}）{suffix}",
             is_system_event=True,
             event_type="share_feedback",
         )
@@ -377,7 +381,7 @@ class DefectShareFeedbackMixin:
                 db,
                 batch_id=batch.id,
                 defect_id=defect_id,
-                operator_name=body.operator_name.strip(),
+                operator_name=body.operator_name.strip() or "anonymous",
                 client_ip=client_ip,
                 user_agent=user_agent,
             )
@@ -421,8 +425,8 @@ class DefectShareFeedbackMixin:
             event_type="defect_status_changed",
             title=f"飞书分享外部反馈：{defect.defect_key} -> {normalized_status}",
             content=(
-                f"外部开发 {item.submitted_by_name} 提交状态「{body.proposed_status}」"
-                f"（{item.writeback_status}），说明：{item.proposed_fix_note}"
+                f"外部开发 {item.submitted_by_name or '匿名'} 提交状态「{body.proposed_status}」"
+                f"（{item.writeback_status}），说明：{item.proposed_fix_note or '（未填写）'}"
             ),
             resource_type="defect",
             resource_id=defect.id,
@@ -474,7 +478,7 @@ class DefectShareFeedbackMixin:
                 project_id=project_id,
                 event_type="defect_status_changed",
                 title=f"外部回写已审核通过：{defect.defect_key} -> {defect.status}",
-                content=f"{auth.username} 审核通过了 {item.submitted_by_name} 的修复提案，当前状态：{defect.status}。",
+                content=f"{auth.username} 审核通过了 {item.submitted_by_name or '外部开发'} 的修复提案，当前状态：{defect.status}。",
                 resource_type="defect",
                 resource_id=defect.id,
             )

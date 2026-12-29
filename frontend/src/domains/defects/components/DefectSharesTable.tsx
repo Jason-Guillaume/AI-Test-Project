@@ -144,7 +144,13 @@ export function DefectSharesTable({ projectId, items, loading }: DefectSharesTab
               key: 'feedback',
               render: (_, row) => (
                 <Space direction="vertical" size={2}>
-                  {row.proposed_fix_note ? <Typography.Text>{row.proposed_fix_note}</Typography.Text> : '暂无待审核外部反馈'}
+                  {row.proposed_fix_note ? (
+                    <Typography.Text>{row.proposed_fix_note}</Typography.Text>
+                  ) : row.writeback_status !== 'none' ? (
+                    <Typography.Text type="secondary">已提交反馈（未填写说明）</Typography.Text>
+                  ) : (
+                    '暂无待审核外部反馈'
+                  )}
                   {row.submitted_by_name && <Typography.Text type="secondary">提交人：{row.submitted_by_name}</Typography.Text>}
                 </Space>
               ),

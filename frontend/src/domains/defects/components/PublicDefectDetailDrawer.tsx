@@ -98,11 +98,11 @@ export function PublicDefectDetailDrawer({
   }, [item, form]);
 
   const feedbackMutation = useMutation({
-    mutationFn: (v: { proposed_status: '已解决' | '待复测' | '已修复'; fix_note: string; operator_name: string }) =>
+    mutationFn: (v: { proposed_status?: '已解决' | '待复测' | '已修复'; fix_note?: string; operator_name?: string }) =>
       defectsApi.submitPublicFeedback(token, item!.defect_id, {
-        ...v,
-        operator_name: v.operator_name.trim(),
-        fix_note: v.fix_note.trim(),
+        proposed_status: v.proposed_status ?? '已修复',
+        operator_name: (v.operator_name ?? '').trim(),
+        fix_note: (v.fix_note ?? '').trim(),
         source: 'feishu_share_page',
       }),
     onSuccess: () => {
@@ -300,8 +300,9 @@ export function PublicDefectDetailDrawer({
                 <Space direction="vertical" size={2}>
                   <span>{item.proposed_fix_note || '—'}</span>
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {item.submitted_by_name ? `提交人：${item.submitted_by_name}` : ''}
-                    {item.submitted_at ? ` · ${formatDateTime(item.submitted_at)}` : ''}
+                    {[item.submitted_by_name ? `提交人：${item.submitted_by_name}` : '', item.submitted_at ? formatDateTime(item.submitted_at) : '']
+                      .filter(Boolean)
+                      .join(' · ')}
                   </Typography.Text>
                 </Space>
               }
@@ -312,8 +313,8 @@ export function PublicDefectDetailDrawer({
             <Form form={form} layout="vertical" onFinish={(v) => feedbackMutation.mutate(v)}>
               <Row gutter={12}>
                 <Col xs={24} sm={12}>
-                  <Form.Item name="operator_name" label="处理人姓名" rules={[{ required: true, message: '请输入处理人姓名' }]}>
-                    <Input placeholder="例如：张三" maxLength={120} />
+                  <Form.Item name="operator_name" label="处理人姓名（选填）">
+                    <Input placeholder="选填，例如：张三" maxLength={120} />
                   </Form.Item>
                 </Col>
                 <Col xs={24} sm={12}>
@@ -328,8 +329,8 @@ export function PublicDefectDetailDrawer({
                   </Form.Item>
                 </Col>
               </Row>
-              <Form.Item name="fix_note" label="修复说明" rules={[{ required: true, message: '请输入根因与修复说明' }]}>
-                <Input.TextArea rows={3} maxLength={2000} showCount placeholder="说明根因、修复提交记录与自测结论" />
+              <Form.Item name="fix_note" label="修复说明（选填）">
+                <Input.TextArea rows={3} maxLength={2000} showCount placeholder="选填，说明根因、修复提交记录与自测结论" />
               </Form.Item>
               <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
                 <Button onClick={onClose}>关闭</Button>

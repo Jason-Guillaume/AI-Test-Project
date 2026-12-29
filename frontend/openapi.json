@@ -59416,14 +59416,14 @@
           "fix_note": {
             "type": "string",
             "maxLength": 2000,
-            "minLength": 1,
-            "title": "Fix Note"
+            "title": "Fix Note",
+            "default": ""
           },
           "operator_name": {
             "type": "string",
             "maxLength": 120,
-            "minLength": 1,
-            "title": "Operator Name"
+            "title": "Operator Name",
+            "default": ""
           },
           "source": {
             "type": "string",
@@ -59433,10 +59433,6 @@
           }
         },
         "type": "object",
-        "required": [
-          "fix_note",
-          "operator_name"
-        ],
         "title": "PublicShareFeedbackRequest",
         "description": "外部开发人员仅允许提交明确授权的“已解决”或“待复测”状态。"
       },

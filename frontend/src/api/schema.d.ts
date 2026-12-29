@@ -16949,9 +16949,15 @@ export interface components {
              * @enum {string}
              */
             proposed_status: "已解决" | "待复测" | "已修复";
-            /** Fix Note */
+            /**
+             * Fix Note
+             * @default
+             */
             fix_note: string;
-            /** Operator Name */
+            /**
+             * Operator Name
+             * @default
+             */
             operator_name: string;
             /**
              * Source

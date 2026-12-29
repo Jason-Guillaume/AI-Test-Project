@@ -244,6 +244,17 @@ def test_feishu_controlled_share_audit_and_revocation(client: TestClient) -> Non
     )
     assert out_of_scope.status_code == 404
 
+    # 外部不填写处理人姓名与修复说明也允许提交
+    blank_fb = client.post(
+        f"/api/v1/public/defect-shares/{token}/defects/{b1['id']}/feedback",
+        json={"proposed_status": "待复测"},
+    )
+    assert blank_fb.status_code == 200
+    assert blank_fb.json()["writeback_status"] == "pending_review"
+    assert blank_fb.json()["proposed_status"] == "待复测"
+    assert blank_fb.json()["submitted_by_name"] == ""
+    assert blank_fb.json()["proposed_fix_note"] == ""
+
     # 外部合法提交“已解决” -> 进入待审（归一化为 已修复）
     fb = client.post(
         f"/api/v1/public/defect-shares/{token}/defects/{b1['id']}/feedback",
