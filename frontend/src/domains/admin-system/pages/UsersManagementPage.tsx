@@ -1,9 +1,10 @@
+import { RowActions } from '@/shared/components/RowActions';
 /**
  * 系统管理后台 - 用户管理页面：支持搜索筛选、创建用户、启停账号、管理员赋权与重置密码。
  */
 import { EditOutlined, KeyOutlined, PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Form, Input, Modal, Select, Space, Switch, Table, Tag } from 'antd';
+import { App, Button, Card, Form, Input, Modal, Select, Space, Switch, Table, Tag, Grid } from 'antd';
 import { useState } from 'react';
 import { adminSystemApi } from '@/domains/admin-system/api/adminSystemApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
@@ -14,7 +15,8 @@ import { ErrorState, LoadingState } from '@/shared/components/StateViews';
 import { formatDateTime } from '@/shared/lib/formatters';
 
 export function UsersManagementPage() {
-  const { message } = App.useApp();
+  const compact = Grid.useBreakpoint().md === false;
+  const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -53,14 +55,28 @@ export function UsersManagementPage() {
   const updateMutation = useMutation({
     mutationFn: ({ id, patch }: { id: number; patch: { is_active?: boolean; is_admin?: boolean; full_name?: string; email?: string } }) =>
       adminSystemApi.updateUser(id, patch),
-    onSuccess: () => {
-      message.success('用户信息已更新');
+    onSuccess: async (user, { patch }) => {
+      const action = patch.is_admin !== undefined ? (patch.is_admin ? '已授予管理员权限' : '已撤销管理员权限')
+        : patch.is_active !== undefined ? (patch.is_active ? '已启用' : '已停用') : '信息已更新';
+      message.success(`${user.username} ${action}`);
       setEditingUser(null);
       editForm.resetFields();
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
     },
     onError: (e) => message.error(getErrorMessage(e)),
   });
+
+  function confirmChange(user: UserOut, field: 'is_active' | 'is_admin', checked: boolean) {
+    const role = field === 'is_admin';
+    const action = role ? (checked ? '授予管理员权限' : '撤销管理员权限') : (checked ? '启用账号' : '停用账号');
+    modal.confirm({
+      title: `${action} · ${user.username}`,
+      content: role ? (checked ? '该用户将能管理整个平台的用户、组织和项目。' : '该用户将失去平台管理权限。')
+        : (checked ? '该用户可重新登录平台。' : '该用户将无法登录平台。'),
+      okText: action, cancelText: '取消', okButtonProps: { danger: role || !checked },
+      onOk: () => updateMutation.mutateAsync({ id: user.id, patch: { [field]: checked } }),
+    });
+  }
 
   const resetPwdMutation = useMutation({
     mutationFn: (newPassword: string) => adminSystemApi.resetPassword(resetTarget!.id, newPassword),
@@ -109,6 +125,7 @@ export function UsersManagementPage() {
         </div>
 
         <Table
+          scroll={{ x: 980 }}
           size="small"
           rowKey="id"
           loading={usersQuery.isFetching}
@@ -138,7 +155,9 @@ export function UsersManagementPage() {
                   checked={v}
                   checkedChildren="管理员"
                   unCheckedChildren="成员"
-                  onChange={(checked) => updateMutation.mutate({ id: r.id, patch: { is_admin: checked } })}
+                  aria-label={`${r.username} 的管理员权限`}
+                  disabled={updateMutation.isPending}
+                  onChange={(checked) => confirmChange(r, 'is_admin', checked)}
                 />
               ),
             },
@@ -150,16 +169,19 @@ export function UsersManagementPage() {
                 <Switch
                   size="small"
                   checked={v}
-                  onChange={(checked) => updateMutation.mutate({ id: r.id, patch: { is_active: checked } })}
+                  aria-label={`${r.username} 的账号启用状态`}
+                  disabled={updateMutation.isPending}
+                  onChange={(checked) => confirmChange(r, 'is_active', checked)}
                 />
               ),
             },
             { title: '最近登录', dataIndex: 'last_login_at', width: 160, render: (v: string | null) => formatDateTime(v) },
             {
               title: '操作',
-              width: 170,
+              fixed: 'right',
+              width: compact ? 76 : 170,
               render: (_, r) => (
-                <Space size={4}>
+                <RowActions name={r.username}>
                   <Button
                     size="small"
                     type="link"
@@ -174,7 +196,7 @@ export function UsersManagementPage() {
                   <Button size="small" type="link" icon={<KeyOutlined />} onClick={() => setResetTarget(r)}>
                     重置密码
                   </Button>
-                </Space>
+                </RowActions>
               ),
             },
           ]}

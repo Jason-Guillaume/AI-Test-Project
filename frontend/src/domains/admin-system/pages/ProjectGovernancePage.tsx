@@ -1,4 +1,5 @@
-import { Card, Select } from 'antd';
+import { ProjectSelector } from '@/shared/workspace/ProjectSelector';
+import { Card } from 'antd';
 import { Navigate, useParams } from 'react-router-dom';
 import { ProjectConfiguration, projectConfigurationLabels, type ProjectConfigurationSection } from '@/domains/projects/components/ProjectConfiguration';
 import { PageHeader } from '@/shared/components/PageHeader';
@@ -7,7 +8,7 @@ import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function ProjectGovernancePage() {
   const { section } = useParams<'section'>();
-  const { projects, currentProject, loading, projectError, setProjectId, refreshWorkspace } = useWorkspace();
+  const { currentProject, loading, projectError, refreshWorkspace } = useWorkspace();
   if (!section || !Object.prototype.hasOwnProperty.call(projectConfigurationLabels, section)) {
     return <Navigate replace to="/admin/projects" />;
   }
@@ -15,11 +16,7 @@ export function ProjectGovernancePage() {
 
   return (
     <div className="atp-page-shell">
-      <PageHeader title={projectConfigurationLabels[key]} extra={<Select
-        aria-label="选择治理项目" className="atp-project-selector" placeholder="选择项目"
-        loading={loading} showSearch optionFilterProp="label" value={currentProject?.id}
-        onChange={setProjectId} options={projects.map((item) => ({ value: item.id, label: `${item.name} (${item.key})` }))}
-      />} />
+      <PageHeader title={projectConfigurationLabels[key]} extra={<ProjectSelector governance />} />
       {projectError ? <ErrorState error={projectError} onRetry={() => void refreshWorkspace()} />
         : loading ? <LoadingState />
         : currentProject ? <Card size="small">

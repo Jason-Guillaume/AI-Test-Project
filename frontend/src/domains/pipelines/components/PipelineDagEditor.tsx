@@ -125,7 +125,7 @@ export function PipelineDagEditor({ projectId, pipeline, onDirtyChange }: Pipeli
         </Button>
         <Button
           type="primary"
-          disabled={archived || dirty}
+          disabled={archived || dirty || (!pipeline.local_project_id && !pipeline.repository_id)}
           loading={write.isPending}
           onClick={() => write.mutate('publish')}
         >
@@ -133,7 +133,7 @@ export function PipelineDagEditor({ projectId, pipeline, onDirtyChange }: Pipeli
         </Button>
         <Tag>当前 v{pipeline.current_version}</Tag>
         <Tag color={pipeline.published_version ? 'blue' : 'default'}>
-          已发布 {pipeline.published_version ? `v${pipeline.published_version}` : '未发布'}
+          {pipeline.published_version ? `已发布 v${pipeline.published_version}` : '未发布'}
         </Tag>
         {dirty ? <Tag color="orange">存在未保存修改</Tag> : null}
       </Space>

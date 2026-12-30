@@ -28,13 +28,20 @@ test('从任务发起页选择模型并在协作工作台恢复会话', async ({
   await composer.fill('请解释测试点和用例的区别');
   const screenshotDirectory = process.env.E2E_SCREENSHOT_DIR;
   if (screenshotDirectory) await page.screenshot({ path: join(screenshotDirectory, 'composer-model-selection.png') });
+  // Chromium 可能在页面消费流后释放响应体。只转发一次真实请求，保留完整事件用于断言。
+  let events = '';
+  await page.route('**/messages/stream', async route => {
+    const upstream = await route.fetch({ maxRetries: 0, maxRedirects: 0 });
+    events = await upstream.text();
+    await route.fulfill({ response: upstream });
+  }, { times: 1 });
   const stream = page.waitForResponse((res) => res.url().endsWith('/messages/stream') && res.request().method() === 'POST');
   await page.getByRole('button', { name: '发送' }).click();
   const response = await stream;
   expect(response.status()).toBe(200);
   const selection = response.request().postDataJSON();
   expect(selection).toMatchObject({ mode: 'direct', role_model_ids: { supervisor: (await setup.json()).id } });
-  const result = (await response.text()).split('\n\n').find((block) => block.includes('event: done'));
+  const result = events.split('\n\n').find((block) => block.includes('event: done'));
   const data = result?.split('\n').find((line) => line.startsWith('data:'));
   expect(JSON.parse(data!.slice(5)).model.model_id).toBe('browser-test-supervisor');
   await expect(page.getByText('[test_double] 当前会话模型响应', { exact: true })).toBeVisible();

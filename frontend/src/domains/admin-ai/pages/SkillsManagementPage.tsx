@@ -54,7 +54,7 @@ export function SkillsManagementPage() {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const { projects, projectId, setProjectId } = useWorkspace();
-  const activePid = projectId ?? projects[0]?.id ?? 0;
+  const activePid = projectId ?? 0;
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);

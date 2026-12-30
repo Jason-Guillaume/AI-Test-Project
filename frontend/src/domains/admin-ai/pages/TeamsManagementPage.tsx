@@ -27,7 +27,7 @@ import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function TeamsManagementPage({ embeddedProjectId }: { embeddedProjectId?: number }) {
   const { projects, projectId, currentProject, setProjectId } = useWorkspace();
-  const activePid = embeddedProjectId ?? projectId ?? projects[0]?.id ?? 0;
+  const activePid = embeddedProjectId ?? projectId ?? 0;
   const projectName = projects.find((p) => p.id === activePid)?.name ?? currentProject?.name ?? '';
 
   if (!activePid) return <ProjectRequiredState />;

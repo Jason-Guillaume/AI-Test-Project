@@ -699,3 +699,19 @@ html, body, #root {
   display: inline-flex;
 }
 .atp-col-tree-actions .ant-btn { width: 22px; height: 22px; padding: 0; font-size: 12px; }
+
+/* 小屏导航使用抽屉，宽表只在表格内部滚动。 */
+.atp-page-shell > *,
+.atp-page-shell .ant-space-vertical > .ant-space-item { min-width: 0; }
+@media (max-width: 767px) {
+  .atp-page-container { padding: var(--atp-space-md); }
+  .atp-page-header, .atp-toolbar { flex-wrap: wrap; }
+  .atp-page-shell .ant-card-body { padding: var(--atp-space-md); }
+  .atp-page-shell .ant-form-inline { gap: var(--atp-space-sm); }
+  .atp-page-shell .ant-form-inline .ant-form-item { margin-inline-end: 0; }
+  .atp-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
+  .atp-metrics > div { padding: var(--atp-space-sm); }
+  .atp-metrics .ant-statistic-title { font-size: var(--atp-size-small); }
+  .atp-metrics .ant-statistic-content { font-size: 18px; }
+  .atp-page-shell .ant-table-cell-fix-right { padding-inline: var(--atp-space-xs); }
+}

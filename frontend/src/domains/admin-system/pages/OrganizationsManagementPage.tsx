@@ -1,9 +1,10 @@
+import { RowActions } from '@/shared/components/RowActions';
 /**
  * 系统管理后台 - 组织管理页面：组织列表、新建/删除与组织成员管理抽屉（支持直接新建成员账号并加入组织）。
  */
 import { EditOutlined, PlusOutlined, TeamOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Form, Input, Modal, Popconfirm, Space, Table, Tag } from 'antd';
+import { App, Button, Card, Form, Input, Modal, Popconfirm, Table, Tag, Grid } from 'antd';
 import { useState } from 'react';
 import { adminSystemApi } from '@/domains/admin-system/api/adminSystemApi';
 import { OrgMembersDrawer } from '@/domains/admin-system/components/OrgMembersDrawer';
@@ -15,6 +16,7 @@ import { ErrorState, LoadingState } from '@/shared/components/StateViews';
 import { formatDateTime } from '@/shared/lib/formatters';
 
 export function OrganizationsManagementPage() {
+  const compact = Grid.useBreakpoint().md === false;
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
@@ -82,6 +84,7 @@ export function OrganizationsManagementPage() {
         </div>
 
         <Table
+          scroll={{ x: 900 }}
           size="small"
           rowKey="id"
           loading={orgsQuery.isFetching}
@@ -104,9 +107,10 @@ export function OrganizationsManagementPage() {
             { title: '创建时间', dataIndex: 'created_at', width: 165, render: (v: string) => formatDateTime(v) },
             {
               title: '操作',
-              width: 220,
+              fixed: 'right',
+              width: compact ? 76 : 220,
               render: (_, r) => (
-                <Space size={4}>
+                <RowActions name={r.name}>
                   <Button
                     size="small"
                     type="link"
@@ -137,7 +141,7 @@ export function OrganizationsManagementPage() {
                       删除
                     </Button>
                   </Popconfirm>
-                </Space>
+                </RowActions>
               ),
             },
           ]}

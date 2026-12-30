@@ -3,6 +3,7 @@
  * 切换项目时自动同步当前组织并刷新项目维度缓存，避免各业务页面各自维护项目下拉状态。
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { httpClient } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -11,6 +12,15 @@ import { useAuth } from '@/shared/auth/AuthContext';
 
 const PROJECT_STORAGE_KEY = 'atp_v2_active_project_id';
 const ORG_STORAGE_KEY = 'atp_v2_active_org_id';
+
+async function loadDirectory<T>(url: string) {
+  const items: T[] = [];
+  for (let page = 1; ; page++) {
+    const { data } = await httpClient.get<Paginated<T>>(url, { params: { page, page_size: 100 } });
+    items.push(...data.items);
+    if (items.length >= data.total || !data.items.length) return items;
+  }
+}
 
 interface WorkspaceContextValue {
   organizations: OrganizationOut[];
@@ -22,6 +32,7 @@ interface WorkspaceContextValue {
   loading: boolean;
   projectError: unknown;
   setOrgId: (id: number) => void;
+  projectGuard: React.MutableRefObject<(() => boolean) | null>;
   setProjectId: (id: number) => void;
   refreshWorkspace: () => Promise<void>;
 }
@@ -36,7 +47,11 @@ function readStoredId(key: string): number | null {
 }
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
+  const { pathname } = useLocation();
+  const needsProjects = /^[/]admin[/](agents|skills|tools|teams|mcp)$/.test(pathname);
+  const needsOrgs = pathname === '/admin/projects' || pathname === '/admin/models';
   const { user, ready } = useAuth();
+  const projectGuard = React.useRef<(() => boolean) | null>(null);
   const queryClient = useQueryClient();
   const [selectedOrgId, setSelectedOrgId] = useState<number | null>(() => readStoredId(ORG_STORAGE_KEY));
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(() =>
@@ -44,21 +59,23 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const orgsQuery = useQuery({
-    queryKey: queryKeys.organizations.list({ page: 1, page_size: 100 }),
-    queryFn: () =>
-      httpClient
-        .get<Paginated<OrganizationOut>>('/organizations', { params: { page: 1, page_size: 100 } })
-        .then((r) => r.data.items),
-    enabled: Boolean(user?.is_admin),
+    queryKey: ['organizations', 'directory', user?.id],
+    queryFn: () => loadDirectory<OrganizationOut>('/organizations'),
+    enabled: Boolean(user?.is_admin && needsOrgs),
   });
 
   const projectsQuery = useQuery({
-    queryKey: queryKeys.projects.list({ page: 1, page_size: 100 }),
-    queryFn: () =>
-      httpClient
-        .get<Paginated<ProjectOut>>('/projects', { params: { page: 1, page_size: 100 } })
-        .then((r) => r.data.items),
-    enabled: Boolean(user),
+    queryKey: ['projects', needsProjects ? 'directory' : 'initial', user?.id],
+    queryFn: () => needsProjects ? loadDirectory<ProjectOut>('/projects') :
+      httpClient.get<Paginated<ProjectOut>>('/projects', { params: { page: 1, page_size: 1 } }).then(r => r.data.items),
+    enabled: Boolean(user && (needsProjects || !selectedProjectId)),
+  });
+  const selected = useQuery({
+    queryKey: [...queryKeys.projects.detail(selectedProjectId ?? 0), user?.id],
+    queryFn: () => httpClient.get<ProjectOut>(`/projects/${selectedProjectId}`).then(r => r.data),
+    enabled: Boolean(user && selectedProjectId),
+    retry: false,
+    staleTime: 0,
   });
 
   const organizations = useMemo(() => (user?.is_admin ? orgsQuery.data ?? [] : []), [user?.is_admin, orgsQuery.data]);
@@ -76,24 +93,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       localStorage.removeItem(ORG_STORAGE_KEY);
       return;
     }
-    if (projectsQuery.isPending || projectsQuery.isError) return;
-    if (projects.length === 0) {
-      if (selectedProjectId !== null) {
-        setSelectedProjectId(null);
-        localStorage.removeItem(PROJECT_STORAGE_KEY);
-      }
-      return;
-    }
-    const validProject = projects.find((p) => p.id === selectedProjectId) ?? projects[0];
+    if (!selectedProjectId && (projectsQuery.isPending || projectsQuery.isError)) return;
+    const validProject = selectedProjectId ? selected.data : projects[0];
+    if (!validProject || validProject.archived_at || selected.isError) return;
     if (validProject.id !== selectedProjectId) {
       setSelectedProjectId(validProject.id);
       localStorage.setItem(PROJECT_STORAGE_KEY, String(validProject.id));
     }
-    if (validProject.id !== selectedProjectId || selectedOrgId === null) {
+    if (validProject.id !== selectedProjectId || selectedOrgId === null || (!needsOrgs && validProject.organization_id !== selectedOrgId)) {
       setSelectedOrgId(validProject.organization_id);
       localStorage.setItem(ORG_STORAGE_KEY, String(validProject.organization_id));
     }
-  }, [user, ready, projectsQuery.isPending, projectsQuery.isError, projects, selectedProjectId, selectedOrgId]);
+  }, [user, ready, projectsQuery.isPending, projectsQuery.isError, selected.data, selected.isError, projects, selectedProjectId, selectedOrgId, needsOrgs]);
 
   useEffect(() => {
     if (organizations.length === 0 || selectedOrgId !== null) return;
@@ -104,6 +115,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const setProjectId = useCallback(
     (id: number) => {
+      if (projectGuard.current && !projectGuard.current()) return;
       setSelectedProjectId(id);
       localStorage.setItem(PROJECT_STORAGE_KEY, String(id));
       const matched = projects.find((p) => p.id === id);
@@ -128,10 +140,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     ]);
   }, [queryClient]);
 
-  const currentProject = useMemo(
-    () => projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null,
-    [projects, selectedProjectId],
-  );
+  const currentProject = user && !selected.isError && !selected.data?.archived_at
+    ? selected.data ?? null : null;
+  const unavailable = Boolean(selectedProjectId && (selected.isError || selected.data?.archived_at));
 
   const currentOrg = useMemo(
     () =>
@@ -149,9 +160,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       currentProject,
       orgId: currentOrg?.id ?? null,
       projectId: currentProject?.id ?? null,
-      projectError: projectsQuery.error,
-      loading: Boolean(user) && (projectsQuery.isPending || (Boolean(user?.is_admin) && orgsQuery.isPending)),
+      projectError: unavailable ? new Error('当前项目不可用，请重试或重新选择项目') : !selectedProjectId ? projectsQuery.error : null,
+      loading: Boolean(user) && (selectedProjectId ? selected.isPending : projectsQuery.isPending || projects.length > 0),
       setOrgId,
+      projectGuard,
       setProjectId,
       refreshWorkspace,
     }),
@@ -161,9 +173,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       projects,
       currentOrg,
       currentProject,
-      orgsQuery.isPending,
+      selectedProjectId,
       projectsQuery.isPending,
       projectsQuery.error,
+      unavailable,
+      selected.isPending,
       setOrgId,
       setProjectId,
       refreshWorkspace,

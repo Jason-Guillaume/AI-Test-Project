@@ -16,6 +16,7 @@ from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
 from app.core.database import SessionLocal
 from app.modules.agents import conversation_router, role_runtime
+from app.modules.agents.conversation_stream_hub import TurnExecution
 from app.modules.agents.event_envelope import build_event_envelope, resolve_event_family
 from app.modules.agents.event_store import emit_event, serialize_event_envelope
 from app.modules.agents.models import ModelConfig
@@ -278,6 +279,17 @@ def test_independent_heartbeat_lease_renewal_and_stop_reply_cancel(
     conv_url = f"/api/v1/projects/{project_id}/superagent/conversations"
     conv_id = client.post(conv_url, headers=tester, json={"title": "心跳租约与停止回复"}).json()["id"]
 
+    # 终态帧入队前不得通知观察者退出，否则心跳超时会丢失完成或取消消息。
+    terminal_states: list[tuple[str, bool]] = []
+    original_publish = TurnExecution.publish
+
+    def observe_publish(self, event_name, *args, **kwargs):
+        if event_name in {"done", "error"}:
+            terminal_states.append((event_name, self.finished.is_set()))
+        return original_publish(self, event_name, *args, **kwargs)
+
+    monkeypatch.setattr(TurnExecution, "publish", observe_publish)
+
     # 1. 静默模型阻塞期间验证独立心跳 + 独立租约续期
     renew_calls: list[tuple[int, str]] = []
     orig_renew = conversation_router.renew_conversation_turn_lease
@@ -304,6 +316,7 @@ def test_independent_heartbeat_lease_renewal_and_stop_reply_cancel(
     hb_frames = [f for f in _parse_sse_frames(resp.text) if f["event"] == "stream.heartbeat"]
     assert len(hb_frames) >= 2
     assert len(renew_calls) >= 2
+    assert terminal_states == [("done", False)]
 
     # 2. 对已完成轮次调用 /cancel 不覆盖状态、不篡改已提交任务
     cancel_done = client.post(f"{conv_url}/{conv_id}/turns/turn-hb-1/cancel", headers=tester)
@@ -340,6 +353,7 @@ def test_independent_heartbeat_lease_renewal_and_stop_reply_cancel(
     assert holder["resp"].status_code == 200
     err_frames = [f["data"] for f in _parse_sse_frames(holder["resp"].text) if f["event"] == "error"]
     assert err_frames and err_frames[0]["code"] == "SESSION_CANCELLED"
+    assert terminal_states == [("done", False), ("error", False)]
     assert not is_session_cancelled(conv_id)
 
 

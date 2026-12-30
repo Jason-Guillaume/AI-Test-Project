@@ -20,7 +20,7 @@ from app.core.errors import AppError
 from app.modules.automation.models import Pipeline, PipelineRun, PipelineScheduleEvent, PipelineStepRun
 from app.modules.automation.scheduler import resolve_timezone
 from app.modules.automation.schemas import PipelineTriggerRequest
-from app.modules.execution.job_recovery import register_post_recovery_hook
+from app.modules.execution.job_recovery import register_post_recovery_hook, register_terminal_hook
 from app.modules.execution.models import Job, TestRun
 from app.modules.execution.run_service import RunArtifactService
 from app.modules.system.models import User
@@ -234,6 +234,16 @@ def reconcile_orphan_pipeline_runs(
     return count
 
 
+def _settle_pipeline_job(db: Session, job: Job) -> None:
+    run = db.scalar(select(PipelineRun).where(
+        PipelineRun.job_id == job.id, PipelineRun.project_id == job.project_id,
+        PipelineRun.status.in_(ACTIVE_RUN_STATUSES),
+    ))
+    if run is not None:
+        reconcile_pipeline_run_with_terminal_job(db, run, job)
+
+
+register_terminal_hook("pipeline", _settle_pipeline_job)
 register_post_recovery_hook(reconcile_orphan_pipeline_runs)
 
 

@@ -7,7 +7,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { App as AntdApp } from 'antd';
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, Route, RouterProvider } from 'react-router-dom';
 import { ThemeProvider } from '@/app/ThemeProvider';
 import { adminRouteElements } from '@/app/adminRoutes';
 import { queryClient } from '@/app/queryClient';
@@ -28,53 +28,58 @@ const PublicReportSharePage = lazy(() =>
   import('@/domains/reports/pages/PublicReportSharePage').then((m) => ({ default: m.PublicReportSharePage })),
 );
 
+const router = createBrowserRouter(createRoutesFromElements(
+  <Route element={
+    <AuthProvider>
+      <WorkspaceProvider>
+        <PageContextProvider>
+          <Suspense fallback={<LoadingState tip="页面模块加载中..." fullHeight />}>
+            <Outlet />
+          </Suspense>
+        </PageContextProvider>
+      </WorkspaceProvider>
+    </AuthProvider>
+  }>
+
+    <Route path="/login" element={<LoginPage />} />
+    <Route path="/share/defects/:token" element={<PublicDefectSharePage />} />
+    <Route path="/share/reports/:token" element={<PublicReportSharePage />} />
+
+    <Route
+      path="/workspace"
+      element={
+        <RequireAuth>
+          <WorkspaceLayout />
+        </RequireAuth>
+      }
+    >
+      {workspaceRouteElements}
+    </Route>
+
+    <Route
+      path="/admin"
+      element={
+        <RequireAdmin>
+          <AdminLayout />
+        </RequireAdmin>
+      }
+    >
+      {adminRouteElements}
+    </Route>
+
+    <Route path="/" element={<Navigate to="/workspace/overview" replace />} />
+    <Route path="/dashboard" element={<Navigate to="/workspace/overview" replace />} />
+    <Route path="/projects" element={<Navigate to="/admin/projects" replace />} />
+    <Route path="*" element={<Navigate to="/workspace/overview" replace />} />
+  </Route>,
+));
+
 export function App() {
   return (
     <ThemeProvider>
       <AntdApp>
         <QueryClientProvider client={queryClient}>
-          <BrowserRouter>
-            <AuthProvider>
-              <WorkspaceProvider>
-                <PageContextProvider>
-                  <Suspense fallback={<LoadingState tip="页面模块加载中..." fullHeight />}>
-                    <Routes>
-                      <Route path="/login" element={<LoginPage />} />
-                      <Route path="/share/defects/:token" element={<PublicDefectSharePage />} />
-                      <Route path="/share/reports/:token" element={<PublicReportSharePage />} />
-
-                      <Route
-                        path="/workspace"
-                        element={
-                          <RequireAuth>
-                            <WorkspaceLayout />
-                          </RequireAuth>
-                        }
-                      >
-                        {workspaceRouteElements}
-                      </Route>
-
-                      <Route
-                        path="/admin"
-                        element={
-                          <RequireAdmin>
-                            <AdminLayout />
-                          </RequireAdmin>
-                        }
-                      >
-                        {adminRouteElements}
-                      </Route>
-
-                      <Route path="/" element={<Navigate to="/workspace/overview" replace />} />
-                      <Route path="/dashboard" element={<Navigate to="/workspace/overview" replace />} />
-                      <Route path="/projects" element={<Navigate to="/admin/projects" replace />} />
-                      <Route path="*" element={<Navigate to="/workspace/overview" replace />} />
-                    </Routes>
-                  </Suspense>
-                </PageContextProvider>
-              </WorkspaceProvider>
-            </AuthProvider>
-          </BrowserRouter>
+          <RouterProvider router={router} />
         </QueryClientProvider>
       </AntdApp>
     </ThemeProvider>

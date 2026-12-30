@@ -71,3 +71,42 @@ def test_inventory_isolation_duplicate_archive_restore(client: TestClient) -> No
         restored = client.post(f"/api/v1/projects/{pid}/pipelines/{ok['id']}/restore", headers=h).json()
         assert restored["status"] == "published" and restored["schedule_enabled"] is False
         assert client.post(f"/api/v1/projects/{pid}/pipelines/{ok['id']}/restore", headers=h).status_code == 409
+
+
+def test_missing_source_and_process_failure_settle_together(client: TestClient) -> None:
+    """缺少来源的草稿不可投产，补绑后进程启动失败必须同步结算。"""
+    from app.modules.automation.models import PipelineRun
+    from app.modules.execution.engine import execution_engine
+    from app.modules.execution.models import Job, TestRun
+
+    h, pid = setup_execution_project(client, "pipe_interrupt")
+    base = f"/api/v1/projects/{pid}"
+    definition = "steps:\n  - id: check\n    command: [missing_atp_executable_for_test]\n"
+    body = {"name": "中断验证", "definition_yaml": definition, "definition_format": "yaml"}
+    draft = client.post(f"{base}/pipelines", headers=h, json=body)
+    assert draft.status_code == 201
+    url = f"{base}/pipelines/{draft.json()['id']}"
+    assert client.post(f"{url}/publish", headers=h, json={}).status_code == 400
+    schedule = {"schedule_enabled": True, "schedule_cron": "0 9 * * *"}
+    assert client.patch(url, headers=h, json=schedule).status_code == 400
+    assert client.post(f"{base}/pipelines", headers=h, json={**body, **schedule}).status_code == 400
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["git", "init", "-b", "main"], cwd=tmp, check=True)
+        subprocess.run(["git", "-c", "user.email=qa@example.com", "-c", "user.name=QA",
+                        "commit", "--allow-empty", "-m", "初始化"], cwd=tmp, check=True)
+        lp = client.post(f"{base}/local-projects", headers=h, json={"name": "中断", "root_path": str(Path(tmp).resolve())})
+        bound = client.patch(url, headers=h, json={"local_project_id": lp.json()["id"]})
+        assert bound.status_code == 200
+        assert client.patch(url, headers=h, json={"schedule_enabled": True}).status_code == 400
+        assert bound.json()["definition_yaml"].strip() == definition.strip()
+        assert client.post(f"{url}/publish", headers=h, json={}).status_code == 200
+        assert client.patch(url, headers=h, json={"local_project_id": None}).status_code == 400
+        run = client.post(f"{url}/trigger", headers=h, json={}).json()
+        execution_engine.wait_idle(timeout=10)
+        with SessionLocal() as db:
+            pipeline = db.get(PipelineRun, run["id"])
+            job = db.get(Job, pipeline.job_id)
+            test = db.get(TestRun, pipeline.test_run_id)
+            assert job.status == pipeline.status == test.status == "failed"
+            assert job.finished_at == pipeline.finished_at == test.finished_at
+            assert "找不到可执行文件" in pipeline.error_message

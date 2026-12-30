@@ -25,7 +25,7 @@ interface ToolCatalogRow extends AiCatalogItem {
 export function ToolsManagementPage() {
   const queryClient = useQueryClient();
   const { projects, projectId, setProjectId } = useWorkspace();
-  const activePid = projectId ?? projects[0]?.id ?? 0;
+  const activePid = projectId ?? 0;
 
   const [debugTool, setDebugTool] = useState<PlatformToolItem | null>(null);
   const [logsTotal, setLogsTotal] = useState<number | null>(null);

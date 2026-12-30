@@ -35,13 +35,14 @@ export function RemoteResourceSelect({
   const [accumulated, setAccumulated] = useState<RemoteSelectOption[]>([]);
 
   useEffect(() => {
+    if (searchInput.trim() === debouncedKeyword) return;
     const timer = window.setTimeout(() => {
       setDebouncedKeyword(searchInput.trim());
       setPage(1);
       setAccumulated([]);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchInput, debouncedKeyword]);
 
   const query = useQuery({
     queryKey: [...queryKeyPrefix, debouncedKeyword, page, pageSize],
@@ -63,14 +64,15 @@ export function RemoteResourceSelect({
 
   const options = useMemo(() => {
     const base = accumulated.length > 0 ? accumulated : (query.data?.items ?? []);
-    if (fallbackOption && !base.some((item) => item.value === fallbackOption.value)) {
+    if (!debouncedKeyword && fallbackOption && !base.some((item) => item.value === fallbackOption.value)) {
       return [fallbackOption, ...base];
     }
     return base;
-  }, [accumulated, query.data?.items, fallbackOption]);
+  }, [accumulated, query.data?.items, fallbackOption, debouncedKeyword]);
 
   const total = query.data?.total ?? options.length;
-  const hasMore = options.length < total;
+  const shown = accumulated.length || query.data?.items.length || 0;
+  const hasMore = shown < total;
 
   return (
     <Select
@@ -93,7 +95,7 @@ export function RemoteResourceSelect({
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setPage((p) => p + 1)}
                 >
-                  加载更多（已显示 {options.length} / 共 {total} 条）
+                  加载更多（已显示 {shown} / 共 {total} 条）
                 </Button>
               </div>
             </>

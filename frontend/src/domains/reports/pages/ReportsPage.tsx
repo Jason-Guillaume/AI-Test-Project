@@ -150,7 +150,7 @@ export function ReportsPage() {
         {trendQuery.isError ? <ErrorState error={trendQuery.error} onRetry={trendQuery.refetch} /> : trendQuery.isPending ? <LoadingState /> : trendQuery.data.length > 0 ? (
           <EChartBox option={trendOption} height={240} />
         ) : (
-          <EmptyState description="暂无趋势数据，运行测试套件或计划后自动生成趋势曲线" />
+          <EmptyState description="暂无趋势数据，运行用例或执行集后查看趋势" action={<Button href="/workspace/test-cases">前往用例库</Button>} />
         )}
       </Card>
 

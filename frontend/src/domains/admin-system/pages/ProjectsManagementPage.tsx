@@ -1,10 +1,11 @@
+import { RowActions } from '@/shared/components/RowActions';
 /**
  * 系统管理后台 - 项目管理页面：
  * 统一承载项目创建、编辑、归档/恢复、删除，以及项目级成员、环境、加密凭据与授权目标配置。
  */
 import { EditOutlined, PlusOutlined, SettingOutlined, UndoOutlined } from '@ant-design/icons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag } from 'antd';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { App, Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Grid } from 'antd';
 import { useMemo, useState } from 'react';
 import { projectsApi } from '@/domains/projects/api/projectsApi';
 import { ProjectConfigDrawer } from '@/domains/projects/components/ProjectConfigDrawer';
@@ -17,10 +18,9 @@ import { formatDateTime } from '@/shared/lib/formatters';
 import { useWorkspace } from '@/shared/workspace/WorkspaceContext';
 
 export function ProjectsManagementPage() {
+  const compact = Grid.useBreakpoint().md === false;
   const { message } = App.useApp();
-  const queryClient = useQueryClient();
   const { organizations, orgId, refreshWorkspace } = useWorkspace();
-
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [filterOrgId, setFilterOrgId] = useState<number | undefined>(undefined);
@@ -31,12 +31,10 @@ export function ProjectsManagementPage() {
   const [configProject, setConfigProject] = useState<ProjectOut | null>(null);
   const [createForm] = Form.useForm();
   const [editForm] = Form.useForm();
-
   const orgNameMap = useMemo(
     () => new Map(organizations.map((o) => [o.id, o.name])),
     [organizations],
   );
-
   const listQuery = useQuery({
     queryKey: queryKeys.projects.list({
       page,
@@ -56,7 +54,6 @@ export function ProjectsManagementPage() {
   });
 
   const syncProjects = () => {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
     void refreshWorkspace();
   };
 
@@ -136,7 +133,7 @@ export function ProjectsManagementPage() {
           <Space wrap>
             <Select
               allowClear
-              placeholder="按所属组织筛选"
+              showSearch optionFilterProp="label" placeholder="按所属组织筛选"
               style={{ width: 190 }}
               value={filterOrgId}
               onChange={(v) => { setFilterOrgId(v); setPage(1); }}
@@ -157,6 +154,7 @@ export function ProjectsManagementPage() {
         </div>
 
         <Table
+          scroll={{ x: 1080 }}
           size="small"
           rowKey="id"
           loading={listQuery.isFetching}
@@ -176,9 +174,9 @@ export function ProjectsManagementPage() {
             {
               title: '项目名称',
               dataIndex: 'name',
-              render: (name: string) => <span style={{ fontWeight: 600 }}>{name}</span>,
+              render: (name: string, project) => <><strong>{name}</strong>{compact && <div>{project.key}</div>}</>,
             },
-            { title: '项目 Key', dataIndex: 'key', width: 115, render: (v: string) => <Tag>{v}</Tag> },
+            { title: '项目 Key', responsive: ['md'], dataIndex: 'key', width: 115, render: (v: string) => <Tag>{v}</Tag> },
             {
               title: '所属组织',
               dataIndex: 'organization_id',
@@ -197,9 +195,10 @@ export function ProjectsManagementPage() {
             { title: '更新时间', dataIndex: 'updated_at', width: 155, render: (v: string) => formatDateTime(v) },
             {
               title: '操作',
-              width: 260,
+              fixed: 'right',
+              width: compact ? 76 : 260,
               render: (_, r) => (
-                <Space size={2}>
+                <RowActions name={r.name}>
                   <Button size="small" type="link" icon={<SettingOutlined />} onClick={() => setConfigProject(r)}>
                     配置
                   </Button>
@@ -224,7 +223,7 @@ export function ProjectsManagementPage() {
                       删除
                     </Button>
                   </Popconfirm>
-                </Space>
+                </RowActions>
               ),
             },
           ]}
@@ -246,7 +245,7 @@ export function ProjectsManagementPage() {
           onFinish={(v) => createMutation.mutate(v)}
         >
           <Form.Item name="organization_id" label="所属组织" rules={[{ required: true, message: '请选择所属组织' }]}>
-            <Select options={organizations.map((o) => ({ value: o.id, label: `${o.name} (${o.slug})` }))} />
+            <Select showSearch optionFilterProp="label" options={organizations.map((o) => ({ value: o.id, label: `${o.name} (${o.slug})` }))} />
           </Form.Item>
           <Form.Item name="name" label="项目名称" rules={[{ required: true, min: 2, message: '请输入至少 2 个字符的项目名称' }]}>
             <Input placeholder="例如：核心交易平台" />

@@ -60,6 +60,7 @@ export function ProjectCredentialsTab({ projectId, items }: ProjectCredentialsTa
         </Button>
       </Form>
       <Table
+        scroll={{ x: 700 }}
         size="small"
         rowKey="id"
         pagination={false}

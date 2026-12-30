@@ -26,6 +26,9 @@ export function LocalPipelinesPage() {
   const navigate = useNavigate();
   const { pipelineId: pipelineIdParam } = useParams<{ pipelineId?: string }>();
   const [searchParams] = useSearchParams();
+  const listParams = new URLSearchParams(searchParams);
+  for (const key of ['tab', 'runPage', 'runSize', 'runStatus', 'runQuery']) listParams.delete(key);
+  const listPath = '/workspace/pipelines';
   const { projectId } = useWorkspace();
 
   const [modalMode, setModalMode] = useState<PipelineModalMode>(null);
@@ -34,7 +37,8 @@ export function LocalPipelinesPage() {
 
   const parsedPipelineId = pipelineIdParam ? Number(pipelineIdParam) : undefined;
   const activePipelineId = parsedPipelineId && Number.isFinite(parsedPipelineId) ? parsedPipelineId : undefined;
-  const initialTab = searchParams.get('tab') || undefined;
+  const tab = searchParams.get('tab') || '';
+  const initialTab = ['overview', 'workflow', 'schedule', 'runs', 'delivery'].includes(tab) ? tab : 'overview';
 
   // 切换项目时立即清除旧流水线选中与日志抽屉
   useEffect(() => {
@@ -50,7 +54,7 @@ export function LocalPipelinesPage() {
   const localProjectsQuery = useQuery({
     queryKey: ['local-projects', projectId ?? 0],
     queryFn: () => pipelinesApi.listLocalProjects(projectId!),
-    enabled: Boolean(projectId),
+    enabled: Boolean(projectId && (modalMode === 'pipeline')),
   });
   const workspacesQuery = useQuery({
     queryKey: queryKeys.pipelines.repos(projectId ?? 0),
@@ -65,18 +69,25 @@ export function LocalPipelinesPage() {
   const channelsQuery = useQuery({
     queryKey: ['notification-channels', projectId ?? 0],
     queryFn: () => pipelinesApi.listNotificationChannels(projectId!),
-    enabled: Boolean(projectId),
+    enabled: Boolean(projectId && (modalMode === 'pipeline' || initialTab === 'delivery')),
+  });
+  const latest = useQuery({
+    queryKey: ['project', projectId ?? 0, 'pipeline-runs', activePipelineId, 'latest'],
+    queryFn: () => pipelinesApi.listRunsPaged(projectId!, { pipeline_id: activePipelineId!, page: 1, page_size: 1 }),
+    enabled: Boolean(projectId && activePipelineId && initialTab === 'overview'),
+    staleTime: 0,
+    refetchInterval: q => ['queued', 'running'].includes(q.state.data?.items?.[0]?.status ?? '') ? 2000 : false,
   });
   const pipelinesQuery = useQuery({
-    queryKey: queryKeys.pipelines.list(projectId ?? 0),
-    queryFn: () => pipelinesApi.listPipelines(projectId!),
+    queryKey: [...queryKeys.pipelines.list(projectId ?? 0), activePipelineId],
+    queryFn: () => pipelinesApi.getPipeline(projectId!, activePipelineId!),
     enabled: Boolean(projectId && activePipelineId),
   });
 
   if (!projectId) return <ProjectRequiredState />;
 
   const activePipeline = activePipelineId
-    ? (pipelinesQuery.data ?? []).find((p) => p.id === activePipelineId) ?? null
+    ? pipelinesQuery.data ?? null
     : null;
 
   return (
@@ -103,18 +114,20 @@ export function LocalPipelinesPage() {
         pipelinesQuery.isPending ? (
           <LoadingState tip="正在加载流水线详情..." />
         ) : pipelinesQuery.isError ? (
-          <ErrorState error={pipelinesQuery.error} onRetry={pipelinesQuery.refetch} />
+          <><ErrorState error={pipelinesQuery.error} onRetry={pipelinesQuery.refetch} />
+            <Button onClick={() => navigate(listPath)}>返回流水线清单</Button></>
         ) : (
           <PipelineDetailView
             key={activePipelineId}
             projectId={projectId}
             pipelineId={activePipelineId}
             pipeline={activePipeline}
+            latest={latest}
             initialTab={initialTab}
             workspaces={workspacesQuery.data ?? []}
             environments={environmentsQuery.data ?? []}
             channels={channelsQuery.data ?? []}
-            onBack={() => navigate('/workspace/pipelines')}
+            onBack={() => navigate({ pathname: listPath, search: listParams.toString() })}
             onSelectPipeline={(id) => navigate(`/workspace/pipelines/${id}`)}
             onOpenRun={setRunId}
           />
@@ -124,7 +137,10 @@ export function LocalPipelinesPage() {
           projectId={projectId}
           workspaces={workspacesQuery.data ?? []}
           environments={environmentsQuery.data ?? []}
-          onOpenDetail={(id, tab) => navigate(tab ? `/workspace/pipelines/${id}?tab=${tab}` : `/workspace/pipelines/${id}`)}
+          onOpenDetail={(id, tab) => {
+            if (tab) listParams.set('tab', tab);
+            navigate({ pathname: `${listPath}/${id}`, search: listParams.toString() });
+          }}
           onOpenRun={setRunId}
         />
       )}

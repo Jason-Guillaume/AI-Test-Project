@@ -39,7 +39,7 @@ export function AgentsManagementPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projects, projectId, setProjectId } = useWorkspace();
-  const activePid = projectId ?? projects[0]?.id ?? 0;
+  const activePid = projectId ?? 0;
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<AgentConfigOut | null>(null);

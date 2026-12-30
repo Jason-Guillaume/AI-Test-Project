@@ -155,6 +155,10 @@ class ObserverChannel:
         except RuntimeError:
             return
 
+    def pop_nowait(self) -> LiveFrame | None:
+        with self._lock:
+            return self._buf.popleft() if self._buf else None
+
     async def get(self, timeout: float) -> LiveFrame | None:
         deadline = time.monotonic() + max(0.01, float(timeout))
         while True:

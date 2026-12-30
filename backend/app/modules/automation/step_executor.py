@@ -164,7 +164,7 @@ def _stat_existing_log(storage_path: str) -> tuple[int, str] | None:
     return size_bytes, hasher.hexdigest()
 
 
-def _record_interruption(rt: StepRuntimeEnv, key: str, ctx: ExecutionContext, number: int, nonce: str) -> None:
+def _record_interruption(rt: StepRuntimeEnv, key: str, ctx: ExecutionContext, number: int, nonce: str, reason: str) -> None:
     """只收口当前拥有的未完成尝试，不将可能包含执行参数的原始异常写入数据库。"""
     with SessionLocal() as db:
         try:
@@ -197,7 +197,7 @@ def _record_interruption(rt: StepRuntimeEnv, key: str, ctx: ExecutionContext, nu
         row.status = "failed"
         row.finished_at = finished
         row.duration_ms += duration_ms
-        row.error_message = "步骤执行中断，未收到完整退出信息"
+        row.error_message = reason
         row.attempts = [*row.attempts[:-1], {
             **row.attempts[-1], "status": "interrupted", "error_message": row.error_message,
             "finished_at": finished.isoformat(), **extra,
@@ -294,9 +294,14 @@ def execute_single_step(
                 on_heartbeat=lambda: ctx.heartbeat(),
                 register_cancel_hook=_register_step_hook,
             )
-        except Exception:
-            _record_interruption(rt, spec.id, ctx, number, nonce)
-            raise RuntimeError("步骤执行中断，未收到完整退出信息") from None
+        except Exception as exc:
+            reason = "步骤执行中断，请检查执行环境与工作目录"
+            if isinstance(exc, FileNotFoundError):
+                reason = "步骤执行中断，找不到可执行文件或工作目录，请核对命令与路径"
+            elif isinstance(exc, PermissionError):
+                reason = "步骤执行中断，请检查程序执行权限与工作目录权限"
+            _record_interruption(rt, spec.id, ctx, number, nonce, reason)
+            raise RuntimeError(reason) from None
         retry = last_res.status in {"failed", "timed_out"} and attempt + 1 < max_attempts and not ctx.is_cancel_requested()
         _persist_step_result(rt, spec.id, last_res, ctx, retry)
         if not retry:

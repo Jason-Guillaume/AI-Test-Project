@@ -2,6 +2,7 @@
  * 平台系统管理概览页：真实运营指标、时间/组织筛选、按日执行趋势与状态分布 ECharts 图表、
  * 模型配置累计用量、可测量运行健康探针与治理快捷入口（不含任何审计日志用户界面）。
  */
+import { RemoteResourceSelect } from '@/shared/components/RemoteResourceSelect';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, Card, Col, Row, Select, Space, Statistic, Typography } from 'antd';
@@ -43,10 +44,6 @@ export function AdminOverviewPage() {
     queryKey: ['admin', 'overview'],
     queryFn: () => httpClient.get<DashboardOverviewOut>('/dashboard/overview').then((res) => res.data),
   });
-  const orgsQuery = useQuery({
-    queryKey: ['admin', 'overview-orgs'],
-    queryFn: () => adminSystemApi.listOrganizations({ page: 1, page_size: 100 }),
-  });
   const dashboardQuery = useQuery({
     queryKey: ['admin', 'platform-dashboard', days, orgId ?? 'all'],
     queryFn: () => adminSystemApi.getPlatformDashboard({ days, organization_id: orgId }),
@@ -75,13 +72,17 @@ export function AdminOverviewPage() {
         extra={
           <Space wrap>
             <Select style={{ width: 110 }} value={days} onChange={setDays} options={RANGE_OPTIONS} />
-            <Select
+            <RemoteResourceSelect
               allowClear
               style={{ width: 180 }}
               placeholder="全部组织"
               value={orgId}
-              onChange={setOrgId}
-              options={(orgsQuery.data?.items ?? []).map((o) => ({ value: o.id, label: o.name }))}
+              onChange={id => setOrgId(id ? Number(id) : undefined)}
+              queryKeyPrefix={['organizations', 'overview']}
+              fetchPage={async params => {
+                const { items, total } = await adminSystemApi.listOrganizations(params);
+                return { total, items: items.map(o => ({ value: o.id, label: o.name })) };
+              }}
             />
             <Button
               icon={<ReloadOutlined />}

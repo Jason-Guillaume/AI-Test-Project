@@ -52,7 +52,12 @@ for (const size of sizes) {
         const target = `/${space}/${route}`;
         if (routeFilter && routeFilter !== target) continue;
         await page.goto(target);
-        await expect(page).toHaveURL(new RegExp(`/${space}/${route}$`));
+        if (route === 'test-plans') {
+          await expect(page).toHaveURL(/\/workspace\/test-cases$/);
+          await expect(page.getByText(/测试计划已下线/).first()).toBeVisible();
+        } else {
+          await expect(page).toHaveURL(new RegExp(`/${space}/${route}$`));
+        }
         await expect(page.locator('.atp-page-header')).toBeVisible();
         await page.waitForLoadState('networkidle');
         if (!baseline) {

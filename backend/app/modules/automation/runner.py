@@ -10,6 +10,7 @@ import os
 import selectors
 import shlex
 import subprocess
+import sys
 import time
 import uuid
 from collections.abc import Callable
@@ -196,6 +197,9 @@ def _spawn_step_process(
             text=False, bufsize=0, start_new_session=True,
         )
 
+    # 本地模板与预检使用同一个解释器，保留显式配置的项目虚拟环境。
+    if inner_args[:1] == ["python"] and not env.get("VIRTUAL_ENV"):
+        inner_args = [sys.executable, *inner_args[1:]]
     preexec = make_preexec_limits(max_cpu_seconds, max_memory_mb) if (max_cpu_seconds and max_cpu_seconds > 0) else None
     return subprocess.Popen(
         inner_args, cwd=str(cwd), env=env, shell=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

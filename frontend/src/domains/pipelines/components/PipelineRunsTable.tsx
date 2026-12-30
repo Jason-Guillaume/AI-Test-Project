@@ -16,6 +16,7 @@ interface PipelineRunsTableProps {
   total: number;
   statusFilter?: string;
   keyword?: string;
+  onReset: () => void;
   onPageChange: (page: number, pageSize: number) => void;
   onStatusFilterChange: (status?: string) => void;
   onKeywordChange: (keyword: string) => void;
@@ -27,7 +28,7 @@ interface PipelineRunsTableProps {
 
 export function PipelineRunsTable({
   items, loading, page, pageSize, total, statusFilter, keyword,
-  onPageChange, onStatusFilterChange, onKeywordChange,
+  onReset, onPageChange, onStatusFilterChange, onKeywordChange,
   onInspect, onCancel, onRerun, onOpenAllure,
 }: PipelineRunsTableProps) {
   return (
@@ -73,7 +74,11 @@ export function PipelineRunsTable({
           showTotal: (t) => `共 ${t} 条运行记录`,
           onChange: onPageChange,
         }}
-        locale={{ emptyText: '暂无本地流水线运行记录' }}
+        locale={{ emptyText: keyword || statusFilter ? (
+          <Button type="link" onClick={onReset}>
+            未找到匹配的运行，清空筛选
+          </Button>
+        ) : '暂无本地流水线运行记录' }}
         columns={[
           { title: '运行编号', dataIndex: 'id', width: 85, render: (v: number) => `#${v}` },
           { title: '版本', dataIndex: 'version_number', width: 65, render: (v: number) => `v${v}` },

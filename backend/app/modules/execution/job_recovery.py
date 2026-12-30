@@ -22,6 +22,14 @@ from app.modules.execution.rq_dispatcher import (
     try_stop_rq_job,
 )
 
+_TERMINAL_HOOKS: dict[str, Callable[[Session, Job], None]] = {}
+
+
+def register_terminal_hook(job_type: str, hook: Callable[[Session, Job], None]) -> None:
+    """仅在所有权校验通过且不再重试时，同事务结算关联领域记录。"""
+    _TERMINAL_HOOKS[job_type] = hook
+
+
 PostRecoveryHook = Callable[[Session, int | None, datetime], Any]
 _POST_RECOVERY_HOOKS: list[PostRecoveryHook] = []
 
@@ -376,5 +384,7 @@ def finalize_job_outcome(
             message=safe_err or f"任务执行结束：{status_val}",
             progress=job.progress, data={"status": status_val, "result_summary": job.result_summary},
         )
+        if hook := _TERMINAL_HOOKS.get(job.job_type):
+            hook(db, job)
         db.commit()
         return status_val

@@ -33,6 +33,8 @@ const STATUS_MAP: Record<string, { color: string; label: string }> = {
   uncertain: { color: 'warning', label: '结果不确定' },
   expired: { color: 'default', label: '已过期' },
   pending: { color: 'warning', label: '待处理' },
+  published: { color: 'success', label: '已发布' },
+  interrupted: { color: 'error', label: '执行中断' },
   draft: { color: 'default', label: '草稿' },
   queued: { color: 'processing', label: '排队中' },
   blocked_by_dependency: { color: 'default', label: '依赖阻塞' },

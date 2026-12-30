@@ -1,3 +1,4 @@
+import { ProjectSelector } from '@/shared/workspace/ProjectSelector';
 import {
   AppstoreOutlined,
   BulbOutlined,
@@ -11,7 +12,7 @@ import {
   SyncOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { Avatar, Button, Dropdown, Grid, Menu, Select, Tooltip } from 'antd';
+import { Avatar, Button, Drawer, Dropdown, Grid, Menu, Select, Tooltip } from 'antd';
 import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import { Link, Outlet, matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { usePlatformTheme } from '@/app/ThemeProvider';
@@ -47,25 +48,6 @@ function ThemeMenu() {
   );
 }
 
-function WorkspaceSelector() {
-  const { projects, projectId, setProjectId, loading } = useWorkspace();
-  return (
-    <Select
-      aria-label="当前项目"
-      className="atp-project-selector"
-      size="small"
-      loading={loading}
-      placeholder="选择当前项目"
-      notFoundContent="暂无可访问项目"
-      value={projectId ?? undefined}
-      onChange={setProjectId}
-      showSearch
-      optionFilterProp="label"
-      options={projects.map((project) => ({ value: project.id, label: project.name }))}
-    />
-  );
-}
-
 function WorkspaceOutlet() {
   const { projectId, projectError, loading, refreshWorkspace } = useWorkspace();
   if (!projectId && loading) return <LoadingState tip="正在加载工作台项目…" />;
@@ -88,6 +70,9 @@ export function PlatformLayout({
   const { panelOpen, togglePanel } = usePageContext();
   const [collapsed, setCollapsed] = useState<boolean>();
   const compact = collapsed ?? !screens.lg;
+  const mobile = screens.md === false;
+  const rail = !mobile && compact;
+  const [mobileOpen, setMobileOpen] = useState(false);
   const admin = space === 'admin';
   const routes = navigation.flatMap((group) => group.routes);
   const active =
@@ -110,15 +95,44 @@ export function PlatformLayout({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [admin, inAiRoute, togglePanel]);
 
+  const menu = (
+    <nav aria-label={spaceName}>
+      <Menu
+        mode="inline"
+        onClick={() => setMobileOpen(false)}
+        theme={mode}
+        key={String(rail)}
+        inlineCollapsed={rail}
+        selectedKeys={active ? [active.path] : []}
+        defaultOpenKeys={rail ? [] : navigation.map((group) => group.label)}
+        items={navigation.map((group) => ({
+          key: group.label,
+          label: group.label,
+          icon: group.routes[0]?.icon,
+          children: group.routes.map((route) => ({
+            key: route.path,
+            title: route.name,
+            icon: route.icon,
+            label: (
+              <Link to={route.path} aria-current={active?.path === route.path ? 'page' : undefined}>
+                {route.name}
+              </Link>
+            ),
+          })),
+        }))}
+      />
+    </nav>
+  );
   return (
     <div className="atp-platform" data-space={space}>
       <header className="atp-topbar">
+        {mobile && <Button type="text" aria-label="打开导航" icon={<MenuUnfoldOutlined />} onClick={() => setMobileOpen(true)} />}
         <Link to={admin ? '/admin' : '/workspace'} className="atp-brand" aria-label="AI-Test 首页">
           <BrandMark />
           <strong>AI-Test</strong>
         </Link>
         <span className="atp-space-name">{spaceName}</span>
-        {!admin && <WorkspaceSelector />}
+        {!admin && <ProjectSelector />}
         <div className="atp-topbar-actions">
           <Select
             aria-label="搜索页面"
@@ -193,31 +207,12 @@ export function PlatformLayout({
         </div>
       </header>
       <div className="atp-platform-body">
-        <aside className="atp-sidebar" data-compact={compact}>
-          <nav aria-label={spaceName}>
-            <Menu
-              mode="inline"
-              theme={mode}
-              inlineCollapsed={compact}
-              selectedKeys={active ? [active.path] : []}
-              defaultOpenKeys={navigation.map((group) => group.label)}
-              items={navigation.map((group) => ({
-                key: group.label,
-                label: group.label,
-                icon: group.routes[0]?.icon,
-                children: group.routes.map((route) => ({
-                  key: route.path,
-                  title: route.name,
-                  icon: route.icon,
-                  label: (
-                    <Link to={route.path} aria-current={active?.path === route.path ? 'page' : undefined}>
-                      {route.name}
-                    </Link>
-                  ),
-                })),
-              }))}
-            />
-          </nav>
+        {mobile ? (
+          <Drawer title={spaceName} placement="left" width={270} open={mobileOpen} onClose={() => setMobileOpen(false)}>
+            {menu}
+          </Drawer>
+        ) : <aside className="atp-sidebar" data-compact={compact}>
+          {menu}
           <Button
             type="text"
             icon={compact ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
@@ -227,7 +222,7 @@ export function PlatformLayout({
           >
             {!compact && '收起侧边栏'}
           </Button>
-        </aside>
+        </aside>}
         <main id="main-content" className="atp-page-container">
           <Suspense fallback={<LoadingState tip="正在加载页面…" />}>
             {admin ? <Outlet /> : <WorkspaceOutlet />}

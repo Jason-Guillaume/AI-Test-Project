@@ -16,7 +16,7 @@ import { formatDateTime, formatDuration } from '@/shared/lib/formatters';
 interface PipelineOverviewTabProps {
   projectId: number;
   pipeline: PipelineOut | null;
-  runs: Schemas['PipelineRunOut'][];
+  latest: import('@tanstack/react-query').UseQueryResult<Schemas['PaginatedResponse_PipelineRunOut_']>;
   environments: Schemas['EnvironmentOut'][];
   onOpenRun: (runId: number) => void;
 }
@@ -24,7 +24,7 @@ interface PipelineOverviewTabProps {
 export function PipelineOverviewTab({
   projectId,
   pipeline,
-  runs,
+  latest,
   environments,
   onOpenRun,
 }: PipelineOverviewTabProps) {
@@ -74,7 +74,7 @@ export function PipelineOverviewTab({
     return <EmptyState description="请先在上方选择或新建一条流水线" />;
   }
 
-  const lastRun = runs.find((r) => r.pipeline_id === pipeline.id) ?? null;
+  const lastRun = latest.data?.items?.[0];
   const envName = environments.find((e) => e.id === pipeline.schedule_environment_id)?.name ?? '默认环境';
   const preflight = preflightQuery.data;
 
@@ -90,13 +90,13 @@ export function PipelineOverviewTab({
               <Switch
                 checked={pipeline.schedule_enabled}
                 loading={toggleScheduleMutation.isPending}
-                disabled={pipeline.status !== 'published' || !pipeline.schedule_cron}
+                disabled={pipeline.status !== 'published' || !pipeline.schedule_cron || (!pipeline.repository_id && !pipeline.local_project_id)}
                 onChange={(checked) => toggleScheduleMutation.mutate(checked)}
               />
             </Space>
           }
         >
-          <Descriptions column={2} size="small" bordered>
+          <Descriptions column={{ xs: 1, sm: 2 }} size="small" bordered>
             <Descriptions.Item label="流水线状态">
               <StatusTag value={pipeline.status} />
             </Descriptions.Item>
@@ -143,7 +143,7 @@ export function PipelineOverviewTab({
               <Button
                 type="primary"
                 icon={<PlayCircleOutlined />}
-                disabled={pipeline.status !== 'published' || !pipeline.published_version}
+                disabled={pipeline.status !== 'published' || !pipeline.published_version || (!pipeline.repository_id && !pipeline.local_project_id)}
                 loading={triggerMutation.isPending}
                 onClick={() => triggerMutation.mutate()}
               >
@@ -164,7 +164,7 @@ export function PipelineOverviewTab({
                 color={preflight?.ready ? 'success' : 'warning'}
                 icon={preflight?.ready ? <CheckCircleOutlined /> : <ExclamationCircleOutlined />}
               >
-                {preflight?.ready ? 'Runner 依赖就绪' : `缺失依赖：${(preflight?.missing ?? []).join(', ') || '检查中'}`}
+                {preflightQuery.isPending ? '正在检查 Runner 环境…' : preflight?.ready ? 'Runner 依赖就绪' : `缺失依赖：${(preflight?.missing ?? []).join(', ') || '检查中'}`}
               </Tag>
               <Space wrap size={[4, 4]}>
                 {(preflight?.checks ?? []).map((chk) => (
@@ -178,7 +178,7 @@ export function PipelineOverviewTab({
         </Card>
 
         <Card size="small" title="最近一次运行" style={{ marginTop: 12 }}>
-          {lastRun ? (
+          {latest.isError ? <ErrorState error={latest.error} onRetry={latest.refetch} /> : latest.isPending ? '正在加载最近运行…' : lastRun ? (
             <Space direction="vertical" style={{ width: '100%' }} size={6}>
               <Space>
                 <Typography.Text strong>Run #{lastRun.id}</Typography.Text>
@@ -188,6 +188,7 @@ export function PipelineOverviewTab({
               <Typography.Text type="secondary">
                 分支：{lastRun.branch} @ {(lastRun.resolved_commit_sha || 'local').slice(0, 8)} · 耗时：{formatDuration(lastRun.duration_ms)}
               </Typography.Text>
+              {lastRun.error_message && <Typography.Text type="danger">{lastRun.error_message}</Typography.Text>}
               <Button size="small" type="link" style={{ paddingLeft: 0 }} onClick={() => onOpenRun(lastRun.id)}>
                 查看步骤与日志
               </Button>

@@ -20,7 +20,7 @@ export const dashboardApi = {
       httpClient.get<Paginated<ApiDefinitionOut>>(`/projects/${projectId}/apis`, { params: { page: 1, page_size: 1 } }),
       httpClient.get<Schemas['DefectAnalyticsOut']>(`/projects/${projectId}/defects/analytics`),
       httpClient.get<Paginated<TestRunOut>>(`/projects/${projectId}/test-runs`, { params: { page: 1, page_size: 8 } }),
-      httpClient.get<Paginated<TestRunOut>>(`/projects/${projectId}/test-runs`, { params: { page: 1, page_size: 1, run_type: 'local_pipeline' } }),
+      httpClient.get<Paginated<TestRunOut>>(`/projects/${projectId}/test-runs`, { params: { page: 1, page_size: 1, run_type: 'pipeline' } }),
     ]);
     return {
       testCaseTotal: casesResp.data.total,

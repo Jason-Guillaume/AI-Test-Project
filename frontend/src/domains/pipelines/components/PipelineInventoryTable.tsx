@@ -1,8 +1,9 @@
+import { RowActions } from '@/shared/components/RowActions';
 /**
  * 流水线清单表格与归档确认弹窗：承担列渲染、服务端分页与行级生命周期操作。
  */
 import { CopyOutlined, HistoryOutlined, PlayCircleOutlined, UndoOutlined } from '@ant-design/icons';
-import { Button, Modal, Space, Switch, Table, Tag, Typography } from 'antd';
+import { Button, Modal, Space, Switch, Table, Tag, Grid, Typography } from 'antd';
 import { useState } from 'react';
 import type { PipelineInventoryItem } from '@/domains/pipelines/api/pipelinesApi';
 import type { GitRepoOut, Schemas } from '@/shared/api/types';
@@ -33,6 +34,7 @@ export function PipelineInventoryTable({
   items, total, page, pageSize, loading, workspaces, environments, togglingSchedule, archiving,
   onPageChange, onOpenDetail, onOpenRun, onTrigger, onDuplicate, onToggleSchedule, onArchive, onRestore,
 }: PipelineInventoryTableProps) {
+  const compact = Grid.useBreakpoint().md === false;
   const [archiveTarget, setArchiveTarget] = useState<PipelineInventoryItem | null>(null);
   const [cancelActive, setCancelActive] = useState(false);
   const repoMap = new Map(workspaces.map((r) => [r.id, r]));
@@ -98,7 +100,7 @@ export function PipelineInventoryTable({
                   <Switch
                     size="small"
                     checked={item.schedule_enabled}
-                    disabled={item.status !== 'published' || !item.schedule_cron}
+                    disabled={item.status !== 'published' || !item.schedule_cron || (!item.local_project_id && !item.repository_id)}
                     loading={togglingSchedule}
                     onChange={(enabled) => onToggleSchedule(item.id, enabled)}
                   />
@@ -139,11 +141,11 @@ export function PipelineInventoryTable({
               item.schedule_environment_id ? envMap.get(item.schedule_environment_id) ?? `#${item.schedule_environment_id}` : '默认环境',
           },
           {
-            title: '操作',
-            width: 240,
+            title: '操作', fixed: 'right',
+            width: compact ? 76 : 240,
             render: (_, item) => (
-              <Space wrap size={4}>
-                {item.status === 'published' ? (
+              <RowActions name={item.name}>
+                {item.status === 'published' && (item.local_project_id || item.repository_id) ? (
                   <Button size="small" type="link" icon={<PlayCircleOutlined />} onClick={() => onTrigger(item)}>运行</Button>
                 ) : null}
                 <Button size="small" type="link" onClick={() => onOpenDetail(item.id)}>详情</Button>
@@ -154,7 +156,7 @@ export function PipelineInventoryTable({
                 ) : (
                   <Button size="small" type="link" danger onClick={() => { setArchiveTarget(item); setCancelActive(false); }}>归档</Button>
                 )}
-              </Space>
+              </RowActions>
             ),
           },
         ]}

@@ -1,3 +1,5 @@
+import { usePipelineNavigation } from '../hooks/usePipelineNavigation';
+import { PipelineSource } from './PipelineSource';
 /**
  * 单流水线详情视图：由 URL 中的唯一 pipelineId 驱动概览、编排与代码源、定时调度、运行历史与 Allure 投递。
  * 所有子查询均严格按 pipelineId 过滤，绝不混入项目内其他流水线记录。
@@ -22,6 +24,7 @@ interface PipelineDetailViewProps {
   projectId: number;
   pipelineId: number;
   pipeline: PipelineOut | null;
+  latest: import('@tanstack/react-query').UseQueryResult<Schemas['PaginatedResponse_PipelineRunOut_']>;
   initialTab?: string;
   workspaces: GitRepoOut[];
   environments: Schemas['EnvironmentOut'][];
@@ -32,17 +35,18 @@ interface PipelineDetailViewProps {
 }
 
 export function PipelineDetailView({
-  projectId, pipelineId, pipeline, initialTab, workspaces, environments, channels,
+  projectId, pipelineId, pipeline, latest, initialTab, workspaces, environments, channels,
   onBack, onSelectPipeline, onOpenRun,
 }: PipelineDetailViewProps) {
   const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState(initialTab || 'overview');
+  const activeTab = initialTab || 'overview';
   const [editorDirty, setEditorDirty] = useState(false);
-  const [runsPage, setRunsPage] = useState(1);
-  const [runsPageSize, setRunsPageSize] = useState(20);
-  const [runStatusFilter, setRunStatusFilter] = useState<string | undefined>(undefined);
-  const [runKeyword, setRunKeyword] = useState('');
+  const { params, change } = usePipelineNavigation(editorDirty);
+  const runsPage = Math.max(1, parseInt(params.get('runPage') || '1', 10) || 1);
+  const runsPageSize = Math.min(100, Math.max(1, parseInt(params.get('runSize') || '20', 10) || 20));
+  const runStatusFilter = params.get('runStatus') || undefined;
+  const runKeyword = params.get('runQuery') || '';
 
   const runsQuery = useQuery({
     queryKey: ['project', projectId, 'pipeline-runs', pipelineId, runsPage, runsPageSize, runStatusFilter, runKeyword],
@@ -55,8 +59,9 @@ export function PipelineDetailView({
         keyword: runKeyword.trim() || undefined,
       }),
     placeholderData: keepPreviousData,
+    staleTime: 0,
     refetchInterval: (q) => (q.state.data?.items?.some((r) => ['queued', 'running'].includes(r.status)) ? 2000 : false),
-    enabled: Boolean(projectId && pipelineId),
+    enabled: Boolean(projectId && pipelineId && activeTab === 'runs'),
   });
   const runsItems = runsQuery.data?.items ?? [];
   const runsTotal = runsQuery.data?.total ?? 0;
@@ -93,15 +98,6 @@ export function PipelineDetailView({
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
-  const handleBack = () => {
-    if (!editorDirty) return onBack();
-    modal.confirm({
-      title: '编排定义存在未保存修改',
-      content: '返回流水线清单将丢弃当前未保存的草稿修改，确认离开？',
-      onOk: () => { setEditorDirty(false); onBack(); },
-    });
-  };
-
   async function openRunAllure(targetRunId: number) {
     try {
       const share = await pipelinesApi.createRunShareLink(projectId, targetRunId);
@@ -128,23 +124,23 @@ export function PipelineDetailView({
       <Card size="small">
         <Space style={{ width: '100%', justifyContent: 'space-between' }} wrap>
           <Space wrap>
-            <Button icon={<ArrowLeftOutlined />} onClick={handleBack}>返回清单</Button>
+            <Button icon={<ArrowLeftOutlined />} onClick={onBack}>返回清单</Button>
             <Typography.Title level={5} style={{ margin: 0 }}>{pipeline.name}</Typography.Title>
             <StatusTag value={pipeline.status} />
             <Tag>当前 v{pipeline.current_version}</Tag>
             <Tag color={pipeline.published_version ? 'blue' : 'default'}>
-              已发布 {pipeline.published_version ? `v${pipeline.published_version}` : '未发布'}
+              {pipeline.published_version ? `已发布 v${pipeline.published_version}` : '未发布'}
             </Tag>
             <Tag>{repo ? `${repo.name} · ${pipeline.schedule_branch || repo.default_branch}` : (pipeline.schedule_branch || '本地分支')}</Tag>
           </Space>
           <Space wrap>
-            <Button icon={<CopyOutlined />} loading={duplicate.isPending} onClick={() => duplicate.mutate()}>复制为禁用草稿</Button>
+            <Button icon={<CopyOutlined />} disabled={editorDirty} loading={duplicate.isPending} onClick={() => duplicate.mutate()}>复制为禁用草稿</Button>
             {archived ? (
               <Button type="primary" icon={<UndoOutlined />} loading={restore.isPending} onClick={() => restore.mutate()}>恢复流水线</Button>
             ) : (
               <Button
                 danger
-                loading={archive.isPending}
+                disabled={editorDirty} loading={archive.isPending}
                 onClick={() => {
                   modal.confirm({
                     title: `确认归档流水线「${pipeline.name}」？`,
@@ -162,22 +158,27 @@ export function PipelineDetailView({
           </Space>
         </Space>
       </Card>
+      {!pipeline.repository_id && !pipeline.local_project_id && !archived && (
+        <Alert type="warning" showIcon message="尚未绑定代码源，无法发布或运行"
+          action={<Button onClick={() => change({ tab: 'workflow' })}>绑定代码源</Button>} />
+      )}
       {archived ? <Alert type="warning" showIcon message="当前流水线已归档：定时调度已关闭且拒绝新触发；历史运行、版本与 Allure 报告保留只读。" /> : null}
       <Card size="small">
         <Tabs
           activeKey={activeTab}
-          onChange={setActiveTab}
+          onChange={tab => change({ tab })}
           items={[
             {
               key: 'overview',
               label: '概览',
-              children: <PipelineOverviewTab projectId={projectId} pipeline={pipeline} runs={runsItems} environments={environments} onOpenRun={onOpenRun} />,
+              children: <PipelineOverviewTab latest={latest} projectId={projectId} pipeline={pipeline} environments={environments} onOpenRun={onOpenRun} />,
             },
             {
               key: 'workflow',
               label: '编排与代码源',
               children: (
                 <Space direction="vertical" style={{ width: '100%' }} size={12}>
+                  <PipelineSource projectId={projectId} pipeline={pipeline} workspaces={workspaces} />
                   <PipelineDagEditor key={`${pipeline.id}-${pipeline.current_version}-${pipeline.status}`} projectId={projectId} pipeline={pipeline} onDirtyChange={setEditorDirty} />
                   <Card size="small" title={`远端 Git 仓库 (${workspaces.length})`}>
                     <Table
@@ -207,15 +208,16 @@ export function PipelineDetailView({
             },
             {
               key: 'runs',
-              label: `运行历史 (${runsTotal})`,
+              label: runsQuery.data ? `运行历史 (${runsTotal})` : '运行历史',
               children: runsQuery.isError ? <ErrorState error={runsQuery.error} onRetry={runsQuery.refetch} /> : (
                 <PipelineRunsTable
                   items={runsItems} loading={runsQuery.isFetching}
                   page={runsPage} pageSize={runsPageSize} total={runsTotal}
                   statusFilter={runStatusFilter} keyword={runKeyword}
-                  onPageChange={(p, ps) => { setRunsPage(p); setRunsPageSize(ps); }}
-                  onStatusFilterChange={(st) => { setRunStatusFilter(st); setRunsPage(1); }}
-                  onKeywordChange={(kw) => { setRunKeyword(kw); setRunsPage(1); }}
+                  onPageChange={(p, ps) => change({ runPage: ps === runsPageSize ? p : 1, runSize: ps })}
+                  onStatusFilterChange={runStatus => change({ runStatus, runPage: 1 })}
+                  onKeywordChange={runQuery => change({ runQuery, runPage: 1 })}
+                  onReset={() => change({ runQuery: '', runStatus: undefined, runPage: 1 })}
                   onInspect={onOpenRun}
                   onCancel={(jobId) => cancelJob.mutate(jobId)} onRerun={(id) => { if (!rerun.isPending) rerun.mutate(id); }}
                   onOpenAllure={(id) => void openRunAllure(id)}

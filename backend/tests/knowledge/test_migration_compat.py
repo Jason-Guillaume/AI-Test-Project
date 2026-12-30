@@ -33,6 +33,7 @@ DEFAULT_TEST_DB_URL = "postgresql+psycopg://atp_v2:atp_v2_dev_pass@127.0.0.1:543
 BASE_REVISION = "pipeline_attempt_history"
 KC_REVISION = "add_knowledge_center_tables"
 KC_V2_REVISION = "harden_knowledge_summaries_idx"
+HEAD_REVISION = "add_defect_cause_share_att"
 
 
 def _run_alembic(args: list[str], db_url: str) -> subprocess.CompletedProcess[str]:
@@ -273,7 +274,9 @@ def test_alembic_single_head_and_revision_length() -> None:
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == [KC_V2_REVISION], f"期望单一 head={KC_V2_REVISION}，实际为 {heads}"
+    assert heads == [HEAD_REVISION], f"期望单一 head={HEAD_REVISION}，实际为 {heads}"
+    assert len(HEAD_REVISION) <= 32
+    assert script.get_revision(HEAD_REVISION).down_revision == KC_V2_REVISION
     assert len(KC_V2_REVISION) <= 32
 
     kc_v2_script = script.get_revision(KC_V2_REVISION)
@@ -304,7 +307,7 @@ def test_knowledge_center_upgrade_compat_and_safe_downgrade() -> None:
 
         with engine.connect() as conn:
             current_ver = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-        assert current_ver == KC_V2_REVISION
+        assert current_ver == HEAD_REVISION
         assert len(current_ver) <= 32
 
         _assert_schema_objects(engine)
@@ -314,6 +317,12 @@ def test_knowledge_center_upgrade_compat_and_safe_downgrade() -> None:
         ksum_indexes = {idx["name"] for idx in insp_v2.get_indexes("knowledge_summaries")}
         assert "uq_ksum_one_current_per_scope" in ksum_indexes
         _assert_orm_compat_and_constraints(engine, ids)
+
+        res = _run_alembic(["downgrade", "-1"], db_url)
+        assert res.returncode == 0, res.stderr
+        with engine.connect() as conn:
+            assert conn.scalar(text("SELECT version_num FROM alembic_version")) == KC_V2_REVISION
+        _assert_schema_objects(engine)
 
         # 验证演练库降级 -1（V2 -> V1）及再降级 -1（V1 -> BASE）后存量四表仍完整保留
         res = _run_alembic(["downgrade", "-1"], db_url)

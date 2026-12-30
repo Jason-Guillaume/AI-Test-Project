@@ -67,6 +67,7 @@ class TurnExecution:
         self.seq = 0
         self.done_result: dict[str, Any] | None = None
         self.error_payload: dict[str, Any] | None = None
+        self.lease_stop = threading.Event()
         self.finished = threading.Event()
         self.flags = TurnRuntimeFlags(turn_id=turn_id)
         self._lock = threading.Lock()
@@ -74,6 +75,12 @@ class TurnExecution:
         self._recent: deque[LiveFrame] = deque(maxlen=MAX_RECENT_FRAMES)
         self.worker_thread: threading.Thread | None = None
         self.lease_thread: threading.Thread | None = None
+
+    def stop_lease(self) -> None:
+        # 先结束续租，终态帧发布后才能通知订阅者退出。
+        self.lease_stop.set()
+        if self.lease_thread is not None and self.lease_thread.is_alive():
+            self.lease_thread.join(timeout=1.0)
 
     def _update_partial_state(self, event_type: str, data: dict[str, Any]) -> None:
         if event_type == "session.message.delta":
@@ -224,9 +231,7 @@ def _run_background_turn(execution: TurnExecution, auth: AuthContext, payload: d
             result = send_conversation_message(
                 db, auth, execution.project_id, execution.session_id, payload=payload, stream=stream, accepted_turn=accepted_turn
             )
-        execution.finished.set()
-        if execution.lease_thread is not None and execution.lease_thread.is_alive():
-            execution.lease_thread.join(timeout=1.0)
+        execution.stop_lease()
         if result.get("task_created") and result.get("task_id"):
             task_info = {"task_id": result["task_id"], "task_phase": result.get("task_phase")}
             execution.publish("task_created", "task.created", task_info, task_info)
@@ -236,21 +241,18 @@ def _run_background_turn(execution: TurnExecution, auth: AuthContext, payload: d
             result, persist=False,
         )
     except AppError as exc:
-        execution.finished.set()
-        if execution.lease_thread is not None and execution.lease_thread.is_alive():
-            execution.lease_thread.join(timeout=1.0)
+        execution.stop_lease()
         if execution.flags.lease_lost and exc.code == "SESSION_CANCELLED" and not is_turn_cancelled(execution.turn_id):
             err = {"code": "CONVERSATION_TURN_STALE", "message": "本轮执行租约已失效并被新请求接管，已终止过期计算", "recoverable": False}
         else:
             err = {"code": exc.code, "message": exc.message, "recoverable": exc.status_code >= 500}
         execution.publish("error", "stream.error", err, err, persist=err["code"] != "CONVERSATION_TURN_STALE")
     except Exception as exc:  # noqa: BLE001
-        execution.finished.set()
-        if execution.lease_thread is not None and execution.lease_thread.is_alive():
-            execution.lease_thread.join(timeout=1.0)
+        execution.stop_lease()
         err = {"code": "CONVERSATION_STREAM_FAILED", "message": redact_sensitive_text(str(exc))[:500], "recoverable": True}
         execution.publish("error", "stream.error", err, err)
     finally:
+        execution.lease_stop.set()
         execution.finished.set()
 
 
@@ -263,7 +265,7 @@ def _run_background_lease_renewal(
     if not execution.attempt_token:
         return
     step = max(0.01, float(interval_seconds))
-    while not execution.finished.wait(timeout=step):
+    while not execution.lease_stop.wait(timeout=step):
         if execution.flags.is_stopped():
             return
         try:

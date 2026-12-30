@@ -62,6 +62,7 @@ export function ProjectTargetsTab({ projectId, items }: ProjectTargetsTabProps) 
         </Button>
       </Form>
       <Table
+        scroll={{ x: 700 }}
         size="small"
         rowKey="id"
         pagination={false}

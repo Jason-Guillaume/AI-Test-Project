@@ -65,6 +65,7 @@ export function ProjectEnvironmentsTab({ projectId, items }: ProjectEnvironments
         </Button>
       </Form>
       <Table
+        scroll={{ x: 700 }}
         size="small"
         rowKey="id"
         pagination={false}

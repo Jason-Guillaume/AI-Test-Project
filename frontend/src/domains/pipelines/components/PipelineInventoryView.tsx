@@ -4,7 +4,7 @@
 import { ReloadOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Input, Select, Space, Statistic, Switch, Typography } from 'antd';
-import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { pipelinesApi, type PipelineInventoryItem } from '@/domains/pipelines/api/pipelinesApi';
 import { PipelineInventoryTable } from '@/domains/pipelines/components/PipelineInventoryTable';
 import { getErrorMessage } from '@/shared/api/httpClient';
@@ -25,14 +25,20 @@ export function PipelineInventoryView({
 }: PipelineInventoryViewProps) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
-  const [keyword, setKeyword] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string | undefined>();
-  const [scheduledFilter, setScheduledFilter] = useState<boolean | undefined>();
-  const [includeArchived, setIncludeArchived] = useState(false);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
-
-  useEffect(() => { setPage(1); }, [projectId]);
+  const [params, setParams] = useSearchParams();
+  const keyword = params.get('q') ?? '';
+  const statusFilter = params.get('status') || undefined;
+  const scheduledFilter = params.has('scheduled') ? params.get('scheduled') === 'true' : undefined;
+  const includeArchived = params.get('archived') === 'true';
+  const page = Math.max(1, parseInt(params.get('page') ?? '', 10) || 1);
+  const pageSize = Math.min(100, Math.max(1, parseInt(params.get('size') ?? '', 10) || 20));
+  function update(key: string, value: string | boolean | number | undefined, nextPage = 1) {
+    const next = new URLSearchParams(params);
+    if (value === undefined || value === '') next.delete(key);
+    else next.set(key, String(value));
+    next.set('page', String(nextPage));
+    setParams(next, { replace: true });
+  }
 
   const invKey = ['project', projectId, 'pipelines-inventory'];
   const inventoryQuery = useQuery({
@@ -47,6 +53,9 @@ export function PipelineInventoryView({
         page_size: pageSize,
       }),
     enabled: Boolean(projectId),
+    staleTime: 0,
+    refetchInterval: query => query.state.data?.items?.some(row =>
+      ['queued', 'running'].includes(row.latest_run?.status ?? '')) ? 3000 : false,
   });
 
   const refreshAll = () => {
@@ -63,7 +72,12 @@ export function PipelineInventoryView({
         priority: 50,
         use_draft: false,
       }),
-    onSuccess: (run) => { message.success(`已触发流水线运行 #${run.id}`); refreshAll(); onOpenRun(run.id); },
+    onSuccess: (run) => {
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'pipeline-runs', run.pipeline_id] });
+      message.success(`已触发流水线运行 #${run.id}`);
+      refreshAll();
+      onOpenRun(run.id);
+    },
     onError: (e) => message.error(getErrorMessage(e)),
   });
 
@@ -118,14 +132,15 @@ export function PipelineInventoryView({
             allowClear
             style={{ width: 260 }}
             placeholder="搜索名称、仓库地址或分支"
-            onSearch={(val) => { setKeyword(val); setPage(1); }}
+            defaultValue={keyword}
+            onSearch={val => update('q', val)}
           />
           <Select
             allowClear
             style={{ width: 130 }}
             placeholder="状态"
             value={statusFilter}
-            onChange={(val) => { setStatusFilter(val); setPage(1); }}
+            onChange={(val) => { update('status', val); }}
             options={[{ value: 'draft', label: '草稿' }, { value: 'published', label: '已发布' }, { value: 'archived', label: '已归档' }]}
           />
           <Select
@@ -133,12 +148,12 @@ export function PipelineInventoryView({
             style={{ width: 130 }}
             placeholder="定时调度"
             value={scheduledFilter}
-            onChange={(val) => { setScheduledFilter(val); setPage(1); }}
+            onChange={(val) => { update('scheduled', val); }}
             options={[{ value: true, label: '已启用定时' }, { value: false, label: '未启用定时' }]}
           />
           <Space size={6}>
             <Typography.Text type="secondary">显示已归档</Typography.Text>
-            <Switch size="small" checked={includeArchived} onChange={(c) => { setIncludeArchived(c); setPage(1); }} />
+            <Switch size="small" checked={includeArchived} onChange={(c) => { update('archived', c); }} />
           </Space>
           <Button icon={<ReloadOutlined />} onClick={refreshAll} loading={inventoryQuery.isFetching}>刷新</Button>
         </Space>
@@ -152,7 +167,7 @@ export function PipelineInventoryView({
           environments={environments}
           togglingSchedule={toggleScheduleMutation.isPending}
           archiving={archiveMutation.isPending}
-          onPageChange={(p, ps) => { setPage(ps !== pageSize ? 1 : p); setPageSize(ps); }}
+          onPageChange={(p, ps) => { update('size', ps, ps !== pageSize ? 1 : p); }}
           onOpenDetail={onOpenDetail}
           onOpenRun={onOpenRun}
           onTrigger={(item) => triggerMutation.mutate(item)}

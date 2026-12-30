@@ -98,7 +98,9 @@ test('管理员真实登录空项目：首库创建、跨库删除防误操作�
 
   // KC-11：打开检索调试与切片抽屉检查外链图片拦截（零请求发出）
   await selectBase('审计首库A');
-  await page.getByRole('button', { name: '切片' }).first().click();
+  const target = page.getByRole('row').filter({ hasText: '库A外链安全文档' });
+  await expect(target).toHaveCount(1);
+  await target.getByRole('button', { name: '切片', exact: true }).click();
   await expect(page.getByText(/已拦截外链图片自动加载/).first()).toBeVisible({ timeout: 10000 });
   await page.keyboard.press('Escape');
 

@@ -206,7 +206,7 @@ export function ProjectOverviewPage() {
           locale={{ emptyText: '当前项目暂无运行记录' }}
           columns={[
             { title: '运行名称', dataIndex: 'name', ellipsis: true },
-            { title: '类型', dataIndex: 'run_type', width: 110, render: (v: string) => <Tag>{v}</Tag> },
+            { title: '类型', dataIndex: 'run_type', width: 110, render: (v: string) => <Tag>{v === 'pipeline' ? '本地流水线' : v}</Tag> },
             { title: '状态', dataIndex: 'status', width: 100, render: (v: string) => <StatusTag value={v} /> },
             {
               title: '通过 / 总数',

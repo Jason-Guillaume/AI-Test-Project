@@ -47,18 +47,15 @@ export function PipelineCreateModal({
   const queryClient = useQueryClient();
   const [form] = Form.useForm();
   const [credModalOpen, setCredModalOpen] = useState(false);
-
   const credentialsQuery = useQuery({
     queryKey: queryKeys.projects.credentials(projectId),
     queryFn: () => projectsApi.listCredentials(projectId),
     enabled: Boolean(projectId) && mode === 'workspace',
   });
-
   const handleClose = () => {
     form.resetFields();
     onClose();
   };
-
   const createWorkspaceMutation = useMutation({
     mutationFn: (v: { name: string; repo_url: string; default_branch: string; credential_id?: number | null }) =>
       pipelinesApi.createWorkspace(projectId, {
@@ -131,8 +128,8 @@ export function PipelineCreateModal({
         report_share_ttl_hours: 168,
         description: v.description ?? '',
       }),
-    onSuccess: () => {
-      message.success('本地流水线已创建');
+    onSuccess: (_, v) => {
+      message.success(v.local_project_id || v.repository_id ? '本地流水线已创建' : '草稿已保存，请在编排与代码源中补绑代码源');
       handleClose();
       void queryClient.invalidateQueries({ queryKey: queryKeys.pipelines.list(projectId) });
       void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'pipelines-inventory'] });
@@ -202,10 +199,10 @@ export function PipelineCreateModal({
           <Form.Item name="name" label="流水线名称" rules={[{ required: true, message: '请输入名称' }]}>
             <Input placeholder="例如：每日接口回归流水线" />
           </Form.Item>
-          <Form.Item name="local_project_id" label="绑定授权本地项目">
+          <Form.Item name="local_project_id" label="绑定授权本地项目" extra="仅存草稿可留空。同时绑定时，优先从远端检出代码。">
             <Select
               allowClear
-              placeholder="选择授权本地项目（与远端仓库至少选其一）"
+              placeholder="选择授权本地项目"
               options={localProjects.map((lp) => ({ value: lp.id, label: `${lp.name} (${lp.default_branch})` }))}
             />
           </Form.Item>
@@ -222,7 +219,9 @@ export function PipelineCreateModal({
           <Form.Item name="schedule_enabled" label="启用定时构建" valuePropName="checked" initialValue={false}>
             <Switch />
           </Form.Item>
-          <Form.Item name="schedule_cron" label="Cron 表达式（5 段，可选）">
+          <Form.Item name="schedule_cron" label="Cron 表达式（5 段）" dependencies={['schedule_enabled']} rules={[({ getFieldValue }) => ({
+            required: Boolean(getFieldValue('schedule_enabled')), whitespace: true, message: '启用定时构建前请输入 Cron 表达式',
+          })]}>
             <Input placeholder="例如：0 9 * * *（每日 09:00）" />
           </Form.Item>
           <Form.Item name="notify_channel_id" label="飞书通知渠道（可选）">

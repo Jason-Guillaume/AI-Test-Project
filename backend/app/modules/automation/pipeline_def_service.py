@@ -51,11 +51,14 @@ def _validate_pipeline_bindings(
     db: Session,
     project_id: int,
     *,
+    require_source: bool = False,
     local_project_id: int | None = None,
     repository_id: int | None = None,
     environment_id: int | None = None,
     notify_channel_id: int | None = None,
 ) -> None:
+    if require_source and local_project_id is None and repository_id is None:
+        raise AppError(400, "PIPELINE_SOURCE_REQUIRED", "请先在编排与代码源中绑定本地项目或远端仓库")
     if local_project_id is not None:
         lp = db.scalar(select(LocalProject.id).where(LocalProject.id == local_project_id, LocalProject.project_id == project_id))
         if lp is None:
@@ -162,12 +165,15 @@ class PipelineDefinitionService:
         _validate_pipeline_bindings(
             db,
             project_id,
+            require_source=req.schedule_enabled,
             local_project_id=req.local_project_id,
             repository_id=req.repository_id,
             environment_id=req.schedule_environment_id,
             notify_channel_id=req.notify_channel_id,
         )
         tz_name = resolve_timezone(req.schedule_timezone).key
+        if req.schedule_enabled and not req.schedule_cron.strip():
+            raise AppError(400, "SCHEDULE_CRON_REQUIRED", "启用定时构建前请输入 Cron 表达式")
         if req.schedule_cron.strip():
             validate_cron_expression(req.schedule_cron, tz_name)
 
@@ -218,7 +224,9 @@ class PipelineDefinitionService:
         db: Session, auth: AuthContext, project_id: int, pipeline_id: int, body: PipelineUpdate
     ) -> PipelineOut:
         require_project_role(db, auth, project_id, min_role="tester")
-        pipe = db.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.project_id == project_id))
+        pipe = db.scalar(
+            select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.project_id == project_id).with_for_update()
+        )
         if pipe is None:
             raise AppError(404, "PIPELINE_NOT_FOUND", "流水线不存在")
         if pipe.status == "archived":
@@ -229,8 +237,9 @@ class PipelineDefinitionService:
         _validate_pipeline_bindings(
             db,
             project_id,
-            local_project_id=updates.get("local_project_id"),
-            repository_id=updates.get("repository_id"),
+            require_source=pipe.status == "published" or bool(updates.get("schedule_enabled", pipe.schedule_enabled)),
+            local_project_id=updates.get("local_project_id", pipe.local_project_id),
+            repository_id=updates.get("repository_id", pipe.repository_id),
             environment_id=updates.get("schedule_environment_id"),
             notify_channel_id=updates.get("notify_channel_id"),
         )
@@ -238,6 +247,8 @@ class PipelineDefinitionService:
         if "schedule_timezone" in updates:
             updates["schedule_timezone"] = effective_tz
         effective_cron = str(updates.get("schedule_cron", pipe.schedule_cron) or "").strip()
+        if updates.get("schedule_enabled", pipe.schedule_enabled) and not effective_cron:
+            raise AppError(400, "SCHEDULE_CRON_REQUIRED", "启用定时构建前请输入 Cron 表达式")
         if "schedule_cron" in updates:
             updates["schedule_cron"] = effective_cron
         if effective_cron and ("schedule_cron" in updates or "schedule_timezone" in updates or updates.get("schedule_enabled")):
@@ -282,12 +293,18 @@ class PipelineDefinitionService:
         db: Session, auth: AuthContext, project_id: int, pipeline_id: int, body: PipelinePublishRequest
     ) -> PipelineOut:
         org_id, _ = require_project_role(db, auth, project_id, min_role="tester")
-        pipe = db.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.project_id == project_id))
+        pipe = db.scalar(
+            select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.project_id == project_id).with_for_update()
+        )
         if pipe is None:
             raise AppError(404, "PIPELINE_NOT_FOUND", "流水线不存在")
         if pipe.status == "archived":
             raise AppError(409, "PIPELINE_ARCHIVED", "流水线已归档，请先恢复再发布")
 
+        _validate_pipeline_bindings(
+            db, project_id, require_source=True,
+            local_project_id=pipe.local_project_id, repository_id=pipe.repository_id,
+        )
         steps = parse_pipeline_definition(
             definition_format=pipe.definition_format,
             definition_yaml=pipe.definition_yaml,

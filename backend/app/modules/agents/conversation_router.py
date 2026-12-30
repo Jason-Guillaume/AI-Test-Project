@@ -113,9 +113,12 @@ async def _stream_conversation_reply(
             if channel.needs_replay:
                 yield emitter.frame("error", "stream.error", {"code": "STREAM_INTERRUPTED", "message": "正在恢复活动记录"})
                 break
-            if live is None:
-                if execution.finished.is_set():
+            if live is None and execution.finished.is_set():
+                # 超时和发布可能同时发生，退出前取走刚入队的终态帧。
+                live = channel.pop_nowait()
+                if live is None:
                     break
+            if live is None:
                 yield emitter.frame("stream.heartbeat", "stream.heartbeat", {"server_time": datetime.now(UTC).isoformat()})
                 continue
             if live.persisted_id is not None:

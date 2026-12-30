@@ -4,7 +4,7 @@
 import { ClockCircleOutlined, SaveOutlined } from '@ant-design/icons';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Col, Form, Input, InputNumber, List, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { pipelinesApi } from '@/domains/pipelines/api/pipelinesApi';
 import { getErrorMessage } from '@/shared/api/httpClient';
 import { queryKeys } from '@/shared/api/queryKeys';
@@ -33,10 +33,13 @@ export function PipelineScheduleTab({ projectId, pipeline, environments }: Pipel
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const [form] = Form.useForm();
+  const revision = useRef(0);
   const [previewData, setPreviewData] = useState<Schemas['CronPreviewResponse'] | null>(null);
 
   useEffect(() => {
     if (!pipeline) return;
+    revision.current++;
+    setPreviewData(null);
     form.setFieldsValue({
       schedule_enabled: pipeline.schedule_enabled,
       schedule_branch: pipeline.schedule_branch || 'main',
@@ -58,18 +61,24 @@ export function PipelineScheduleTab({ projectId, pipeline, environments }: Pipel
   });
 
   const previewMutation = useMutation({
-    mutationFn: () =>
-      pipelinesApi.previewCron(projectId, {
-        cron: String(form.getFieldValue('schedule_cron') || ''),
-        timezone: String(form.getFieldValue('schedule_timezone') || 'Asia/Shanghai'),
-        count: 5,
-      }),
-    onSuccess: (res) => {
+    mutationFn: ({ cron, timezone }: { cron: string; timezone: string; id: number }) =>
+      pipelinesApi.previewCron(projectId, { cron, timezone, count: 5 }),
+    onSuccess: (res, { id }) => {
+      if (revision.current !== id) return;
       setPreviewData(res);
       if (!res.valid) message.warning(res.error || 'Cron 表达式无效');
     },
-    onError: (e) => message.error(getErrorMessage(e)),
+    onError: (e, { id }) => { if (revision.current === id) message.error(getErrorMessage(e)); },
   });
+
+  function preview() {
+    setPreviewData(null);
+    previewMutation.mutate({
+      id: ++revision.current,
+      cron: String(form.getFieldValue('schedule_cron') || '').trim(),
+      timezone: String(form.getFieldValue('schedule_timezone') || 'Asia/Shanghai'),
+    });
+  }
 
   const saveMutation = useMutation({
     mutationFn: (values: Partial<Schemas['PipelineUpdate']>) =>
@@ -91,19 +100,31 @@ export function PipelineScheduleTab({ projectId, pipeline, environments }: Pipel
     <Row gutter={[16, 16]}>
       <Col xs={24} lg={14}>
         <Card size="small" title="定时构建配置">
-          <Form form={form} layout="vertical" onFinish={(v) => saveMutation.mutate(v)}>
+          <Form form={form} layout="vertical" onValuesChange={changes => {
+            if ('schedule_cron' in changes || 'schedule_timezone' in changes) {
+              revision.current++;
+              setPreviewData(null);
+            }
+          }} onFinish={v => {
+            if (v.schedule_enabled && !previewData?.valid) {
+              message.warning('请先预览当前时区和表达式的触发时间，再启用定时调度');
+              preview();
+              return;
+            }
+            saveMutation.mutate(v);
+          }}>
             <Row gutter={12}>
-              <Col span={8}>
+              <Col xs={24} sm={8}>
                 <Form.Item name="schedule_enabled" label="启用定时调度" valuePropName="checked">
-                  <Switch />
+                  <Switch disabled={pipeline.status === 'archived' || (!pipeline.local_project_id && !pipeline.repository_id)} />
                 </Form.Item>
               </Col>
-              <Col span={8}>
+              <Col xs={24} sm={8}>
                 <Form.Item name="schedule_branch" label="构建分支">
                   <Input placeholder="例如：test 或 main" />
                 </Form.Item>
               </Col>
-              <Col span={8}>
+              <Col xs={24} sm={8}>
                 <Form.Item name="schedule_environment_id" label="目标环境">
                   <Select
                     allowClear
@@ -115,12 +136,12 @@ export function PipelineScheduleTab({ projectId, pipeline, environments }: Pipel
             </Row>
 
             <Row gutter={12}>
-              <Col span={12}>
+              <Col xs={24} sm={12}>
                 <Form.Item name="schedule_timezone" label="IANA 时区" rules={[{ required: true }]}>
                   <Select showSearch options={TIMEZONE_OPTIONS} />
                 </Form.Item>
               </Col>
-              <Col span={12}>
+              <Col xs={24} sm={12}>
                 <Form.Item name="schedule_cron" label="Cron 表达式（5 段）" rules={[{ required: true, message: '请输入 5 段 Cron' }]}>
                   <Input placeholder="0 9 * * *" />
                 </Form.Item>
@@ -128,7 +149,7 @@ export function PipelineScheduleTab({ projectId, pipeline, environments }: Pipel
             </Row>
 
             <Row gutter={12}>
-              <Col span={12}>
+              <Col xs={24} sm={12}>
                 <Form.Item name="schedule_overlap_policy" label="重叠执行策略">
                   <Select
                     options={[
@@ -138,18 +159,18 @@ export function PipelineScheduleTab({ projectId, pipeline, environments }: Pipel
                   />
                 </Form.Item>
               </Col>
-              <Col span={12}>
+              <Col xs={24} sm={12}>
                 <Form.Item name="schedule_misfire_grace_seconds" label="错过宽限期（秒）">
                   <InputNumber min={10} max={3600} style={{ width: '100%' }} />
                 </Form.Item>
               </Col>
             </Row>
 
-            <Space>
-              <Button icon={<ClockCircleOutlined />} loading={previewMutation.isPending} onClick={() => previewMutation.mutate()}>
+            <Space wrap>
+              <Button icon={<ClockCircleOutlined />} loading={previewMutation.isPending} onClick={preview}>
                 预览未来 5 次触发
               </Button>
-              <Button type="primary" htmlType="submit" icon={<SaveOutlined />} loading={saveMutation.isPending}>
+              <Button type="primary" htmlType="submit" disabled={pipeline.status === 'archived' || previewMutation.isPending} icon={<SaveOutlined />} loading={saveMutation.isPending}>
                 保存定时配置
               </Button>
             </Space>
